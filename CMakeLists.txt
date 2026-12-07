@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(WiderPro
+    VERSION 0.1.0
+    DESCRIPTION "WiderPro cross-platform desktop application"
+    HOMEPAGE_URL "https://github.com/qsynk/WiderPro"
+    LANGUAGES CXX
+)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+option(WIDERPRO_BUILD_TESTS "Build the unit tests" ON)
+option(WIDERPRO_DEPLOY "Bundle the Qt runtime into the install tree (Windows and macOS)" OFF)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+qt_standard_project_setup()
+
+# Windows: put the .exe at the top of the install folder so the zip is easy to use.
+if(WIN32)
+    set(CMAKE_INSTALL_BINDIR ".")
+endif()
+
+# Lets CI and packaging scripts read the version without parsing this file.
+file(WRITE "${CMAKE_BINARY_DIR}/version.txt" "${PROJECT_VERSION}")
+
+add_subdirectory(src)
+
+if(WIDERPRO_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

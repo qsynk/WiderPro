@@ -1,0 +1,21 @@
+# Build output
+/build*/
+/install/
+/packages/
+/dist/
+/dmg/
+
+# Qt Creator / IDEs
+CMakeLists.txt.user*
+*.autosave
+/.qtcreator/
+/.vscode/
+/.idea/
+/.vs/
+/out/
+compile_commands.json
+.cache/
+
+# OS clutter
+.DS_Store
+Thumbs.db

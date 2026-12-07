@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=WiderPro
+Comment=WiderPro desktop application
+Exec=WiderPro
+Icon=widerpro
+Categories=Utility;
+Terminal=false
