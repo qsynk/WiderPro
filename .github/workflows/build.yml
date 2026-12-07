@@ -121,14 +121,17 @@ jobs:
       - name: Package (Windows zip)
         if: runner.os == 'Windows'
         run: |
-          cmake --install build --config Release --prefix install/WiderPro
+          # Qt's deploy step needs an absolute install path.
+          cmake --install build --config Release --prefix "$(cygpath -m "$PWD/install/WiderPro")"
+          echo "Package contents:"; find install/WiderPro -maxdepth 2 | sort
+          test -f install/WiderPro/Qt6Core.dll   # Qt DLLs must sit next to WiderPro.exe
           mkdir -p packages
           pwsh -NoProfile -Command "Compress-Archive -Path install/WiderPro -DestinationPath packages/WiderPro-$APP_VERSION-${{ matrix.id }}.zip"
 
       - name: Package (macOS dmg)
         if: runner.os == 'macOS'
         run: |
-          cmake --install build --prefix install
+          cmake --install build --prefix "$PWD/install"
           lipo -info install/WiderPro.app/Contents/MacOS/WiderPro
           # Ad-hoc signature: required for Apple Silicon. Real signing comes later.
           codesign --force --deep --sign - install/WiderPro.app
