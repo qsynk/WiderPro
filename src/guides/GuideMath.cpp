@@ -62,6 +62,65 @@ namespace {
         p.drawLine(QLineF(a - dir * big, a + dir * big));
     }
 
+
+    // Clips the ray from `from` along `dir` (unit) to `rect` (Liang-Barsky).
+    bool clipRay(const QPointF &from, const QPointF &dir, const QRectF &rect, QLineF *out)
+    {
+        double t0 = 0.0, t1 = 1e9;
+        auto clip = [&](double p, double q) {
+            if (std::abs(p) < 1e-12)
+                return q >= 0;
+            const double r = q / p;
+            if (p < 0) {
+                if (r > t1)
+                    return false;
+                t0 = std::max(t0, r);
+            } else {
+                if (r < t0)
+                    return false;
+                t1 = std::min(t1, r);
+            }
+            return true;
+        };
+        if (!clip(-dir.x(), from.x() - rect.left()) || !clip(dir.x(), rect.right() - from.x())
+            || !clip(-dir.y(), from.y() - rect.top()) || !clip(dir.y(), rect.bottom() - from.y()))
+            return false;
+        if (t1 <= t0)
+            return false;
+        *out = QLineF(from + dir * t0, from + dir * t1);
+        return true;
+    }
+
+    // Draws a clean fan of lines converging on `vp` (view coordinates), clipped to the view.
+    void drawFan(QPainter &p, const QPointF &vp, const QRectF &view)
+    {
+        constexpr double stepDeg = 4.0;
+        const QRectF r = view.adjusted(-2, -2, 2, 2);
+        double lo = -180.0, hi = 180.0;
+        if (!r.contains(vp)) {
+            // Only the angles that reach the view matter.
+            const QPointF c = r.center() - vp;
+            const double mid = qRadiansToDegrees(std::atan2(c.y(), c.x()));
+            double span = 0;
+            const QPointF corners[] = { r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight() };
+            for (const QPointF &k : corners) {
+                double a = qRadiansToDegrees(std::atan2(k.y() - vp.y(), k.x() - vp.x())) - mid;
+                while (a > 180)
+                    a -= 360;
+                while (a < -180)
+                    a += 360;
+                span = std::max(span, std::abs(a));
+            }
+            lo = mid - span - stepDeg;
+            hi = mid + span + stepDeg;
+        }
+        for (double a = std::ceil(lo / stepDeg) * stepDeg; a < hi; a += stepDeg) {
+            QLineF line;
+            if (clipRay(vp, dirFromAngle(a), r, &line))
+                p.drawLine(line);
+        }
+    }
+
 } // namespace
 
 void paint(QPainter &p, const QVector<Guide> &guides, const QTransform &stageToView,
@@ -125,13 +184,8 @@ void paint(QPainter &p, const QVector<Guide> &guides, const QTransform &stageToV
                 vps << g.vp2;
             if (g.type == Guide::Type::Perspective3Bird || g.type == Guide::Type::Perspective3Worm)
                 vps << g.vp3;
-            for (const QPointF &vp : vps) {
-                const QPointF v = stageToView.map(vp);
-                for (int i = 0; i < 36; ++i) {
-                    const QPointF d = dirFromAngle(i * 10.0);
-                    p.drawLine(QLineF(v, v + d * (viewRect.width() + viewRect.height()) * 3));
-                }
-            }
+            for (const QPointF &vp : vps)
+                drawFan(p, stageToView.map(vp), viewRect);
             break;
         }
         case Guide::Type::SymmetryVertical:
