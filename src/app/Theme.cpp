@@ -260,6 +260,13 @@ void Theme::apply(const QString &theme)
     qApp->setPalette(pal);
     qApp->setStyleSheet(styleSheet(c));
     clearIconCache();
+    emit ThemeNotifier::instance() -> themeChanged();
+}
+
+ThemeNotifier *ThemeNotifier::instance()
+{
+    static ThemeNotifier *notifier = new ThemeNotifier();
+    return notifier;
 }
 
 const ThemeColors &Theme::colors()

@@ -122,6 +122,19 @@ MainWindow::MainWindow(QWidget *parent)
             m_doc->undoStack()->setUndoLimit(Preferences::instance()->undoLimit());
     });
 
+    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this, [this]() {
+        // Re-fetch every icon in the new theme colours.
+        for (Tool *t : m_tools->tools())
+            if (QAction *a = m_tools->actionFor(t->id()))
+                a->setIcon(icon(t->iconName()));
+        for (const CommandInfo &cmd : CommandRegistry::commands())
+            if (!cmd.icon.isEmpty())
+                if (QAction *a = ActionManager::instance()->action(cmd.id))
+                    a->setIcon(icon(cmd.icon));
+        rebuildToolbar();
+        m_canvas->invalidate();
+    });
+
     connect(&m_autosaveTimer, &QTimer::timeout, this, &MainWindow::autosave);
     if (prefs->autosaveMinutes() > 0)
         m_autosaveTimer.start(prefs->autosaveMinutes() * 60 * 1000);

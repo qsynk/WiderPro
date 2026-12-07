@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QIcon>
+#include <QObject>
 #include <QString>
 
 namespace wp {
@@ -32,6 +33,18 @@ public:
     static void apply(const QString &theme); // Palette + stylesheet on qApp
     static const ThemeColors &colors();
     static QString current();
+};
+
+// Emits themeChanged() after Theme::apply(), so widgets can re-fetch icons
+// (wp::icon() results are recoloured per theme) and repaint custom drawing.
+class ThemeNotifier : public QObject {
+    Q_OBJECT
+
+public:
+    static ThemeNotifier *instance();
+
+signals:
+    void themeChanged();
 };
 
 // Loads ":/icons/<name>.svg" recoloured for the current theme. Icons are

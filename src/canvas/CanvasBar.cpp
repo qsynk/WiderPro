@@ -128,6 +128,8 @@ QToolButton *CanvasBar::makeToggle(const QString &iconName, const QString &tip)
 {
     auto *b = new QToolButton(this);
     b->setIcon(icon(iconName));
+    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, b,
+        [b, iconName]() { b->setIcon(icon(iconName)); });
     b->setToolTip(tip);
     b->setCheckable(true);
     b->setAutoRaise(true);
