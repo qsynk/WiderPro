@@ -1,0 +1,434 @@
+#include "tools/drawing/PencilTool.h"
+
+#include "canvas/CanvasView.h"
+#include "geom/StrokeGeometry.h"
+#include "guides/GuideMath.h"
+#include "tools/ToolManager.h"
+#include "tools/ToolRegistry.h"
+#include "tools/drawing/PresetBar.h"
+#include "widgets/OptionsForm.h"
+
+#include <QKeyEvent>
+#include <QLineF>
+#include <QPainter>
+#include <QPen>
+#include <QTimer>
+
+#include <algorithm>
+#include <cmath>
+
+namespace wp {
+
+WP_REGISTER_TOOL(PencilTool)
+
+Qt::PenCapStyle PencilTool::capFromIndex(int i)
+{
+    switch (i) {
+    case 1:
+        return Qt::FlatCap;
+    case 2:
+        return Qt::SquareCap;
+    default:
+        return Qt::RoundCap;
+    }
+}
+
+Qt::PenJoinStyle PencilTool::joinFromIndex(int i)
+{
+    switch (i) {
+    case 1:
+        return Qt::MiterJoin;
+    case 2:
+        return Qt::BevelJoin;
+    default:
+        return Qt::RoundJoin;
+    }
+}
+
+QVariantMap PencilTool::toVariant() const
+{
+    QVariantMap m;
+    m[QStringLiteral("size")] = m_settings.size;
+    m[QStringLiteral("minSizeRatio")] = m_settings.minSizeRatio;
+    m[QStringLiteral("pressureSize")] = m_settings.pressureSize;
+    m[QStringLiteral("cap")] = m_settings.cap;
+    m[QStringLiteral("join")] = m_settings.join;
+    m[QStringLiteral("smoothing")] = m_settings.smoothing;
+    m[QStringLiteral("stabilizerMode")] = m_settings.stabilizerMode;
+    m[QStringLiteral("stabilizerAmount")] = m_settings.stabilizerAmount;
+    m[QStringLiteral("lineBuilding")] = m_settings.lineBuilding;
+    m[QStringLiteral("drawBehind")] = m_settings.drawBehind;
+    return m;
+}
+
+void PencilTool::fromVariant(const QVariantMap &m)
+{
+    Settings &s = m_settings;
+    s.size = std::clamp(m.value(QStringLiteral("size"), s.size).toDouble(), 0.1, 300.0);
+    s.minSizeRatio
+        = std::clamp(m.value(QStringLiteral("minSizeRatio"), s.minSizeRatio).toDouble(), 0.0, 1.0);
+    s.pressureSize = m.value(QStringLiteral("pressureSize"), s.pressureSize).toBool();
+    s.cap = std::clamp(m.value(QStringLiteral("cap"), s.cap).toInt(), 0, 2);
+    s.join = std::clamp(m.value(QStringLiteral("join"), s.join).toInt(), 0, 2);
+    s.smoothing = std::clamp(m.value(QStringLiteral("smoothing"), s.smoothing).toDouble(), 0.0, 1.0);
+    s.stabilizerMode
+        = std::clamp(m.value(QStringLiteral("stabilizerMode"), s.stabilizerMode).toInt(), 0, 2);
+    s.stabilizerAmount = std::clamp(
+        m.value(QStringLiteral("stabilizerAmount"), s.stabilizerAmount).toDouble(), 0.0, 1.0);
+    s.lineBuilding = m.value(QStringLiteral("lineBuilding"), s.lineBuilding).toBool();
+    s.drawBehind = m.value(QStringLiteral("drawBehind"), s.drawBehind).toBool();
+}
+
+QVector<StrokePoint> PencilTool::effectivePoints() const
+{
+    if (m_straight)
+        return { m_start, m_straightEnd };
+    return m_stagePoints;
+}
+
+void PencilTool::press(const ToolEvent &e)
+{
+    if (e.button != Qt::LeftButton || !document())
+        return;
+    if (e.isEraserTip && toolManager() && toolManager()->tool(QStringLiteral("eraser"))) {
+        toolManager()->setCurrentTool(QStringLiteral("eraser"));
+        toolManager()->currentTool()->press(e);
+        return;
+    }
+    m_edit.setDocument(document());
+    QString error;
+    if (!m_edit.begin(&error)) {
+        showMessage(error);
+        return;
+    }
+    m_bitmap = m_edit.artMode() == ArtMode::Bitmap;
+    m_active = true;
+    m_straight = false;
+    m_stagePoints.clear();
+
+    StrokePoint first;
+    first.pos = snapToGrid(*document(), e.stagePos);
+    first.pressure = m_settings.pressureSize ? e.pressure : 1.0f;
+    first.tiltX = e.tiltX;
+    first.tiltY = e.tiltY;
+    m_start = first;
+    m_straightEnd = first;
+    m_stabilizer.setMode(Stabilizer::Mode(m_settings.stabilizerMode));
+    m_stabilizer.setAmount(m_settings.stabilizerAmount);
+    m_stabilizer.begin(first, canvas() ? 1.0 / canvas()->viewScale() : 1.0);
+    if (m_bitmap)
+        m_snapshot = m_edit.art().bitmap;
+    addPoints({ first });
+}
+
+void PencilTool::move(const ToolEvent &e)
+{
+    if (!m_active)
+        return;
+    StrokePoint p;
+    p.pos = e.stagePos;
+    if (document()->viewOptions().alignWithGuides)
+        p.pos = guides::constrain(document()->scene().guides, m_start.pos, p.pos);
+    p.pressure = m_settings.pressureSize ? e.pressure : 1.0f;
+    p.tiltX = e.tiltX;
+    p.tiltY = e.tiltY;
+    if (e.modifiers & Qt::ShiftModifier) {
+        m_straight = true;
+        m_straightEnd = p;
+        if (m_bitmap)
+            redrawBitmap();
+        requestRepaint();
+        return;
+    }
+    if (m_straight) {
+        m_straight = false;
+        if (m_bitmap)
+            redrawBitmap();
+    }
+    addPoints(m_stabilizer.add(p));
+}
+
+void PencilTool::release(const ToolEvent &)
+{
+    if (!m_active)
+        return;
+    if (!m_straight)
+        addPoints(m_stabilizer.finish());
+    m_active = false;
+    if (m_bitmap)
+        m_edit.commit(tr("Pencil"));
+    else
+        finishVector();
+    m_stagePoints.clear();
+    m_snapshot = BitmapCanvas();
+    m_straight = false;
+    requestRepaint();
+}
+
+void PencilTool::cancel()
+{
+    if (!m_active)
+        return;
+    m_active = false;
+    m_edit.cancel();
+    m_stagePoints.clear();
+    m_snapshot = BitmapCanvas();
+    m_straight = false;
+    requestRepaint();
+}
+
+void PencilTool::addPoints(const QVector<StrokePoint> &pts)
+{
+    if (pts.isEmpty())
+        return;
+    for (const StrokePoint &p : pts) {
+        if (m_bitmap) {
+            if (m_stagePoints.isEmpty())
+                drawBitmapSegment(p, p, true);
+            else
+                drawBitmapSegment(m_stagePoints.last(), p, false);
+        }
+        m_stagePoints.push_back(p);
+    }
+    if (m_bitmap)
+        m_edit.touch();
+    requestRepaint();
+}
+
+void PencilTool::drawBitmapSegment(const StrokePoint &a, const StrokePoint &b, bool dotOnly)
+{
+    ArtContent &art = m_edit.art();
+    const double scale = std::max(1e-6, m_edit.stageScale());
+    const double pressure = std::clamp(double(b.pressure), 0.0, 1.0);
+    const double factor = m_settings.pressureSize
+        ? m_settings.minSizeRatio + (1.0 - m_settings.minSizeRatio) * pressure
+        : 1.0;
+    const double width = std::max(0.5, m_settings.size * factor / scale); // Drawing units
+    const QPointF la = m_edit.toLocal(a.pos), lb = m_edit.toLocal(b.pos);
+    const double pad = width + 2;
+    art.bitmap.ensureCovers(QRectF(QPointF(std::min(la.x(), lb.x()) - pad,
+                                       std::min(la.y(), lb.y()) - pad),
+        QPointF(std::max(la.x(), lb.x()) + pad, std::max(la.y(), lb.y()) + pad)));
+    if (art.bitmap.isNull())
+        return;
+    const QColor c = document()->scene().palettes.colorOf(document()->currentColor());
+    const double pw = std::max(1.0, width / art.bitmap.scale);
+    QPainter p(&art.bitmap.image);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QPointF pa = art.bitmap.toPixel(la), pb = art.bitmap.toPixel(lb);
+    if (dotOnly) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawEllipse(pa, pw / 2, pw / 2);
+    } else {
+        QPen pen(c, pw, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        QPainterPath path(pa);
+        path.lineTo(pb);
+        p.drawPath(path);
+    }
+}
+
+void PencilTool::redrawBitmap()
+{
+    m_edit.art().bitmap = m_snapshot;
+    const QVector<StrokePoint> pts = effectivePoints();
+    for (int i = 0; i < pts.size(); ++i) {
+        if (i == 0)
+            drawBitmapSegment(pts[0], pts[0], true);
+        else
+            drawBitmapSegment(pts[i - 1], pts[i], false);
+    }
+    m_edit.touch();
+}
+
+VectorStroke PencilTool::makeStroke(const QVector<StrokePoint> &localPoints) const
+{
+    VectorStroke s;
+    s.uid = newUid();
+    s.type = StrokeType::Pencil;
+    s.color = document()->currentColor();
+    const double scale = m_edit.isActive() ? std::max(1e-6, m_edit.stageScale()) : 1.0;
+    s.width = float(m_settings.size / scale);
+    s.minWidth = float(m_settings.pressureSize ? s.width * m_settings.minSizeRatio : s.width);
+    s.cap = capFromIndex(m_settings.cap);
+    s.join = joinFromIndex(m_settings.join);
+    s.points = localPoints;
+    return s;
+}
+
+bool PencilTool::mergeWithExisting(ArtContent &art, VectorStroke &stroke)
+{
+    if (!m_settings.lineBuilding || stroke.points.size() < 2)
+        return false;
+    const double viewScale = canvas() ? std::max(1e-6, canvas()->viewScale()) : 1.0;
+    const double tol = 4.0 / viewScale / std::max(1e-6, m_edit.stageScale());
+    const QPointF start = stroke.points.first().pos;
+    for (int i = art.strokes.size() - 1; i >= 0; --i) {
+        VectorStroke &ex = art.strokes[i];
+        if (ex.type != StrokeType::Pencil || ex.closed || ex.points.size() < 2
+            || ex.color != stroke.color || std::abs(ex.width - stroke.width) > 1e-3f)
+            continue;
+        if (QLineF(ex.points.last().pos, start).length() <= tol) {
+            // Append after the existing end.
+        } else if (QLineF(ex.points.first().pos, start).length() <= tol) {
+            std::reverse(ex.points.begin(), ex.points.end());
+        } else {
+            continue;
+        }
+        ex.points.removeLast();
+        ex.points += stroke.points;
+        return true;
+    }
+    return false;
+}
+
+void PencilTool::finishVector()
+{
+    QVector<StrokePoint> stage = effectivePoints();
+    if (stage.isEmpty()) {
+        m_edit.cancel();
+        return;
+    }
+    const bool straight = m_straight;
+    QVector<StrokePoint> local;
+    local.reserve(stage.size());
+    for (const StrokePoint &p : stage) {
+        StrokePoint q = p;
+        q.pos = m_edit.toLocal(p.pos);
+        local.push_back(q);
+    }
+    if (!straight) {
+        local = geom::smoothPoints(local, m_settings.smoothing, 2);
+        local = geom::simplifyPoints(local, 0.15 / std::max(0.05, m_edit.stageScale()));
+    }
+
+    ArtContent &art = m_edit.art();
+    const QVector<QTransform> mirrors = guides::symmetryTransforms(document()->scene().guides);
+    VectorStroke stroke = makeStroke(local);
+    if (mirrors.isEmpty() && !m_settings.drawBehind && mergeWithExisting(art, stroke)) {
+        m_edit.commit(tr("Pencil Line"));
+        return;
+    }
+    QVector<VectorStroke> strokes { stroke };
+    for (const QTransform &m : mirrors) {
+        const QTransform localMirror = m_edit.localToStage() * m * m_edit.stageToLocal();
+        VectorStroke copy = geom::transformedStroke(stroke, localMirror);
+        copy.uid = newUid();
+        strokes.push_back(copy);
+    }
+    if (m_settings.drawBehind)
+        art.strokes = strokes + art.strokes;
+    else
+        art.strokes += strokes;
+    m_edit.commit(tr("Pencil Line"));
+}
+
+void PencilTool::paintOverlay(QPainter &p, const CanvasView &view)
+{
+    if (!m_active || m_bitmap)
+        return;
+    const QVector<StrokePoint> pts = effectivePoints();
+    if (pts.isEmpty())
+        return;
+    VectorStroke s;
+    s.type = StrokeType::Pencil;
+    s.width = float(m_settings.size);
+    s.minWidth = float(m_settings.pressureSize ? m_settings.size * m_settings.minSizeRatio
+                                               : m_settings.size);
+    s.cap = capFromIndex(m_settings.cap);
+    s.join = joinFromIndex(m_settings.join);
+    s.points = pts;
+    const QColor c = document()->scene().palettes.colorOf(document()->currentColor());
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush(c);
+    p.setTransform(view.stageToView(), true);
+    const QPainterPath outline = geom::strokeOutline(s);
+    p.drawPath(outline);
+    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides))
+        p.drawPath(m.map(outline));
+    p.restore();
+}
+
+QWidget *PencilTool::createOptionsWidget(QWidget *parent)
+{
+    auto *f = new OptionsForm(parent);
+    const QVector<PresetBar::Preset> builtins = {
+        { tr("Fine Liner"),
+            { { "size", 1.5 }, { "minSizeRatio", 0.5 }, { "pressureSize", true }, { "cap", 0 },
+                { "join", 0 }, { "smoothing", 0.4 }, { "stabilizerMode", 1 },
+                { "stabilizerAmount", 0.3 }, { "lineBuilding", true } } },
+        { tr("Inking"),
+            { { "size", 4.0 }, { "minSizeRatio", 0.1 }, { "pressureSize", true }, { "cap", 0 },
+                { "join", 0 }, { "smoothing", 0.5 }, { "stabilizerMode", 2 },
+                { "stabilizerAmount", 0.35 }, { "lineBuilding", false } } },
+        { tr("Sketch"),
+            { { "size", 2.5 }, { "minSizeRatio", 0.25 }, { "pressureSize", true }, { "cap", 0 },
+                { "join", 0 }, { "smoothing", 0.1 }, { "stabilizerMode", 0 },
+                { "stabilizerAmount", 0.0 }, { "lineBuilding", false } } },
+    };
+    auto *bar = new PresetBar(
+        id(), [this]() { return toVariant(); }, builtins, f);
+    connect(bar, &PresetBar::presetChosen, this, [this](const QVariantMap &m) {
+        fromVariant(m);
+        // Rebuild the form after the sender's slot has returned.
+        QTimer::singleShot(0, this, [this]() { emit optionsChanged(); });
+    });
+    f->addFullWidthWidget(bar);
+
+    f->addSection(tr("Tip"));
+    f->addSlider(
+        tr("Size"), 0.1, 100, m_settings.size, 1,
+        [this](double v) {
+            m_settings.size = v;
+            requestRepaint();
+        },
+        tr(" px"));
+    f->addSlider(
+        tr("Min size"), 0, 100, m_settings.minSizeRatio * 100, 0,
+        [this](double v) { m_settings.minSizeRatio = v / 100.0; }, tr(" %"));
+    f->addCheck(tr("Pressure controls width"), m_settings.pressureSize,
+        [this](bool v) { m_settings.pressureSize = v; });
+    f->addCombo(tr("Cap"), { tr("Round"), tr("Flat"), tr("Square") }, m_settings.cap,
+        [this](int i) { m_settings.cap = i; });
+    f->addCombo(tr("Join"), { tr("Round"), tr("Miter"), tr("Bevel") }, m_settings.join,
+        [this](int i) { m_settings.join = i; });
+    f->addSection(tr("Smoothing"));
+    f->addCombo(tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") },
+        m_settings.stabilizerMode, [this](int i) { m_settings.stabilizerMode = i; });
+    f->addSlider(
+        tr("Strength"), 0, 100, m_settings.stabilizerAmount * 100, 0,
+        [this](double v) { m_settings.stabilizerAmount = v / 100.0; }, tr(" %"));
+    f->addSlider(
+        tr("Smooth stroke"), 0, 100, m_settings.smoothing * 100, 0,
+        [this](double v) { m_settings.smoothing = v / 100.0; }, tr(" %"));
+    f->addSection(tr("Options"));
+    f->addCheck(
+        tr("Line building"), m_settings.lineBuilding,
+        [this](bool v) { m_settings.lineBuilding = v; },
+        tr("A line that starts at the end of a pencil line of the same colour continues it."));
+    f->addCheck(
+        tr("Draw behind"), m_settings.drawBehind, [this](bool v) { m_settings.drawBehind = v; },
+        tr("New strokes go under the existing art of the layer."));
+    f->addStretch();
+    return f;
+}
+
+void PencilTool::saveSettings(QSettings &s) const
+{
+    const QVariantMap m = toVariant();
+    for (auto it = m.begin(); it != m.end(); ++it)
+        s.setValue(it.key(), it.value());
+}
+
+void PencilTool::loadSettings(QSettings &s)
+{
+    QVariantMap m;
+    for (const QString &k : s.childKeys())
+        m[k] = s.value(k);
+    fromVariant(m);
+}
+
+} // namespace wp

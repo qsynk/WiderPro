@@ -1,0 +1,78 @@
+#pragma once
+
+#include "tools/Tool.h"
+#include "tools/ToolSupport.h"
+
+#include <QVariantMap>
+
+namespace wp {
+
+// Pencil: centreline strokes (StrokeType::Pencil) on vector art, hard
+// anti-aliased lines on bitmap art. Shift+drag draws a straight line.
+class PencilTool : public Tool {
+    Q_OBJECT
+
+public:
+    struct Settings {
+        double size = 2.0; // Stage units
+        double minSizeRatio = 0.3; // Width at zero pressure, fraction of size
+        bool pressureSize = true;
+        int cap = 0; // 0 round, 1 flat, 2 square
+        int join = 0; // 0 round, 1 miter, 2 bevel
+        double smoothing = 0.3;
+        int stabilizerMode = 1; // Stabilizer::Mode
+        double stabilizerAmount = 0.2;
+        bool lineBuilding = true;
+        bool drawBehind = false;
+    };
+
+    QString id() const override { return QStringLiteral("pencil"); }
+    QString name() const override { return tr("Pencil"); }
+    Category category() const override { return Category::Drawing; }
+    int order() const override { return 20; }
+    QKeySequence defaultShortcut() const override { return QKeySequence(QStringLiteral("Alt+/")); }
+    QString description() const override
+    {
+        return tr("Pencil line. Hold Shift for a straight line.");
+    }
+    double brushCursorSize() const override { return m_settings.size; }
+
+    void press(const ToolEvent &e) override;
+    void move(const ToolEvent &e) override;
+    void release(const ToolEvent &e) override;
+    void cancel() override;
+    void paintOverlay(QPainter &p, const CanvasView &view) override;
+    QWidget *createOptionsWidget(QWidget *parent) override;
+    void saveSettings(QSettings &s) const override;
+    void loadSettings(QSettings &s) override;
+
+    Settings &settings() { return m_settings; }
+    const Settings &settings() const { return m_settings; }
+    QVariantMap toVariant() const;
+    void fromVariant(const QVariantMap &m);
+
+    static Qt::PenCapStyle capFromIndex(int i);
+    static Qt::PenJoinStyle joinFromIndex(int i);
+
+private:
+    QVector<StrokePoint> effectivePoints() const;
+    void addPoints(const QVector<StrokePoint> &stagePoints);
+    void drawBitmapSegment(const StrokePoint &a, const StrokePoint &b, bool dotOnly);
+    void redrawBitmap();
+    void finishVector();
+    VectorStroke makeStroke(const QVector<StrokePoint> &localPoints) const;
+    bool mergeWithExisting(ArtContent &art, VectorStroke &stroke);
+
+    Settings m_settings;
+    DrawingEdit m_edit;
+    Stabilizer m_stabilizer;
+    QVector<StrokePoint> m_stagePoints; // Freehand points (stage coordinates)
+    StrokePoint m_start;
+    StrokePoint m_straightEnd;
+    BitmapCanvas m_snapshot; // Bitmap before the stroke (for straight-line redraw)
+    bool m_straight = false;
+    bool m_bitmap = false;
+    bool m_active = false;
+};
+
+} // namespace wp
