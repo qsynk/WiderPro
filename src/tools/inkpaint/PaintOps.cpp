@@ -1,0 +1,359 @@
+#include "tools/inkpaint/PaintOps.h"
+
+#include "geom/FillAlgorithm.h"
+#include "geom/StrokeGeometry.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QPainter>
+
+#include <algorithm>
+#include <cmath>
+
+namespace wp::paintops {
+
+namespace {
+
+QString tr(const char *s)
+{
+    return QCoreApplication::translate("wp::PaintOps", s);
+}
+
+int topFillAt(const ArtContent &art, const QPointF &p)
+{
+    for (int i = int(art.fills.size()) - 1; i >= 0; --i)
+        if (art.fills[i].path.contains(p))
+            return i;
+    return -1;
+}
+
+bool hasAnyBoundary(const QVector<QPainterPath> &s, const QVector<QPolygonF> &t)
+{
+    return !s.isEmpty() || !t.isEmpty();
+}
+
+} // namespace
+
+ArtLayer fillTargetLayer(ArtLayer current)
+{
+    return current == ArtLayer::Line ? ArtLayer::Colour : current;
+}
+
+void collectBoundaries(const Drawing &d, QVector<QPainterPath> &shapes, QVector<QPolygonF> &thin)
+{
+    for (ArtLayer a : { ArtLayer::Line, ArtLayer::Colour }) {
+        for (const VectorStroke &s : d.layer(a).strokes) {
+            if (s.points.isEmpty())
+                continue;
+            if (s.type == StrokeType::Invisible) {
+                QPolygonF poly;
+                for (const StrokePoint &p : s.points)
+                    poly << p.pos;
+                if (s.closed && !poly.isEmpty())
+                    poly << poly.first();
+                thin.push_back(poly);
+            } else {
+                shapes.push_back(geom::strokeOutline(s));
+            }
+        }
+    }
+}
+
+bool recolourStrokeAt(ArtContent &art, const PaletteList &palettes, const QPointF &local,
+    double tolerance, ColorId color, bool *protectedHit)
+{
+    for (int i = int(art.strokes.size()) - 1; i >= 0; --i) {
+        VectorStroke &s = art.strokes[i];
+        if (s.type == StrokeType::Invisible || !geom::hitStroke(s, local, tolerance))
+            continue;
+        if (palettes.isProtected(s.color)) {
+            if (protectedHit)
+                *protectedHit = true;
+            return true;
+        }
+        s.color = color;
+        return true;
+    }
+    return false;
+}
+
+Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, const QPointF &local,
+    const Params &params)
+{
+    Result r;
+    ArtContent &target = d.layer(fillTargetLayer(current));
+    const int hit = topFillAt(target, local);
+    if (hit >= 0) {
+        FillRegion &f = target.fills[hit];
+        const bool prot = palettes.isProtected(f.color);
+        switch (params.mode) {
+        case PaintMode::PaintUnpainted:
+            r.error = tr("This area is already painted.");
+            break;
+        case PaintMode::Paint:
+        case PaintMode::Repaint:
+            if (prot) {
+                ++r.protectedSkipped;
+                r.error = tr("The colour of this area is protected.");
+            } else if (f.color != params.color) {
+                f.color = params.color;
+                ++r.recoloured;
+            } else {
+                r.error = tr("This area already has the current colour.");
+            }
+            break;
+        case PaintMode::Unpaint:
+            if (prot) {
+                ++r.protectedSkipped;
+                r.error = tr("The colour of this area is protected.");
+            } else {
+                target.fills.remove(hit);
+                ++r.removed;
+            }
+            break;
+        }
+        return r;
+    }
+    if (params.mode == PaintMode::Repaint) {
+        r.error = tr("There is nothing to repaint here.");
+        return r;
+    }
+    if (params.mode == PaintMode::Unpaint) {
+        r.error = tr("There is no painted area here.");
+        return r;
+    }
+    QVector<QPainterPath> shapes;
+    QVector<QPolygonF> thin;
+    collectBoundaries(d, shapes, thin);
+    if (!hasAnyBoundary(shapes, thin)) {
+        r.error = tr("There is no line art to paint inside.");
+        return r;
+    }
+    const geom::FillResult fr
+        = geom::computeFillRegion(shapes, thin, local, params.gapClose, params.maxResolution);
+    if (!fr.ok) {
+        r.error = fr.error.isEmpty() ? tr("This area is not closed.") : fr.error;
+        return r;
+    }
+    FillRegion f;
+    f.uid = newUid();
+    f.path = fr.path;
+    f.color = params.color;
+    target.fills.push_back(f);
+    ++r.created;
+    return r;
+}
+
+Result paintLasso(Drawing &d, ArtLayer current, const PaletteList &palettes,
+    const QPolygonF &lasso, const Params &params, int timeBudgetMs)
+{
+    Result r;
+    if (lasso.size() < 3) {
+        r.error = tr("The lasso is too small.");
+        return r;
+    }
+    ArtContent &target = d.layer(fillTargetLayer(current));
+    QPainterPath lassoPath;
+    lassoPath.addPolygon(lasso);
+    lassoPath.closeSubpath();
+
+    // Existing fills touched by the lasso.
+    if (params.mode != PaintMode::PaintUnpainted) {
+        for (int i = int(target.fills.size()) - 1; i >= 0; --i) {
+            FillRegion &f = target.fills[i];
+            if (!f.path.intersects(lassoPath))
+                continue;
+            if (palettes.isProtected(f.color)) {
+                ++r.protectedSkipped;
+                continue;
+            }
+            if (params.mode == PaintMode::Unpaint) {
+                target.fills.remove(i);
+                ++r.removed;
+            } else if (f.color != params.color) {
+                f.color = params.color;
+                ++r.recoloured;
+            }
+        }
+    }
+    if (params.mode == PaintMode::Paint || params.mode == PaintMode::PaintUnpainted) {
+        QVector<QPainterPath> shapes;
+        QVector<QPolygonF> thin;
+        collectBoundaries(d, shapes, thin);
+        if (hasAnyBoundary(shapes, thin)) {
+            const QRectF box = lassoPath.boundingRect();
+            const int cells = 24;
+            const double step = std::max(std::max(box.width(), box.height()) / cells, 1.0);
+            QElapsedTimer timer;
+            timer.start();
+            QVector<QPainterPath> done;
+            for (double y = box.top() + step / 2; y < box.bottom(); y += step) {
+                for (double x = box.left() + step / 2; x < box.right(); x += step) {
+                    const QPointF seed(x, y);
+                    if (!lassoPath.contains(seed) || topFillAt(target, seed) >= 0)
+                        continue;
+                    bool skip = false;
+                    for (const QPainterPath &p : std::as_const(done))
+                        if (p.contains(seed)) {
+                            skip = true;
+                            break;
+                        }
+                    if (skip)
+                        continue;
+                    if (timer.elapsed() > timeBudgetMs) {
+                        r.error = tr("Stopped early: the selection is too complex.");
+                        return r;
+                    }
+                    const geom::FillResult fr = geom::computeFillRegion(
+                        shapes, thin, seed, params.gapClose, std::min(params.maxResolution, 1024));
+                    if (!fr.ok)
+                        continue;
+                    FillRegion f;
+                    f.uid = newUid();
+                    f.path = fr.path;
+                    f.color = params.color;
+                    target.fills.push_back(f);
+                    done.push_back(fr.path);
+                    ++r.created;
+                }
+            }
+        } else {
+            r.error = tr("There is no line art to paint inside.");
+        }
+    }
+    if (r.changes() == 0 && r.error.isEmpty())
+        r.error = r.protectedSkipped ? tr("Only protected colours were found.")
+                                     : tr("No closed area found inside the selection.");
+    return r;
+}
+
+Result bitmapFill(
+    ArtContent &art, const QPointF &local, const Params &params, const PaletteList &palettes)
+{
+    Result r;
+    BitmapCanvas &bm = art.bitmap;
+    if (bm.isNull()) {
+        r.error = tr("This bitmap layer is empty.");
+        return r;
+    }
+    const QPointF px = bm.toPixel(local);
+    const QPoint seed(int(std::floor(px.x())), int(std::floor(px.y())));
+    if (!bm.image.rect().contains(seed)) {
+        r.error = tr("Click inside the bitmap.");
+        return r;
+    }
+    if (bm.image.format() != QImage::Format_ARGB32_Premultiplied)
+        bm.image = bm.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const bool transparentSeed = qAlpha(bm.image.pixel(seed)) < 8;
+    if (params.mode == PaintMode::Unpaint && transparentSeed) {
+        r.error = tr("There is nothing to unpaint here.");
+        return r;
+    }
+    if (params.mode == PaintMode::PaintUnpainted && !transparentSeed) {
+        r.error = tr("This area is already painted.");
+        return r;
+    }
+    if (params.mode == PaintMode::Repaint && transparentSeed) {
+        r.error = tr("There is nothing to repaint here.");
+        return r;
+    }
+    const QImage mask = geom::floodFillMask(bm.image, seed, params.tolerance);
+    const int w = mask.width(), h = mask.height();
+    if (transparentSeed) {
+        // A transparent region that reaches the border is not enclosed.
+        bool leaks = false;
+        for (int x = 0; x < w && !leaks; ++x)
+            leaks = mask.constScanLine(0)[x] || mask.constScanLine(h - 1)[x];
+        for (int y = 0; y < h && !leaks; ++y)
+            leaks = mask.constScanLine(y)[0] || mask.constScanLine(y)[w - 1];
+        if (leaks) {
+            r.error = tr("This area is not closed. Close the gap or raise the tolerance.");
+            return r;
+        }
+    }
+    auto selected = [&](int x, int y) {
+        return mask.constScanLine(y)[x] != 0;
+    };
+
+    if (params.mode == PaintMode::Unpaint) {
+        for (int y = 0; y < h; ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+            for (int x = 0; x < w; ++x)
+                if (selected(x, y))
+                    line[x] = 0;
+        }
+        ++r.removed;
+        return r;
+    }
+    const QColor c = palettes.colorOf(params.color);
+    const QRgb premul = qPremultiply(c.rgba());
+    if (transparentSeed) {
+        // Fill the region and one pixel beyond so it tucks under the lines.
+        for (int y = 0; y < h; ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+            for (int x = 0; x < w; ++x) {
+                bool on = selected(x, y);
+                if (!on && qAlpha(line[x]) < 255) {
+                    on = (x > 0 && selected(x - 1, y)) || (x + 1 < w && selected(x + 1, y))
+                        || (y > 0 && selected(x, y - 1)) || (y + 1 < h && selected(x, y + 1));
+                }
+                if (!on)
+                    continue;
+                // Colour goes under whatever is already there.
+                const int a = qAlpha(line[x]);
+                const QRgb under = premul;
+                const int ia = 255 - a;
+                line[x] = qRgba(qRed(line[x]) + qRed(under) * ia / 255,
+                    qGreen(line[x]) + qGreen(under) * ia / 255,
+                    qBlue(line[x]) + qBlue(under) * ia / 255, a + qAlpha(under) * ia / 255);
+            }
+        }
+        ++r.created;
+    } else {
+        // Recolour but keep each pixel's own alpha so soft edges survive.
+        for (int y = 0; y < h; ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+            for (int x = 0; x < w; ++x) {
+                if (!selected(x, y))
+                    continue;
+                const double a = qAlpha(line[x]) / 255.0 * c.alphaF();
+                line[x] = qPremultiply(
+                    qRgba(c.red(), c.green(), c.blue(), int(std::lround(a * 255.0))));
+            }
+        }
+        ++r.recoloured;
+    }
+    return r;
+}
+
+void paintPathIntoBitmap(ArtContent &art, const QPainterPath &path, const QColor &color)
+{
+    BitmapCanvas &bm = art.bitmap;
+    bm.ensureCovers(path.boundingRect().adjusted(-2, -2, 2, 2));
+    QPainter p(&bm.image);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.scale(1.0 / bm.scale, 1.0 / bm.scale);
+    p.translate(-bm.origin);
+    p.fillPath(path, color);
+}
+
+void strokePathIntoBitmap(
+    ArtContent &art, const QPainterPath &path, const QPen &pen, const QColor &color, bool behind)
+{
+    BitmapCanvas &bm = art.bitmap;
+    const double w = std::max(1.0, pen.widthF());
+    bm.ensureCovers(path.boundingRect().adjusted(-w - 2, -w - 2, w + 2, w + 2));
+    QPainter p(&bm.image);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    if (behind)
+        p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
+    p.scale(1.0 / bm.scale, 1.0 / bm.scale);
+    p.translate(-bm.origin);
+    QPen pn = pen;
+    pn.setColor(color);
+    p.setPen(pn);
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(path);
+}
+
+} // namespace wp::paintops

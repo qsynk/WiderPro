@@ -1,0 +1,73 @@
+#pragma once
+
+#include "tools/Tool.h"
+
+#include <QFont>
+#include <QPainterPath>
+#include <QPointer>
+
+class QPlainTextEdit;
+
+namespace wp {
+
+// Click on the canvas to type; Ctrl+Enter (or clicking elsewhere) commits the
+// text as a filled shape in the current colour, Esc cancels.
+class TextTool : public Tool {
+    Q_OBJECT
+
+public:
+    struct Settings {
+        QString family;
+        double size = 48.0; // Stage units (pixels at 100%)
+        bool bold = false;
+        bool italic = false;
+        int align = 0; // 0 left, 1 centre, 2 right
+        double lineSpacing = 1.0;
+    };
+
+    ~TextTool() override;
+
+    QString id() const override { return QStringLiteral("text"); }
+    QString name() const override { return tr("Text"); }
+    Category category() const override { return Category::Drawing; }
+    int order() const override { return 50; }
+    QKeySequence defaultShortcut() const override { return QKeySequence(QStringLiteral("Alt+9")); }
+    QString description() const override
+    {
+        return tr("Click to type text. Ctrl+Enter commits, Esc cancels.");
+    }
+    QCursor cursor() const override { return Qt::IBeamCursor; }
+
+    void activate() override;
+    void deactivate() override;
+    void press(const ToolEvent &e) override;
+    bool keyPress(QKeyEvent *e) override;
+    void cancel() override;
+    void paintOverlay(QPainter &p, const CanvasView &view) override;
+    QWidget *createOptionsWidget(QWidget *parent) override;
+    void saveSettings(QSettings &s) const override;
+    void loadSettings(QSettings &s) override;
+
+    Settings &settings() { return m_settings; }
+
+    // Outline of `text` laid out with the current settings, top-left at the origin.
+    QPainterPath layoutText(const QString &text) const;
+    // Adds `text` at `stagePos` to the current drawing (fill path, or pixels on bitmap art).
+    bool commitText(const QString &text, const QPointF &stagePos);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    void openEditor(const QPointF &viewPos, const QPointF &stagePos);
+    void commitEditor();
+    void closeEditor();
+    void styleEditor();
+    QFont font(double pixelSize) const;
+
+    Settings m_settings;
+    QPointer<QPlainTextEdit> m_editor;
+    QPointF m_anchorStage;
+};
+
+} // namespace wp
