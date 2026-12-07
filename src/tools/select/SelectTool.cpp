@@ -9,11 +9,11 @@
 #include <QClipboard>
 #include <QDoubleSpinBox>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QPainter>
 #include <QToolButton>
-#include <QHBoxLayout>
 
 #include <algorithm>
 #include <cmath>
@@ -23,8 +23,8 @@ namespace wp {
 WP_REGISTER_TOOL(SelectTool)
 
 namespace {
-    constexpr ArtLayer kAllLayers[] = { ArtLayer::Overlay, ArtLayer::Line, ArtLayer::Colour,
-        ArtLayer::Underlay };
+    constexpr ArtLayer kAllLayers[]
+        = { ArtLayer::Overlay, ArtLayer::Line, ArtLayer::Colour, ArtLayer::Underlay };
 
     bool isIdentity(const QTransform &t)
     {
@@ -100,8 +100,7 @@ void SelectTool::refreshGizmo(bool resetPivot)
     if (currentIsBitmap()) {
         if (m_hasRegion) {
             const QRectF rect = m_floating ? m_floatRect : m_region.boundingRect();
-            const QTransform t
-                = (m_floating ? m_floatXform : QTransform()) * localToStage();
+            const QTransform t = (m_floating ? m_floatXform : QTransform()) * localToStage();
             m_gizmo.setRect(rect, t, reset);
         } else {
             m_gizmo.clear();
@@ -346,6 +345,18 @@ void SelectTool::release(const ToolEvent &e)
     case Mode::Idle:
         break;
     }
+}
+
+bool SelectTool::wantsKey(const QKeyEvent *e) const
+{
+    const int k = e->key();
+    if (k == Qt::Key_Return || k == Qt::Key_Enter)
+        return m_floating;
+    if (k == Qt::Key_Escape)
+        return m_mode != Mode::Idle || hasSelection();
+    if (k == Qt::Key_Backspace)
+        return hasSelection();
+    return false;
 }
 
 bool SelectTool::keyPress(QKeyEvent *e)
@@ -603,7 +614,7 @@ void SelectTool::finishTransformDrag()
             text = tr("Rotate Selection");
         else if (BoxGizmo::isCorner(m_handle) || BoxGizmo::isEdge(m_handle))
             text = (m_pressMods & Qt::ControlModifier) ? tr("Skew Selection")
-                                                        : tr("Scale Selection");
+                                                       : tr("Scale Selection");
         m_edit.commit(text);
     }
     m_delta = QTransform();
@@ -878,7 +889,8 @@ QImage SelectTool::regionImage(QRectF *localRect) const
         sp.drawImage(0, 0, mask);
     }
     if (localRect)
-        *localRect = QRectF(bc.toLocal(box.topLeft()), bc.toLocal(box.bottomRight() + QPoint(1, 1)));
+        *localRect
+            = QRectF(bc.toLocal(box.topLeft()), bc.toLocal(box.bottomRight() + QPoint(1, 1)));
     return sub;
 }
 
@@ -967,8 +979,8 @@ void SelectTool::startFloatingPaste(const QImage &image)
         m_edit.cancel();
         return;
     }
-    const double scale = std::max(1e-6, m_edit.art().bitmap.isNull() ? 1.0
-                                                                       : m_edit.art().bitmap.scale);
+    const double scale
+        = std::max(1e-6, m_edit.art().bitmap.isNull() ? 1.0 : m_edit.art().bitmap.scale);
     const QSizeF size(image.width() * scale, image.height() * scale);
     const QPointF centre = m_edit.toLocal(QPointF(0, 0));
     m_floatRect = QRectF(centre - QPointF(size.width() / 2, size.height() / 2), size);
@@ -1091,8 +1103,7 @@ QWidget *SelectTool::createOptionsWidget(QWidget *parent)
 {
     auto *f = new OptionsForm(parent);
     f->addSection(tr("Mode"));
-    f->addButtonRow(
-        tr("Shape"), { tr("Marquee"), tr("Lasso") }, m_settings.lasso ? 1 : 0,
+    f->addButtonRow(tr("Shape"), { tr("Marquee"), tr("Lasso") }, m_settings.lasso ? 1 : 0,
         [this](int i) { m_settings.lasso = (i == 1); });
     f->addCheck(
         tr("All art layers"), m_settings.allArtLayers,
@@ -1159,9 +1170,11 @@ QWidget *SelectTool::createOptionsWidget(QWidget *parent)
     refresh();
 
     f->addSection(tr("Transform"));
-    f->addFullWidthWidget(sel::actionRow(
-        f, { tr("Flip horizontally"), tr("Flip vertically"), tr("Rotate 90° clockwise"), tr("Rotate 90° counter-clockwise") },
-        { QStringLiteral("actions/mirror"), QStringLiteral("actions/mirror"), QStringLiteral("actions/rotate"), QStringLiteral("actions/rotate") },
+    f->addFullWidthWidget(sel::actionRow(f,
+        { tr("Flip horizontally"), tr("Flip vertically"), tr("Rotate 90° clockwise"),
+            tr("Rotate 90° counter-clockwise") },
+        { QStringLiteral("actions/mirror"), QStringLiteral("actions/mirror"),
+            QStringLiteral("actions/rotate"), QStringLiteral("actions/rotate") },
         [this](int i) {
             switch (i) {
             case 0:

@@ -6,13 +6,62 @@
 #include "io/ProjectIO.h"
 #include "version.h"
 
+#include <QAbstractSpinBox>
 #include <QApplication>
+#include <QComboBox>
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QIcon>
+#include <QKeyEvent>
+#include <QKeySequenceEdit>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QSettings>
+#include <QTextEdit>
 
 namespace wp {
+
+namespace {
+
+    // While typing in a text field, plain keys (letters, digits, Return, Delete,
+    // +/-, arrows...) must reach the field instead of triggering single-key
+    // application shortcuts such as A (hide layer), K (show strokes) or
+    // Return (play). Shortcuts with Ctrl/Alt/Meta still work.
+    class TextInputShortcutGuard : public QObject {
+    public:
+        using QObject::QObject;
+
+    protected:
+        bool eventFilter(QObject *watched, QEvent *event) override
+        {
+            if (event->type() == QEvent::ShortcutOverride) {
+                auto *ke = static_cast<QKeyEvent *>(event);
+                const Qt::KeyboardModifiers mods
+                    = ke->modifiers() & ~(Qt::ShiftModifier | Qt::KeypadModifier);
+                if (mods == Qt::NoModifier && isTextInput(qobject_cast<QWidget *>(watched))) {
+                    event->accept();
+                    return false;
+                }
+            }
+            return QObject::eventFilter(watched, event);
+        }
+
+    private:
+        static bool isTextInput(QWidget *w)
+        {
+            if (!w)
+                return false;
+            if (qobject_cast<QLineEdit *>(w) || qobject_cast<QAbstractSpinBox *>(w)
+                || qobject_cast<QTextEdit *>(w) || qobject_cast<QPlainTextEdit *>(w)
+                || qobject_cast<QKeySequenceEdit *>(w))
+                return true;
+            if (auto *combo = qobject_cast<QComboBox *>(w))
+                return combo->isEditable();
+            return false;
+        }
+    };
+
+} // namespace
 
 int runApplication(int argc, char *argv[])
 {
@@ -37,6 +86,7 @@ int runApplication(int argc, char *argv[])
 #endif
 
     QApplication app(argc, argv);
+    app.installEventFilter(new TextInputShortcutGuard(&app));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/widerpro.png")));
     // Tablet events drive the canvas; don't turn them into mouse events too early.
     QApplication::setAttribute(Qt::AA_SynthesizeMouseForUnhandledTabletEvents, true);

@@ -25,6 +25,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QToolBar>
@@ -41,18 +42,18 @@ namespace {
 
     QString menuTitle(const QString &name)
     {
-        // Menu titles with mnemonics.
+        // No "&" mnemonics: Alt+letter shortcuts select tools (Alt+S Select, Alt+E Eraser...).
         static const QHash<QString, const char *> titles {
-            { "File", QT_TRANSLATE_NOOP("wp::MainWindow", "&File") },
-            { "Edit", QT_TRANSLATE_NOOP("wp::MainWindow", "&Edit") },
-            { "View", QT_TRANSLATE_NOOP("wp::MainWindow", "&View") },
-            { "Drawing", QT_TRANSLATE_NOOP("wp::MainWindow", "&Drawing") },
-            { "Animation", QT_TRANSLATE_NOOP("wp::MainWindow", "&Animation") },
-            { "Timeline", QT_TRANSLATE_NOOP("wp::MainWindow", "&Timeline") },
-            { "Layer", QT_TRANSLATE_NOOP("wp::MainWindow", "&Layer") },
-            { "Scene", QT_TRANSLATE_NOOP("wp::MainWindow", "&Scene") },
-            { "Window", QT_TRANSLATE_NOOP("wp::MainWindow", "&Window") },
-            { "Help", QT_TRANSLATE_NOOP("wp::MainWindow", "&Help") },
+            { "File", QT_TRANSLATE_NOOP("wp::MainWindow", "File") },
+            { "Edit", QT_TRANSLATE_NOOP("wp::MainWindow", "Edit") },
+            { "View", QT_TRANSLATE_NOOP("wp::MainWindow", "View") },
+            { "Drawing", QT_TRANSLATE_NOOP("wp::MainWindow", "Drawing") },
+            { "Animation", QT_TRANSLATE_NOOP("wp::MainWindow", "Animation") },
+            { "Timeline", QT_TRANSLATE_NOOP("wp::MainWindow", "Timeline") },
+            { "Layer", QT_TRANSLATE_NOOP("wp::MainWindow", "Layer") },
+            { "Scene", QT_TRANSLATE_NOOP("wp::MainWindow", "Scene") },
+            { "Window", QT_TRANSLATE_NOOP("wp::MainWindow", "Window") },
+            { "Help", QT_TRANSLATE_NOOP("wp::MainWindow", "Help") },
         };
         auto it = titles.constFind(name);
         return it == titles.cend() ? name
@@ -139,7 +140,10 @@ MainWindow::MainWindow(QWidget *parent)
     if (prefs->autosaveMinutes() > 0)
         m_autosaveTimer.start(prefs->autosaveMinutes() * 60 * 1000);
 
-    resize(1440, 900);
+    {
+        const QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1440, 900);
+        resize(std::min(1440, int(avail.width() * 0.92)), std::min(900, int(avail.height() * 0.9)));
+    }
     m_defaultState = saveState();
     const QByteArray geometry = prefs->value("window/geometry").toByteArray();
     if (!geometry.isEmpty())
@@ -270,7 +274,24 @@ void MainWindow::setupDocks()
     // Raise the first panel of each tab group.
     for (QDockWidget *d : firstInGroup)
         d->raise();
-    resizeDocks({}, {}, Qt::Horizontal);
+    // Comfortable default sizes: panels at the side wide enough for option
+    // forms, timeline tall enough for a few layers.
+    for (QDockWidget *d : m_docks)
+        if (dockWidgetArea(d) == Qt::RightDockWidgetArea
+            || dockWidgetArea(d) == Qt::LeftDockWidgetArea)
+            d->setMinimumWidth(240);
+    QList<QDockWidget *> side, bottom;
+    for (QDockWidget *d : firstInGroup) {
+        const Qt::DockWidgetArea area = dockWidgetArea(d);
+        if (area == Qt::RightDockWidgetArea)
+            side << d;
+        else if (area == Qt::BottomDockWidgetArea)
+            bottom << d;
+    }
+    if (!side.isEmpty())
+        resizeDocks(side, QList<int>(side.size(), 320), Qt::Horizontal);
+    if (!bottom.isEmpty())
+        resizeDocks(bottom, QList<int>(bottom.size(), 250), Qt::Vertical);
 }
 
 QMenu *MainWindow::menuFor(const QString &path)

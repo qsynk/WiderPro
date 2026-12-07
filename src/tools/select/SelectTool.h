@@ -45,6 +45,7 @@ public:
     void release(const ToolEvent &e) override;
     void hover(const ToolEvent &e) override;
     bool keyPress(QKeyEvent *e) override;
+    bool wantsKey(const QKeyEvent *e) const override;
     void cancel() override;
     void paintOverlay(QPainter &p, const CanvasView &view) override;
     QWidget *createOptionsWidget(QWidget *parent) override;

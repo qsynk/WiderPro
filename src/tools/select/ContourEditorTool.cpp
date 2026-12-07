@@ -437,13 +437,15 @@ bool ContourEditorTool::insertPointAt(const QPointF &stagePos, double stageTol)
         VectorStroke &s = art.strokes[si];
         if (!isVisibleStroke(s) || s.points.size() < 2)
             continue;
-        const int segs = s.closed && s.points.size() > 2 ? int(s.points.size()) : int(s.points.size()) - 1;
+        const int segs
+            = s.closed && s.points.size() > 2 ? int(s.points.size()) : int(s.points.size()) - 1;
         for (int i = 0; i < segs; ++i) {
             const QPointF a = s.points[i].pos;
             const QPointF b = s.points[(i + 1) % s.points.size()].pos;
             const QPointF ab = b - a;
             const double len2 = ab.x() * ab.x() + ab.y() * ab.y();
-            double t = len2 > 1e-12 ? ((p.x() - a.x()) * ab.x() + (p.y() - a.y()) * ab.y()) / len2 : 0;
+            double t
+                = len2 > 1e-12 ? ((p.x() - a.x()) * ab.x() + (p.y() - a.y()) * ab.y()) / len2 : 0;
             t = std::clamp(t, 0.0, 1.0);
             const double dist = QLineF(p, a + ab * t).length();
             if (dist < bestDist) {
@@ -476,6 +478,12 @@ bool ContourEditorTool::insertPointAt(const QPointF &stagePos, double stageTol)
     m_active.insert(uid);
     requestRepaint();
     return true;
+}
+
+bool ContourEditorTool::wantsKey(const QKeyEvent *e) const
+{
+    const bool hasPoints = !m_points.empty() || !m_active.isEmpty();
+    return hasPoints && (e->key() == Qt::Key_Escape || e->key() == Qt::Key_Backspace);
 }
 
 bool ContourEditorTool::keyPress(QKeyEvent *e)
@@ -564,8 +572,8 @@ QWidget *ContourEditorTool::createOptionsWidget(QWidget *parent)
 {
     auto *f = new OptionsForm(parent);
     f->addSection(tr("Points"));
-    f->addFullWidthWidget(sel::actionRow(f, { tr("Select all"), tr("Delete points") }, {},
-        [this](int i) {
+    f->addFullWidthWidget(
+        sel::actionRow(f, { tr("Select all"), tr("Delete points") }, {}, [this](int i) {
             if (i == 0)
                 selectAllPoints();
             else

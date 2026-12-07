@@ -42,6 +42,7 @@ public:
     void release(const ToolEvent &e) override;
     void hover(const ToolEvent &e) override;
     bool keyPress(QKeyEvent *e) override;
+    bool wantsKey(const QKeyEvent *e) const override;
     void cancel() override;
     void paintOverlay(QPainter &p, const CanvasView &view) override;
     bool handleEditAction(EditAction action) override;
@@ -239,7 +240,10 @@ public:
     QString name() const override { return tr("Drawing Pivot"); }
     Category category() const override { return Category::Utilities; }
     int order() const override { return 40; }
-    QKeySequence defaultShortcut() const override { return QKeySequence(QStringLiteral("Shift+P")); }
+    QKeySequence defaultShortcut() const override
+    {
+        return QKeySequence(QStringLiteral("Shift+P"));
+    }
     QString description() const override
     {
         return tr("Click or drag to set the pivot point stored with the current drawing.");

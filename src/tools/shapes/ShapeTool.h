@@ -44,8 +44,7 @@ protected:
     virtual bool supportsFill() const { return true; }
     // Paints a preview of the shape and a readout label (view coordinates).
     void paintShapePreview(QPainter &p, const CanvasView &view, const ShapeGeometry &shape,
-        const QPointF &anchorStage,
-        const QString &readout) const;
+        const QPointF &anchorStage, const QString &readout) const;
     double viewScale() const;
     QPointF snapped(const QPointF &stage) const;
 };
@@ -61,9 +60,11 @@ public:
     void cancel() override;
     void paintOverlay(QPainter &p, const CanvasView &view) override;
     bool keyPress(QKeyEvent *e) override;
+    bool wantsKey(const QKeyEvent *e) const override;
 
     // The geometry for a drag from `a` to `b` (stage). Public for tests.
-    virtual ShapeGeometry build(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const = 0;
+    virtual ShapeGeometry build(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const
+        = 0;
 
 protected:
     virtual QString readout(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const = 0;
@@ -82,7 +83,10 @@ public:
     QString name() const override { return tr("Line"); }
     int order() const override { return 10; }
     QKeySequence defaultShortcut() const override { return QKeySequence(QStringLiteral("Alt+\\")); }
-    QString description() const override { return tr("Draw a straight line. Shift snaps to 15 degrees."); }
+    QString description() const override
+    {
+        return tr("Draw a straight line. Shift snaps to 15 degrees.");
+    }
     ShapeGeometry build(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const override;
 
 protected:
@@ -156,6 +160,7 @@ public:
     void hover(const ToolEvent &e) override;
     void doubleClick(const ToolEvent &e) override;
     bool keyPress(QKeyEvent *e) override;
+    bool wantsKey(const QKeyEvent *e) const override;
     void cancel() override;
     void paintOverlay(QPainter &p, const CanvasView &view) override;
 

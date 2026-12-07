@@ -26,47 +26,47 @@ WP_REGISTER_TOOL(PolylineTool)
 
 namespace {
 
-Qt::PenCapStyle capOf(int i)
-{
-    return i == 1 ? Qt::FlatCap : (i == 2 ? Qt::SquareCap : Qt::RoundCap);
-}
-Qt::PenJoinStyle joinOf(int i)
-{
-    return i == 1 ? Qt::MiterJoin : (i == 2 ? Qt::BevelJoin : Qt::RoundJoin);
-}
-
-QVector<StrokePoint> toStrokePoints(const QVector<QPointF> &pts)
-{
-    QVector<StrokePoint> out;
-    out.reserve(pts.size());
-    for (const QPointF &p : pts) {
-        StrokePoint sp;
-        sp.pos = p;
-        out.push_back(sp);
+    Qt::PenCapStyle capOf(int i)
+    {
+        return i == 1 ? Qt::FlatCap : (i == 2 ? Qt::SquareCap : Qt::RoundCap);
     }
-    return out;
-}
-
-QPainterPath shapePath(const QVector<QPointF> &pts, bool closed, bool smooth)
-{
-    QPainterPath path = geom::centerlinePath(toStrokePoints(pts), closed, smooth);
-    if (closed)
-        path.closeSubpath();
-    return path;
-}
-
-// Rectangle spanned by a drag, with Shift (square) and Alt (from centre).
-QRectF dragRect(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m)
-{
-    QPointF d = b - a;
-    if (m & Qt::ShiftModifier) {
-        const double s = std::max(std::abs(d.x()), std::abs(d.y()));
-        d = QPointF(d.x() < 0 ? -s : s, d.y() < 0 ? -s : s);
+    Qt::PenJoinStyle joinOf(int i)
+    {
+        return i == 1 ? Qt::MiterJoin : (i == 2 ? Qt::BevelJoin : Qt::RoundJoin);
     }
-    if (m & Qt::AltModifier)
-        return QRectF(a - d, a + d).normalized();
-    return QRectF(a, a + d).normalized();
-}
+
+    QVector<StrokePoint> toStrokePoints(const QVector<QPointF> &pts)
+    {
+        QVector<StrokePoint> out;
+        out.reserve(pts.size());
+        for (const QPointF &p : pts) {
+            StrokePoint sp;
+            sp.pos = p;
+            out.push_back(sp);
+        }
+        return out;
+    }
+
+    QPainterPath shapePath(const QVector<QPointF> &pts, bool closed, bool smooth)
+    {
+        QPainterPath path = geom::centerlinePath(toStrokePoints(pts), closed, smooth);
+        if (closed)
+            path.closeSubpath();
+        return path;
+    }
+
+    // Rectangle spanned by a drag, with Shift (square) and Alt (from centre).
+    QRectF dragRect(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m)
+    {
+        QPointF d = b - a;
+        if (m & Qt::ShiftModifier) {
+            const double s = std::max(std::abs(d.x()), std::abs(d.y()));
+            d = QPointF(d.x() < 0 ? -s : s, d.y() < 0 ? -s : s);
+        }
+        if (m & Qt::AltModifier)
+            return QRectF(a - d, a + d).normalized();
+        return QRectF(a, a + d).normalized();
+    }
 
 } // namespace
 
@@ -308,6 +308,11 @@ void DragShapeTool::cancel()
     }
 }
 
+bool DragShapeTool::wantsKey(const QKeyEvent *e) const
+{
+    return m_active && e->key() == Qt::Key_Escape;
+}
+
 bool DragShapeTool::keyPress(QKeyEvent *e)
 {
     if (m_active && e->key() == Qt::Key_Escape) {
@@ -321,7 +326,8 @@ void DragShapeTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
     if (!m_active)
         return;
-    paintShapePreview(p, view, build(m_start, m_end, m_mods), m_end, readout(m_start, m_end, m_mods));
+    paintShapePreview(
+        p, view, build(m_start, m_end, m_mods), m_end, readout(m_start, m_end, m_mods));
 }
 
 // --- Line / Rectangle / Ellipse ------------------------------------------------
@@ -347,10 +353,13 @@ QString LineTool::readout(const QPointF &a, const QPointF &b, Qt::KeyboardModifi
 {
     const ShapeGeometry g = build(a, b, m);
     const QLineF l(g.points[0], g.points[1]);
-    return tr("%1 px  %2°").arg(l.length(), 0, 'f', 1).arg(std::fmod(360.0 - l.angle(), 360.0), 0, 'f', 0);
+    return tr("%1 px  %2°")
+        .arg(l.length(), 0, 'f', 1)
+        .arg(std::fmod(360.0 - l.angle(), 360.0), 0, 'f', 0);
 }
 
-ShapeGeometry RectangleTool::build(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const
+ShapeGeometry RectangleTool::build(
+    const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const
 {
     ShapeGeometry g;
     for (const StrokePoint &p : geom::rectanglePoints(dragRect(a, b, m)))
@@ -386,29 +395,31 @@ QString EllipseTool::readout(const QPointF &a, const QPointF &b, Qt::KeyboardMod
 
 namespace {
 
-void appendSegment(QVector<QPointF> &out, const PolylineTool::Node &a, const PolylineTool::Node &b,
-    bool includeEnd)
-{
-    const bool curved = !a.out.isNull() || !b.in.isNull();
-    if (!curved) {
+    void appendSegment(QVector<QPointF> &out, const PolylineTool::Node &a,
+        const PolylineTool::Node &b, bool includeEnd)
+    {
+        const bool curved = !a.out.isNull() || !b.in.isNull();
+        if (!curved) {
+            if (out.isEmpty())
+                out.push_back(a.pos);
+            if (includeEnd)
+                out.push_back(b.pos);
+            return;
+        }
+        const QPointF c1 = a.pos + a.out, c2 = b.pos + b.in;
+        const double len
+            = QLineF(a.pos, c1).length() + QLineF(c1, c2).length() + QLineF(c2, b.pos).length();
+        const int n = std::clamp(int(len / 4.0), 8, 64);
         if (out.isEmpty())
             out.push_back(a.pos);
-        if (includeEnd)
-            out.push_back(b.pos);
-        return;
+        for (int i = 1; i <= n; ++i) {
+            if (i == n && !includeEnd)
+                break;
+            const double t = double(i) / n, u = 1 - t;
+            out.push_back(
+                u * u * u * a.pos + 3 * u * u * t * c1 + 3 * u * t * t * c2 + t * t * t * b.pos);
+        }
     }
-    const QPointF c1 = a.pos + a.out, c2 = b.pos + b.in;
-    const double len = QLineF(a.pos, c1).length() + QLineF(c1, c2).length() + QLineF(c2, b.pos).length();
-    const int n = std::clamp(int(len / 4.0), 8, 64);
-    if (out.isEmpty())
-        out.push_back(a.pos);
-    for (int i = 1; i <= n; ++i) {
-        if (i == n && !includeEnd)
-            break;
-        const double t = double(i) / n, u = 1 - t;
-        out.push_back(u * u * u * a.pos + 3 * u * u * t * c1 + 3 * u * t * t * c2 + t * t * t * b.pos);
-    }
-}
 
 } // namespace
 
@@ -432,8 +443,10 @@ void PolylineTool::activate()
 {
     if (Document *d = document()) {
         connect(d, &Document::documentReset, this, &PolylineTool::cancel, Qt::UniqueConnection);
-        connect(d, &Document::currentFrameChanged, this, &PolylineTool::cancel, Qt::UniqueConnection);
-        connect(d, &Document::currentLayerChanged, this, &PolylineTool::cancel, Qt::UniqueConnection);
+        connect(
+            d, &Document::currentFrameChanged, this, &PolylineTool::cancel, Qt::UniqueConnection);
+        connect(
+            d, &Document::currentLayerChanged, this, &PolylineTool::cancel, Qt::UniqueConnection);
     }
 }
 
@@ -501,6 +514,15 @@ void PolylineTool::hover(const ToolEvent &e)
 void PolylineTool::doubleClick(const ToolEvent &)
 {
     finish(false);
+}
+
+bool PolylineTool::wantsKey(const QKeyEvent *e) const
+{
+    if (m_nodes.isEmpty())
+        return false;
+    const int k = e->key();
+    return k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Escape
+        || k == Qt::Key_Backspace;
 }
 
 bool PolylineTool::keyPress(QKeyEvent *e)

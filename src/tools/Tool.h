@@ -90,6 +90,10 @@ public:
     virtual void doubleClick(const ToolEvent &) { }
     virtual bool keyPress(QKeyEvent *) { return false; }
     virtual bool keyRelease(QKeyEvent *) { return false; }
+    // Return true for keys the tool needs right now (e.g. Return to finish a
+    // polyline). The canvas then delivers them to keyPress() instead of letting
+    // a global shortcut (Return = play) take them.
+    virtual bool wantsKey(const QKeyEvent *) const { return false; }
     virtual void cancel() { } // Esc, tool switch or frame change mid-gesture
     // Painter is in canvas widget coordinates; use CanvasView::stageToView().
     virtual void paintOverlay(QPainter &, const CanvasView &) { }

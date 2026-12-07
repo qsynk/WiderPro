@@ -626,10 +626,13 @@ bool CanvasView::event(QEvent *event)
         }
     }
     if (event->type() == QEvent::ShortcutOverride) {
-        // Let the tool claim Enter/Escape/Delete while drawing.
+        // Let the tool claim keys (Return, Escape, Delete...) it is using.
         auto *ke = static_cast<QKeyEvent *>(event);
-        if (m_toolPressed && (ke->key() == Qt::Key_Escape))
+        Tool *t = tool();
+        if ((t && t->wantsKey(ke)) || (m_toolPressed && ke->key() == Qt::Key_Escape)) {
             event->accept();
+            return true;
+        }
     }
     return QWidget::event(event);
 }
