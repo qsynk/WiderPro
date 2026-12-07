@@ -1,0 +1,58 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QObject>
+#include <QTimer>
+
+namespace wp {
+
+class Document;
+
+// Plays the scene at its frame rate by advancing the document's current frame.
+// Frames are dropped (not slowed down) when drawing can't keep up.
+class PlaybackController : public QObject {
+    Q_OBJECT
+
+public:
+    explicit PlaybackController(Document *doc, QObject *parent = nullptr);
+
+    bool isPlaying() const { return m_playing; }
+    bool loop() const { return m_loop; }
+    void setLoop(bool loop);
+    // Optional play range (inclusive). -1 = whole scene.
+    int rangeStart() const { return m_rangeStart; }
+    int rangeEnd() const { return m_rangeEnd; }
+    void setRange(int start, int end);
+    double speed() const { return m_speed; }
+    void setSpeed(double speed); // 1.0 = scene fps
+
+public slots:
+    void play();
+    void stop();
+    void toggle();
+    void nextFrame();
+    void previousFrame();
+    void firstFrame();
+    void lastFrame();
+
+signals:
+    void playingChanged(bool playing);
+    void settingsChanged();
+
+private:
+    void tick();
+    int first() const;
+    int last() const;
+
+    Document *m_doc;
+    QTimer m_timer;
+    QElapsedTimer m_clock;
+    bool m_playing = false;
+    bool m_loop = true;
+    int m_rangeStart = -1;
+    int m_rangeEnd = -1;
+    int m_startFrame = 0;
+    double m_speed = 1.0;
+};
+
+} // namespace wp

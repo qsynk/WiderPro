@@ -1,19 +1,37 @@
 configure_file(version.h.in "${CMAKE_CURRENT_BINARY_DIR}/version.h" @ONLY)
 
-# Application code lives in a library so the tests can use it too.
-qt_add_library(widerpro_core STATIC
-    MainWindow.cpp
-    MainWindow.h
+# Every .cpp/.h under src/ is part of the app. Modules register their tools and
+# panels themselves (see tools/ToolRegistry.h, panels/PanelRegistry.h), so adding
+# a feature never requires editing this file.
+file(GLOB_RECURSE wp_sources CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/*.h"
 )
+list(FILTER wp_sources EXCLUDE REGEX "/app/main\\.cpp$")
+
+# OBJECT library: all object files are linked into the app and the tests,
+# so self-registration in anonymous namespaces is never dropped by the linker.
+qt_add_library(widerpro_core OBJECT ${wp_sources})
 target_include_directories(widerpro_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}"
 )
-target_link_libraries(widerpro_core PUBLIC Qt6::Widgets)
+target_link_libraries(widerpro_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent)
+if(MSVC)
+    target_compile_options(widerpro_core PUBLIC /W3 /permissive- /Zc:__cplusplus /utf-8)
+else()
+    target_compile_options(widerpro_core PUBLIC -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+endif()
 
 set(RES_DIR "${PROJECT_SOURCE_DIR}/resources")
-set(platform_sources)
+file(GLOB_RECURSE wp_icons CONFIGURE_DEPENDS "${RES_DIR}/icons/*.svg" "${RES_DIR}/icons/*.png")
+qt_add_resources(widerpro_core "app_icons"
+    PREFIX "/"
+    BASE "${RES_DIR}"
+    FILES ${wp_icons}
+)
 
+set(platform_sources)
 if(WIN32)
     configure_file("${RES_DIR}/windows/widerpro.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/widerpro.rc" @ONLY)
     list(APPEND platform_sources "${CMAKE_CURRENT_BINARY_DIR}/widerpro.rc")
@@ -23,14 +41,8 @@ elseif(APPLE)
     list(APPEND platform_sources "${mac_icon}")
 endif()
 
-qt_add_executable(WiderPro main.cpp ${platform_sources})
+qt_add_executable(WiderPro app/main.cpp ${platform_sources})
 target_link_libraries(WiderPro PRIVATE widerpro_core)
-
-qt_add_resources(WiderPro "app_icons"
-    PREFIX "/icons"
-    BASE "${RES_DIR}/icons"
-    FILES "${RES_DIR}/icons/widerpro.png"
-)
 
 set_target_properties(WiderPro PROPERTIES
     WIN32_EXECUTABLE TRUE

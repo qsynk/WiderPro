@@ -1,0 +1,492 @@
+#include "render/Renderer.h"
+
+#include "geom/StrokeGeometry.h"
+
+#include <QCache>
+#include <QPaintDevice>
+
+#include <cmath>
+
+namespace wp {
+
+namespace {
+
+    // Stroke outlines are expensive to build; cache them by stroke content.
+    quint64 strokeKey(const VectorStroke &s)
+    {
+        size_t h
+            = qHashBits(s.points.constData(), size_t(s.points.size()) * sizeof(StrokePoint), 0);
+        h = qHashMulti(
+            h, s.width, s.minWidth, int(s.type), s.closed, s.smooth, int(s.cap), int(s.join));
+        return quint64(h) ^ (quint64(s.points.size()) << 48);
+    }
+
+    const QPainterPath &cachedOutline(const VectorStroke &s)
+    {
+        thread_local QCache<quint64, QPainterPath> cache(40000);
+        const quint64 key = strokeKey(s);
+        if (QPainterPath *p = cache.object(key))
+            return *p;
+        auto *path = new QPainterPath(geom::strokeOutline(s));
+        cache.insert(key, path, 1);
+        return *cache.object(key);
+    }
+
+    QColor withAlpha(QColor c, double opacity)
+    {
+        c.setAlphaF(float(std::clamp(c.alphaF() * opacity, 0.0, 1.0)));
+        return c;
+    }
+
+    double transformScale(const QTransform &t)
+    {
+        return std::sqrt(std::abs(t.determinant()));
+    }
+
+} // namespace
+
+void Renderer::drawArt(
+    QPainter &p, const ArtContent &art, const PaletteList &palettes, const DrawingStyle &style)
+{
+    if (style.opacity <= 0.001)
+        return;
+    p.save();
+    p.setPen(Qt::NoPen);
+
+    if (!style.outlineOnly && !art.bitmap.isNull()) {
+        p.setOpacity(p.opacity() * style.opacity);
+        if (style.tint) {
+            QImage tinted = art.bitmap.image;
+            QPainter tp(&tinted);
+            tp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            tp.fillRect(tinted.rect(), *style.tint);
+            tp.end();
+            p.drawImage(art.bitmap.bounds(), tinted);
+        } else {
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            p.drawImage(art.bitmap.bounds(), art.bitmap.image);
+        }
+        p.setOpacity(p.opacity() / std::max(style.opacity, 0.001));
+    }
+
+    if (!style.outlineOnly) {
+        for (const FillRegion &f : art.fills) {
+            if (style.tint)
+                p.setBrush(withAlpha(*style.tint, style.opacity));
+            else {
+                QBrush b = palettes.brushOf(f.color, f.path.boundingRect());
+                if (style.opacity < 1.0) {
+                    if (b.style() == Qt::SolidPattern)
+                        b.setColor(withAlpha(b.color(), style.opacity));
+                }
+                p.setBrush(b);
+            }
+            if (style.opacity < 1.0 && !style.tint && p.brush().style() != Qt::SolidPattern) {
+                p.setOpacity(p.opacity() * style.opacity);
+                p.drawPath(f.path);
+                p.setOpacity(p.opacity() / style.opacity);
+            } else {
+                p.drawPath(f.path);
+            }
+        }
+    }
+
+    for (const VectorStroke &s : art.strokes) {
+        if (s.type == StrokeType::Invisible) {
+            if (style.showInvisible) {
+                QPen pen(QColor(0, 160, 255), 0, Qt::DashLine);
+                pen.setCosmetic(true);
+                p.setPen(pen);
+                p.setBrush(Qt::NoBrush);
+                p.drawPath(geom::centerlinePath(s.points, s.closed, s.smooth));
+                p.setPen(Qt::NoPen);
+            }
+            continue;
+        }
+        const QPainterPath &outline = cachedOutline(s);
+        QColor c = style.tint ? *style.tint : palettes.colorOf(s.color);
+        if (!style.tint) {
+            if (const Swatch *sw = palettes.resolve(s.color);
+                sw && sw->type != Swatch::Type::Solid) {
+                QBrush b = sw->brush(outline.boundingRect());
+                p.setOpacity(p.opacity() * style.opacity * s.opacity);
+                p.setBrush(b);
+                p.drawPath(outline);
+                p.setOpacity(p.opacity() / std::max(0.001, style.opacity * s.opacity));
+                continue;
+            }
+        }
+        p.setBrush(withAlpha(c, style.opacity * s.opacity));
+        p.drawPath(outline);
+    }
+    p.restore();
+}
+
+void Renderer::drawDrawing(
+    QPainter &p, const Drawing &drawing, const PaletteList &palettes, const DrawingStyle &style)
+{
+    for (int i = 0; i < kArtLayerCount; ++i)
+        if (style.artVisible[size_t(i)])
+            drawArt(p, drawing.art[size_t(i)], palettes, style);
+}
+
+void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+    const Options &options, double opacityFactor)
+{
+    if (!layer.visible)
+        return;
+
+    if (layer.isContainer()) {
+        // Children are stored front to back; draw back to front.
+        for (auto it = layer.children.rbegin(); it != layer.children.rend(); ++it)
+            drawLayer(p, scene, **it, frame, options, opacityFactor);
+        return;
+    }
+    if (options.filter && !options.filter(layer))
+        return;
+    const Drawing *drawing = layer.drawingAt(frame);
+    if (!drawing)
+        return;
+
+    double opacity = layer.worldOpacity(frame) * opacityFactor;
+    const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
+    if (options.focusLayer && !isFocus)
+        opacity *= options.otherLayersOpacity;
+    if (opacity <= 0.001)
+        return;
+
+    DrawingStyle style;
+    style.showInvisible = options.showInvisible;
+
+    const QTransform stageToDevice = p.transform();
+    const QTransform layerToDevice = layer.worldTransform(frame) * stageToDevice;
+
+    const bool hasEffects = options.applyEffects
+        && std::any_of(layer.effects.begin(), layer.effects.end(),
+            [](const LayerEffect &e) { return e.enabled; });
+    const bool needsOffscreen = hasEffects || layer.blend != BlendMode::Normal;
+    QPaintDevice *device = p.device();
+
+    auto paintContent = [&](QPainter &target) {
+        if (isFocus && options.focusArtLayer) {
+            for (int i = 0; i < kArtLayerCount; ++i) {
+                DrawingStyle s = style;
+                if (ArtLayer(i) != *options.focusArtLayer)
+                    s.opacity = 0.35;
+                drawArt(target, drawing->art[size_t(i)], scene.palettes, s);
+            }
+        } else {
+            drawDrawing(target, *drawing, scene.palettes, style);
+        }
+    };
+
+    if (!needsOffscreen || !device || device->width() <= 0
+        || (device->devType() != QInternal::Image && device->devType() != QInternal::Widget)) {
+        p.save();
+        p.setTransform(layerToDevice);
+        p.setOpacity(p.opacity() * opacity);
+        paintContent(p);
+        p.restore();
+        return;
+    }
+
+    const qreal dpr = device->devicePixelRatioF();
+    // QImage reports its size in device pixels, widgets in logical pixels.
+    const QSize pixelSize = device->devType() == QInternal::Image
+        ? static_cast<QImage *>(device)->size()
+        : QSize(int(device->width() * dpr), int(device->height() * dpr));
+    QImage layerImg(pixelSize, QImage::Format_ARGB32_Premultiplied);
+    layerImg.setDevicePixelRatio(dpr);
+    layerImg.fill(Qt::transparent);
+    {
+        QPainter lp(&layerImg);
+        lp.setRenderHints(p.renderHints());
+        lp.setTransform(layerToDevice);
+        paintContent(lp);
+    }
+    if (hasEffects) {
+        const double ppu = transformScale(layerToDevice) * dpr;
+        for (const LayerEffect &e : layer.effects)
+            if (e.enabled)
+                applyEffect(layerImg, e, ppu);
+    }
+    p.save();
+    p.resetTransform();
+    p.setOpacity(p.opacity() * opacity);
+    p.setCompositionMode(toCompositionMode(layer.blend));
+    p.drawImage(QPointF(0, 0), layerImg);
+    p.restore();
+}
+
+void Renderer::drawStage(QPainter &p, const Scene &scene, int frame, const Options &options)
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    if (options.drawBackground)
+        p.fillRect(scene.cameraRect(), scene.backgroundColor);
+    for (auto it = scene.root->children.rbegin(); it != scene.root->children.rend(); ++it)
+        drawLayer(p, scene, **it, frame, options);
+    p.restore();
+}
+
+void Renderer::drawOnionSkins(
+    QPainter &p, const Scene &scene, const Layer &layer, int frame, const OnionSkinSettings &s)
+{
+    if (!s.enabled || !layer.isDrawingLayer() || !layer.isEffectivelyVisible())
+        return;
+    const QString currentName = layer.drawingNameAt(frame);
+
+    auto passesFilter = [&](const Drawing *d) {
+        switch (s.markFilter) {
+        case OnionSkinSettings::MarkFilter::All:
+            return true;
+        case OnionSkinSettings::MarkFilter::Keys:
+            return d->mark == DrawingMark::Key;
+        case OnionSkinSettings::MarkFilter::KeysAndBreakdowns:
+            return d->mark == DrawingMark::Key || d->mark == DrawingMark::Breakdown;
+        }
+        return true;
+    };
+
+    struct Skin {
+        int frame;
+        int distance;
+        bool before;
+    };
+    QVector<Skin> skins;
+    for (int dir : { -1, 1 }) {
+        const int wanted = dir < 0 ? s.previous : s.next;
+        int found = 0;
+        QString last = currentName;
+        for (int f = frame + dir; f >= 0 && f < layer.exposure.size() && found < wanted; f += dir) {
+            const QString name = layer.exposure[f];
+            if (s.byDrawings) {
+                if (name.isEmpty() || name == last)
+                    continue;
+                last = name;
+            }
+            const Drawing *d = layer.findDrawing(name);
+            if (!d) {
+                if (!s.byDrawings)
+                    ++found;
+                continue;
+            }
+            if (!passesFilter(d))
+                continue;
+            ++found;
+            skins.push_back({ f, found, dir < 0 });
+        }
+    }
+
+    const QTransform stage = p.transform();
+    // Farthest first so nearer skins draw on top.
+    std::sort(skins.begin(), skins.end(),
+        [](const Skin &a, const Skin &b) { return a.distance > b.distance; });
+    for (const Skin &skin : skins) {
+        const Drawing *d = layer.drawingAt(skin.frame);
+        if (!d)
+            continue;
+        const int count = skin.before ? s.previous : s.next;
+        const double fade = count > 0 ? 1.0 - double(skin.distance - 1) / double(count) : 1.0;
+        DrawingStyle style;
+        style.opacity = std::clamp(s.opacity * fade, 0.05, 1.0);
+        if (s.mode != OnionSkinSettings::Mode::Original)
+            style.tint = skin.before ? s.previousColor : s.nextColor;
+        style.outlineOnly = s.mode == OnionSkinSettings::Mode::Outline;
+        p.save();
+        p.setTransform(layer.worldTransform(skin.frame) * stage);
+        drawDrawing(p, *d, scene.palettes, style);
+        p.restore();
+    }
+}
+
+QImage Renderer::renderFrame(const Scene &scene, int frame, double scale, bool transparent)
+{
+    const QSize size(std::max(1, int(std::lround(scene.width * scale))),
+        std::max(1, int(std::lround(scene.height * scale))));
+    QImage img(size, QImage::Format_ARGB32_Premultiplied);
+    img.fill(transparent ? QColor(Qt::transparent) : scene.backgroundColor);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.setTransform(scene.cameraToOutput(frame, scale));
+    Options opt;
+    opt.drawBackground = false;
+    for (auto it = scene.root->children.rbegin(); it != scene.root->children.rend(); ++it)
+        drawLayer(p, scene, **it, frame, opt);
+    p.end();
+    return img;
+}
+
+QImage Renderer::renderThumbnail(const Drawing &drawing, const PaletteList &palettes,
+    const QSize &size, const QColor &background)
+{
+    QImage img(size, QImage::Format_ARGB32_Premultiplied);
+    img.fill(background);
+    QRectF b = drawing.bounds();
+    if (b.isEmpty())
+        return img;
+    b.adjust(-4, -4, 4, 4);
+    const double s = std::min(size.width() / b.width(), size.height() / b.height());
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.translate(size.width() / 2.0, size.height() / 2.0);
+    p.scale(s, s);
+    p.translate(-b.center());
+    drawDrawing(p, drawing, palettes);
+    return img;
+}
+
+void Renderer::boxBlur(QImage &image, int radius)
+{
+    if (radius < 1 || image.isNull())
+        return;
+    if (image.format() != QImage::Format_ARGB32_Premultiplied)
+        image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const int w = image.width(), h = image.height();
+    std::vector<quint32> tmp(size_t(std::max(w, h)));
+    auto pass = [&](bool horizontal) {
+        const int len = horizontal ? w : h;
+        const int lines = horizontal ? h : w;
+        const int window = 2 * radius + 1;
+        for (int l = 0; l < lines; ++l) {
+            auto px = [&](int i) -> QRgb & {
+                return horizontal ? reinterpret_cast<QRgb *>(image.scanLine(l))[i]
+                                  : reinterpret_cast<QRgb *>(image.scanLine(i))[l];
+            };
+            for (int i = 0; i < len; ++i)
+                tmp[size_t(i)] = px(i);
+            int sa = 0, sr = 0, sg = 0, sb = 0;
+            auto get = [&](int i) { return tmp[size_t(std::clamp(i, 0, len - 1))]; };
+            for (int i = -radius; i <= radius; ++i) {
+                const quint32 c = i < 0 || i >= len ? 0u : get(i);
+                sa += qAlpha(c);
+                sr += qRed(c);
+                sg += qGreen(c);
+                sb += qBlue(c);
+            }
+            for (int i = 0; i < len; ++i) {
+                px(i) = qRgba(sr / window, sg / window, sb / window, sa / window);
+                const int out = i - radius, in = i + radius + 1;
+                const quint32 co = out < 0 ? 0u : get(out);
+                const quint32 ci = in >= len ? 0u : get(in);
+                sa += qAlpha(ci) - qAlpha(co);
+                sr += qRed(ci) - qRed(co);
+                sg += qGreen(ci) - qGreen(co);
+                sb += qBlue(ci) - qBlue(co);
+            }
+        }
+    };
+    // Three box passes approximate a Gaussian blur.
+    for (int i = 0; i < 3; ++i) {
+        pass(true);
+        pass(false);
+    }
+}
+
+void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu)
+{
+    const auto num = [&](const char *key, double def) {
+        return effect.params.value(QLatin1String(key), def).toDouble();
+    };
+    const auto col = [&](const char *key, const QColor &def) {
+        const QVariant v = effect.params.value(QLatin1String(key));
+        return v.canConvert<QColor>() ? v.value<QColor>() : def;
+    };
+    const qreal dpr = image.devicePixelRatio();
+
+    switch (effect.type) {
+    case LayerEffect::Type::Blur: {
+        const int r = int(std::lround(num("radius", 6) * ppu / 3.0));
+        boxBlur(image, std::clamp(r, 0, 200));
+        break;
+    }
+    case LayerEffect::Type::Glow: {
+        QImage glow = image.copy();
+        glow.setDevicePixelRatio(dpr);
+        {
+            QPainter gp(&glow);
+            gp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            gp.fillRect(QRectF(QPointF(0, 0), glow.deviceIndependentSize()),
+                col("color", QColor(255, 240, 180)));
+        }
+        boxBlur(glow, std::clamp(int(std::lround(num("radius", 12) * ppu / 3.0)), 1, 200));
+        const double intensity = std::clamp(num("intensity", 1.0), 0.0, 3.0);
+        QPainter p(&image);
+        p.setCompositionMode(QPainter::CompositionMode_Plus);
+        for (double left = intensity; left > 0.001; left -= 1.0) {
+            p.setOpacity(std::min(1.0, left));
+            p.drawImage(QPointF(0, 0), glow);
+        }
+        break;
+    }
+    case LayerEffect::Type::DropShadow: {
+        QImage shadow = image.copy();
+        shadow.setDevicePixelRatio(dpr);
+        {
+            QPainter sp(&shadow);
+            sp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            sp.fillRect(QRectF(QPointF(0, 0), shadow.deviceIndependentSize()),
+                col("color", QColor(0, 0, 0, 120)));
+        }
+        boxBlur(shadow, std::clamp(int(std::lround(num("radius", 6) * ppu / 3.0)), 0, 200));
+        QImage result(image.size(), QImage::Format_ARGB32_Premultiplied);
+        result.setDevicePixelRatio(dpr);
+        result.fill(Qt::transparent);
+        QPainter p(&result);
+        p.drawImage(QPointF(num("offsetX", 8) * ppu / dpr, num("offsetY", 8) * ppu / dpr), shadow);
+        p.drawImage(QPointF(0, 0), image);
+        p.end();
+        image = result;
+        break;
+    }
+    case LayerEffect::Type::ColorAdjust: {
+        const double brightness = num("brightness", 0) / 100.0 * 255.0;
+        const double contrast = (100.0 + num("contrast", 0)) / 100.0;
+        const double saturation = (100.0 + num("saturation", 0)) / 100.0;
+        const int hue = int(num("hue", 0));
+        for (int y = 0; y < image.height(); ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+            for (int x = 0; x < image.width(); ++x) {
+                const int a = qAlpha(line[x]);
+                if (a == 0)
+                    continue;
+                QColor c = QColor::fromRgba(qUnpremultiply(line[x]));
+                if (hue != 0 || saturation != 1.0) {
+                    float h, s, l, al;
+                    c.getHslF(&h, &s, &l, &al);
+                    if (h >= 0)
+                        h = std::fmod(h + hue / 360.0f + 1.0f, 1.0f);
+                    s = float(std::clamp(s * saturation, 0.0, 1.0));
+                    c.setHslF(h < 0 ? 0 : h, s, l, al);
+                }
+                auto adj = [&](int v) {
+                    const double r = (v - 127.5) * contrast + 127.5 + brightness;
+                    return std::clamp(int(std::lround(r)), 0, 255);
+                };
+                line[x] = qPremultiply(qRgba(adj(c.red()), adj(c.green()), adj(c.blue()), a));
+            }
+        }
+        break;
+    }
+    case LayerEffect::Type::Tint: {
+        const QColor tint = col("color", QColor(255, 140, 60));
+        const double amount = std::clamp(num("amount", 0.35), 0.0, 1.0);
+        for (int y = 0; y < image.height(); ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+            for (int x = 0; x < image.width(); ++x) {
+                const int a = qAlpha(line[x]);
+                if (a == 0)
+                    continue;
+                const QRgb c = qUnpremultiply(line[x]);
+                auto mix = [&](int v, int t) { return int(std::lround(v + (t - v) * amount)); };
+                line[x] = qPremultiply(qRgba(mix(qRed(c), tint.red()), mix(qGreen(c), tint.green()),
+                    mix(qBlue(c), tint.blue()), a));
+            }
+        }
+        break;
+    }
+    }
+}
+
+} // namespace wp

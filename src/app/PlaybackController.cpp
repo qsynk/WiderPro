@@ -1,0 +1,121 @@
+#include "app/PlaybackController.h"
+
+#include "core/Document.h"
+
+#include <cmath>
+
+namespace wp {
+
+PlaybackController::PlaybackController(Document *doc, QObject *parent)
+    : QObject(parent)
+    , m_doc(doc)
+{
+    m_timer.setTimerType(Qt::PreciseTimer);
+    connect(&m_timer, &QTimer::timeout, this, &PlaybackController::tick);
+    connect(doc, &Document::documentReset, this, [this]() {
+        stop();
+        m_rangeStart = m_rangeEnd = -1;
+    });
+}
+
+int PlaybackController::first() const
+{
+    const int last = m_doc->scene().frameCount - 1;
+    return m_rangeStart >= 0 ? std::clamp(m_rangeStart, 0, last) : 0;
+}
+
+int PlaybackController::last() const
+{
+    const int lastFrame = m_doc->scene().frameCount - 1;
+    return m_rangeEnd >= 0 ? std::clamp(m_rangeEnd, first(), lastFrame) : lastFrame;
+}
+
+void PlaybackController::setLoop(bool loop)
+{
+    m_loop = loop;
+    emit settingsChanged();
+}
+
+void PlaybackController::setRange(int start, int end)
+{
+    m_rangeStart = start;
+    m_rangeEnd = end;
+    emit settingsChanged();
+}
+
+void PlaybackController::setSpeed(double speed)
+{
+    m_speed = std::clamp(speed, 0.1, 4.0);
+    emit settingsChanged();
+}
+
+void PlaybackController::play()
+{
+    if (m_playing)
+        return;
+    int start = m_doc->currentFrame();
+    if (start >= last() || start < first())
+        start = first();
+    m_doc->setCurrentFrame(start);
+    m_startFrame = start;
+    m_clock.start();
+    m_playing = true;
+    m_timer.start(std::max(4, int(1000.0 / (m_doc->scene().fps * m_speed) / 2)));
+    emit playingChanged(true);
+}
+
+void PlaybackController::stop()
+{
+    if (!m_playing)
+        return;
+    m_timer.stop();
+    m_playing = false;
+    emit playingChanged(false);
+}
+
+void PlaybackController::toggle()
+{
+    m_playing ? stop() : play();
+}
+
+void PlaybackController::tick()
+{
+    const double fps = m_doc->scene().fps * m_speed;
+    const int elapsedFrames = int(std::floor(m_clock.elapsed() / 1000.0 * fps));
+    const int a = first(), b = last();
+    const int span = b - a + 1;
+    int frame = m_startFrame + elapsedFrames;
+    if (frame > b) {
+        if (!m_loop) {
+            m_doc->setCurrentFrame(b);
+            stop();
+            return;
+        }
+        frame = a + (frame - a) % std::max(1, span);
+    }
+    m_doc->setCurrentFrame(frame);
+}
+
+void PlaybackController::nextFrame()
+{
+    const int f = m_doc->currentFrame() + 1;
+    m_doc->setCurrentFrame(f > m_doc->scene().frameCount - 1 ? 0 : f);
+}
+
+void PlaybackController::previousFrame()
+{
+    const int f = m_doc->currentFrame() - 1;
+    m_doc->setCurrentFrame(f < 0 ? m_doc->scene().frameCount - 1 : f);
+}
+
+void PlaybackController::firstFrame()
+{
+    m_doc->setCurrentFrame(first());
+}
+
+void PlaybackController::lastFrame()
+{
+    m_doc->setCurrentFrame(last());
+}
+
+} // namespace wp

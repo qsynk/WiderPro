@@ -1,0 +1,134 @@
+#include "core/Drawing.h"
+
+#include <QPainter>
+
+#include <cmath>
+
+namespace wp {
+
+QRectF VectorStroke::bounds() const
+{
+    if (points.isEmpty())
+        return {};
+    double minX = points[0].pos.x(), maxX = minX;
+    double minY = points[0].pos.y(), maxY = minY;
+    for (const StrokePoint &p : points) {
+        minX = std::min(minX, p.pos.x());
+        maxX = std::max(maxX, p.pos.x());
+        minY = std::min(minY, p.pos.y());
+        maxY = std::max(maxY, p.pos.y());
+    }
+    const double r = std::max(0.5, double(width) * 0.5);
+    return QRectF(QPointF(minX - r, minY - r), QPointF(maxX + r, maxY + r));
+}
+
+QRectF BitmapCanvas::bounds() const
+{
+    if (image.isNull())
+        return {};
+    return QRectF(origin, QSizeF(image.width() * scale, image.height() * scale));
+}
+
+void BitmapCanvas::ensureCovers(const QRectF &area)
+{
+    if (area.isEmpty())
+        return;
+    // Grow in generous blocks to avoid reallocating on every dab.
+    constexpr int kBlock = 256;
+    QRectF want = area;
+    if (!image.isNull())
+        want = want.united(bounds());
+    if (!image.isNull() && bounds().contains(area))
+        return;
+
+    const double left = std::floor(want.left() / (kBlock * scale)) * kBlock * scale;
+    const double top = std::floor(want.top() / (kBlock * scale)) * kBlock * scale;
+    const double right = std::ceil(want.right() / (kBlock * scale)) * kBlock * scale;
+    const double bottom = std::ceil(want.bottom() / (kBlock * scale)) * kBlock * scale;
+    const int w = std::max(1, int(std::lround((right - left) / scale)));
+    const int h = std::max(1, int(std::lround((bottom - top) / scale)));
+
+    QImage grown(w, h, QImage::Format_ARGB32_Premultiplied);
+    grown.fill(Qt::transparent);
+    if (!image.isNull()) {
+        QPainter p(&grown);
+        const QPointF offset = (origin - QPointF(left, top)) / scale;
+        p.drawImage(QPointF(std::round(offset.x()), std::round(offset.y())), image);
+    }
+    image = grown;
+    origin = QPointF(left, top);
+}
+
+bool ArtContent::isEmpty() const
+{
+    return fills.isEmpty() && strokes.isEmpty() && bitmap.isNull();
+}
+
+QRectF ArtContent::bounds() const
+{
+    QRectF r;
+    for (const FillRegion &f : fills)
+        r = r.united(f.path.boundingRect());
+    for (const VectorStroke &s : strokes)
+        if (s.type != StrokeType::Invisible)
+            r = r.united(s.bounds());
+    if (!bitmap.isNull())
+        r = r.united(bitmap.bounds());
+    return r;
+}
+
+void ArtContent::clear()
+{
+    fills.clear();
+    strokes.clear();
+    bitmap = BitmapCanvas();
+}
+
+VectorStroke *ArtContent::findStroke(Uid uid)
+{
+    for (VectorStroke &s : strokes)
+        if (s.uid == uid)
+            return &s;
+    return nullptr;
+}
+
+FillRegion *ArtContent::findFill(Uid uid)
+{
+    for (FillRegion &f : fills)
+        if (f.uid == uid)
+            return &f;
+    return nullptr;
+}
+
+QString drawingMarkShortName(DrawingMark mark)
+{
+    switch (mark) {
+    case DrawingMark::Key:
+        return QStringLiteral("K");
+    case DrawingMark::Breakdown:
+        return QStringLiteral("B");
+    case DrawingMark::InBetween:
+        return QStringLiteral("I");
+    case DrawingMark::None:
+        break;
+    }
+    return {};
+}
+
+bool Drawing::isEmpty() const
+{
+    for (const ArtContent &a : art)
+        if (!a.isEmpty())
+            return false;
+    return true;
+}
+
+QRectF Drawing::bounds() const
+{
+    QRectF r;
+    for (const ArtContent &a : art)
+        r = r.united(a.bounds());
+    return r;
+}
+
+} // namespace wp

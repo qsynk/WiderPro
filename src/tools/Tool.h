@@ -1,0 +1,122 @@
+#pragma once
+
+#include "core/Types.h"
+
+#include <QCursor>
+#include <QKeySequence>
+#include <QObject>
+#include <QPointF>
+#include <QSettings>
+
+class QKeyEvent;
+class QPainter;
+class QWidget;
+
+namespace wp {
+
+class CanvasView;
+class Document;
+class ToolManager;
+
+// One pointer event on the canvas, already converted for tools.
+struct ToolEvent {
+    QPointF stagePos; // Stage (scene) coordinates
+    QPointF viewPos; // Canvas widget coordinates
+    float pressure = 1.0f; // Mapped through the pressure curve (mouse: 1)
+    float rawPressure = 1.0f; // Straight from the tablet
+    float tiltX = 0.0f; // Degrees
+    float tiltY = 0.0f;
+    float rotation = 0.0f; // Pen barrel rotation, degrees
+    bool isTablet = false;
+    bool isEraserTip = false; // Pen flipped to its eraser end
+    Qt::MouseButton button = Qt::LeftButton;
+    Qt::MouseButtons buttons = Qt::LeftButton;
+    Qt::KeyboardModifiers modifiers;
+    qint64 timestampMs = 0;
+};
+
+// Edit menu commands forwarded to the active tool while the canvas has focus.
+enum class EditAction {
+    Cut,
+    Copy,
+    Paste,
+    Delete,
+    SelectAll,
+    Deselect,
+    FlipHorizontal,
+    FlipVertical,
+    Rotate90CW,
+    Rotate90CCW,
+};
+
+// Base class of every canvas tool. Subclasses register themselves with
+// WP_REGISTER_TOOL(ClassName) in their .cpp file; the toolbar, menus and
+// shortcuts are built from the registry automatically.
+class Tool : public QObject {
+    Q_OBJECT
+
+public:
+    enum class Category {
+        Selection,
+        Drawing,
+        InkPaint,
+        Shapes,
+        Utilities,
+        Navigation,
+        Animation,
+        Paperless,
+    };
+    static QString categoryName(Category c);
+
+    explicit Tool(QObject *parent = nullptr);
+
+    virtual QString id() const = 0; // "brush"
+    virtual QString name() const = 0; // "Brush"
+    virtual Category category() const = 0;
+    virtual int order() const { return 100; } // Position inside its category
+    virtual QString iconName() const; // Default "tools/<id>" (resources/icons/tools/<id>.svg)
+    virtual QKeySequence defaultShortcut() const { return {}; }
+    virtual QString description() const { return {}; } // One-line help for the tooltip/status bar
+    virtual QCursor cursor() const { return Qt::CrossCursor; }
+    // Canvas draws a circle of this diameter (stage units) at the pointer; 0 = none.
+    virtual double brushCursorSize() const { return 0; }
+
+    virtual void activate() { }
+    virtual void deactivate() { }
+    virtual void press(const ToolEvent &) { }
+    virtual void move(const ToolEvent &) { } // While a button is held
+    virtual void release(const ToolEvent &) { }
+    virtual void hover(const ToolEvent &) { } // No button held
+    virtual void doubleClick(const ToolEvent &) { }
+    virtual bool keyPress(QKeyEvent *) { return false; }
+    virtual bool keyRelease(QKeyEvent *) { return false; }
+    virtual void cancel() { } // Esc, tool switch or frame change mid-gesture
+    // Painter is in canvas widget coordinates; use CanvasView::stageToView().
+    virtual void paintOverlay(QPainter &, const CanvasView &) { }
+    // Tool Properties panel content (owned by the caller). Null = no options.
+    virtual QWidget *createOptionsWidget(QWidget *) { return nullptr; }
+    virtual bool handleEditAction(EditAction) { return false; }
+
+    // Persisted per tool under "tools/<id>/". Called on startup/shutdown.
+    virtual void saveSettings(QSettings &) const { }
+    virtual void loadSettings(QSettings &) { }
+
+    Document *document() const { return m_doc; }
+    CanvasView *canvas() const { return m_canvas; }
+    ToolManager *toolManager() const { return m_manager; }
+    void setContext(Document *doc, CanvasView *canvas, ToolManager *manager);
+
+    void requestRepaint() { emit overlayChanged(); }
+    void showMessage(const QString &message, int timeoutMs = 3000);
+
+signals:
+    void overlayChanged();
+    void optionsChanged(); // Options widget should re-read its values
+
+private:
+    Document *m_doc = nullptr;
+    CanvasView *m_canvas = nullptr;
+    ToolManager *m_manager = nullptr;
+};
+
+} // namespace wp

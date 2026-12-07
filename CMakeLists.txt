@@ -25,7 +25,7 @@ if(WIN32)
     set(CMAKE_INSTALL_BINDIR "." CACHE STRING "Executable install folder, relative to the prefix")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Svg Concurrent)
 qt_standard_project_setup()
 
 # Lets CI and packaging scripts read the version without parsing this file.

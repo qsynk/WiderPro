@@ -1,0 +1,642 @@
+#include "io/ProjectIO.h"
+
+#include <QBuffer>
+#include <QCoreApplication>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
+
+#include <cmath>
+
+namespace wp::io {
+
+namespace {
+
+    QString tr(const char *s)
+    {
+        return QCoreApplication::translate("wp::io", s);
+    }
+
+    void setError(QString *error, const QString &msg)
+    {
+        if (error)
+            *error = msg;
+    }
+
+    double round3(double v)
+    {
+        return std::round(v * 1000.0) / 1000.0;
+    }
+
+    QString colorToString(const QColor &c)
+    {
+        if (!c.isValid())
+            return {};
+        return c.name(QColor::HexArgb);
+    }
+
+    QColor colorFromString(const QString &s)
+    {
+        if (s.isEmpty())
+            return {};
+        return QColor::fromString(s);
+    }
+
+    QJsonArray pointToJson(const QPointF &p)
+    {
+        return { round3(p.x()), round3(p.y()) };
+    }
+
+    QPointF pointFromJson(const QJsonValue &v)
+    {
+        const QJsonArray a = v.toArray();
+        return QPointF(a.at(0).toDouble(), a.at(1).toDouble());
+    }
+
+    QJsonObject pathToJson(const QPainterPath &path)
+    {
+        QJsonArray elems;
+        for (int i = 0; i < path.elementCount(); ++i) {
+            const QPainterPath::Element e = path.elementAt(i);
+            elems.append(int(e.type));
+            elems.append(round3(e.x));
+            elems.append(round3(e.y));
+        }
+        return { { "fill", path.fillRule() == Qt::WindingFill ? "winding" : "oddeven" },
+            { "e", elems } };
+    }
+
+    QPainterPath pathFromJson(const QJsonObject &obj)
+    {
+        QPainterPath path;
+        path.setFillRule(
+            obj.value("fill").toString() == "winding" ? Qt::WindingFill : Qt::OddEvenFill);
+        const QJsonArray e = obj.value("e").toArray();
+        for (int i = 0; i + 2 < e.size(); i += 3) {
+            const int type = e.at(i).toInt();
+            const QPointF p(e.at(i + 1).toDouble(), e.at(i + 2).toDouble());
+            if (type == QPainterPath::MoveToElement) {
+                path.moveTo(p);
+            } else if (type == QPainterPath::LineToElement) {
+                path.lineTo(p);
+            } else if (type == QPainterPath::CurveToElement && i + 8 < e.size()) {
+                const QPointF c2(e.at(i + 4).toDouble(), e.at(i + 5).toDouble());
+                const QPointF end(e.at(i + 7).toDouble(), e.at(i + 8).toDouble());
+                path.cubicTo(p, c2, end);
+                i += 6; // Consumed two CurveToData elements
+            }
+        }
+        return path;
+    }
+
+    QString imageToBase64(const QImage &img)
+    {
+        QByteArray bytes;
+        QBuffer buf(&bytes);
+        buf.open(QIODevice::WriteOnly);
+        img.save(&buf, "PNG");
+        return QString::fromLatin1(bytes.toBase64());
+    }
+
+    QImage imageFromBase64(const QString &s)
+    {
+        QImage img;
+        img.loadFromData(QByteArray::fromBase64(s.toLatin1()), "PNG");
+        if (!img.isNull())
+            img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        return img;
+    }
+
+    QJsonObject strokeToJson(const VectorStroke &s)
+    {
+        QJsonArray pts;
+        for (const StrokePoint &p : s.points) {
+            pts.append(round3(p.pos.x()));
+            pts.append(round3(p.pos.y()));
+            pts.append(round3(p.pressure));
+            pts.append(round3(p.tiltX));
+            pts.append(round3(p.tiltY));
+        }
+        QJsonObject o { { "uid", idToString(s.uid) }, { "type", int(s.type) },
+            { "color", idToString(s.color) }, { "width", round3(s.width) },
+            { "minWidth", round3(s.minWidth) }, { "cap", int(s.cap) }, { "join", int(s.join) },
+            { "pts", pts } };
+        if (s.closed)
+            o["closed"] = true;
+        if (!s.smooth)
+            o["smooth"] = false;
+        if (s.opacity < 1.0f)
+            o["opacity"] = round3(s.opacity);
+        return o;
+    }
+
+    VectorStroke strokeFromJson(const QJsonObject &o)
+    {
+        VectorStroke s;
+        s.uid = idFromString(o.value("uid").toString());
+        if (!s.uid)
+            s.uid = newUid();
+        s.type = StrokeType(std::clamp(o.value("type").toInt(), 0, 2));
+        s.color = idFromString(o.value("color").toString());
+        s.width = float(o.value("width").toDouble(4));
+        s.minWidth = float(o.value("minWidth").toDouble(0));
+        s.cap = Qt::PenCapStyle(o.value("cap").toInt(int(Qt::RoundCap)));
+        s.join = Qt::PenJoinStyle(o.value("join").toInt(int(Qt::RoundJoin)));
+        s.closed = o.value("closed").toBool(false);
+        s.smooth = o.value("smooth").toBool(true);
+        s.opacity = float(o.value("opacity").toDouble(1.0));
+        const QJsonArray pts = o.value("pts").toArray();
+        s.points.reserve(pts.size() / 5);
+        for (int i = 0; i + 4 < pts.size(); i += 5) {
+            StrokePoint p;
+            p.pos = QPointF(pts.at(i).toDouble(), pts.at(i + 1).toDouble());
+            p.pressure = float(pts.at(i + 2).toDouble(1));
+            p.tiltX = float(pts.at(i + 3).toDouble());
+            p.tiltY = float(pts.at(i + 4).toDouble());
+            s.points.push_back(p);
+        }
+        return s;
+    }
+
+    QJsonObject artToJson(const ArtContent &a)
+    {
+        QJsonObject o;
+        if (!a.fills.isEmpty()) {
+            QJsonArray fills;
+            for (const FillRegion &f : a.fills)
+                fills.append(QJsonObject { { "uid", idToString(f.uid) },
+                    { "color", idToString(f.color) }, { "path", pathToJson(f.path) } });
+            o["fills"] = fills;
+        }
+        if (!a.strokes.isEmpty()) {
+            QJsonArray strokes;
+            for (const VectorStroke &s : a.strokes)
+                strokes.append(strokeToJson(s));
+            o["strokes"] = strokes;
+        }
+        if (!a.bitmap.isNull()) {
+            o["bitmap"] = QJsonObject { { "png", imageToBase64(a.bitmap.image) },
+                { "origin", pointToJson(a.bitmap.origin) }, { "scale", a.bitmap.scale } };
+        }
+        return o;
+    }
+
+    ArtContent artFromJson(const QJsonObject &o)
+    {
+        ArtContent a;
+        for (const QJsonValue &v : o.value("fills").toArray()) {
+            const QJsonObject fo = v.toObject();
+            FillRegion f;
+            f.uid = idFromString(fo.value("uid").toString());
+            if (!f.uid)
+                f.uid = newUid();
+            f.color = idFromString(fo.value("color").toString());
+            f.path = pathFromJson(fo.value("path").toObject());
+            a.fills.push_back(f);
+        }
+        for (const QJsonValue &v : o.value("strokes").toArray())
+            a.strokes.push_back(strokeFromJson(v.toObject()));
+        const QJsonObject bo = o.value("bitmap").toObject();
+        if (!bo.isEmpty()) {
+            a.bitmap.image = imageFromBase64(bo.value("png").toString());
+            a.bitmap.origin = pointFromJson(bo.value("origin"));
+            a.bitmap.scale = bo.value("scale").toDouble(1.0);
+        }
+        return a;
+    }
+
+    QJsonObject animatedToJson(const AnimatedValue &v)
+    {
+        QJsonObject o { { "base", v.baseValue() } };
+        if (v.isAnimated()) {
+            QJsonArray keys;
+            for (const Keyframe &k : v.keys()) {
+                QJsonObject ko { { "f", k.frame }, { "v", k.value }, { "i", int(k.interp) } };
+                if (!k.autoTangents) {
+                    ko["auto"] = false;
+                    ko["ih"] = pointToJson(k.inHandle);
+                    ko["oh"] = pointToJson(k.outHandle);
+                }
+                keys.append(ko);
+            }
+            o["keys"] = keys;
+        }
+        return o;
+    }
+
+    AnimatedValue animatedFromJson(const QJsonObject &o, double defaultBase)
+    {
+        AnimatedValue v(o.value("base").toDouble(defaultBase));
+        for (const QJsonValue &kv : o.value("keys").toArray()) {
+            const QJsonObject ko = kv.toObject();
+            Keyframe k;
+            k.frame = ko.value("f").toInt();
+            k.value = ko.value("v").toDouble();
+            k.interp = Interpolation(std::clamp(ko.value("i").toInt(), 0, 2));
+            k.autoTangents = ko.value("auto").toBool(true);
+            if (!k.autoTangents) {
+                k.inHandle = pointFromJson(ko.value("ih"));
+                k.outHandle = pointFromJson(ko.value("oh"));
+            }
+            v.setKey(k);
+        }
+        return v;
+    }
+
+    QJsonArray exposureToJson(const QVector<QString> &exposure)
+    {
+        // Run-length encoded: [name, count, name, count, ...]
+        QJsonArray out;
+        int i = 0;
+        while (i < exposure.size()) {
+            int j = i;
+            while (j + 1 < exposure.size() && exposure[j + 1] == exposure[i])
+                ++j;
+            out.append(exposure[i]);
+            out.append(j - i + 1);
+            i = j + 1;
+        }
+        return out;
+    }
+
+    QVector<QString> exposureFromJson(const QJsonArray &a)
+    {
+        QVector<QString> out;
+        for (int i = 0; i + 1 < a.size(); i += 2) {
+            const QString name = a.at(i).toString();
+            const int count = std::clamp(a.at(i + 1).toInt(), 0, 100000);
+            for (int c = 0; c < count; ++c)
+                out.push_back(name);
+        }
+        return out;
+    }
+
+    QJsonObject effectToJson(const LayerEffect &e)
+    {
+        QJsonObject params;
+        for (auto it = e.params.cbegin(); it != e.params.cend(); ++it) {
+            if (it.value().typeId() == QMetaType::QColor)
+                params[it.key()]
+                    = QJsonObject { { "color", colorToString(it.value().value<QColor>()) } };
+            else
+                params[it.key()] = QJsonValue::fromVariant(it.value());
+        }
+        return { { "type", int(e.type) }, { "enabled", e.enabled }, { "params", params } };
+    }
+
+    LayerEffect effectFromJson(const QJsonObject &o)
+    {
+        LayerEffect e
+            = LayerEffect::create(LayerEffect::Type(std::clamp(o.value("type").toInt(), 0, 4)));
+        e.enabled = o.value("enabled").toBool(true);
+        const QJsonObject params = o.value("params").toObject();
+        for (auto it = params.begin(); it != params.end(); ++it) {
+            if (it.value().isObject() && it.value().toObject().contains("color"))
+                e.params[it.key()]
+                    = colorFromString(it.value().toObject().value("color").toString());
+            else
+                e.params[it.key()] = it.value().toVariant();
+        }
+        return e;
+    }
+
+} // namespace
+
+QString idToString(quint64 id)
+{
+    return QString::number(id, 16);
+}
+
+quint64 idFromString(const QString &s)
+{
+    bool ok = false;
+    const quint64 v = s.toULongLong(&ok, 16);
+    return ok ? v : 0;
+}
+
+QJsonObject drawingToJson(const Drawing &d)
+{
+    QJsonArray art;
+    for (const ArtContent &a : d.art)
+        art.append(artToJson(a));
+    QJsonObject o { { "name", d.name }, { "art", art } };
+    if (d.mark != DrawingMark::None)
+        o["mark"] = int(d.mark);
+    if (!d.pivot.isNull())
+        o["pivot"] = pointToJson(d.pivot);
+    return o;
+}
+
+Drawing drawingFromJson(const QJsonObject &o)
+{
+    Drawing d;
+    d.name = o.value("name").toString();
+    d.mark = DrawingMark(std::clamp(o.value("mark").toInt(0), 0, 3));
+    if (o.contains("pivot"))
+        d.pivot = pointFromJson(o.value("pivot"));
+    const QJsonArray art = o.value("art").toArray();
+    for (int i = 0; i < kArtLayerCount && i < art.size(); ++i)
+        d.art[size_t(i)] = artFromJson(art.at(i).toObject());
+    return d;
+}
+
+QJsonObject transformToJson(const LayerTransform &t)
+{
+    QJsonArray channels;
+    for (const AnimatedValue &v : t.channels)
+        channels.append(animatedToJson(v));
+    return { { "channels", channels } };
+}
+
+LayerTransform transformFromJson(const QJsonObject &o)
+{
+    LayerTransform t;
+    const QJsonArray channels = o.value("channels").toArray();
+    for (int i = 0; i < kChannelCount && i < channels.size(); ++i)
+        t.channels[i] = animatedFromJson(channels.at(i).toObject(), t.channels[i].baseValue());
+    return t;
+}
+
+QJsonObject layerToJson(const Layer &l)
+{
+    QJsonObject o { { "uid", idToString(l.uid) }, { "name", l.name }, { "type", int(l.type) },
+        { "visible", l.visible }, { "locked", l.locked }, { "expanded", l.expanded },
+        { "blend", int(l.blend) }, { "transform", transformToJson(l.transform) } };
+    if (l.tagColor.isValid())
+        o["tag"] = colorToString(l.tagColor);
+    if (!l.effects.isEmpty()) {
+        QJsonArray effects;
+        for (const LayerEffect &e : l.effects)
+            effects.append(effectToJson(e));
+        o["effects"] = effects;
+    }
+    if (l.isDrawingLayer()) {
+        QJsonArray modes;
+        for (ArtMode m : l.artMode)
+            modes.append(int(m));
+        o["artMode"] = modes;
+        QJsonArray drawings;
+        for (const auto &kv : l.drawings)
+            drawings.append(drawingToJson(kv.second));
+        o["drawings"] = drawings;
+        o["exposure"] = exposureToJson(l.exposure);
+    }
+    if (!l.children.empty()) {
+        QJsonArray children;
+        for (const auto &c : l.children)
+            children.append(layerToJson(*c));
+        o["children"] = children;
+    }
+    return o;
+}
+
+std::unique_ptr<Layer> layerFromJson(const QJsonObject &o)
+{
+    auto l = std::make_unique<Layer>(
+        LayerType(std::clamp(o.value("type").toInt(), 0, 2)), o.value("name").toString());
+    if (const quint64 uid = idFromString(o.value("uid").toString()))
+        l->uid = uid;
+    l->visible = o.value("visible").toBool(true);
+    l->locked = o.value("locked").toBool(false);
+    l->expanded = o.value("expanded").toBool(true);
+    l->blend = BlendMode(std::clamp(o.value("blend").toInt(), 0, int(BlendMode::Add)));
+    l->tagColor = colorFromString(o.value("tag").toString());
+    l->transform = transformFromJson(o.value("transform").toObject());
+    for (const QJsonValue &v : o.value("effects").toArray())
+        l->effects.push_back(effectFromJson(v.toObject()));
+    const QJsonArray modes = o.value("artMode").toArray();
+    for (int i = 0; i < kArtLayerCount && i < modes.size(); ++i)
+        l->artMode[size_t(i)] = ArtMode(std::clamp(modes.at(i).toInt(), 0, 1));
+    for (const QJsonValue &v : o.value("drawings").toArray()) {
+        Drawing d = drawingFromJson(v.toObject());
+        if (!d.name.isEmpty())
+            l->drawings[d.name] = d;
+    }
+    l->exposure = exposureFromJson(o.value("exposure").toArray());
+    for (const QJsonValue &v : o.value("children").toArray())
+        l->addChild(layerFromJson(v.toObject()));
+    return l;
+}
+
+QJsonObject paletteToJson(const Palette &p)
+{
+    QJsonArray swatches;
+    for (const Swatch &s : p.swatches) {
+        QJsonObject so { { "id", idToString(s.id) }, { "name", s.name }, { "type", int(s.type) },
+            { "color", colorToString(s.color) } };
+        if (s.isProtected)
+            so["protected"] = true;
+        if (s.type != Swatch::Type::Solid) {
+            QJsonArray stops;
+            for (const QGradientStop &st : s.stops)
+                stops.append(QJsonArray { st.first, colorToString(st.second) });
+            so["stops"] = stops;
+            so["angle"] = s.gradientAngle;
+        }
+        swatches.append(so);
+    }
+    return { { "uid", idToString(p.uid) }, { "name", p.name }, { "swatches", swatches } };
+}
+
+Palette paletteFromJson(const QJsonObject &o)
+{
+    Palette p;
+    p.uid = idFromString(o.value("uid").toString());
+    if (!p.uid)
+        p.uid = newUid();
+    p.name = o.value("name").toString();
+    for (const QJsonValue &v : o.value("swatches").toArray()) {
+        const QJsonObject so = v.toObject();
+        Swatch s;
+        s.id = idFromString(so.value("id").toString());
+        if (!s.id)
+            s.id = newUid();
+        s.name = so.value("name").toString();
+        s.type = Swatch::Type(std::clamp(so.value("type").toInt(), 0, 2));
+        s.color = colorFromString(so.value("color").toString());
+        s.isProtected = so.value("protected").toBool(false);
+        s.gradientAngle = so.value("angle").toDouble(0);
+        for (const QJsonValue &sv : so.value("stops").toArray()) {
+            const QJsonArray st = sv.toArray();
+            s.stops.push_back({ st.at(0).toDouble(), colorFromString(st.at(1).toString()) });
+        }
+        p.swatches.push_back(s);
+    }
+    return p;
+}
+
+QJsonObject guideToJson(const Guide &g)
+{
+    return { { "uid", idToString(g.uid) }, { "type", int(g.type) }, { "name", g.name },
+        { "enabled", g.enabled }, { "locked", g.locked }, { "origin", pointToJson(g.origin) },
+        { "angle", g.angle }, { "spacing", g.spacing }, { "horizonY", g.horizonY },
+        { "vp1", pointToJson(g.vp1) }, { "vp2", pointToJson(g.vp2) }, { "vp3", pointToJson(g.vp3) },
+        { "color", colorToString(g.color) } };
+}
+
+Guide guideFromJson(const QJsonObject &o)
+{
+    Guide g = Guide::create(
+        Guide::Type(std::clamp(o.value("type").toInt(), 0, int(Guide::Type::SymmetryQuad))));
+    if (const quint64 uid = idFromString(o.value("uid").toString()))
+        g.uid = uid;
+    g.name = o.value("name").toString(g.name);
+    g.enabled = o.value("enabled").toBool(true);
+    g.locked = o.value("locked").toBool(false);
+    g.origin = pointFromJson(o.value("origin"));
+    g.angle = o.value("angle").toDouble(g.angle);
+    g.spacing = o.value("spacing").toDouble(g.spacing);
+    g.horizonY = o.value("horizonY").toDouble(0);
+    if (o.contains("vp1"))
+        g.vp1 = pointFromJson(o.value("vp1"));
+    if (o.contains("vp2"))
+        g.vp2 = pointFromJson(o.value("vp2"));
+    if (o.contains("vp3"))
+        g.vp3 = pointFromJson(o.value("vp3"));
+    const QColor c = colorFromString(o.value("color").toString());
+    if (c.isValid())
+        g.color = c;
+    return g;
+}
+
+QJsonObject sceneToJson(const Scene &scene)
+{
+    QJsonArray palettes;
+    for (const Palette &p : scene.palettes.palettes)
+        palettes.append(paletteToJson(p));
+    QJsonArray layers;
+    for (const auto &l : scene.root->children)
+        layers.append(layerToJson(*l));
+    QJsonArray guides;
+    for (const Guide &g : scene.guides)
+        guides.append(guideToJson(g));
+    const QJsonObject s { { "name", scene.name }, { "width", scene.width },
+        { "height", scene.height }, { "fps", scene.fps }, { "frameCount", scene.frameCount },
+        { "background", colorToString(scene.backgroundColor) }, { "palettes", palettes },
+        { "camera", transformToJson(scene.camera) }, { "guides", guides }, { "layers", layers } };
+    return { { "format", "widerpro" }, { "version", kFormatVersion }, { "scene", s } };
+}
+
+std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
+{
+    if (root.value("format").toString() != QLatin1String("widerpro")) {
+        setError(error, tr("This is not a WiderPro project file."));
+        return nullptr;
+    }
+    if (root.value("version").toInt() > kFormatVersion) {
+        setError(error, tr("This project was saved by a newer version of WiderPro."));
+        return nullptr;
+    }
+    const QJsonObject s = root.value("scene").toObject();
+    auto scene = std::make_unique<Scene>();
+    scene->name = s.value("name").toString(scene->name);
+    scene->width = std::clamp(s.value("width").toInt(1920), 16, 16384);
+    scene->height = std::clamp(s.value("height").toInt(1080), 16, 16384);
+    scene->fps = std::clamp(s.value("fps").toDouble(24), 1.0, 120.0);
+    scene->frameCount = std::clamp(s.value("frameCount").toInt(48), 1, 100000);
+    const QColor bg = colorFromString(s.value("background").toString());
+    scene->backgroundColor = bg.isValid() ? bg : QColor(Qt::white);
+    for (const QJsonValue &v : s.value("palettes").toArray())
+        scene->palettes.palettes.push_back(paletteFromJson(v.toObject()));
+    scene->camera = transformFromJson(s.value("camera").toObject());
+    for (const QJsonValue &v : s.value("guides").toArray())
+        scene->guides.push_back(guideFromJson(v.toObject()));
+    for (const QJsonValue &v : s.value("layers").toArray())
+        scene->root->addChild(layerFromJson(v.toObject()));
+    scene->setFrameCount(scene->frameCount);
+    return scene;
+}
+
+static bool writeJson(const QJsonObject &obj, const QString &path, QString *error)
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        setError(error, file.errorString());
+        return false;
+    }
+    file.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    if (!file.commit()) {
+        setError(error, file.errorString());
+        return false;
+    }
+    return true;
+}
+
+static bool readJson(const QString &path, QJsonObject *out, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        setError(error, file.errorString());
+        return false;
+    }
+    QJsonParseError perr;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &perr);
+    if (perr.error != QJsonParseError::NoError || !doc.isObject()) {
+        setError(error, tr("The file is damaged: %1").arg(perr.errorString()));
+        return false;
+    }
+    *out = doc.object();
+    return true;
+}
+
+bool saveScene(const Scene &scene, const QString &path, QString *error)
+{
+    return writeJson(sceneToJson(scene), path, error);
+}
+
+std::unique_ptr<Scene> loadScene(const QString &path, QString *error)
+{
+    QJsonObject obj;
+    if (!readJson(path, &obj, error))
+        return nullptr;
+    return sceneFromJson(obj, error);
+}
+
+bool saveTemplate(
+    const Layer &layer, const PaletteList &palettes, const QString &path, QString *error)
+{
+    QJsonArray pals;
+    for (const Palette &p : palettes.palettes)
+        pals.append(paletteToJson(p));
+    const QJsonObject obj { { "format", "widerpro-template" }, { "version", kFormatVersion },
+        { "layer", layerToJson(layer) }, { "palettes", pals } };
+    return writeJson(obj, path, error);
+}
+
+std::unique_ptr<Layer> loadTemplate(const QString &path, PaletteList *palettesOut, QString *error)
+{
+    QJsonObject obj;
+    if (!readJson(path, &obj, error))
+        return nullptr;
+    if (obj.value("format").toString() != QLatin1String("widerpro-template")) {
+        setError(error, tr("This is not a WiderPro template."));
+        return nullptr;
+    }
+    if (palettesOut)
+        for (const QJsonValue &v : obj.value("palettes").toArray())
+            palettesOut->palettes.push_back(paletteFromJson(v.toObject()));
+    return layerFromJson(obj.value("layer").toObject());
+}
+
+bool savePalette(const Palette &palette, const QString &path, QString *error)
+{
+    QJsonObject obj = paletteToJson(palette);
+    obj["format"] = "widerpro-palette";
+    return writeJson(obj, path, error);
+}
+
+bool loadPalette(const QString &path, Palette *out, QString *error)
+{
+    QJsonObject obj;
+    if (!readJson(path, &obj, error))
+        return false;
+    if (obj.value("format").toString() != QLatin1String("widerpro-palette")) {
+        setError(error, tr("This is not a WiderPro palette."));
+        return false;
+    }
+    *out = paletteFromJson(obj);
+    return true;
+}
+
+} // namespace wp::io

@@ -30,21 +30,21 @@ jobs:
             runner: ubuntu-22.04        # older glibc = runs on more distros
             qt_host: linux
             qt_arch: linux_gcc_64
-            qt_archives: qtbase icu
+            qt_archives: qtbase qtsvg icu
 
           - name: Linux ARM64
             id: linux-arm64
             runner: ubuntu-24.04-arm    # Qt's ARM64 build needs glibc 2.38+
             qt_host: linux_arm64
             qt_arch: linux_gcc_arm64
-            qt_archives: qtbase icu
+            qt_archives: qtbase qtsvg icu
 
           - name: Windows x64
             id: windows-x64
             runner: windows-2025
             qt_host: windows
             qt_arch: win64_msvc2022_64
-            qt_archives: qtbase
+            qt_archives: qtbase qtsvg
             cmake_platform: x64
 
           - name: Windows ARM64
@@ -52,7 +52,7 @@ jobs:
             runner: windows-11-arm
             qt_host: windows_arm64
             qt_arch: win64_msvc2022_arm64
-            qt_archives: qtbase
+            qt_archives: qtbase qtsvg
             cmake_platform: ARM64
             python_arch: x64            # x64 Python (emulated) has wheels for every aqt dependency
 
@@ -61,7 +61,7 @@ jobs:
             runner: macos-15
             qt_host: mac
             qt_arch: clang_64           # Qt's macOS build already contains arm64 + x86_64
-            qt_archives: qtbase
+            qt_archives: qtbase qtsvg
 
     defaults:
       run:

@@ -1,0 +1,201 @@
+#pragma once
+
+#include "core/Scene.h"
+#include "core/ViewOptions.h"
+
+#include <QObject>
+#include <QUndoStack>
+
+#include <functional>
+#include <memory>
+#include <optional>
+
+namespace wp {
+
+// Cells selected in the Timeline/Xsheet (layers x frame range).
+struct CellSelection {
+    QVector<Uid> layers;
+    int from = -1;
+    int to = -1;
+    bool isEmpty() const { return layers.isEmpty() || from < 0 || to < from; }
+    bool contains(Uid layer, int frame) const
+    {
+        return !isEmpty() && frame >= from && frame <= to && layers.contains(layer);
+    }
+};
+
+// The open animation plus editing state. Every change to the Scene goes
+// through a Document method so it is undoable and the right signals fire.
+//
+// Convention for tools that edit drawings:
+//   1. Drawing *d = doc->editableDrawing(&createdName) (creates one on an empty cell)
+//   2. Drawing before = *d;  ...modify *d while previewing...
+//   3. doc->commitDrawing(layerUid, d->name, before, tr("Brush Stroke"));
+class Document : public QObject {
+    Q_OBJECT
+
+public:
+    explicit Document(QObject *parent = nullptr);
+    ~Document() override;
+
+    Scene &scene() { return *m_scene; }
+    const Scene &scene() const { return *m_scene; }
+    QUndoStack *undoStack() { return &m_undo; }
+    quint64 revision() const { return m_revision; } // Bumps on every scene change
+
+    // --- File ---------------------------------------------------------------
+    QString filePath() const { return m_filePath; }
+    void setFilePath(const QString &path);
+    bool isModified() const { return !m_undo.isClean(); }
+    void markSaved() { m_undo.setClean(); }
+    // Replaces the whole scene (new / open). Clears undo history.
+    void resetScene(std::unique_ptr<Scene> scene, const QString &path = {});
+
+    // --- Editing state (not undoable) --------------------------------------
+    int currentFrame() const { return m_frame; }
+    void setCurrentFrame(int frame);
+    Layer *currentLayer() const;
+    Uid currentLayerUid() const { return m_currentLayer; }
+    void setCurrentLayer(Uid uid);
+    ArtLayer currentArtLayer() const { return m_artLayer; }
+    void setCurrentArtLayer(ArtLayer layer);
+    ColorId currentColor() const { return m_color; }
+    void setCurrentColor(ColorId id);
+    const ViewOptions &viewOptions() const { return m_view; }
+    void setViewOptions(const ViewOptions &options);
+    const OnionSkinSettings &onionSkin() const { return m_onion; }
+    void setOnionSkin(const OnionSkinSettings &settings);
+    void setLayerExpanded(Uid uid, bool expanded); // Timeline tree state
+    const CellSelection &cellSelection() const { return m_cells; }
+    void setCellSelection(const CellSelection &selection);
+    // Selected cells, or the current layer at the current frame when nothing is selected.
+    CellSelection effectiveCellSelection() const;
+
+    Layer *layer(Uid uid) const; // Includes the root
+    Layer *rootLayer() const { return m_scene->root.get(); }
+
+    // --- Drawings ------------------------------------------------------------
+    // Drawing exposed at the current frame on the current layer (may be null).
+    Drawing *currentDrawing() const;
+    // Like currentDrawing(), but creates a new drawing when the cell is empty
+    // and auto-create is on. Returns null when the current layer can't be
+    // edited (none, not a drawing layer, locked or hidden).
+    Drawing *editableDrawing(QString *errorMessage = nullptr);
+    bool canEditCurrentLayer(QString *why = nullptr) const;
+    // Records a drawing change made in place. `before` is the drawing before
+    // the edit (nullopt if it didn't exist). The current content is "after".
+    void commitDrawing(
+        Uid layer, const QString &name, const std::optional<Drawing> &before, const QString &text);
+    // Replaces a drawing's content as one undoable step.
+    void setDrawing(Uid layer, const Drawing &drawing, const QString &text);
+    // New empty drawing exposed at `frame` (replacing only that cell).
+    QString createDrawing(Uid layer, int frame, bool duplicateExposed = false);
+    void renameDrawing(Uid layer, const QString &from, const QString &to);
+    void deleteDrawing(Uid layer, const QString &name); // Also clears its cells
+    void setDrawingMark(Uid layer, const QString &name, DrawingMark mark);
+
+    // --- Exposure (timing) ---------------------------------------------------
+    void setExposure(Uid layer, const QVector<QString> &exposure, const QString &text);
+    void exposeDrawing(Uid layer, int from, int to, const QString &name);
+    void clearCells(Uid layer, int from, int to);
+    void extendExposure(Uid layer, int frame); // F5: hold the previous drawing up to `frame`
+    void increaseExposure(Uid layer, int frame); // "+": one more frame, ripple later cells
+    void decreaseExposure(Uid layer, int frame); // "-": one less frame, ripple later cells
+    void insertBlankCells(Uid layer, int at, int count);
+    void removeCells(Uid layer, int at, int count); // Ripple delete
+    // Re-time the drawings in [from, to] on `step`s (1s, 2s, 3s...).
+    void setExposureStep(Uid layer, int from, int to, int step);
+    // Repeat cells [from, to] `times` more times after `to` (cycle).
+    void createCycle(Uid layer, int from, int to, int times, bool pingPong);
+
+    // --- Layers ---------------------------------------------------------------
+    // Adds above the current layer (same parent) when parent == 0 and index < 0.
+    Layer *addLayer(LayerType type, const QString &name = {}, Uid parent = 0, int index = -1);
+    Layer *insertLayer(std::unique_ptr<Layer> newLayer, Uid parent, int index, const QString &text);
+    void removeLayer(Uid uid);
+    Layer *duplicateLayer(Uid uid);
+    void moveLayer(Uid uid, Uid newParent, int newIndex);
+    // Undoable change of layer properties (name, visibility, lock, tag, blend,
+    // transform, effects, art modes). Not for drawings, exposure or children.
+    // Consecutive calls with the same non-empty mergeKey merge into one undo step.
+    void modifyLayer(Uid uid, const QString &text, const std::function<void(Layer &)> &fn,
+        const QString &mergeKey = {});
+
+    // --- Keyframes -------------------------------------------------------------
+    // Sets a transform channel at `frame`. Creates a key in animate mode or when
+    // the channel is already animated; otherwise changes the static value.
+    void setChannelValue(
+        Uid layer, Channel channel, int frame, double value, const QString &mergeKey = {});
+    void insertKeyframe(Uid layer, int frame); // F6: key all channels
+    void removeKeyframes(Uid layer, int frame); // F7
+    void setKeyInterpolation(Uid layer, int frame, Interpolation interp);
+    void modifyTransform(Uid layer, const QString &text,
+        const std::function<void(LayerTransform &)> &fn, const QString &mergeKey = {});
+
+    // --- Scene-level -----------------------------------------------------------
+    void modifyPalettes(const QString &text, const std::function<void(PaletteList &)> &fn,
+        const QString &mergeKey = {});
+    void modifyCamera(const QString &text, const std::function<void(LayerTransform &)> &fn,
+        const QString &mergeKey = {});
+    void modifyGuides(const QString &text, const std::function<void(QVector<Guide> &)> &fn,
+        const QString &mergeKey = {});
+    void setSceneSettings(
+        int width, int height, double fps, int frameCount, const QColor &background);
+
+    // Groups several operations into one undo step.
+    void beginMacro(const QString &text) { m_undo.beginMacro(text); }
+    void endMacro() { m_undo.endMacro(); }
+
+    // --- Used by undo commands --------------------------------------------------
+    void notifyDrawingChanged(Uid layer, const QString &name);
+    void notifyExposureChanged(Uid layer);
+    void notifyLayerChanged(Uid layer);
+    void notifyLayersChanged();
+    void notifyPaletteChanged();
+    void notifyCameraChanged();
+    void notifyGuidesChanged();
+    void notifySceneSettingsChanged();
+
+signals:
+    // Something visible changed: repaint.
+    void sceneChanged();
+    void layersChanged(); // Tree structure or several layers changed
+    void layerChanged(wp::Uid layer); // Properties/transform/keys of one layer
+    void drawingChanged(wp::Uid layer, const QString &drawingName);
+    void exposureChanged(wp::Uid layer);
+    void paletteChanged();
+    void cameraChanged();
+    void guidesChanged();
+    void sceneSettingsChanged();
+    void documentReset();
+    void filePathChanged(const QString &path);
+    void modifiedChanged(bool modified);
+
+    void currentFrameChanged(int frame);
+    void currentLayerChanged(wp::Uid layer);
+    void currentArtLayerChanged(wp::ArtLayer layer);
+    void currentColorChanged(wp::ColorId color);
+    void viewOptionsChanged();
+    void onionSkinChanged();
+    void cellSelectionChanged();
+
+private:
+    void bump();
+    void ensureValidCurrentLayer();
+    void pushExposure(Uid layer, const QVector<QString> &before, const QString &text);
+
+    std::unique_ptr<Scene> m_scene;
+    QUndoStack m_undo;
+    QString m_filePath;
+    quint64 m_revision = 1;
+
+    int m_frame = 0;
+    Uid m_currentLayer = 0;
+    ArtLayer m_artLayer = ArtLayer::Line;
+    ColorId m_color = 0;
+    ViewOptions m_view;
+    OnionSkinSettings m_onion;
+    CellSelection m_cells;
+};
+
+} // namespace wp

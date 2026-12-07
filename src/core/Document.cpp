@@ -1,0 +1,790 @@
+#include "core/Document.h"
+
+#include "core/Commands.h"
+
+#include <QCoreApplication>
+
+namespace wp {
+
+namespace {
+
+    struct SceneSettings {
+        int width = 0, height = 0;
+        double fps = 24;
+        int frameCount = 1;
+        QColor background;
+        std::map<Uid, QVector<QString>> exposures; // To restore cells cut by shortening
+    };
+
+} // namespace
+
+Document::Document(QObject *parent)
+    : QObject(parent)
+    , m_scene(Scene::createDefault())
+{
+    m_undo.setUndoLimit(500);
+    connect(&m_undo, &QUndoStack::cleanChanged, this,
+        [this](bool clean) { emit modifiedChanged(!clean); });
+    ensureValidCurrentLayer();
+    if (!m_scene->palettes.isEmpty() && !m_scene->palettes.palettes[0].swatches.isEmpty())
+        m_color = m_scene->palettes.palettes[0].swatches[0].id;
+}
+
+Document::~Document()
+{
+    // Commands may reference the scene; clear them first.
+    m_undo.clear();
+}
+
+void Document::bump()
+{
+    ++m_revision;
+    emit sceneChanged();
+}
+
+void Document::setFilePath(const QString &path)
+{
+    if (m_filePath == path)
+        return;
+    m_filePath = path;
+    emit filePathChanged(path);
+}
+
+void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
+{
+    m_undo.clear();
+    m_scene = std::move(scene);
+    m_scene->setFrameCount(m_scene->frameCount);
+    if (m_scene->palettes.isEmpty())
+        m_scene->palettes.palettes.push_back(Palette::createDefault());
+    m_frame = 0;
+    m_currentLayer = 0;
+    m_cells = CellSelection();
+    ensureValidCurrentLayer();
+    m_color = 0;
+    if (!m_scene->palettes.palettes[0].swatches.isEmpty())
+        m_color = m_scene->palettes.palettes[0].swatches[0].id;
+    setFilePath(path);
+    m_undo.setClean();
+    ++m_revision;
+    emit documentReset();
+    emit layersChanged();
+    emit paletteChanged();
+    emit sceneSettingsChanged();
+    emit currentFrameChanged(m_frame);
+    emit currentLayerChanged(m_currentLayer);
+    emit currentColorChanged(m_color);
+    emit sceneChanged();
+}
+
+// ---------------------------------------------------------------------------
+// Editing state
+
+void Document::setCurrentFrame(int frame)
+{
+    frame = std::clamp(frame, 0, std::max(0, m_scene->frameCount - 1));
+    if (frame == m_frame)
+        return;
+    m_frame = frame;
+    emit currentFrameChanged(frame);
+}
+
+Layer *Document::currentLayer() const
+{
+    return m_scene->findLayer(m_currentLayer);
+}
+
+void Document::setCurrentLayer(Uid uid)
+{
+    if (uid == m_currentLayer || !m_scene->findLayer(uid))
+        return;
+    m_currentLayer = uid;
+    emit currentLayerChanged(uid);
+}
+
+void Document::ensureValidCurrentLayer()
+{
+    if (m_scene->findLayer(m_currentLayer))
+        return;
+    const QVector<Layer *> layers = m_scene->layersInOrder();
+    m_currentLayer = layers.isEmpty() ? 0 : layers.first()->uid;
+    for (Layer *l : layers) {
+        if (l->isDrawingLayer()) {
+            m_currentLayer = l->uid;
+            break;
+        }
+    }
+    emit currentLayerChanged(m_currentLayer);
+}
+
+void Document::setCurrentArtLayer(ArtLayer layer)
+{
+    if (layer == m_artLayer)
+        return;
+    m_artLayer = layer;
+    emit currentArtLayerChanged(layer);
+    emit sceneChanged();
+}
+
+void Document::setCurrentColor(ColorId id)
+{
+    if (id == m_color)
+        return;
+    m_color = id;
+    emit currentColorChanged(id);
+}
+
+void Document::setViewOptions(const ViewOptions &options)
+{
+    m_view = options;
+    emit viewOptionsChanged();
+    emit sceneChanged();
+}
+
+void Document::setOnionSkin(const OnionSkinSettings &settings)
+{
+    m_onion = settings;
+    emit onionSkinChanged();
+    emit sceneChanged();
+}
+
+void Document::setLayerExpanded(Uid uid, bool expanded)
+{
+    if (Layer *l = m_scene->findLayer(uid); l && l->expanded != expanded) {
+        l->expanded = expanded;
+        emit layersChanged();
+    }
+}
+
+void Document::setCellSelection(const CellSelection &selection)
+{
+    m_cells = selection;
+    emit cellSelectionChanged();
+}
+
+CellSelection Document::effectiveCellSelection() const
+{
+    if (!m_cells.isEmpty())
+        return m_cells;
+    CellSelection s;
+    if (m_currentLayer)
+        s.layers << m_currentLayer;
+    s.from = s.to = m_frame;
+    return s;
+}
+
+Layer *Document::layer(Uid uid) const
+{
+    if (uid == m_scene->root->uid)
+        return m_scene->root.get();
+    return m_scene->findLayer(uid);
+}
+
+// ---------------------------------------------------------------------------
+// Notifications (also used by undo commands)
+
+void Document::notifyDrawingChanged(Uid layer, const QString &name)
+{
+    bump();
+    emit drawingChanged(layer, name);
+}
+
+void Document::notifyExposureChanged(Uid layer)
+{
+    bump();
+    emit exposureChanged(layer);
+}
+
+void Document::notifyLayerChanged(Uid layer)
+{
+    bump();
+    emit layerChanged(layer);
+}
+
+void Document::notifyLayersChanged()
+{
+    ensureValidCurrentLayer();
+    bump();
+    emit layersChanged();
+}
+
+void Document::notifyPaletteChanged()
+{
+    bump();
+    emit paletteChanged();
+}
+
+void Document::notifyCameraChanged()
+{
+    bump();
+    emit cameraChanged();
+}
+
+void Document::notifyGuidesChanged()
+{
+    bump();
+    emit guidesChanged();
+}
+
+void Document::notifySceneSettingsChanged()
+{
+    if (m_frame >= m_scene->frameCount)
+        setCurrentFrame(m_scene->frameCount - 1);
+    bump();
+    emit sceneSettingsChanged();
+    emit layersChanged();
+}
+
+// ---------------------------------------------------------------------------
+// Drawings
+
+Drawing *Document::currentDrawing() const
+{
+    Layer *l = currentLayer();
+    if (!l || !l->isDrawingLayer())
+        return nullptr;
+    return l->drawingAt(m_frame);
+}
+
+bool Document::canEditCurrentLayer(QString *why) const
+{
+    Layer *l = currentLayer();
+    auto fail = [&](const QString &msg) {
+        if (why)
+            *why = msg;
+        return false;
+    };
+    if (!l)
+        return fail(tr("Select a layer first."));
+    if (!l->isDrawingLayer())
+        return fail(tr("The current layer is not a drawing layer."));
+    if (l->isEffectivelyLocked())
+        return fail(tr("The current layer is locked."));
+    if (!l->isEffectivelyVisible())
+        return fail(tr("The current layer is hidden."));
+    return true;
+}
+
+Drawing *Document::editableDrawing(QString *errorMessage)
+{
+    if (!canEditCurrentLayer(errorMessage))
+        return nullptr;
+    Layer *l = currentLayer();
+    if (Drawing *d = l->drawingAt(m_frame))
+        return d;
+    if (!m_view.autoCreateDrawing) {
+        if (errorMessage)
+            *errorMessage = tr("There is no drawing in this cell.");
+        return nullptr;
+    }
+    const QString name = createDrawing(l->uid, m_frame);
+    return l->findDrawing(name);
+}
+
+void Document::commitDrawing(
+    Uid layerUid, const QString &name, const std::optional<Drawing> &before, const QString &text)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l)
+        return;
+    std::optional<Drawing> after;
+    if (const Drawing *d = l->findDrawing(name))
+        after = *d;
+
+    auto apply = [this, layerUid, name](const std::optional<Drawing> &state) {
+        Layer *layer = m_scene->findLayer(layerUid);
+        if (!layer)
+            return;
+        if (state)
+            layer->drawings[name] = *state;
+        else
+            layer->drawings.erase(name);
+        notifyDrawingChanged(layerUid, name);
+    };
+    m_undo.push(new SnapshotCommand<std::optional<Drawing>>(text, before, after, apply));
+}
+
+void Document::setDrawing(Uid layerUid, const Drawing &drawing, const QString &text)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l)
+        return;
+    std::optional<Drawing> before;
+    if (const Drawing *d = l->findDrawing(drawing.name))
+        before = *d;
+    l->drawings[drawing.name] = drawing;
+    commitDrawing(layerUid, drawing.name, before, text);
+}
+
+QString Document::createDrawing(Uid layerUid, int frame, bool duplicateExposed)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || !l->isDrawingLayer() || frame < 0 || frame >= m_scene->frameCount)
+        return {};
+    const QString name = l->nextDrawingName();
+    Drawing d;
+    if (duplicateExposed) {
+        if (const Drawing *src = l->drawingAt(frame))
+            d = *src;
+    }
+    d.name = name;
+    beginMacro(duplicateExposed ? tr("Duplicate Drawing") : tr("New Drawing"));
+    setDrawing(layerUid, d, tr("New Drawing"));
+    exposeDrawing(layerUid, frame, frame, name);
+    endMacro();
+    return name;
+}
+
+void Document::renameDrawing(Uid layerUid, const QString &from, const QString &to)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || from == to || to.isEmpty() || !l->findDrawing(from) || l->findDrawing(to))
+        return;
+    beginMacro(tr("Rename Drawing"));
+    Drawing renamed = *l->findDrawing(from);
+    renamed.name = to;
+    setDrawing(layerUid, renamed, tr("Rename Drawing"));
+    QVector<QString> exp = l->exposure;
+    for (QString &cell : exp)
+        if (cell == from)
+            cell = to;
+    setExposure(layerUid, exp, tr("Rename Drawing"));
+    const std::optional<Drawing> before = *l->findDrawing(from);
+    l->drawings.erase(from);
+    commitDrawing(layerUid, from, before, tr("Rename Drawing"));
+    endMacro();
+}
+
+void Document::deleteDrawing(Uid layerUid, const QString &name)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || !l->findDrawing(name))
+        return;
+    beginMacro(tr("Delete Drawing"));
+    QVector<QString> exp = l->exposure;
+    for (QString &cell : exp)
+        if (cell == name)
+            cell.clear();
+    setExposure(layerUid, exp, tr("Delete Drawing"));
+    const std::optional<Drawing> before = *l->findDrawing(name);
+    l->drawings.erase(name);
+    commitDrawing(layerUid, name, before, tr("Delete Drawing"));
+    endMacro();
+}
+
+void Document::setDrawingMark(Uid layerUid, const QString &name, DrawingMark mark)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    Drawing *d = l ? l->findDrawing(name) : nullptr;
+    if (!d || d->mark == mark)
+        return;
+    const std::optional<Drawing> before = *d;
+    d->mark = mark;
+    commitDrawing(layerUid, name, before, tr("Mark Drawing"));
+}
+
+// ---------------------------------------------------------------------------
+// Exposure
+
+void Document::pushExposure(Uid layerUid, const QVector<QString> &before, const QString &text)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || l->exposure == before)
+        return;
+    auto apply = [this, layerUid](const QVector<QString> &state) {
+        if (Layer *layer = m_scene->findLayer(layerUid)) {
+            layer->exposure = state;
+            layer->exposure.resize(m_scene->frameCount);
+            notifyExposureChanged(layerUid);
+        }
+    };
+    m_undo.push(new SnapshotCommand<QVector<QString>>(text, before, l->exposure, apply));
+}
+
+void Document::setExposure(Uid layerUid, const QVector<QString> &exposure, const QString &text)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || !l->isDrawingLayer())
+        return;
+    const QVector<QString> before = l->exposure;
+    l->exposure = exposure;
+    l->exposure.resize(m_scene->frameCount);
+    pushExposure(layerUid, before, text);
+}
+
+void Document::exposeDrawing(Uid layerUid, int from, int to, const QString &name)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l)
+        return;
+    QVector<QString> exp = l->exposure;
+    from = std::max(0, from);
+    to = std::min(int(exp.size()) - 1, to);
+    for (int f = from; f <= to; ++f)
+        exp[f] = name;
+    setExposure(layerUid, exp, tr("Expose Drawing"));
+}
+
+void Document::clearCells(Uid layerUid, int from, int to)
+{
+    exposeDrawing(layerUid, from, to, QString());
+}
+
+void Document::extendExposure(Uid layerUid, int frame)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || frame < 0 || frame >= l->exposure.size())
+        return;
+    int src = frame;
+    while (src >= 0 && l->exposure[src].isEmpty())
+        --src;
+    if (src < 0)
+        return;
+    QVector<QString> exp = l->exposure;
+    for (int f = src + 1; f <= frame; ++f)
+        exp[f] = exp[src];
+    setExposure(layerUid, exp, tr("Extend Exposure"));
+}
+
+void Document::increaseExposure(Uid layerUid, int frame)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || frame < 0 || frame >= l->exposure.size() || l->exposure[frame].isEmpty())
+        return;
+    QVector<QString> exp = l->exposure;
+    const int end = l->exposureStart(frame) + l->exposureLength(frame) - 1;
+    exp.insert(end + 1, exp[frame]);
+    exp.resize(m_scene->frameCount);
+    setExposure(layerUid, exp, tr("Increase Exposure"));
+}
+
+void Document::decreaseExposure(Uid layerUid, int frame)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || frame < 0 || frame >= l->exposure.size() || l->exposure[frame].isEmpty())
+        return;
+    if (l->exposureLength(frame) <= 1)
+        return;
+    QVector<QString> exp = l->exposure;
+    const int end = l->exposureStart(frame) + l->exposureLength(frame) - 1;
+    exp.remove(end);
+    exp.resize(m_scene->frameCount);
+    setExposure(layerUid, exp, tr("Decrease Exposure"));
+}
+
+void Document::insertBlankCells(Uid layerUid, int at, int count)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || at < 0 || count <= 0)
+        return;
+    QVector<QString> exp = l->exposure;
+    at = std::min(at, int(exp.size()));
+    exp.insert(at, count, QString());
+    exp.resize(m_scene->frameCount);
+    setExposure(layerUid, exp, tr("Insert Cells"));
+}
+
+void Document::removeCells(Uid layerUid, int at, int count)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || at < 0 || count <= 0 || at >= l->exposure.size())
+        return;
+    QVector<QString> exp = l->exposure;
+    exp.remove(at, std::min(count, int(exp.size()) - at));
+    exp.resize(m_scene->frameCount);
+    setExposure(layerUid, exp, tr("Remove Cells"));
+}
+
+void Document::setExposureStep(Uid layerUid, int from, int to, int step)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || step < 1)
+        return;
+    from = std::max(0, from);
+    to = std::min(int(l->exposure.size()) - 1, to);
+    if (from > to)
+        return;
+    // Sequence of distinct drawings in the range, then lay them out every `step` frames.
+    QStringList seq;
+    for (int f = from; f <= to; ++f)
+        if (!l->exposure[f].isEmpty() && (f == from || l->exposure[f] != l->exposure[f - 1]))
+            seq << l->exposure[f];
+    if (seq.isEmpty())
+        return;
+    QVector<QString> exp = l->exposure;
+    for (int f = from; f <= to; ++f)
+        exp[f].clear();
+    int f = from;
+    for (const QString &name : seq) {
+        for (int i = 0; i < step && f < exp.size(); ++i)
+            exp[f++] = name;
+    }
+    setExposure(layerUid, exp, tr("Set Exposure"));
+}
+
+void Document::createCycle(Uid layerUid, int from, int to, int times, bool pingPong)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || times < 1 || from < 0 || to < from || to >= l->exposure.size())
+        return;
+    QVector<QString> block = l->exposure.mid(from, to - from + 1);
+    QVector<QString> exp = l->exposure;
+    int f = to + 1;
+    for (int t = 0; t < times; ++t) {
+        QVector<QString> seg = block;
+        if (pingPong && (t % 2 == 0)) {
+            std::reverse(seg.begin(), seg.end());
+            if (!seg.isEmpty())
+                seg.removeFirst(); // Don't repeat the turning drawing
+        }
+        for (const QString &cell : seg) {
+            if (f >= exp.size())
+                break;
+            exp[f++] = cell;
+        }
+    }
+    setExposure(layerUid, exp, tr("Create Cycle"));
+}
+
+// ---------------------------------------------------------------------------
+// Layers
+
+Layer *Document::addLayer(LayerType type, const QString &name, Uid parentUid, int index)
+{
+    QString base = name;
+    if (base.isEmpty()) {
+        switch (type) {
+        case LayerType::Drawing:
+            base = tr("Drawing");
+            break;
+        case LayerType::Peg:
+            base = tr("Peg");
+            break;
+        case LayerType::Group:
+            base = tr("Group");
+            break;
+        }
+    }
+    auto layer = std::make_unique<Layer>(type, m_scene->uniqueLayerName(base));
+    if (parentUid == 0) {
+        // Above the current layer, in the same parent.
+        Layer *cur = currentLayer();
+        if (cur && cur->parent) {
+            parentUid = cur->parent->uid;
+            if (index < 0)
+                index = cur->indexInParent();
+        } else {
+            parentUid = m_scene->root->uid;
+            if (index < 0)
+                index = 0;
+        }
+    }
+    return insertLayer(std::move(layer), parentUid, index, tr("Add Layer"));
+}
+
+Layer *Document::insertLayer(
+    std::unique_ptr<Layer> newLayer, Uid parentUid, int index, const QString &text)
+{
+    if (!layer(parentUid))
+        parentUid = m_scene->root->uid;
+    auto *cmd = new AddLayerCommand(this, std::move(newLayer), parentUid, index, text);
+    m_undo.push(cmd);
+    return cmd->layer();
+}
+
+void Document::removeLayer(Uid uid)
+{
+    Layer *l = m_scene->findLayer(uid);
+    if (!l)
+        return;
+    // Pick a neighbour to become current afterwards.
+    Uid next = 0;
+    if (l->parent) {
+        const int idx = l->indexInParent();
+        if (idx + 1 < int(l->parent->children.size()))
+            next = l->parent->children[size_t(idx + 1)]->uid;
+        else if (idx > 0)
+            next = l->parent->children[size_t(idx - 1)]->uid;
+        else if (l->parent != m_scene->root.get())
+            next = l->parent->uid;
+    }
+    m_undo.push(new RemoveLayerCommand(this, uid, tr("Delete Layer")));
+    if (next)
+        setCurrentLayer(next);
+    ensureValidCurrentLayer();
+}
+
+Layer *Document::duplicateLayer(Uid uid)
+{
+    Layer *l = m_scene->findLayer(uid);
+    if (!l || !l->parent)
+        return nullptr;
+    std::unique_ptr<Layer> copy = l->clone(true);
+    copy->name = m_scene->uniqueLayerName(l->name);
+    return insertLayer(std::move(copy), l->parent->uid, l->indexInParent(), tr("Duplicate Layer"));
+}
+
+void Document::moveLayer(Uid uid, Uid newParent, int newIndex)
+{
+    Layer *l = m_scene->findLayer(uid);
+    Layer *target = layer(newParent);
+    if (!l || !target || l == target || l->isAncestorOf(target) || !target->isContainer())
+        return;
+    m_undo.push(new MoveLayerCommand(this, uid, newParent, newIndex, tr("Move Layer")));
+}
+
+void Document::modifyLayer(
+    Uid uid, const QString &text, const std::function<void(Layer &)> &fn, const QString &mergeKey)
+{
+    Layer *l = m_scene->findLayer(uid);
+    if (!l)
+        return;
+    const LayerProps before = LayerProps::from(*l);
+    fn(*l);
+    const LayerProps after = LayerProps::from(*l);
+    auto apply = [this, uid](const LayerProps &state) {
+        if (Layer *layer = m_scene->findLayer(uid)) {
+            state.applyTo(*layer);
+            notifyLayerChanged(uid);
+        }
+    };
+    const QString key = mergeKey.isEmpty() ? QString() : mergeKey + QString::number(uid);
+    m_undo.push(new SnapshotCommand<LayerProps>(text, before, after, apply, CmdLayerProps, key));
+}
+
+// ---------------------------------------------------------------------------
+// Keyframes
+
+void Document::modifyTransform(Uid uid, const QString &text,
+    const std::function<void(LayerTransform &)> &fn, const QString &mergeKey)
+{
+    Layer *l = m_scene->findLayer(uid);
+    if (!l)
+        return;
+    const LayerTransform before = l->transform;
+    fn(l->transform);
+    auto apply = [this, uid](const LayerTransform &state) {
+        if (Layer *layer = m_scene->findLayer(uid)) {
+            layer->transform = state;
+            notifyLayerChanged(uid);
+        }
+    };
+    const QString key = mergeKey.isEmpty() ? QString() : mergeKey + QString::number(uid);
+    m_undo.push(
+        new SnapshotCommand<LayerTransform>(text, before, l->transform, apply, CmdTransform, key));
+}
+
+void Document::setChannelValue(
+    Uid uid, Channel channel, int frame, double value, const QString &mergeKey)
+{
+    const bool animate = m_view.animateMode;
+    modifyTransform(
+        uid, tr("Change %1").arg(channelName(channel)),
+        [&](LayerTransform &t) {
+            AnimatedValue &v = t.channel(channel);
+            v.setValue(frame, value, animate || v.isAnimated());
+        },
+        mergeKey);
+}
+
+void Document::insertKeyframe(Uid uid, int frame)
+{
+    modifyTransform(uid, tr("Insert Keyframe"), [&](LayerTransform &t) { t.keyAll(frame); });
+}
+
+void Document::removeKeyframes(Uid uid, int frame)
+{
+    Layer *l = m_scene->findLayer(uid);
+    if (!l || !l->transform.hasKeyAt(frame))
+        return;
+    modifyTransform(uid, tr("Delete Keyframe"), [&](LayerTransform &t) { t.removeKeysAt(frame); });
+}
+
+void Document::setKeyInterpolation(Uid uid, int frame, Interpolation interp)
+{
+    modifyTransform(uid, tr("Set Keyframe Interpolation"),
+        [&](LayerTransform &t) { t.setInterpolationAt(frame, interp); });
+}
+
+// ---------------------------------------------------------------------------
+// Scene-level
+
+void Document::modifyPalettes(
+    const QString &text, const std::function<void(PaletteList &)> &fn, const QString &mergeKey)
+{
+    const PaletteList before = m_scene->palettes;
+    fn(m_scene->palettes);
+    auto apply = [this](const PaletteList &state) {
+        m_scene->palettes = state;
+        notifyPaletteChanged();
+    };
+    m_undo.push(new SnapshotCommand<PaletteList>(
+        text, before, m_scene->palettes, apply, CmdPalette, mergeKey));
+}
+
+void Document::modifyCamera(
+    const QString &text, const std::function<void(LayerTransform &)> &fn, const QString &mergeKey)
+{
+    const LayerTransform before = m_scene->camera;
+    fn(m_scene->camera);
+    auto apply = [this](const LayerTransform &state) {
+        m_scene->camera = state;
+        notifyCameraChanged();
+    };
+    m_undo.push(new SnapshotCommand<LayerTransform>(
+        text, before, m_scene->camera, apply, CmdCamera, mergeKey));
+}
+
+void Document::modifyGuides(
+    const QString &text, const std::function<void(QVector<Guide> &)> &fn, const QString &mergeKey)
+{
+    const QVector<Guide> before = m_scene->guides;
+    fn(m_scene->guides);
+    auto apply = [this](const QVector<Guide> &state) {
+        m_scene->guides = state;
+        notifyGuidesChanged();
+    };
+    m_undo.push(new SnapshotCommand<QVector<Guide>>(
+        text, before, m_scene->guides, apply, CmdGuides, mergeKey));
+}
+
+void Document::setSceneSettings(
+    int width, int height, double fps, int frameCount, const QColor &background)
+{
+    auto capture = [this]() {
+        SceneSettings s;
+        s.width = m_scene->width;
+        s.height = m_scene->height;
+        s.fps = m_scene->fps;
+        s.frameCount = m_scene->frameCount;
+        s.background = m_scene->backgroundColor;
+        for (Layer *l : m_scene->layersInOrder())
+            s.exposures[l->uid] = l->exposure;
+        return s;
+    };
+    const SceneSettings before = capture();
+    m_scene->width = std::max(16, width);
+    m_scene->height = std::max(16, height);
+    m_scene->fps = std::clamp(fps, 1.0, 120.0);
+    m_scene->backgroundColor = background;
+    m_scene->setFrameCount(frameCount);
+    const SceneSettings after = capture();
+
+    auto apply = [this](const SceneSettings &s) {
+        m_scene->width = s.width;
+        m_scene->height = s.height;
+        m_scene->fps = s.fps;
+        m_scene->backgroundColor = s.background;
+        m_scene->frameCount = s.frameCount;
+        for (Layer *l : m_scene->layersInOrder()) {
+            auto it = s.exposures.find(l->uid);
+            if (it != s.exposures.end())
+                l->exposure = it->second;
+            l->exposure.resize(s.frameCount);
+        }
+        notifySceneSettingsChanged();
+    };
+    m_undo.push(new SnapshotCommand<SceneSettings>(tr("Scene Settings"), before, after, apply));
+}
+
+} // namespace wp

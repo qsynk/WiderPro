@@ -1,0 +1,121 @@
+#pragma once
+
+#include "tools/Tool.h"
+
+#include <QImage>
+#include <QPointer>
+#include <QTransform>
+#include <QWidget>
+
+namespace wp {
+
+class Document;
+class ToolManager;
+
+// The Camera View: shows the stage through a zoomable, rotatable, mirrorable
+// view, renders onion skins and drawing aids, and routes mouse/tablet input to
+// the active tool.
+class CanvasView : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit CanvasView(Document *doc, QWidget *parent = nullptr);
+    ~CanvasView() override;
+
+    void setToolManager(ToolManager *tools);
+    Document *document() const { return m_doc; }
+
+    // View transform ------------------------------------------------------
+    double zoom() const { return m_zoom; }
+    double rotation() const { return m_rotation; }
+    bool isMirrored() const { return m_mirror; }
+    void setZoom(double zoom); // Around the widget centre
+    void setZoomAt(double zoom, const QPointF &viewAnchor);
+    void setRotation(double degrees);
+    void setMirrored(bool mirrored);
+    void zoomIn();
+    void zoomOut();
+    void resetView(); // Fit the camera frame
+    void resetRotation();
+    void panBy(const QPointF &viewDelta);
+    void fitStageRect(const QRectF &stageRect); // Zoom/pan so the rect fills the view
+    void frameCurrentDrawing();
+
+    QTransform stageToView() const;
+    QTransform viewToStage() const;
+    QPointF mapToStage(const QPointF &view) const { return viewToStage().map(view); }
+    QPointF mapToView(const QPointF &stage) const { return stageToView().map(stage); }
+    double viewScale() const { return m_zoom; } // View pixels per stage unit
+    QPointF hoverStagePos() const { return m_hoverStage; }
+    bool isHovering() const { return m_hovering; }
+
+    // Forces the scene image to be redrawn on the next paint.
+    void invalidate();
+
+signals:
+    void viewChanged();
+    void hoverPositionChanged(const QPointF &stagePos);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void tabletEvent(QTabletEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
+    bool event(QEvent *event) override;
+
+private:
+    enum class Nav {
+        None,
+        Pan,
+        Rotate,
+        Zoom,
+    };
+
+    Tool *tool() const;
+    void renderScene();
+    void paintCameraFrame(QPainter &p);
+    void paintGrid(QPainter &p);
+    ToolEvent makeEvent(const QPointF &viewPos, Qt::MouseButton button, Qt::MouseButtons buttons,
+        Qt::KeyboardModifiers mods) const;
+    bool startNavigation(const QPointF &pos, Qt::MouseButton button, Qt::KeyboardModifiers mods);
+    void updateCursor();
+    void setHover(const QPointF &viewPos);
+    void cancelGesture();
+
+    Document *m_doc;
+    QPointer<ToolManager> m_tools;
+
+    double m_zoom = 0.5;
+    double m_rotation = 0.0;
+    bool m_mirror = false;
+    QPointF m_pan; // Offset of the stage origin from the widget centre
+
+    QImage m_cache;
+    bool m_dirty = true;
+
+    // Input state
+    bool m_toolPressed = false;
+    bool m_tabletDown = false;
+    bool m_spaceDown = false;
+    Nav m_nav = Nav::None;
+    QPointF m_navStart;
+    QPointF m_navPanStart;
+    double m_navRotationStart = 0;
+    double m_navZoomStart = 1;
+    double m_navAngleStart = 0;
+    QPointF m_hoverStage;
+    QPointF m_hoverView;
+    bool m_hovering = false;
+    bool m_initialView = false;
+};
+
+} // namespace wp

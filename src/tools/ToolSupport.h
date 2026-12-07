@@ -1,0 +1,103 @@
+#pragma once
+
+#include "core/Document.h"
+
+#include <QTransform>
+
+#include <optional>
+
+namespace wp {
+
+// Begin/commit helper for tools that edit the current drawing:
+//
+//   DrawingEdit edit(doc);
+//   if (!edit.begin(&err)) { showMessage(err); return; }
+//   edit.art().strokes.push_back(...);      // edit in place, repaint as you go
+//   edit.commit(tr("Brush Stroke"));        // one undo step (incl. drawing creation)
+//
+// When the cell is empty a new drawing is created; creation and the edit end
+// up in the same undo step. cancel() restores everything.
+class DrawingEdit {
+public:
+    explicit DrawingEdit(Document *doc = nullptr)
+        : m_doc(doc)
+    {
+    }
+    ~DrawingEdit();
+    DrawingEdit(const DrawingEdit &) = delete;
+    DrawingEdit &operator=(const DrawingEdit &) = delete;
+
+    void setDocument(Document *doc) { m_doc = doc; }
+    // Starts editing the drawing at the current frame on the current layer.
+    bool begin(QString *error = nullptr, bool createIfEmpty = true);
+    bool isActive() const { return m_active; }
+
+    Layer *layer() const;
+    Drawing *drawing() const;
+    ArtContent &art() const; // Current art layer of the drawing
+    ArtContent &art(ArtLayer a) const;
+    ArtMode artMode() const; // Vector or bitmap for the current art layer
+    ArtLayer artLayer() const { return m_artLayer; }
+    QTransform stageToLocal() const { return m_toLocal; }
+    QTransform localToStage() const { return m_toStage; }
+    QPointF toLocal(const QPointF &stage) const { return m_toLocal.map(stage); }
+    // Scale factor of stage units per drawing unit (for widths).
+    double stageScale() const;
+
+    // Notifies the canvas that the drawing changed during the edit (repaint).
+    void touch();
+    void commit(const QString &text);
+    void cancel();
+
+private:
+    Document *m_doc = nullptr;
+    bool m_active = false;
+    bool m_macroOpen = false;
+    Uid m_layer = 0;
+    QString m_name;
+    ArtLayer m_artLayer = ArtLayer::Line;
+    std::optional<Drawing> m_before;
+    QTransform m_toLocal;
+    QTransform m_toStage;
+};
+
+// Smooths raw pen input while drawing.
+//  Average:     rolling average of the last N samples (low lag).
+//  PullString:  the stroke follows the pen on a virtual string; it only moves
+//               when the string is taut, giving clean, tremor-free lines.
+class Stabilizer {
+public:
+    enum class Mode {
+        None = 0,
+        Average = 1,
+        PullString = 2,
+    };
+
+    void setMode(Mode mode) { m_mode = mode; }
+    Mode mode() const { return m_mode; }
+    // amount 0..1. Average: window size; PullString: string length (stage units
+    // are scaled by `stagePerPixel` so the feel doesn't change with zoom).
+    void setAmount(double amount) { m_amount = amount; }
+    double amount() const { return m_amount; }
+
+    void begin(const StrokePoint &first, double stagePerPixel);
+    // Feeds a raw sample; returns the stabilised points to append (0..n).
+    QVector<StrokePoint> add(const StrokePoint &raw);
+    // Points that bring the stroke to the pen's final position.
+    QVector<StrokePoint> finish();
+    StrokePoint lastRaw() const { return m_lastRaw; }
+    StrokePoint anchor() const { return m_anchor; }
+
+private:
+    Mode m_mode = Mode::Average;
+    double m_amount = 0.3;
+    double m_stagePerPixel = 1.0;
+    QVector<StrokePoint> m_window;
+    StrokePoint m_anchor;
+    StrokePoint m_lastRaw;
+};
+
+// Snaps a stage point to the scene grid if snapping is on.
+QPointF snapToGrid(const Document &doc, const QPointF &stage);
+
+} // namespace wp

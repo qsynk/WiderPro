@@ -1,0 +1,72 @@
+#pragma once
+
+#include "core/Scene.h"
+#include "core/ViewOptions.h"
+
+#include <QImage>
+#include <QPainter>
+
+#include <array>
+#include <functional>
+#include <optional>
+
+namespace wp {
+
+// How to draw one drawing (normal, onion skin, light table...).
+struct DrawingStyle {
+    double opacity = 1.0;
+    std::optional<QColor> tint; // Draw everything in this colour (onion-skin wash)
+    bool outlineOnly = false; // Skip fills and bitmaps
+    bool showInvisible = false; // Show invisible paint-boundary strokes
+    std::array<bool, kArtLayerCount> artVisible { true, true, true, true };
+};
+
+class Renderer {
+public:
+    struct Options {
+        bool drawBackground = true;
+        bool showInvisible = false;
+        // Light table: layers other than `focusLayer` are drawn at this opacity.
+        Uid focusLayer = 0;
+        double otherLayersOpacity = 1.0;
+        // Only the current art layer of the focus layer is drawn at full opacity.
+        std::optional<ArtLayer> focusArtLayer;
+        bool applyEffects = true;
+        // Optional filter: return false to skip a drawing layer.
+        std::function<bool(const Layer &)> filter;
+    };
+
+    // Draws one art layer / drawing in its local coordinates (the painter is
+    // already transformed into the drawing's space).
+    static void drawArt(QPainter &p, const ArtContent &art, const PaletteList &palettes,
+        const DrawingStyle &style = {});
+    static void drawDrawing(QPainter &p, const Drawing &drawing, const PaletteList &palettes,
+        const DrawingStyle &style = {});
+
+    // Draws all visible layers at `frame` in stage coordinates, using the
+    // painter's current transform as the stage-to-device mapping.
+    static void drawStage(QPainter &p, const Scene &scene, int frame, const Options &options);
+
+    // Draws one layer (and, for containers, its children) in stage coordinates.
+    static void drawLayer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+        const Options &options, double opacityFactor = 1.0);
+
+    // Onion skins of `layer` around `frame` (stage coordinates).
+    static void drawOnionSkins(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+        const OnionSkinSettings &settings);
+
+    // Final image of `frame` seen through the camera. `scale` resizes the output.
+    static QImage renderFrame(
+        const Scene &scene, int frame, double scale = 1.0, bool transparent = false);
+
+    // Small preview of a drawing (thumbnails), fitted into `size`.
+    static QImage renderThumbnail(const Drawing &drawing, const PaletteList &palettes,
+        const QSize &size, const QColor &background = Qt::white);
+
+    // Applies a layer effect to an image (premultiplied ARGB, device pixels).
+    // `pixelsPerUnit` converts effect sizes from scene units to pixels.
+    static void applyEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit);
+    static void boxBlur(QImage &image, int radius);
+};
+
+} // namespace wp

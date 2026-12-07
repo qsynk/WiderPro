@@ -1,0 +1,714 @@
+#include "canvas/CanvasView.h"
+
+#include "app/Preferences.h"
+#include "app/Theme.h"
+#include "core/Document.h"
+#include "guides/GuideMath.h"
+#include "render/Renderer.h"
+#include "tools/ToolManager.h"
+
+#include <QApplication>
+#include <QDateTime>
+#include <QKeyEvent>
+#include <QLineF>
+#include <QNativeGestureEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QTabletEvent>
+#include <QtMath>
+
+#include <cmath>
+
+namespace wp {
+
+namespace {
+    constexpr double kMinZoom = 0.02;
+    constexpr double kMaxZoom = 64.0;
+} // namespace
+
+CanvasView::CanvasView(Document *doc, QWidget *parent)
+    : QWidget(parent)
+    , m_doc(doc)
+{
+    setObjectName(QStringLiteral("canvas"));
+    setMouseTracking(true);
+    setTabletTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setAttribute(Qt::WA_AcceptTouchEvents, false);
+    setMinimumSize(200, 150);
+
+    auto dirty = [this]() { invalidate(); };
+    connect(doc, &Document::sceneChanged, this, dirty);
+    connect(doc, &Document::currentFrameChanged, this, [this]() {
+        cancelGesture();
+        invalidate();
+    });
+    connect(doc, &Document::currentLayerChanged, this, [this]() {
+        cancelGesture();
+        invalidate();
+    });
+    connect(doc, &Document::viewOptionsChanged, this, dirty);
+    connect(doc, &Document::onionSkinChanged, this, dirty);
+    connect(doc, &Document::documentReset, this, [this]() {
+        cancelGesture();
+        resetView();
+    });
+}
+
+CanvasView::~CanvasView() = default;
+
+void CanvasView::setToolManager(ToolManager *tools)
+{
+    m_tools = tools;
+    connect(tools, &ToolManager::currentToolChanged, this, [this](Tool *t) {
+        updateCursor();
+        update();
+        if (t)
+            connect(t, &Tool::overlayChanged, this, qOverload<>(&CanvasView::update),
+                Qt::UniqueConnection);
+    });
+    for (Tool *t : tools->tools())
+        connect(
+            t, &Tool::overlayChanged, this, qOverload<>(&CanvasView::update), Qt::UniqueConnection);
+    updateCursor();
+}
+
+Tool *CanvasView::tool() const
+{
+    return m_tools ? m_tools->currentTool() : nullptr;
+}
+
+void CanvasView::invalidate()
+{
+    m_dirty = true;
+    update();
+}
+
+// ---------------------------------------------------------------------------
+// View transform
+
+QTransform CanvasView::stageToView() const
+{
+    QTransform t;
+    t.translate(width() / 2.0 + m_pan.x(), height() / 2.0 + m_pan.y());
+    t.rotate(m_rotation);
+    t.scale(m_mirror ? -m_zoom : m_zoom, m_zoom);
+    return t;
+}
+
+QTransform CanvasView::viewToStage() const
+{
+    return stageToView().inverted();
+}
+
+void CanvasView::setZoom(double zoom)
+{
+    setZoomAt(zoom, QPointF(width() / 2.0, height() / 2.0));
+}
+
+void CanvasView::setZoomAt(double zoom, const QPointF &anchor)
+{
+    zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
+    if (qFuzzyCompare(zoom, m_zoom))
+        return;
+    const QPointF stagePt = mapToStage(anchor);
+    m_zoom = zoom;
+    m_pan += anchor - mapToView(stagePt);
+    invalidate();
+    emit viewChanged();
+}
+
+void CanvasView::setRotation(double degrees)
+{
+    degrees = std::fmod(degrees, 360.0);
+    if (degrees > 180)
+        degrees -= 360;
+    if (degrees < -180)
+        degrees += 360;
+    if (qFuzzyCompare(degrees + 1000, m_rotation + 1000))
+        return;
+    // Rotate around the widget centre.
+    const QPointF c(width() / 2.0, height() / 2.0);
+    const QPointF stagePt = mapToStage(c);
+    m_rotation = degrees;
+    m_pan += c - mapToView(stagePt);
+    invalidate();
+    emit viewChanged();
+}
+
+void CanvasView::setMirrored(bool mirrored)
+{
+    if (mirrored == m_mirror)
+        return;
+    const QPointF c(width() / 2.0, height() / 2.0);
+    const QPointF stagePt = mapToStage(c);
+    m_mirror = mirrored;
+    m_pan += c - mapToView(stagePt);
+    invalidate();
+    emit viewChanged();
+}
+
+void CanvasView::zoomIn()
+{
+    static const double steps[] = { 0.02, 0.05, 0.1, 0.125, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.5, 2,
+        3, 4, 6, 8, 12, 16, 24, 32, 48, 64 };
+    for (double s : steps)
+        if (s > m_zoom * 1.001) {
+            setZoom(s);
+            return;
+        }
+}
+
+void CanvasView::zoomOut()
+{
+    static const double steps[] = { 64, 48, 32, 24, 16, 12, 8, 6, 4, 3, 2, 1.5, 1, 0.75, 0.67, 0.5,
+        0.33, 0.25, 0.125, 0.1, 0.05, 0.02 };
+    for (double s : steps)
+        if (s < m_zoom * 0.999) {
+            setZoom(s);
+            return;
+        }
+}
+
+void CanvasView::fitStageRect(const QRectF &r)
+{
+    if (r.isEmpty() || width() < 10 || height() < 10)
+        return;
+    const double margin = 40;
+    m_rotation = 0;
+    m_zoom = std::clamp(
+        std::min((width() - margin * 2) / r.width(), (height() - margin * 2) / r.height()),
+        kMinZoom, kMaxZoom);
+    m_pan = QPointF(0, 0);
+    m_pan = QPointF(width() / 2.0, height() / 2.0) - mapToView(r.center());
+    invalidate();
+    emit viewChanged();
+}
+
+void CanvasView::resetView()
+{
+    const Scene &s = m_doc->scene();
+    const QRectF cam = s.camera.matrixAt(m_doc->currentFrame()).mapRect(s.cameraRect());
+    const bool mirror = m_mirror;
+    m_mirror = false;
+    fitStageRect(cam);
+    if (mirror) {
+        m_mirror = false;
+        emit viewChanged();
+    }
+}
+
+void CanvasView::resetRotation()
+{
+    setRotation(0);
+}
+
+void CanvasView::panBy(const QPointF &viewDelta)
+{
+    if (viewDelta.isNull())
+        return;
+    m_pan += viewDelta;
+    invalidate();
+    emit viewChanged();
+}
+
+void CanvasView::frameCurrentDrawing()
+{
+    Layer *l = m_doc->currentLayer();
+    const Drawing *d = m_doc->currentDrawing();
+    if (!l || !d || d->bounds().isEmpty()) {
+        resetView();
+        return;
+    }
+    fitStageRect(l->worldTransform(m_doc->currentFrame()).mapRect(d->bounds()));
+}
+
+// ---------------------------------------------------------------------------
+// Painting
+
+void CanvasView::renderScene()
+{
+    const qreal dpr = devicePixelRatioF();
+    const QSize px(int(width() * dpr), int(height() * dpr));
+    if (m_cache.size() != px) {
+        m_cache = QImage(px, QImage::Format_ARGB32_Premultiplied);
+        m_cache.setDevicePixelRatio(dpr);
+    }
+    m_cache.fill(Theme::colors().pasteboard);
+
+    const Scene &scene = m_doc->scene();
+    const int frame = m_doc->currentFrame();
+    const ViewOptions &view = m_doc->viewOptions();
+
+    QPainter p(&m_cache);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
+    p.setTransform(stageToView());
+
+    // Stage background inside the camera frame.
+    const QPolygonF camPoly = scene.camera.matrixAt(frame).map(QPolygonF(scene.cameraRect()));
+    p.setPen(Qt::NoPen);
+    p.setBrush(scene.backgroundColor);
+    p.drawPolygon(camPoly);
+
+    Renderer::Options opt;
+    opt.drawBackground = false;
+    opt.showInvisible = view.showInvisibleStrokes;
+    if (view.lightTable) {
+        opt.focusLayer = m_doc->currentLayerUid();
+        opt.otherLayersOpacity = view.lightTableOpacity;
+    }
+    if (view.showCurrentArtLayerOnly) {
+        opt.focusLayer = m_doc->currentLayerUid();
+        opt.focusArtLayer = m_doc->currentArtLayer();
+    }
+    for (auto it = scene.root->children.rbegin(); it != scene.root->children.rend(); ++it)
+        Renderer::drawLayer(p, scene, **it, frame, opt);
+
+    const OnionSkinSettings &onion = m_doc->onionSkin();
+    if (onion.enabled) {
+        if (onion.allLayers) {
+            for (Layer *l : scene.drawingLayers())
+                Renderer::drawOnionSkins(p, scene, *l, frame, onion);
+        } else if (Layer *l = m_doc->currentLayer()) {
+            Renderer::drawOnionSkins(p, scene, *l, frame, onion);
+        }
+    }
+    p.end();
+    m_dirty = false;
+}
+
+void CanvasView::paintCameraFrame(QPainter &p)
+{
+    const Scene &scene = m_doc->scene();
+    const int frame = m_doc->currentFrame();
+    const ViewOptions &view = m_doc->viewOptions();
+    const QTransform camToView = scene.camera.matrixAt(frame) * stageToView();
+    const QPolygonF cam = camToView.map(QPolygonF(scene.cameraRect()));
+
+    if (view.showCameraMask) {
+        QPainterPath outside;
+        outside.addRect(rect());
+        QPainterPath inside;
+        inside.addPolygon(cam);
+        inside.closeSubpath();
+        QColor mask = Theme::colors().pasteboard;
+        mask.setAlpha(150);
+        p.fillPath(outside.subtracted(inside), mask);
+    }
+    QPen border(Theme::colors().dark ? QColor(255, 255, 255, 90) : QColor(0, 0, 0, 110), 1);
+    border.setCosmetic(true);
+    p.setPen(border);
+    p.setBrush(Qt::NoBrush);
+    p.drawPolygon(cam);
+
+    if (view.showSafeAreas) {
+        QPen safe(QColor(80, 160, 255, 140), 1, Qt::DashLine);
+        safe.setCosmetic(true);
+        p.setPen(safe);
+        const QRectF r = scene.cameraRect();
+        for (double f : { 0.9, 0.8 }) {
+            const QRectF a(r.center() - QPointF(r.width() * f / 2, r.height() * f / 2),
+                QSizeF(r.width() * f, r.height() * f));
+            p.drawPolygon(camToView.map(QPolygonF(a)));
+        }
+        p.drawLine(camToView.map(QLineF(r.center() - QPointF(12, 0), r.center() + QPointF(12, 0))));
+        p.drawLine(camToView.map(QLineF(r.center() - QPointF(0, 12), r.center() + QPointF(0, 12))));
+    }
+}
+
+void CanvasView::paintGrid(QPainter &p)
+{
+    const ViewOptions &view = m_doc->viewOptions();
+    if (!view.showGrid)
+        return;
+    const Scene &scene = m_doc->scene();
+    const QTransform s2v = stageToView();
+    QColor c = Theme::colors().accent;
+    c.setAlpha(55);
+    QPen pen(c, 1);
+    pen.setCosmetic(true);
+    p.setPen(pen);
+
+    if (view.gridType == ViewOptions::GridType::Square) {
+        const double spacing = std::max(2.0, view.gridSpacing);
+        if (spacing * m_zoom < 4)
+            return;
+        const QRectF visible = viewToStage().mapRect(QRectF(rect()));
+        const double x0 = std::floor(visible.left() / spacing) * spacing;
+        const double y0 = std::floor(visible.top() / spacing) * spacing;
+        for (double x = x0; x <= visible.right(); x += spacing)
+            p.drawLine(s2v.map(QLineF(x, visible.top(), x, visible.bottom())));
+        for (double y = y0; y <= visible.bottom(); y += spacing)
+            p.drawLine(s2v.map(QLineF(visible.left(), y, visible.right(), y)));
+        return;
+    }
+    // Field chart: the camera width spans `fields` fields; 4:3 field cells.
+    const int fields = view.gridType == ViewOptions::GridType::Field12 ? 12 : 16;
+    const double stepX = scene.width / double(fields);
+    const double stepY = stepX * 0.75;
+    for (int i = -fields; i <= fields; ++i) {
+        const double x = i * stepX / 2.0;
+        p.drawLine(s2v.map(QLineF(x, -scene.height, x, scene.height)));
+        const double y = i * stepY / 2.0;
+        p.drawLine(s2v.map(QLineF(-scene.width, y, scene.width, y)));
+    }
+    QPen axis(QColor(255, 80, 80, 140), 1);
+    axis.setCosmetic(true);
+    p.setPen(axis);
+    p.drawLine(s2v.map(QLineF(-scene.width, 0, scene.width, 0)));
+    p.drawLine(s2v.map(QLineF(0, -scene.height, 0, scene.height)));
+}
+
+void CanvasView::paintEvent(QPaintEvent *)
+{
+    if (m_dirty || m_cache.isNull())
+        renderScene();
+    QPainter p(this);
+    p.drawImage(QPointF(0, 0), m_cache);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    paintCameraFrame(p);
+    paintGrid(p);
+
+    const Scene &scene = m_doc->scene();
+    if (m_doc->viewOptions().showGuides && !scene.guides.isEmpty())
+        guides::paint(p, scene.guides, stageToView(), QRectF(rect()),
+            tool() && tool()->id() == QLatin1String("guide"));
+
+    if (Tool *t = tool()) {
+        p.save();
+        t->paintOverlay(p, *this);
+        p.restore();
+        const double size = t->brushCursorSize();
+        if (m_hovering && size > 0 && m_nav == Nav::None) {
+            const double r = std::max(1.5, size * m_zoom / 2.0);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor(0, 0, 0, 160), 1));
+            p.drawEllipse(m_hoverView, r + 0.5, r + 0.5);
+            p.setPen(QPen(QColor(255, 255, 255, 200), 1));
+            p.drawEllipse(m_hoverView, r - 0.5, r - 0.5);
+        }
+    }
+}
+
+void CanvasView::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (!m_initialView && width() > 50) {
+        m_initialView = true;
+        resetView();
+    }
+    invalidate();
+}
+
+// ---------------------------------------------------------------------------
+// Input
+
+ToolEvent CanvasView::makeEvent(const QPointF &viewPos, Qt::MouseButton button,
+    Qt::MouseButtons buttons, Qt::KeyboardModifiers mods) const
+{
+    ToolEvent e;
+    e.viewPos = viewPos;
+    e.stagePos = mapToStage(viewPos);
+    e.button = button;
+    e.buttons = buttons;
+    e.modifiers = mods;
+    e.timestampMs = QDateTime::currentMSecsSinceEpoch();
+    return e;
+}
+
+void CanvasView::setHover(const QPointF &viewPos)
+{
+    m_hoverView = viewPos;
+    m_hoverStage = mapToStage(viewPos);
+    m_hovering = true;
+    emit hoverPositionChanged(m_hoverStage);
+}
+
+bool CanvasView::startNavigation(
+    const QPointF &pos, Qt::MouseButton button, Qt::KeyboardModifiers mods)
+{
+    Nav nav = Nav::None;
+    if (button == Qt::MiddleButton
+        || (button == Qt::LeftButton && m_spaceDown && !(mods & Qt::ControlModifier)))
+        nav = Nav::Pan;
+    else if (button == Qt::LeftButton && (mods & Qt::ControlModifier) && (mods & Qt::AltModifier))
+        nav = Nav::Rotate;
+    else if (button == Qt::LeftButton && m_spaceDown && (mods & Qt::ControlModifier))
+        nav = Nav::Zoom;
+    if (nav == Nav::None)
+        return false;
+    m_nav = nav;
+    m_navStart = pos;
+    m_navPanStart = m_pan;
+    m_navRotationStart = m_rotation;
+    m_navZoomStart = m_zoom;
+    const QPointF c(width() / 2.0, height() / 2.0);
+    m_navAngleStart = QLineF(c, pos).angle();
+    updateCursor();
+    return true;
+}
+
+void CanvasView::mousePressEvent(QMouseEvent *event)
+{
+    setFocus(Qt::MouseFocusReason);
+    if (event->source() != Qt::MouseEventNotSynthesized && m_tabletDown)
+        return; // Tablet already handled it
+    const QPointF pos = event->position();
+    setHover(pos);
+    if (startNavigation(pos, event->button(), event->modifiers()))
+        return;
+    if (Tool *t = tool()) {
+        m_toolPressed = true;
+        t->press(makeEvent(pos, event->button(), event->buttons(), event->modifiers()));
+    }
+}
+
+void CanvasView::mouseMoveEvent(QMouseEvent *event)
+{
+    if (event->source() != Qt::MouseEventNotSynthesized && m_tabletDown)
+        return;
+    const QPointF pos = event->position();
+    switch (m_nav) {
+    case Nav::Pan:
+        m_pan = m_navPanStart + (pos - m_navStart);
+        invalidate();
+        emit viewChanged();
+        return;
+    case Nav::Rotate: {
+        const QPointF c(width() / 2.0, height() / 2.0);
+        const double angle = QLineF(c, pos).angle();
+        setRotation(m_navRotationStart - (angle - m_navAngleStart));
+        return;
+    }
+    case Nav::Zoom: {
+        const double factor = std::pow(1.01, -(pos.y() - m_navStart.y()));
+        setZoomAt(m_navZoomStart * factor, m_navStart);
+        return;
+    }
+    case Nav::None:
+        break;
+    }
+    setHover(pos);
+    if (Tool *t = tool()) {
+        const ToolEvent e = makeEvent(pos, Qt::NoButton, event->buttons(), event->modifiers());
+        if (m_toolPressed)
+            t->move(e);
+        else
+            t->hover(e);
+    }
+    update();
+}
+
+void CanvasView::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->source() != Qt::MouseEventNotSynthesized && m_tabletDown)
+        return;
+    if (m_nav != Nav::None) {
+        m_nav = Nav::None;
+        updateCursor();
+        return;
+    }
+    if (m_toolPressed) {
+        m_toolPressed = false;
+        if (Tool *t = tool())
+            t->release(makeEvent(
+                event->position(), event->button(), event->buttons(), event->modifiers()));
+    }
+}
+
+void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    if (Tool *t = tool())
+        t->doubleClick(
+            makeEvent(event->position(), event->button(), event->buttons(), event->modifiers()));
+}
+
+void CanvasView::tabletEvent(QTabletEvent *event)
+{
+    const QPointF pos = event->position();
+    ToolEvent e = makeEvent(pos, event->button(), event->buttons(), event->modifiers());
+    e.isTablet = true;
+    e.rawPressure = float(event->pressure());
+    e.pressure = float(Preferences::instance()->mapPressure(event->pressure()));
+    e.tiltX = float(event->xTilt());
+    e.tiltY = float(event->yTilt());
+    e.rotation = float(event->rotation());
+    e.isEraserTip = event->pointerType() == QPointingDevice::PointerType::Eraser;
+
+    switch (event->type()) {
+    case QEvent::TabletPress:
+        event->accept();
+        setFocus(Qt::MouseFocusReason);
+        m_tabletDown = true;
+        setHover(pos);
+        if (startNavigation(pos, event->button(), event->modifiers()))
+            return;
+        if (Tool *t = tool()) {
+            m_toolPressed = true;
+            t->press(e);
+        }
+        return;
+    case QEvent::TabletMove:
+        event->accept();
+        if (m_nav != Nav::None) {
+            QMouseEvent fake(QEvent::MouseMove, pos, event->globalPosition(), Qt::NoButton,
+                event->buttons(), event->modifiers());
+            const bool wasDown = m_tabletDown;
+            m_tabletDown = false;
+            mouseMoveEvent(&fake);
+            m_tabletDown = wasDown;
+            return;
+        }
+        setHover(pos);
+        if (Tool *t = tool()) {
+            if (m_toolPressed)
+                t->move(e);
+            else
+                t->hover(e);
+        }
+        update();
+        return;
+    case QEvent::TabletRelease:
+        event->accept();
+        m_tabletDown = false;
+        if (m_nav != Nav::None) {
+            m_nav = Nav::None;
+            updateCursor();
+            return;
+        }
+        if (m_toolPressed) {
+            m_toolPressed = false;
+            if (Tool *t = tool())
+                t->release(e);
+        }
+        return;
+    default:
+        break;
+    }
+    QWidget::tabletEvent(event);
+}
+
+void CanvasView::wheelEvent(QWheelEvent *event)
+{
+    const QPoint pixel = event->pixelDelta();
+    const QPoint angle = event->angleDelta();
+    const bool zoomGesture = (event->modifiers() & Qt::ControlModifier) || pixel.isNull();
+    if (zoomGesture) {
+        const double steps = angle.y() / 120.0;
+        if (!qFuzzyIsNull(steps))
+            setZoomAt(m_zoom * std::pow(1.2, steps), event->position());
+    } else {
+        // Trackpad two-finger scroll pans.
+        m_pan += QPointF(pixel);
+        invalidate();
+        emit viewChanged();
+    }
+    event->accept();
+}
+
+bool CanvasView::event(QEvent *event)
+{
+    if (event->type() == QEvent::NativeGesture) {
+        auto *g = static_cast<QNativeGestureEvent *>(event);
+        if (g->gestureType() == Qt::ZoomNativeGesture) {
+            setZoomAt(m_zoom * (1.0 + g->value()), g->position());
+            return true;
+        }
+        if (g->gestureType() == Qt::RotateNativeGesture) {
+            setRotation(m_rotation - g->value());
+            return true;
+        }
+        if (g->gestureType() == Qt::SmartZoomNativeGesture) {
+            resetView();
+            return true;
+        }
+    }
+    if (event->type() == QEvent::ShortcutOverride) {
+        // Let the tool claim Enter/Escape/Delete while drawing.
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (m_toolPressed && (ke->key() == Qt::Key_Escape))
+            event->accept();
+    }
+    return QWidget::event(event);
+}
+
+void CanvasView::keyPressEvent(QKeyEvent *event)
+{
+    if (Tool *t = tool(); t && t->keyPress(event))
+        return;
+    if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+        m_spaceDown = true;
+        updateCursor();
+        return;
+    }
+    if (event->key() == Qt::Key_Escape) {
+        cancelGesture();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void CanvasView::keyReleaseEvent(QKeyEvent *event)
+{
+    if (Tool *t = tool(); t && t->keyRelease(event))
+        return;
+    if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+        m_spaceDown = false;
+        updateCursor();
+        return;
+    }
+    QWidget::keyReleaseEvent(event);
+}
+
+void CanvasView::enterEvent(QEnterEvent *event)
+{
+    m_hovering = true;
+    QWidget::enterEvent(event);
+}
+
+void CanvasView::leaveEvent(QEvent *event)
+{
+    m_hovering = false;
+    update();
+    QWidget::leaveEvent(event);
+}
+
+void CanvasView::focusOutEvent(QFocusEvent *event)
+{
+    m_spaceDown = false;
+    updateCursor();
+    QWidget::focusOutEvent(event);
+}
+
+void CanvasView::cancelGesture()
+{
+    if (m_toolPressed) {
+        m_toolPressed = false;
+        if (Tool *t = tool())
+            t->cancel();
+    } else if (Tool *t = tool()) {
+        t->cancel();
+    }
+    m_nav = Nav::None;
+}
+
+void CanvasView::updateCursor()
+{
+    if (m_nav == Nav::Pan) {
+        setCursor(Qt::ClosedHandCursor);
+    } else if (m_spaceDown) {
+        setCursor(Qt::OpenHandCursor);
+    } else if (m_nav == Nav::Rotate) {
+        setCursor(Qt::SizeAllCursor);
+    } else if (Tool *t = tool()) {
+        setCursor(t->brushCursorSize() > 0 ? QCursor(Qt::BlankCursor) : t->cursor());
+        if (t->brushCursorSize() > 0)
+            setCursor(Qt::CrossCursor);
+    } else {
+        setCursor(Qt::ArrowCursor);
+    }
+}
+
+} // namespace wp
