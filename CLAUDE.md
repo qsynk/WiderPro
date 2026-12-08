@@ -31,6 +31,12 @@ ctest --test-dir build --output-on-failure
 Smoke test the GUI headless: `xvfb-run -a -s "-screen 0 1400x900x24" build/src/WiderPro`
 (drive with `xdotool`, capture with `xwd -root -silent | convert xwd:- shot.png`).
 
+CI notes: keep an explicit job count on `cmake --build ... --parallel 4`. The
+Linux runners use Makefiles, where a bare `--parallel` means unlimited `make -j`
+and the runner dies of memory exhaustion ("runner has received a shutdown
+signal"). `concurrency: cancel-in-progress` cancels a run when a newer commit is
+pushed, so a "cancelled" run is not a failure.
+
 ## Code rules
 
 Read `docs/ARCHITECTURE.md` before changing code. In short: all scene edits go
