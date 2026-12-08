@@ -9,6 +9,7 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QHash>
 #include <QKeyEvent>
 #include <QLineF>
 #include <QNativeGestureEvent>
@@ -18,6 +19,7 @@
 #include <QtMath>
 
 #include <cmath>
+#include <functional>
 
 namespace wp {
 
@@ -39,7 +41,7 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     setMinimumSize(200, 150);
 
     auto dirty = [this]() { invalidate(); };
-    connect(doc, &Document::sceneChanged, this, dirty);
+    connect(doc, &Document::sceneChanged, this, &CanvasView::onSceneChanged);
     connect(doc, &Document::currentFrameChanged, this, [this]() {
         cancelGesture();
         invalidate();
@@ -227,59 +229,167 @@ void CanvasView::frameCurrentDrawing()
 // ---------------------------------------------------------------------------
 // Painting
 
+void CanvasView::onSceneChanged()
+{
+    // A change limited to the current layer only needs that layer redrawn.
+    const Uid scope = m_doc->changeScope();
+    if (scope && scope == m_doc->currentLayerUid() && m_split && m_splitLayer == scope && !m_dirty)
+        m_dirtyCurrent = true;
+    else
+        m_dirty = true;
+    update();
+}
+
+bool CanvasView::canSplitAround(const Layer *layer) const
+{
+    if (!layer || !(layer->isDrawingLayer() || layer->type == LayerType::Generator))
+        return false;
+    // Adjustment layers and composited parents mix layers together.
+    for (const Layer *p = layer->parent; p; p = p->parent)
+        if (p->blend != BlendMode::Normal
+            || std::any_of(p->effects.begin(), p->effects.end(),
+                [](const LayerEffect &e) { return e.enabled; }))
+            return false;
+    bool hasAdjustment = false;
+    m_doc->scene().forEachLayer([&](Layer *l) {
+        if (l->type == LayerType::Adjustment && l->visible)
+            hasAdjustment = true;
+    });
+    return !hasAdjustment;
+}
+
 void CanvasView::renderScene()
 {
     const qreal dpr = devicePixelRatioF();
     const QSize px(int(width() * dpr), int(height() * dpr));
-    if (m_cache.size() != px) {
-        m_cache = QImage(px, QImage::Format_ARGB32_Premultiplied);
-        m_cache.setDevicePixelRatio(dpr);
-    }
-    m_cache.fill(Theme::colors().pasteboard);
+    auto ensure = [&](QImage &img) {
+        if (img.size() != px) {
+            img = QImage(px, QImage::Format_ARGB32_Premultiplied);
+            img.setDevicePixelRatio(dpr);
+        }
+    };
 
     const Scene &scene = m_doc->scene();
     const int frame = m_doc->currentFrame();
     const ViewOptions &view = m_doc->viewOptions();
+    Layer *current = m_doc->currentLayer();
 
-    QPainter p(&m_cache);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
-    p.setTransform(stageToView());
-
-    // Stage background inside the camera frame.
-    const QPolygonF camPoly = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
-    p.setPen(Qt::NoPen);
-    p.setBrush(scene.backgroundColor);
-    p.drawPolygon(camPoly);
-
-    Renderer::Options opt;
-    opt.drawBackground = false;
-    opt.showInvisible = view.showInvisibleStrokes;
+    Renderer::Options base;
+    base.drawBackground = false;
+    base.showInvisible = view.showInvisibleStrokes;
     if (view.lightTable) {
-        opt.focusLayer = m_doc->currentLayerUid();
-        opt.otherLayersOpacity = view.lightTableOpacity;
+        base.focusLayer = m_doc->currentLayerUid();
+        base.otherLayersOpacity = view.lightTableOpacity;
     }
+    std::function<bool(const Layer &)> soloFilter;
     if (view.soloLayer) {
         if (const Layer *solo = scene.findLayer(view.soloLayer))
-            opt.filter = [solo](const Layer &l) { return &l == solo || solo->isAncestorOf(&l); };
+            soloFilter = [solo](const Layer &l) { return &l == solo || solo->isAncestorOf(&l); };
     }
     if (view.showCurrentArtLayerOnly) {
-        opt.focusLayer = m_doc->currentLayerUid();
-        opt.focusArtLayer = m_doc->currentArtLayer();
+        base.focusLayer = m_doc->currentLayerUid();
+        base.focusArtLayer = m_doc->currentArtLayer();
     }
-    Renderer::drawLayer(p, scene, *scene.root, frame, opt);
 
-    const OnionSkinSettings &onion = m_doc->onionSkin();
-    if (onion.enabled) {
+    auto begin = [&](QImage &img, QPainter &p) {
+        p.begin(&img);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
+        p.setTransform(stageToView());
+    };
+    auto drawOnion = [&](QPainter &p) {
+        const OnionSkinSettings &onion = m_doc->onionSkin();
+        if (!onion.enabled)
+            return;
         if (onion.allLayers) {
             for (Layer *l : scene.drawingLayers())
                 Renderer::drawOnionSkins(p, scene, *l, frame, onion);
-        } else if (Layer *l = m_doc->currentLayer()) {
-            Renderer::drawOnionSkins(p, scene, *l, frame, onion);
+        } else if (current) {
+            Renderer::drawOnionSkins(p, scene, *current, frame, onion);
         }
+    };
+    auto drawBackground = [&](QPainter &p) {
+        const QPolygonF camPoly = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
+        p.setPen(Qt::NoPen);
+        p.setBrush(scene.backgroundColor);
+        p.drawPolygon(camPoly);
+    };
+
+    const bool split = canSplitAround(current) && !m_doc->onionSkin().allLayers;
+    if (!split) {
+        ensure(m_current);
+        m_current.fill(Theme::colors().pasteboard);
+        QPainter p;
+        begin(m_current, p);
+        drawBackground(p);
+        Renderer::Options opt = base;
+        opt.filter = soloFilter;
+        Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+        drawOnion(p);
+        p.end();
+        m_below = QImage();
+        m_above = QImage();
+        m_split = false;
+        m_splitLayer = 0;
+        m_dirty = m_dirtyCurrent = false;
+        return;
     }
-    p.end();
-    m_dirty = false;
+
+    // Order of renderable layers, back to front.
+    QHash<const Layer *, int> order;
+    int counter = 0;
+    std::function<void(const Layer &)> walk = [&](const Layer &l) {
+        for (auto it = l.children.rbegin(); it != l.children.rend(); ++it) {
+            const Layer &c = **it;
+            if (c.isContainer())
+                walk(c);
+            else
+                order.insert(&c, counter++);
+        }
+    };
+    walk(*scene.root);
+    const int cur = order.value(current, -1);
+    auto rangeFilter = [&](auto pred) {
+        return [pred, &order, soloFilter](const Layer &l) {
+            if (soloFilter && !soloFilter(l))
+                return false;
+            return pred(order.value(&l, -1));
+        };
+    };
+
+    const bool all = m_dirty || !m_split || m_splitLayer != current->uid || m_below.size() != px;
+    if (all) {
+        ensure(m_below);
+        m_below.fill(Theme::colors().pasteboard);
+        QPainter p;
+        begin(m_below, p);
+        drawBackground(p);
+        Renderer::Options opt = base;
+        opt.filter = rangeFilter([cur](int i) { return i >= 0 && i < cur; });
+        Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+        p.end();
+
+        ensure(m_above);
+        m_above.fill(Qt::transparent);
+        begin(m_above, p);
+        opt.filter = rangeFilter([cur](int i) { return i > cur; });
+        Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+        p.end();
+    }
+    ensure(m_current);
+    m_current.fill(Qt::transparent);
+    {
+        QPainter p;
+        begin(m_current, p);
+        Renderer::Options opt = base;
+        opt.filter = rangeFilter([cur](int i) { return i == cur; });
+        Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+        drawOnion(p);
+        p.end();
+    }
+    m_split = true;
+    m_splitLayer = current->uid;
+    m_dirty = m_dirtyCurrent = false;
 }
 
 void CanvasView::paintCameraFrame(QPainter &p)
@@ -366,10 +476,14 @@ void CanvasView::paintGrid(QPainter &p)
 
 void CanvasView::paintEvent(QPaintEvent *)
 {
-    if (m_dirty || m_cache.isNull())
+    if (m_dirty || m_dirtyCurrent || m_current.isNull())
         renderScene();
     QPainter p(this);
-    p.drawImage(QPointF(0, 0), m_cache);
+    if (!m_below.isNull())
+        p.drawImage(QPointF(0, 0), m_below);
+    p.drawImage(QPointF(0, 0), m_current);
+    if (!m_above.isNull())
+        p.drawImage(QPointF(0, 0), m_above);
     p.setRenderHint(QPainter::Antialiasing, true);
     paintCameraFrame(p);
     paintGrid(p);
@@ -402,7 +516,13 @@ void CanvasView::resizeEvent(QResizeEvent *event)
         m_initialView = true;
         resetView();
     }
-    invalidate();
+    // Hidden widgets (grab(), offscreen export) can receive repeated resize
+    // events with an unchanged size; only a real size change drops the caches.
+    // (Qt sends those with an invalid oldSize(), so compare with our own.)
+    if (event->size() != m_lastSize) {
+        m_lastSize = event->size();
+        invalidate();
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -292,14 +292,27 @@ QIcon icon(const QString &name)
     QIcon result;
     if (f.open(QIODevice::ReadOnly)) {
         const QByteArray svg = f.readAll();
+        // Optional "<name>-active.svg": a different drawing (e.g. filled or
+        // duotone) shown when the button is checked/selected.
+        QByteArray activeSvg = svg;
+        QFile af(QStringLiteral(":/icons/%1-active.svg").arg(name));
+        if (af.open(QIODevice::ReadOnly))
+            activeSvg = af.readAll();
         const ThemeColors &c = Theme::colors();
-        auto recolor = [&](const QColor &col) {
-            QByteArray s = svg;
-            s.replace("#d0d4dc", col.name().toLatin1());
-            s.replace("#D0D4DC", col.name().toLatin1());
+        // Icons are drawn with #d0d4dc (main) and may use #8a90a0 (secondary
+        // tone) and #4f8cff (accent detail); each is mapped to the theme.
+        auto recolor = [&](QByteArray s, const QColor &main, const QColor &secondary) {
+            s.replace("#d0d4dc", main.name().toLatin1());
+            s.replace("#D0D4DC", main.name().toLatin1());
+            s.replace("#8a90a0", secondary.name().toLatin1());
+            s.replace("#8A90A0", secondary.name().toLatin1());
+            s.replace("#4f8cff", c.accent.name().toLatin1());
+            s.replace("#4F8CFF", c.accent.name().toLatin1());
             return s;
         };
-        result = QIcon(new SvgIconEngine(recolor(c.text), recolor(c.accent), recolor(c.textDim)));
+        result = QIcon(new SvgIconEngine(recolor(svg, c.text, c.textDim),
+            recolor(activeSvg, c.accent, c.accent.lighter(135)),
+            recolor(svg, c.textDim, c.textDim)));
     } else {
         QPixmap png(QStringLiteral(":/icons/%1.png").arg(name));
         if (!png.isNull())

@@ -10,6 +10,7 @@
 namespace wp {
 
 class Document;
+class Layer;
 class ToolManager;
 
 // The Camera View: shows the stage through a zoomable, rotatable, mirrorable
@@ -82,6 +83,8 @@ private:
 
     Tool *tool() const;
     void renderScene();
+    bool canSplitAround(const Layer *layer) const;
+    void onSceneChanged();
     void paintCameraFrame(QPainter &p);
     void paintGrid(QPainter &p);
     ToolEvent makeEvent(const QPointF &viewPos, Qt::MouseButton button, Qt::MouseButtons buttons,
@@ -99,8 +102,19 @@ private:
     bool m_mirror = false;
     QPointF m_pan; // Offset of the stage origin from the widget centre
 
-    QImage m_cache;
-    bool m_dirty = true;
+    // The stage is cached in three images so that while drawing only the
+    // current layer is re-rendered: everything behind it, the current layer
+    // (with its onion skins), and everything in front of it. When the scene
+    // can't be split (adjustment layers, effects on parents), m_current holds
+    // the whole stage and the others are empty.
+    QImage m_below;
+    QImage m_current;
+    QImage m_above;
+    QSize m_lastSize;
+    bool m_dirty = true; // Re-render all three
+    bool m_dirtyCurrent = false; // Re-render the current layer only
+    bool m_split = false; // Last render used the split caches
+    Uid m_splitLayer = 0; // Current layer when the caches were made
 
     // Input state
     bool m_toolPressed = false;

@@ -201,7 +201,9 @@ Layer *Document::layer(Uid uid) const
 
 void Document::notifyDrawingChanged(Uid layer, const QString &name)
 {
+    m_changeScope = layer;
     bump();
+    m_changeScope = 0;
     emit drawingChanged(layer, name);
 }
 
@@ -213,7 +215,9 @@ void Document::notifyExposureChanged(Uid layer)
 
 void Document::notifyLayerChanged(Uid layer)
 {
+    m_changeScope = layer;
     bump();
+    m_changeScope = 0;
     emit layerChanged(layer);
 }
 

@@ -42,6 +42,9 @@ public:
     const Scene &scene() const { return *m_scene; }
     QUndoStack *undoStack() { return &m_undo; }
     quint64 revision() const { return m_revision; } // Bumps on every scene change
+    // While sceneChanged() is being emitted: the layer the change is limited
+    // to (drawing edit or one layer's properties), or 0 for a wider change.
+    Uid changeScope() const { return m_changeScope; }
 
     // --- File ---------------------------------------------------------------
     QString filePath() const { return m_filePath; }
@@ -205,6 +208,7 @@ private:
     QUndoStack m_undo;
     QString m_filePath;
     quint64 m_revision = 1;
+    Uid m_changeScope = 0;
 
     int m_frame = 0;
     Uid m_currentLayer = 0;
