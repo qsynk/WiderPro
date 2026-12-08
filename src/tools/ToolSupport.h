@@ -38,6 +38,7 @@ public:
     ArtContent &art(ArtLayer a) const;
     ArtMode artMode() const; // Vector or bitmap for the current art layer
     ArtLayer artLayer() const { return m_artLayer; }
+    Uid subLayer() const { return m_subLayer; } // 0 = the art layer itself
     QTransform stageToLocal() const { return m_toLocal; }
     QTransform localToStage() const { return m_toStage; }
     QPointF toLocal(const QPointF &stage) const { return m_toLocal.map(stage); }
@@ -56,6 +57,7 @@ private:
     Uid m_layer = 0;
     QString m_name;
     ArtLayer m_artLayer = ArtLayer::Line;
+    Uid m_subLayer = 0;
     std::optional<Drawing> m_before;
     QTransform m_toLocal;
     QTransform m_toStage;

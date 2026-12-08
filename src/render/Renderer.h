@@ -32,6 +32,10 @@ public:
         // Only the current art layer of the focus layer is drawn at full opacity.
         std::optional<ArtLayer> focusArtLayer;
         bool applyEffects = true;
+        // Rendering for export: Notes sub-layers are left out, and Rough ones
+        // unless includeRoughs is set.
+        bool output = false;
+        bool includeRoughs = false;
         // Optional filter: return false to skip a drawing layer.
         std::function<bool(const Layer &)> filter;
     };
@@ -40,6 +44,11 @@ public:
     // already transformed into the drawing's space).
     static void drawArt(QPainter &p, const ArtContent &art, const PaletteList &palettes,
         const DrawingStyle &style = {});
+    // Draws a drawing with its layer's sub-layers (each in front of its anchor
+    // art layer). `focusArt` dims every other art layer (highlight mode).
+    static void drawCel(QPainter &p, const Layer &layer, const Drawing &drawing,
+        const PaletteList &palettes, const DrawingStyle &style, bool output = false,
+        bool includeRoughs = false, std::optional<ArtLayer> focusArt = {});
     static void drawDrawing(QPainter &p, const Drawing &drawing, const PaletteList &palettes,
         const DrawingStyle &style = {});
 

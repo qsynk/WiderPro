@@ -321,6 +321,14 @@ QJsonObject drawingToJson(const Drawing &d)
     for (const ArtContent &a : d.art)
         art.append(artToJson(a));
     QJsonObject o { { "name", d.name }, { "art", art } };
+    if (!d.subArt.empty()) {
+        QJsonObject sub;
+        for (const auto &kv : d.subArt)
+            if (!kv.second.isEmpty())
+                sub[idToString(kv.first)] = artToJson(kv.second);
+        if (!sub.isEmpty())
+            o["sub"] = sub;
+    }
     if (d.mark != DrawingMark::None)
         o["mark"] = int(d.mark);
     if (!d.pivot.isNull())
@@ -338,6 +346,10 @@ Drawing drawingFromJson(const QJsonObject &o)
     const QJsonArray art = o.value("art").toArray();
     for (int i = 0; i < kArtLayerCount && i < art.size(); ++i)
         d.art[size_t(i)] = artFromJson(art.at(i).toObject());
+    const QJsonObject sub = o.value("sub").toObject();
+    for (auto it = sub.begin(); it != sub.end(); ++it)
+        if (const quint64 id = idFromString(it.key()))
+            d.subArt[id] = artFromJson(it.value().toObject());
     return d;
 }
 
@@ -381,6 +393,31 @@ QJsonObject layerToJson(const Layer &l)
             drawings.append(drawingToJson(kv.second));
         o["drawings"] = drawings;
         o["exposure"] = exposureToJson(l.exposure);
+        if (!l.subLayers.isEmpty()) {
+            QJsonArray subs;
+            for (const SubLayerDef &d : l.subLayers)
+                subs.append(QJsonObject { { "uid", idToString(d.uid) }, { "name", d.name },
+                    { "role", int(d.role) }, { "anchor", int(d.anchor) }, { "mode", int(d.mode) },
+                    { "visible", d.visible }, { "locked", d.locked }, { "opacity", d.opacity } });
+            o["subLayers"] = subs;
+        }
+        if (!l.cellNotes.isEmpty()) {
+            QJsonObject notes;
+            for (auto it = l.cellNotes.cbegin(); it != l.cellNotes.cend(); ++it)
+                notes[QString::number(it.key())] = it.value();
+            o["cellNotes"] = notes;
+        }
+        if (!l.charts.isEmpty()) {
+            QJsonArray charts;
+            for (const InbetweenChart &c : l.charts) {
+                QJsonArray ticks;
+                for (double t : c.ticks)
+                    ticks.append(round3(t));
+                charts.append(QJsonObject {
+                    { "from", c.fromDrawing }, { "to", c.toDrawing }, { "ticks", ticks } });
+            }
+            o["charts"] = charts;
+        }
     }
     if (!l.children.empty()) {
         QJsonArray children;
@@ -414,6 +451,33 @@ std::unique_ptr<Layer> layerFromJson(const QJsonObject &o)
             l->drawings[d.name] = d;
     }
     l->exposure = exposureFromJson(o.value("exposure").toArray());
+    for (const QJsonValue &v : o.value("subLayers").toArray()) {
+        const QJsonObject so = v.toObject();
+        SubLayerDef d;
+        d.uid = idFromString(so.value("uid").toString());
+        if (!d.uid)
+            d.uid = newUid();
+        d.name = so.value("name").toString();
+        d.role = SubLayerDef::Role(std::clamp(so.value("role").toInt(), 0, 3));
+        d.anchor = ArtLayer(std::clamp(so.value("anchor").toInt(int(ArtLayer::Line)), 0, 3));
+        d.mode = ArtMode(std::clamp(so.value("mode").toInt(), 0, 1));
+        d.visible = so.value("visible").toBool(true);
+        d.locked = so.value("locked").toBool(false);
+        d.opacity = so.value("opacity").toDouble(1.0);
+        l->subLayers.push_back(d);
+    }
+    const QJsonObject notes = o.value("cellNotes").toObject();
+    for (auto it = notes.begin(); it != notes.end(); ++it)
+        l->cellNotes.insert(it.key().toInt(), it.value().toString());
+    for (const QJsonValue &v : o.value("charts").toArray()) {
+        const QJsonObject co = v.toObject();
+        InbetweenChart c;
+        c.fromDrawing = co.value("from").toString();
+        c.toDrawing = co.value("to").toString();
+        for (const QJsonValue &t : co.value("ticks").toArray())
+            c.ticks.push_back(t.toDouble());
+        l->charts.push_back(c);
+    }
     for (const QJsonValue &v : o.value("children").toArray())
         l->addChild(layerFromJson(v.toObject()));
     return l;
@@ -515,7 +579,28 @@ QJsonObject sceneToJson(const Scene &scene)
         { "height", scene.height }, { "fps", scene.fps }, { "frameCount", scene.frameCount },
         { "background", colorToString(scene.backgroundColor) }, { "palettes", palettes },
         { "camera", transformToJson(scene.camera) }, { "guides", guides }, { "layers", layers } };
-    return { { "format", "widerpro" }, { "version", kFormatVersion }, { "scene", s } };
+    QJsonObject sceneObj = s;
+    {
+        const Timesheet &ts = scene.timesheet;
+        QJsonArray dialogue;
+        for (const DialogueEntry &d : ts.dialogue)
+            dialogue.append(QJsonObject { { "uid", idToString(d.uid) }, { "start", d.start },
+                { "end", d.end }, { "speaker", d.speaker }, { "text", d.text } });
+        auto mapToJson = [](const QMap<int, QString> &m) {
+            QJsonObject o;
+            for (auto it = m.cbegin(); it != m.cend(); ++it)
+                o[QString::number(it.key())] = it.value();
+            return o;
+        };
+        sceneObj["timesheet"]
+            = QJsonObject { { "dialogue", dialogue }, { "camera", mapToJson(ts.cameraNotes) },
+                  { "memos", mapToJson(ts.memos) }, { "framesPerSheet", ts.framesPerSheet } };
+        const CutInfo &c = scene.cut;
+        sceneObj["cut"] = QJsonObject { { "title", c.title }, { "episode", c.episode },
+            { "part", c.part }, { "scene", c.scene }, { "cut", c.cut }, { "artist", c.artist },
+            { "memo", c.memo }, { "slate", c.slateOnRenders } };
+    }
+    return { { "format", "widerpro" }, { "version", kFormatVersion }, { "scene", sceneObj } };
 }
 
 std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
@@ -542,6 +627,40 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     scene->camera = transformFromJson(s.value("camera").toObject());
     for (const QJsonValue &v : s.value("guides").toArray())
         scene->guides.push_back(guideFromJson(v.toObject()));
+    {
+        const QJsonObject ts = s.value("timesheet").toObject();
+        for (const QJsonValue &v : ts.value("dialogue").toArray()) {
+            const QJsonObject d = v.toObject();
+            DialogueEntry e;
+            e.uid = idFromString(d.value("uid").toString());
+            if (!e.uid)
+                e.uid = newUid();
+            e.start = d.value("start").toInt();
+            e.end = d.value("end").toInt();
+            e.speaker = d.value("speaker").toString();
+            e.text = d.value("text").toString();
+            scene->timesheet.dialogue.push_back(e);
+        }
+        auto mapFromJson = [](const QJsonObject &o) {
+            QMap<int, QString> m;
+            for (auto it = o.begin(); it != o.end(); ++it)
+                m.insert(it.key().toInt(), it.value().toString());
+            return m;
+        };
+        scene->timesheet.cameraNotes = mapFromJson(ts.value("camera").toObject());
+        scene->timesheet.memos = mapFromJson(ts.value("memos").toObject());
+        scene->timesheet.framesPerSheet
+            = std::clamp(ts.value("framesPerSheet").toInt(144), 24, 1000);
+        const QJsonObject c = s.value("cut").toObject();
+        scene->cut.title = c.value("title").toString();
+        scene->cut.episode = c.value("episode").toString();
+        scene->cut.part = c.value("part").toString();
+        scene->cut.scene = c.value("scene").toString();
+        scene->cut.cut = c.value("cut").toString();
+        scene->cut.artist = c.value("artist").toString();
+        scene->cut.memo = c.value("memo").toString();
+        scene->cut.slateOnRenders = c.value("slate").toBool(false);
+    }
     for (const QJsonValue &v : s.value("layers").toArray())
         scene->root->addChild(layerFromJson(v.toObject()));
     scene->setFrameCount(scene->frameCount);

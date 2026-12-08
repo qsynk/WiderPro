@@ -120,6 +120,9 @@ bool Drawing::isEmpty() const
     for (const ArtContent &a : art)
         if (!a.isEmpty())
             return false;
+    for (const auto &kv : subArt)
+        if (!kv.second.isEmpty())
+            return false;
     return true;
 }
 
@@ -128,6 +131,8 @@ QRectF Drawing::bounds() const
     QRectF r;
     for (const ArtContent &a : art)
         r = r.united(a.bounds());
+    for (const auto &kv : subArt)
+        r = r.united(kv.second.bounds());
     return r;
 }
 

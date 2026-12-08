@@ -28,6 +28,14 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     Layer *l = m_doc->currentLayer();
     const int frame = m_doc->currentFrame();
     m_artLayer = m_doc->currentArtLayer();
+    m_subLayer = m_doc->currentSubLayer();
+    if (const SubLayerDef *def = l->subLayer(m_subLayer); def && def->locked) {
+        if (error)
+            *error
+                = QCoreApplication::translate("wp::DrawingEdit", "The sub-layer \"%1\" is locked.")
+                      .arg(def->name);
+        return false;
+    }
     Drawing *d = l->drawingAt(frame);
     m_macroOpen = false;
     if (!d) {
@@ -69,6 +77,11 @@ Drawing *DrawingEdit::drawing() const
 
 ArtContent &DrawingEdit::art() const
 {
+    if (m_subLayer) {
+        static ArtContent dummy;
+        Drawing *d = drawing();
+        return d ? d->subArt[m_subLayer] : dummy;
+    }
     return art(m_artLayer);
 }
 
@@ -82,7 +95,11 @@ ArtContent &DrawingEdit::art(ArtLayer a) const
 ArtMode DrawingEdit::artMode() const
 {
     Layer *l = layer();
-    return l ? l->artMode[size_t(int(m_artLayer))] : ArtMode::Vector;
+    if (!l)
+        return ArtMode::Vector;
+    if (const SubLayerDef *def = l->subLayer(m_subLayer))
+        return def->mode;
+    return l->artMode[size_t(int(m_artLayer))];
 }
 
 double DrawingEdit::stageScale() const

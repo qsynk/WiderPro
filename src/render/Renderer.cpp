@@ -130,6 +130,34 @@ void Renderer::drawDrawing(
             drawArt(p, drawing.art[size_t(i)], palettes, style);
 }
 
+void Renderer::drawCel(QPainter &p, const Layer &layer, const Drawing &drawing,
+    const PaletteList &palettes, const DrawingStyle &style, bool output, bool includeRoughs,
+    std::optional<ArtLayer> focusArt)
+{
+    for (int i = 0; i < kArtLayerCount; ++i) {
+        DrawingStyle s = style;
+        if (focusArt && ArtLayer(i) != *focusArt)
+            s.opacity *= 0.35;
+        if (style.artVisible[size_t(i)])
+            drawArt(p, drawing.art[size_t(i)], palettes, s);
+        // Sub-layers anchored on this art layer, back to front.
+        for (const SubLayerDef &def : layer.subLayers) {
+            if (int(def.anchor) != i || !def.visible)
+                continue;
+            if (output
+                && (def.role == SubLayerDef::Role::Notes
+                    || (def.role == SubLayerDef::Role::Rough && !includeRoughs)))
+                continue;
+            auto it = drawing.subArt.find(def.uid);
+            if (it == drawing.subArt.end() || it->second.isEmpty())
+                continue;
+            DrawingStyle ss = s;
+            ss.opacity *= std::clamp(def.opacity, 0.0, 1.0);
+            drawArt(p, it->second, palettes, ss);
+        }
+    }
+}
+
 void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
     const Options &options, double opacityFactor)
 {
@@ -168,16 +196,8 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     QPaintDevice *device = p.device();
 
     auto paintContent = [&](QPainter &target) {
-        if (isFocus && options.focusArtLayer) {
-            for (int i = 0; i < kArtLayerCount; ++i) {
-                DrawingStyle s = style;
-                if (ArtLayer(i) != *options.focusArtLayer)
-                    s.opacity = 0.35;
-                drawArt(target, drawing->art[size_t(i)], scene.palettes, s);
-            }
-        } else {
-            drawDrawing(target, *drawing, scene.palettes, style);
-        }
+        drawCel(target, layer, *drawing, scene.palettes, style, options.output,
+            options.includeRoughs, isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
     };
 
     if (!needsOffscreen || !device || device->width() <= 0
@@ -295,7 +315,7 @@ void Renderer::drawOnionSkins(
         style.outlineOnly = s.mode == OnionSkinSettings::Mode::Outline;
         p.save();
         p.setTransform(layer.worldTransform(skin.frame) * stage);
-        drawDrawing(p, *d, scene.palettes, style);
+        drawCel(p, layer, *d, scene.palettes, style);
         p.restore();
     }
 }
@@ -312,6 +332,7 @@ QImage Renderer::renderFrame(const Scene &scene, int frame, double scale, bool t
     p.setTransform(scene.cameraToOutput(frame, scale));
     Options opt;
     opt.drawBackground = false;
+    opt.output = true;
     for (auto it = scene.root->children.rbegin(); it != scene.root->children.rend(); ++it)
         drawLayer(p, scene, **it, frame, opt);
     p.end();

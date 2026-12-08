@@ -15,6 +15,9 @@ LayerProps LayerProps::from(const Layer &l)
     p.transform = l.transform;
     p.effects = l.effects;
     p.artMode = l.artMode;
+    p.subLayers = l.subLayers;
+    p.cellNotes = l.cellNotes;
+    p.charts = l.charts;
     p.type = l.type;
     return p;
 }
@@ -29,6 +32,9 @@ void LayerProps::applyTo(Layer &l) const
     l.transform = transform;
     l.effects = effects;
     l.artMode = artMode;
+    l.subLayers = subLayers;
+    l.cellNotes = cellNotes;
+    l.charts = charts;
     l.type = type;
 }
 

@@ -4,6 +4,7 @@
 #include "core/Guide.h"
 #include "core/Layer.h"
 #include "core/Palette.h"
+#include "core/Timesheet.h"
 
 #include <QColor>
 #include <QRectF>
@@ -36,6 +37,8 @@ public:
     // Camera: PosX/PosY pan, ScaleX zoom (ScaleY mirrors it), Rotation roll.
     LayerTransform camera;
     QVector<Guide> guides;
+    Timesheet timesheet;
+    CutInfo cut;
 
     QRectF cameraRect() const { return QRectF(-width / 2.0, -height / 2.0, width, height); }
     // Maps stage coordinates to output image pixels at `frame` (0,0 = top-left of the frame).

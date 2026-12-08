@@ -5,6 +5,7 @@
 #include "core/Types.h"
 
 #include <QColor>
+#include <QMap>
 #include <QPainter>
 #include <QStringList>
 #include <QVariantMap>
@@ -61,6 +62,38 @@ struct LayerEffect {
     static LayerEffect create(Type t); // With sensible default params
 };
 
+// An extra named layer inside every drawing (cel) of a drawing layer, like a
+// layer in an animation folder: rough, clean-up, colour-trace lines, notes...
+// Defined once per layer so hiding "Rough" hides the roughs of every cel.
+// It renders just in front of its anchor art layer.
+struct SubLayerDef {
+    enum class Role {
+        Normal,
+        Rough, // Sketch; left out of final renders unless asked
+        ColourTrace, // Colour separation lines (red = highlight, blue = shadow, green...)
+        Notes, // Instructions/annotations; never rendered in output
+    };
+
+    Uid uid = 0;
+    QString name;
+    Role role = Role::Normal;
+    ArtLayer anchor = ArtLayer::Line;
+    ArtMode mode = ArtMode::Vector;
+    bool visible = true;
+    bool locked = false;
+    double opacity = 1.0;
+
+    static QString roleName(Role r);
+};
+
+// In-between chart (中割りチャート) drawn next to a key drawing: where the
+// in-betweens sit between this key and the next one (0 = this key, 1 = next).
+struct InbetweenChart {
+    QString fromDrawing;
+    QString toDrawing;
+    QVector<double> ticks; // Positions of in-betweens, 0..1
+};
+
 class Layer {
 public:
     explicit Layer(LayerType type = LayerType::Drawing, const QString &name = {});
@@ -82,6 +115,9 @@ public:
     // --- Drawing layers --------------------------------------------------
     std::array<ArtMode, kArtLayerCount> artMode { ArtMode::Vector, ArtMode::Vector, ArtMode::Vector,
         ArtMode::Vector };
+    QVector<SubLayerDef> subLayers; // Extra sub-layers of every drawing, back to front
+    QMap<int, QString> cellNotes; // Timesheet action-column notes by frame (mouth shapes, marks)
+    QVector<InbetweenChart> charts; // In-between charts of key drawings
     std::map<QString, Drawing> drawings; // All cels of this element, by name
     QVector<QString> exposure; // Drawing name per frame ("" = empty cell)
 
@@ -122,6 +158,9 @@ public:
 
     // Deep copy. With newUids every layer gets a new uid (for duplication).
     std::unique_ptr<Layer> clone(bool newUids) const;
+
+    const SubLayerDef *subLayer(Uid uid) const;
+    SubLayerDef *subLayer(Uid uid);
 };
 
 } // namespace wp

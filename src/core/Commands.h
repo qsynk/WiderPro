@@ -20,6 +20,7 @@ enum CommandId {
     CmdCamera,
     CmdGuides,
     CmdExposure,
+    CmdTimesheet,
 };
 
 // Stores a before/after copy of some state and re-applies it on undo/redo.
@@ -69,6 +70,9 @@ struct LayerProps {
     LayerTransform transform;
     QVector<LayerEffect> effects;
     std::array<ArtMode, kArtLayerCount> artMode {};
+    QVector<SubLayerDef> subLayers;
+    QMap<int, QString> cellNotes;
+    QVector<InbetweenChart> charts;
     LayerType type = LayerType::Drawing;
 
     static LayerProps from(const Layer &l);

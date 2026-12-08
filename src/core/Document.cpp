@@ -122,7 +122,23 @@ void Document::setCurrentArtLayer(ArtLayer layer)
     if (layer == m_artLayer)
         return;
     m_artLayer = layer;
+    m_subLayer = 0;
     emit currentArtLayerChanged(layer);
+    emit sceneChanged();
+}
+
+Uid Document::currentSubLayer() const
+{
+    Layer *l = currentLayer();
+    return l && l->subLayer(m_subLayer) ? m_subLayer : 0;
+}
+
+void Document::setCurrentSubLayer(Uid uid)
+{
+    if (uid == m_subLayer)
+        return;
+    m_subLayer = uid;
+    emit currentSubLayerChanged(uid);
     emit sceneChanged();
 }
 
@@ -785,6 +801,82 @@ void Document::setSceneSettings(
         notifySceneSettingsChanged();
     };
     m_undo.push(new SnapshotCommand<SceneSettings>(tr("Scene Settings"), before, after, apply));
+}
+
+// ---------------------------------------------------------------------------
+// Timesheet, cut info, sub-layers
+
+void Document::modifyTimesheet(
+    const QString &text, const std::function<void(Timesheet &)> &fn, const QString &mergeKey)
+{
+    const Timesheet before = m_scene->timesheet;
+    fn(m_scene->timesheet);
+    auto apply = [this](const Timesheet &state) {
+        m_scene->timesheet = state;
+        bump();
+        emit timesheetChanged();
+    };
+    m_undo.push(new SnapshotCommand<Timesheet>(
+        text, before, m_scene->timesheet, apply, CmdTimesheet, mergeKey));
+}
+
+void Document::setCutInfo(const CutInfo &info)
+{
+    const CutInfo before = m_scene->cut;
+    m_scene->cut = info;
+    auto apply = [this](const CutInfo &state) {
+        m_scene->cut = state;
+        bump();
+        emit cutInfoChanged();
+    };
+    m_undo.push(new SnapshotCommand<CutInfo>(tr("Cut Information"), before, info, apply));
+}
+
+Uid Document::addSubLayer(
+    Uid layerUid, const QString &name, SubLayerDef::Role role, ArtLayer anchor, ArtMode mode)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || !l->isDrawingLayer())
+        return 0;
+    SubLayerDef def;
+    def.uid = newUid();
+    def.name = name;
+    def.role = role;
+    def.anchor = anchor;
+    def.mode = mode;
+    modifyLayer(
+        layerUid, tr("Add Sub-Layer"), [&](Layer &layer) { layer.subLayers.push_back(def); });
+    return def.uid;
+}
+
+void Document::removeSubLayer(Uid layerUid, Uid subLayer)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || !l->subLayer(subLayer))
+        return;
+    // Drawings keep the content (not rendered); undo brings the sub-layer back intact.
+    modifyLayer(layerUid, tr("Delete Sub-Layer"), [&](Layer &layer) {
+        layer.subLayers.erase(std::remove_if(layer.subLayers.begin(), layer.subLayers.end(),
+                                  [&](const SubLayerDef &d) { return d.uid == subLayer; }),
+            layer.subLayers.end());
+    });
+    if (m_subLayer == subLayer)
+        setCurrentSubLayer(0);
+}
+
+void Document::modifySubLayer(Uid layerUid, Uid subLayer, const QString &text,
+    const std::function<void(SubLayerDef &)> &fn, const QString &mergeKey)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || !l->subLayer(subLayer))
+        return;
+    modifyLayer(
+        layerUid, text,
+        [&](Layer &layer) {
+            if (SubLayerDef *d = layer.subLayer(subLayer))
+                fn(*d);
+        },
+        mergeKey);
 }
 
 } // namespace wp

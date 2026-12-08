@@ -308,9 +308,43 @@ std::unique_ptr<Layer> Layer::clone(bool newUids) const
     c->artMode = artMode;
     c->drawings = drawings;
     c->exposure = exposure;
+    c->subLayers = subLayers;
+    c->cellNotes = cellNotes;
+    c->charts = charts;
     for (const auto &child : children)
         c->addChild(child->clone(newUids));
     return c;
+}
+
+const SubLayerDef *Layer::subLayer(Uid id) const
+{
+    for (const SubLayerDef &d : subLayers)
+        if (d.uid == id)
+            return &d;
+    return nullptr;
+}
+
+SubLayerDef *Layer::subLayer(Uid id)
+{
+    for (SubLayerDef &d : subLayers)
+        if (d.uid == id)
+            return &d;
+    return nullptr;
+}
+
+QString SubLayerDef::roleName(Role r)
+{
+    switch (r) {
+    case Role::Normal:
+        return QCoreApplication::translate("wp", "Normal");
+    case Role::Rough:
+        return QCoreApplication::translate("wp", "Rough");
+    case Role::ColourTrace:
+        return QCoreApplication::translate("wp", "Colour Trace");
+    case Role::Notes:
+        return QCoreApplication::translate("wp", "Notes");
+    }
+    return {};
 }
 
 } // namespace wp

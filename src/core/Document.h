@@ -59,6 +59,10 @@ public:
     void setCurrentLayer(Uid uid);
     ArtLayer currentArtLayer() const { return m_artLayer; }
     void setCurrentArtLayer(ArtLayer layer);
+    // Sub-layer of the current layer that drawing tools edit (0 = the current
+    // art layer itself). See Layer::subLayers.
+    Uid currentSubLayer() const;
+    void setCurrentSubLayer(Uid uid);
     ColorId currentColor() const { return m_color; }
     void setCurrentColor(ColorId id);
     const ViewOptions &viewOptions() const { return m_view; }
@@ -141,6 +145,16 @@ public:
         const QString &mergeKey = {});
     void setSceneSettings(
         int width, int height, double fps, int frameCount, const QColor &background);
+    void modifyTimesheet(const QString &text, const std::function<void(Timesheet &)> &fn,
+        const QString &mergeKey = {});
+    void setCutInfo(const CutInfo &info);
+
+    // --- Sub-layers (cel layers) ----------------------------------------------
+    Uid addSubLayer(
+        Uid layer, const QString &name, SubLayerDef::Role role, ArtLayer anchor, ArtMode mode);
+    void removeSubLayer(Uid layer, Uid subLayer);
+    void modifySubLayer(Uid layer, Uid subLayer, const QString &text,
+        const std::function<void(SubLayerDef &)> &fn, const QString &mergeKey = {});
 
     // Groups several operations into one undo step.
     void beginMacro(const QString &text) { m_undo.beginMacro(text); }
@@ -174,6 +188,9 @@ signals:
     void currentFrameChanged(int frame);
     void currentLayerChanged(wp::Uid layer);
     void currentArtLayerChanged(wp::ArtLayer layer);
+    void currentSubLayerChanged(wp::Uid subLayer);
+    void timesheetChanged();
+    void cutInfoChanged();
     void currentColorChanged(wp::ColorId color);
     void viewOptionsChanged();
     void onionSkinChanged();
@@ -192,6 +209,7 @@ private:
     int m_frame = 0;
     Uid m_currentLayer = 0;
     ArtLayer m_artLayer = ArtLayer::Line;
+    Uid m_subLayer = 0;
     ColorId m_color = 0;
     ViewOptions m_view;
     OnionSkinSettings m_onion;

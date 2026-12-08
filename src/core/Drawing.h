@@ -9,6 +9,7 @@
 #include <QVector>
 
 #include <array>
+#include <map>
 
 namespace wp {
 
@@ -90,6 +91,9 @@ struct Drawing {
     QString name;
     DrawingMark mark = DrawingMark::None;
     std::array<ArtContent, kArtLayerCount> art;
+    // Content of the layer's extra sub-layers (see Layer::subLayers), by
+    // sub-layer uid. Missing entry = empty.
+    std::map<Uid, ArtContent> subArt;
     QPointF pivot; // Embedded pivot, drawing coordinates
 
     ArtContent &layer(ArtLayer a) { return art[int(a)]; }
