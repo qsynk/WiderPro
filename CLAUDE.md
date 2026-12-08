@@ -1,0 +1,40 @@
+# WiderPro — project notes for Claude
+
+WiderPro is a C++20 / Qt 6 Widgets 2D/3D animation application aimed at
+studio-quality Japanese anime production (layout → genga → douga → shiage →
+satsuei), traditional hand-drawn animation, 2D+3D hybrid work, compositing and
+VFX. Targets: Windows x64/ARM64 (primary), macOS universal, Linux x64/ARM64.
+
+## Decisions (from the owner)
+
+- Personal, private project; never distributed. The repo must stay private.
+  GPL code (including Blender's core) may be used directly.
+- Push directly to `main`. Every push must keep the 5 CI builds green
+  (`.github/workflows/build.yml`).
+- Sub-agents: **Haiku** for searching/exploration/research, **Sonnet** for
+  writing, editing and reviewing code. The lead session does the core
+  architecture and integration.
+- Long-term plan: `docs/ROADMAP.md`. Research: `docs/research/`.
+
+## Build
+
+Qt 6.8.3 via aqtinstall (`qtbase qtsvg icu` archives on Linux):
+
+```bash
+python3 -m pip install aqtinstall
+python3 -m aqt install-qt linux desktop 6.8.3 linux_gcc_64 --archives qtbase qtsvg icu -O ~/Qt
+cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=~/Qt/6.8.3/gcc_64
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Smoke test the GUI headless: `xvfb-run -a -s "-screen 0 1400x900x24" build/src/WiderPro`
+(drive with `xdotool`, capture with `xwd -root -silent | convert xwd:- shot.png`).
+
+## Code rules
+
+Read `docs/ARCHITECTURE.md` before changing code. In short: all scene edits go
+through `Document` (undoable), features register themselves
+(`WP_REGISTER_TOOL`, `WP_REGISTER_PANEL`, `WP_REGISTER_COMMAND`), no edits to
+`src/CMakeLists.txt` for new files, MSVC-portable C++, `tr()` for UI text,
+theme colours via `Theme::colors()`, icons via `wp::icon()`.

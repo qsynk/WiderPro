@@ -6,6 +6,17 @@ core for real paperless 2D animation; later phases add the studio-scale systems.
 
 Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 
+## Direction (December 2026)
+
+- Six-month build, daily sessions. Focus: **studio-quality Japanese anime**
+  (timesheet-centred genga/douga/shiage/satsuei pipeline), traditional
+  hand-drawn, 2D+3D hybrid, compositing/VFX, 1000+ layer scenes, raw
+  high-quality export and studio file interchange. See
+  `docs/research/VIDEO-ANALYSIS.md`.
+- 3D: built-in engine with our own UI; Blender's core may be used directly
+  (private personal project, GPL is fine).
+- GPU rendering through Qt RHI (D3D12/11, Metal, Vulkan/OpenGL).
+
 ## Chapter 2 — Workspace and views
 
 | View | Status | Notes |
