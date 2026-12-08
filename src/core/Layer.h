@@ -165,6 +165,7 @@ public:
     bool visible = true;
     bool locked = false;
     bool expanded = true; // Tree state in the timeline
+    bool shy = false; // Hidden from the timeline when "hide shy layers" is on
     QColor tagColor; // Invalid = no tag
     BlendMode blend = BlendMode::Normal;
     LayerTransform transform;

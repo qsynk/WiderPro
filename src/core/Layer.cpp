@@ -433,6 +433,7 @@ std::unique_ptr<Layer> Layer::clone(bool newUids) const
     c->visible = visible;
     c->locked = locked;
     c->expanded = expanded;
+    c->shy = shy;
     c->tagColor = tagColor;
     c->blend = blend;
     c->transform = transform;

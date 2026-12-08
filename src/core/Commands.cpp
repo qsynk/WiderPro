@@ -10,6 +10,7 @@ LayerProps LayerProps::from(const Layer &l)
     p.name = l.name;
     p.visible = l.visible;
     p.locked = l.locked;
+    p.shy = l.shy;
     p.tagColor = l.tagColor;
     p.blend = l.blend;
     p.transform = l.transform;
@@ -28,6 +29,7 @@ void LayerProps::applyTo(Layer &l) const
     l.name = name;
     l.visible = visible;
     l.locked = locked;
+    l.shy = shy;
     l.tagColor = tagColor;
     l.blend = blend;
     l.transform = transform;

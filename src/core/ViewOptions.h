@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/Types.h"
+
 #include <QColor>
 
 namespace wp {
@@ -49,6 +51,8 @@ struct ViewOptions {
     bool animateMode = true; // Transform changes create keyframes
     bool autoCreateDrawing = true; // Drawing on an empty cell creates a drawing
     bool showCurrentArtLayerOnly = false;
+    bool hideShyLayers = false; // Timeline/Layers panel hide layers marked shy
+    Uid soloLayer = 0; // When set, only this layer (and its parents) render in the canvas
 };
 
 } // namespace wp

@@ -399,7 +399,8 @@ QJsonObject layerToJson(const Layer &l)
 {
     QJsonObject o { { "uid", idToString(l.uid) }, { "name", l.name }, { "type", int(l.type) },
         { "visible", l.visible }, { "locked", l.locked }, { "expanded", l.expanded },
-        { "blend", int(l.blend) }, { "transform", transformToJson(l.transform) } };
+        { "shy", l.shy }, { "blend", int(l.blend) },
+        { "transform", transformToJson(l.transform) } };
     if (l.type == LayerType::Generator)
         o["generator"] = QJsonObject { { "type", int(l.generator.type) },
             { "params", paramsToJson(l.generator.params) } };
@@ -466,6 +467,7 @@ std::unique_ptr<Layer> layerFromJson(const QJsonObject &o)
     l->visible = o.value("visible").toBool(true);
     l->locked = o.value("locked").toBool(false);
     l->expanded = o.value("expanded").toBool(true);
+    l->shy = o.value("shy").toBool(false);
     l->blend = BlendMode(std::clamp(o.value("blend").toInt(), 0, int(BlendMode::Add)));
     if (o.contains("generator")) {
         const QJsonObject go = o.value("generator").toObject();

@@ -99,6 +99,11 @@ public:
     virtual void paintOverlay(QPainter &, const CanvasView &) { }
     // Tool Properties panel content (owned by the caller). Null = no options.
     virtual QWidget *createOptionsWidget(QWidget *) { return nullptr; }
+    // Compact single-row options shown in the tool options bar above the
+    // canvas (the 3-6 most used settings). Null = the bar shows the tool name
+    // and a button to open Tool Properties. Keep it in sync with the tool's
+    // settings (connect to optionsChanged to rebuild).
+    virtual QWidget *createOptionsBar(QWidget *) { return nullptr; }
     virtual bool handleEditAction(EditAction) { return false; }
 
     // Persisted per tool under "tools/<id>/". Called on startup/shutdown.

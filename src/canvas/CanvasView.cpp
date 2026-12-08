@@ -259,6 +259,10 @@ void CanvasView::renderScene()
         opt.focusLayer = m_doc->currentLayerUid();
         opt.otherLayersOpacity = view.lightTableOpacity;
     }
+    if (view.soloLayer) {
+        if (const Layer *solo = scene.findLayer(view.soloLayer))
+            opt.filter = [solo](const Layer &l) { return &l == solo || solo->isAncestorOf(&l); };
+    }
     if (view.showCurrentArtLayerOnly) {
         opt.focusLayer = m_doc->currentLayerUid();
         opt.focusArtLayer = m_doc->currentArtLayer();

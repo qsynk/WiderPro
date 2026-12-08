@@ -65,6 +65,7 @@ struct LayerProps {
     QString name;
     bool visible = true;
     bool locked = false;
+    bool shy = false;
     QColor tagColor;
     BlendMode blend = BlendMode::Normal;
     LayerTransform transform;

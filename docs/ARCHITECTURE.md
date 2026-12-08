@@ -151,3 +151,33 @@ Overlay (`ArtLayer` enum). Each art layer of a layer is `ArtMode::Vector` or
 Add `tests/tst_<area>.cpp` (QtTest, `QTEST_MAIN`). Tests run headless
 (`QT_QPA_PLATFORM=offscreen`). Test logic (Document operations, geometry,
 import/export) rather than pixels where possible.
+
+## Anime production model (v2)
+
+* **Cel sub-layers**: `Layer::subLayers` (`SubLayerDef`: name, role Normal /
+  Rough / ColourTrace / Notes, anchor art layer, vector/bitmap, visible, locked,
+  opacity) are shared by every drawing of the layer; each drawing stores their
+  content in `Drawing::subArt[uid]`. `Document::currentSubLayer()` (0 = the art
+  layer itself) is what `DrawingEdit::art()` edits. `Renderer::drawCel` draws a
+  drawing with its sub-layers; Notes (and Rough, unless asked) are left out of
+  renders (`Renderer::Options::output`). APIs: `addSubLayer`, `removeSubLayer`,
+  `modifySubLayer`, `setCurrentSubLayer`.
+* **Timesheet**: `Scene::timesheet` (dialogue entries, camera notes, memos;
+  `Document::modifyTimesheet`), per-layer `cellNotes` (mouth shapes, marks) and
+  `charts` (in-between charts) via `modifyLayer`; `Scene::cut` (`CutInfo`,
+  `Document::setCutInfo`); `secondsPlusFrames()`.
+* **Layer types**: `Adjustment` (its effects apply to everything below it in
+  the same parent) and `Generator` (`Layer::generator`, rendered by
+  `render/Generators.cpp`). Groups/pegs with effects or a blend mode composite
+  like precomps. `Layer::shy`, `ViewOptions::hideShyLayers`,
+  `ViewOptions::soloLayer`.
+* **Effects**: `LayerEffect::Type` covers basic and compositing effects;
+  extended ones are implemented in `render/Effects.cpp`
+  (`applyExtendedEffect`). `LayerEffect::paramSpecs(type)` and
+  `GeneratorSettings::paramSpecs(type)` describe parameters (`ParamSpec`: key,
+  label, kind Number/Color/Bool/Choice, range) so panels build editors
+  generically.
+* **Camera**: `Scene::cameraMatrixAt(frame)` includes `Scene::cameraShake`;
+  use it (not `camera.matrixAt`) wherever the rendered camera is needed.
+* **Tool options bar**: tools may implement `Tool::createOptionsBar()` (one
+  compact row of their most used options).
