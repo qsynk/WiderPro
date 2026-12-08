@@ -1,0 +1,475 @@
+#include "io/export/ExportWriters.h"
+
+#include "app/Preferences.h"
+#include "io/export/GifEncoder.h"
+#include "render/Renderer.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QPainter>
+#include <QSaveFile>
+#include <QStandardPaths>
+
+#include <algorithm>
+#include <cmath>
+
+namespace wp::io {
+
+namespace {
+
+QString tr(const char *s)
+{
+    return QCoreApplication::translate("wp::io::Export", s);
+}
+
+QRect opaqueBounds(const QImage &src)
+{
+    const QImage img = src.format() == QImage::Format_ARGB32_Premultiplied
+        ? src
+        : src.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    int minX = img.width(), minY = img.height(), maxX = -1, maxY = -1;
+    for (int y = 0; y < img.height(); ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
+            if (qAlpha(line[x]) == 0)
+                continue;
+            minX = std::min(minX, x);
+            maxX = std::max(maxX, x);
+            minY = std::min(minY, y);
+            maxY = std::max(maxY, y);
+        }
+    }
+    if (maxX < 0)
+        return QRect(0, 0, 1, 1);
+    return QRect(minX, minY, maxX - minX + 1, maxY - minY + 1);
+}
+
+QImage fitToSize(const QImage &img, const QSize &size, const QColor &bg)
+{
+    if (img.size() == size)
+        return img;
+    QImage out(size, QImage::Format_ARGB32_Premultiplied);
+    out.fill(bg);
+    QPainter p(&out);
+    p.drawImage(0, 0, img);
+    return out;
+}
+
+} // namespace
+
+QString exportFormatName(ExportFormat f)
+{
+    switch (f) {
+    case ExportFormat::PngSequence:
+        return tr("PNG image sequence");
+    case ExportFormat::SinglePng:
+        return tr("Single frame (PNG)");
+    case ExportFormat::SingleJpeg:
+        return tr("Single frame (JPEG)");
+    case ExportFormat::Gif:
+        return tr("Animated GIF");
+    case ExportFormat::SpriteSheet:
+        return tr("Sprite sheet (PNG + JSON)");
+    case ExportFormat::VideoMp4:
+        return tr("Video MP4 (H.264)");
+    case ExportFormat::VideoMov:
+        return tr("Video MOV (ProRes 4444, alpha)");
+    case ExportFormat::VideoWebm:
+        return tr("Video WebM (VP9)");
+    }
+    return {};
+}
+
+QString exportFormatExtension(ExportFormat f)
+{
+    switch (f) {
+    case ExportFormat::PngSequence:
+    case ExportFormat::SinglePng:
+    case ExportFormat::SpriteSheet:
+        return QStringLiteral("png");
+    case ExportFormat::SingleJpeg:
+        return QStringLiteral("jpg");
+    case ExportFormat::Gif:
+        return QStringLiteral("gif");
+    case ExportFormat::VideoMp4:
+        return QStringLiteral("mp4");
+    case ExportFormat::VideoMov:
+        return QStringLiteral("mov");
+    case ExportFormat::VideoWebm:
+        return QStringLiteral("webm");
+    }
+    return {};
+}
+
+bool exportFormatIsVideo(ExportFormat f)
+{
+    return f == ExportFormat::VideoMp4 || f == ExportFormat::VideoMov
+        || f == ExportFormat::VideoWebm;
+}
+
+bool exportFormatSupportsAlpha(ExportFormat f)
+{
+    return f == ExportFormat::PngSequence || f == ExportFormat::SinglePng || f == ExportFormat::Gif
+        || f == ExportFormat::SpriteSheet || f == ExportFormat::VideoMov;
+}
+
+QSize exportSize(const Scene &scene, double scale, bool evenDimensions)
+{
+    int w = std::max(1, int(std::lround(scene.width * scale)));
+    int h = std::max(1, int(std::lround(scene.height * scale)));
+    if (evenDimensions) {
+        w += w & 1;
+        h += h & 1;
+    }
+    return QSize(w, h);
+}
+
+QString stripExtension(const QString &path)
+{
+    const QFileInfo fi(path);
+    const QString suffix = fi.suffix();
+    if (suffix.isEmpty() || suffix.size() > 5)
+        return path;
+    return path.left(path.size() - suffix.size() - 1);
+}
+
+QString sequenceFileName(const QString &basePath, int frame, const QString &extension)
+{
+    return QStringLiteral("%1_%2.%3")
+        .arg(stripExtension(basePath))
+        .arg(frame + 1, 4, 10, QLatin1Char('0'))
+        .arg(extension);
+}
+
+SpriteSheet buildSpriteSheet(const QVector<QImage> &frames, const QStringList &names, double fps,
+    const SpriteSheetOptions &options, const QString &imageFileName)
+{
+    SpriteSheet out;
+    const int n = int(frames.size());
+    if (n == 0)
+        return out;
+    const int pad = std::max(0, options.padding);
+    const QSize source = frames[0].size();
+
+    QVector<QRect> trims(n);
+    QSize cell(1, 1);
+    for (int i = 0; i < n; ++i) {
+        trims[i] = options.trim ? opaqueBounds(frames[i]) : QRect(QPoint(0, 0), frames[i].size());
+        cell.setWidth(std::max(cell.width(), trims[i].width()));
+        cell.setHeight(std::max(cell.height(), trims[i].height()));
+    }
+    int cols = options.columns > 0 ? options.columns
+                                   : int(std::ceil(std::sqrt(double(n))));
+    cols = std::clamp(cols, 1, n);
+    const int rows = (n + cols - 1) / cols;
+    const QSize sheet(pad + cols * (cell.width() + pad), pad + rows * (cell.height() + pad));
+
+    out.image = QImage(sheet, QImage::Format_ARGB32_Premultiplied);
+    out.image.fill(Qt::transparent);
+    QPainter p(&out.image);
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+
+    QJsonObject framesObj;
+    for (int i = 0; i < n; ++i) {
+        const int col = i % cols, row = i / cols;
+        const QPoint pos(pad + col * (cell.width() + pad), pad + row * (cell.height() + pad));
+        p.drawImage(pos, frames[i], trims[i]);
+        const QString name = i < names.size() ? names[i] : QStringLiteral("frame_%1").arg(i + 1);
+        const bool trimmed = trims[i].size() != frames[i].size();
+        framesObj.insert(name,
+            QJsonObject {
+                { "frame",
+                    QJsonObject { { "x", pos.x() }, { "y", pos.y() }, { "w", trims[i].width() },
+                        { "h", trims[i].height() } } },
+                { "rotated", false },
+                { "trimmed", trimmed },
+                { "spriteSourceSize",
+                    QJsonObject { { "x", trims[i].x() }, { "y", trims[i].y() },
+                        { "w", trims[i].width() }, { "h", trims[i].height() } } },
+                { "sourceSize",
+                    QJsonObject { { "w", frames[i].width() }, { "h", frames[i].height() } } },
+            });
+    }
+    p.end();
+
+    QJsonArray order;
+    for (int i = 0; i < n; ++i)
+        order.append(i < names.size() ? names[i] : QStringLiteral("frame_%1").arg(i + 1));
+
+    out.json = QJsonObject {
+        { "frames", framesObj },
+        { "meta",
+            QJsonObject {
+                { "app", "WiderPro" },
+                { "image", imageFileName },
+                { "format", "RGBA8888" },
+                { "size", QJsonObject { { "w", sheet.width() }, { "h", sheet.height() } } },
+                { "frameSize", QJsonObject { { "w", source.width() }, { "h", source.height() } } },
+                { "scale", "1" },
+                { "fps", fps },
+                { "frameCount", n },
+                { "columns", cols },
+                { "rows", rows },
+                { "padding", pad },
+                { "trimmed", options.trim },
+                { "frameOrder", order },
+            } },
+    };
+    return out;
+}
+
+QString findFfmpeg()
+{
+    const QString configured = Preferences::instance()->value(QStringLiteral("export/ffmpegPath")).toString();
+    if (!configured.isEmpty() && QFileInfo(configured).isFile())
+        return configured;
+    return QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+}
+
+QString ffmpegMissingMessage()
+{
+    return tr("Video export needs FFmpeg, which was not found.\n\n"
+              "Install it (for example from ffmpeg.org, or with winget, Homebrew or your package "
+              "manager) so that \"ffmpeg\" is on the PATH, or set the full path to the executable "
+              "in Preferences (key \"export/ffmpegPath\").");
+}
+
+QStringList ffmpegArguments(ExportFormat format, const QSize &size, double fps, const QString &out)
+{
+    QStringList a { "-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt",
+        "rgba", "-s", QStringLiteral("%1x%2").arg(size.width()).arg(size.height()), "-r",
+        QString::number(fps, 'f', 4), "-i", "-" };
+    switch (format) {
+    case ExportFormat::VideoMp4:
+        a << "-c:v" << "libx264" << "-pix_fmt" << "yuv420p" << "-crf" << "18" << "-preset"
+          << "medium" << "-movflags" << "+faststart";
+        break;
+    case ExportFormat::VideoMov:
+        a << "-c:v" << "prores_ks" << "-profile:v" << "4444" << "-pix_fmt" << "yuva444p10le"
+          << "-vendor" << "apl0";
+        break;
+    case ExportFormat::VideoWebm:
+        a << "-c:v" << "libvpx-vp9" << "-pix_fmt" << "yuv420p" << "-b:v" << "0" << "-crf" << "30";
+        break;
+    default:
+        break;
+    }
+    a << out;
+    return a;
+}
+
+FfmpegPipe::FfmpegPipe() = default;
+
+FfmpegPipe::~FfmpegPipe()
+{
+    abort();
+}
+
+bool FfmpegPipe::start(const QString &ffmpeg, const QStringList &args)
+{
+    m_proc = std::make_unique<QProcess>();
+    m_proc->setProcessChannelMode(QProcess::MergedChannels);
+    m_proc->start(ffmpeg, args);
+    if (!m_proc->waitForStarted(10000)) {
+        m_error = tr("Could not start FFmpeg (%1).").arg(ffmpeg);
+        m_proc.reset();
+        return false;
+    }
+    return true;
+}
+
+bool FfmpegPipe::writeFrame(const QImage &frame)
+{
+    if (!m_proc)
+        return false;
+    const QImage rgba = frame.convertToFormat(QImage::Format_RGBA8888);
+    const qsizetype rowBytes = qsizetype(rgba.width()) * 4;
+    for (int y = 0; y < rgba.height(); ++y) {
+        const char *line = reinterpret_cast<const char *>(rgba.constScanLine(y));
+        qsizetype off = 0;
+        while (off < rowBytes) {
+            const qint64 w = m_proc->write(line + off, rowBytes - off);
+            if (w < 0 || m_proc->state() != QProcess::Running) {
+                m_error = QString::fromLocal8Bit(m_proc->readAll()).trimmed();
+                if (m_error.isEmpty())
+                    m_error = tr("FFmpeg stopped unexpectedly.");
+                return false;
+            }
+            off += qsizetype(w);
+        }
+        if (m_proc->bytesToWrite() > (1 << 22) && !m_proc->waitForBytesWritten(30000)) {
+            m_error = tr("FFmpeg stopped responding.");
+            return false;
+        }
+        m_proc->readAll(); // Keep the output pipe drained
+    }
+    return true;
+}
+
+bool FfmpegPipe::finish()
+{
+    if (!m_proc)
+        return false;
+    m_proc->closeWriteChannel();
+    if (!m_proc->waitForFinished(120000)) {
+        m_proc->kill();
+        m_error = tr("FFmpeg did not finish in time.");
+        return false;
+    }
+    const QString log = QString::fromLocal8Bit(m_proc->readAll()).trimmed();
+    if (m_proc->exitStatus() != QProcess::NormalExit || m_proc->exitCode() != 0) {
+        m_error = log.isEmpty() ? tr("FFmpeg reported an error.") : log;
+        return false;
+    }
+    return true;
+}
+
+void FfmpegPipe::abort()
+{
+    if (m_proc && m_proc->state() != QProcess::NotRunning) {
+        m_proc->kill();
+        m_proc->waitForFinished(2000);
+    }
+    m_proc.reset();
+}
+
+bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &progress,
+    QString *error, bool *cancelled)
+{
+    auto fail = [&](const QString &msg) {
+        if (error)
+            *error = msg;
+        return false;
+    };
+    if (cancelled)
+        *cancelled = false;
+    if (s.path.isEmpty())
+        return fail(tr("Choose an output file first."));
+
+    const bool single = s.format == ExportFormat::SinglePng || s.format == ExportFormat::SingleJpeg;
+    const int first = std::clamp(s.from, 0, std::max(0, scene.frameCount - 1));
+    const int last = single ? first : std::clamp(s.to, first, std::max(0, scene.frameCount - 1));
+    const int total = last - first + 1;
+    const bool video = exportFormatIsVideo(s.format);
+    const bool alpha = s.transparent && exportFormatSupportsAlpha(s.format);
+    const QSize size = exportSize(scene, s.scale, video);
+    const QString ext = exportFormatExtension(s.format);
+
+    if (!QDir().mkpath(QFileInfo(s.path).absolutePath()))
+        return fail(tr("Could not create the output folder."));
+
+    auto render = [&](int frame) {
+        QImage img = Renderer::renderFrame(scene, frame, s.scale, alpha);
+        const QColor bg = alpha ? QColor(Qt::transparent) : scene.backgroundColor;
+        return fitToSize(img, size, bg);
+    };
+    auto report = [&](int done) {
+        if (progress && !progress(done, total)) {
+            if (cancelled)
+                *cancelled = true;
+            return false;
+        }
+        return true;
+    };
+
+    switch (s.format) {
+    case ExportFormat::PngSequence:
+        for (int f = first; f <= last; ++f) {
+            const QString file = sequenceFileName(s.path, f, ext);
+            if (!render(f).save(file, "PNG"))
+                return fail(tr("Could not write %1").arg(QDir::toNativeSeparators(file)));
+            if (!report(f - first + 1))
+                return false;
+        }
+        return true;
+    case ExportFormat::SinglePng:
+    case ExportFormat::SingleJpeg: {
+        const QImage img = render(first);
+        const bool ok = s.format == ExportFormat::SinglePng ? img.save(s.path, "PNG")
+                                                           : img.convertToFormat(QImage::Format_RGB32)
+                                                                 .save(s.path, "JPG", 95);
+        if (!ok)
+            return fail(tr("Could not write %1").arg(QDir::toNativeSeparators(s.path)));
+        report(1);
+        return true;
+    }
+    case ExportFormat::Gif: {
+        QSaveFile file(s.path);
+        if (!file.open(QIODevice::WriteOnly))
+            return fail(tr("Could not write %1").arg(QDir::toNativeSeparators(s.path)));
+        GifEncoder::Options o;
+        o.loop = s.gifLoop;
+        o.dither = s.gifDither;
+        o.transparent = alpha;
+        // One shared palette flickers less; keep it while the frames fit comfortably in memory.
+        o.globalPalette = qint64(size.width()) * size.height() * 4 * total < (qint64(400) << 20);
+        GifEncoder enc(&file, size, scene.fps, o);
+        for (int f = first; f <= last; ++f) {
+            if (!enc.addFrame(render(f)))
+                return fail(enc.error().isEmpty() ? tr("GIF encoding failed.") : enc.error());
+            if (!report(f - first + 1)) {
+                file.cancelWriting();
+                return false;
+            }
+        }
+        if (!enc.finish() || !file.commit())
+            return fail(enc.error().isEmpty() ? tr("Could not write the GIF file.") : enc.error());
+        return true;
+    }
+    case ExportFormat::SpriteSheet: {
+        QVector<QImage> frames;
+        QStringList names;
+        const QString base = QFileInfo(stripExtension(s.path)).fileName();
+        for (int f = first; f <= last; ++f) {
+            frames.push_back(render(f));
+            names.push_back(QStringLiteral("%1_%2").arg(base).arg(f + 1, 4, 10, QLatin1Char('0')));
+            if (!report(f - first + 1))
+                return false;
+        }
+        const QString png = stripExtension(s.path) + QStringLiteral(".png");
+        const QString jsonPath = stripExtension(s.path) + QStringLiteral(".json");
+        const SpriteSheet sheet = buildSpriteSheet(
+            frames, names, scene.fps, s.sprite, QFileInfo(png).fileName());
+        if (!sheet.isValid() || !sheet.image.save(png, "PNG"))
+            return fail(tr("Could not write %1").arg(QDir::toNativeSeparators(png)));
+        QSaveFile jf(jsonPath);
+        if (!jf.open(QIODevice::WriteOnly)
+            || jf.write(QJsonDocument(sheet.json).toJson(QJsonDocument::Indented)) < 0
+            || !jf.commit())
+            return fail(tr("Could not write %1").arg(QDir::toNativeSeparators(jsonPath)));
+        return true;
+    }
+    case ExportFormat::VideoMp4:
+    case ExportFormat::VideoMov:
+    case ExportFormat::VideoWebm: {
+        const QString ffmpeg = findFfmpeg();
+        if (ffmpeg.isEmpty())
+            return fail(ffmpegMissingMessage());
+        FfmpegPipe pipe;
+        if (!pipe.start(ffmpeg, ffmpegArguments(s.format, size, scene.fps, s.path)))
+            return fail(pipe.error());
+        for (int f = first; f <= last; ++f) {
+            if (!pipe.writeFrame(render(f))) {
+                const QString msg = pipe.error();
+                pipe.abort();
+                return fail(msg);
+            }
+            if (!report(f - first + 1)) {
+                pipe.abort();
+                QFile::remove(s.path);
+                return false;
+            }
+        }
+        if (!pipe.finish())
+            return fail(pipe.error());
+        return true;
+    }
+    }
+    return fail(tr("Unknown export format."));
+}
+
+} // namespace wp::io
