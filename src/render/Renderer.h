@@ -74,8 +74,15 @@ public:
 
     // Applies a layer effect to an image (premultiplied ARGB, device pixels).
     // `pixelsPerUnit` converts effect sizes from scene units to pixels.
-    static void applyEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit);
+    static void applyEffect(
+        QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame = 0);
     static void boxBlur(QImage &image, int radius);
+
+private:
+    static void drawContainer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+        const Options &options, double opacityFactor);
+    static void drawGenerator(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+        const Options &options, double opacityFactor);
 };
 
 } // namespace wp

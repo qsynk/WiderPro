@@ -18,6 +18,18 @@ namespace wp {
 // The whole animation: settings, palettes, layer tree, camera and guides.
 // Scene coordinates: pixels at 100% camera zoom, origin at the camera centre,
 // +x right, +y down.
+// Procedural camera shake (quake): smooth noise on the camera position and roll.
+struct CameraShake {
+    bool enabled = false;
+    double amplitude = 12.0; // Stage units (pixels at 100%)
+    double rotation = 0.5; // Degrees
+    double frequency = 12.0; // Shakes per second
+    int seed = 1;
+    int startFrame = 0;
+    int endFrame = -1; // -1 = until the end
+    double decay = 0.0; // 0 = constant; > 0 fades out towards endFrame
+};
+
 class Scene {
 public:
     Scene();
@@ -36,10 +48,13 @@ public:
     std::unique_ptr<Layer> root; // Invisible root group; its children are the top-level layers
     // Camera: PosX/PosY pan, ScaleX zoom (ScaleY mirrors it), Rotation roll.
     LayerTransform camera;
+    CameraShake cameraShake;
     QVector<Guide> guides;
     Timesheet timesheet;
     CutInfo cut;
 
+    // Camera transform at `frame` including camera shake (camera-local -> stage).
+    QTransform cameraMatrixAt(double frame) const;
     QRectF cameraRect() const { return QRectF(-width / 2.0, -height / 2.0, width, height); }
     // Maps stage coordinates to output image pixels at `frame` (0,0 = top-left of the frame).
     QTransform cameraToOutput(double frame, double outputScale = 1.0) const;

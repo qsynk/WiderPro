@@ -14,6 +14,7 @@ LayerProps LayerProps::from(const Layer &l)
     p.blend = l.blend;
     p.transform = l.transform;
     p.effects = l.effects;
+    p.generator = l.generator;
     p.artMode = l.artMode;
     p.subLayers = l.subLayers;
     p.cellNotes = l.cellNotes;
@@ -31,6 +32,7 @@ void LayerProps::applyTo(Layer &l) const
     l.blend = blend;
     l.transform = transform;
     l.effects = effects;
+    l.generator = generator;
     l.artMode = artMode;
     l.subLayers = subLayers;
     l.cellNotes = cellNotes;

@@ -19,10 +19,54 @@
 
 namespace wp {
 
+// Describes one parameter of an effect or generator so panels can build
+// editors generically.
+struct ParamSpec {
+    enum class Kind {
+        Number,
+        Color,
+        Bool,
+        Choice, // QString value, one of `choices`
+    };
+    QString key;
+    QString label;
+    Kind kind = Kind::Number;
+    double min = 0;
+    double max = 1;
+    int decimals = 0;
+    QStringList choices;
+};
+
 enum class LayerType {
     Drawing, // Holds drawings (cels) exposed over time
     Peg, // Transform-only parent: animates everything under it
     Group, // Folder that groups layers (also has a transform)
+    Adjustment, // Applies its effects to everything below it in the same parent
+    Generator, // Procedural content: para gradients, light leaks, particles...
+};
+QString layerTypeName(LayerType type);
+
+// Settings of a Generator layer (procedural content rendered per frame).
+struct GeneratorSettings {
+    enum class Type {
+        Gradient, // "Para": linear/radial colour gradient overlay. params: color1, color2, angle,
+                  // radial, centerX/Y, radius
+        Solid, // params: color
+        Noise, // Animated value noise. params: scale, contrast, color, seed, speed
+        LightLeak, // Soft animated colour blobs. params: color1, color2, intensity, speed, seed
+        Particles, // Sparkles/dust/snow/rain/fireworks. params: preset, count, size, speed, color,
+                   // seed, spread, gravity
+        SpeedLines, // Radial or parallel speed lines. params: mode, count, color, centerX/Y,
+                    // innerRadius, thickness, seed
+        LensFlare, // params: x, y, color, intensity, rays
+    };
+    Type type = Type::Gradient;
+    QVariantMap params;
+
+    static QString typeName(Type t);
+    static GeneratorSettings create(Type t); // Sensible defaults
+    static QVector<ParamSpec> paramSpecs(Type t);
+    static QVector<Type> allTypes();
 };
 
 enum class BlendMode {
@@ -53,6 +97,18 @@ struct LayerEffect {
         ColorAdjust, // params: brightness (-100..100), contrast (-100..100), saturation
                      // (-100..100), hue (-180..180)
         Tint, // params: color, amount (0..1)
+        // Satsuei / compositing effects (render/Effects.cpp)
+        Diffusion, // Soft glow (anime "diffusion"). params: radius, intensity, mode (0 screen, 1
+                   // lighten), threshold
+        Bloom, // Bright-pass glow. params: threshold (0..1), radius, intensity, color
+        ChromaticAberration, // params: amount (px), angle
+        FilmGrain, // params: amount, size, monochrome, animated
+        PaperTexture, // Paper/canvas grain over flat colour. params: amount, scale, seed
+        Vignette, // params: amount, softness, color
+        MotionBlur, // Directional blur. params: angle, distance
+        ColorGrade, // params: lift, gamma, gain (colours), saturation, temperature, tint
+        Outline, // Line around the alpha edge. params: width, color
+        Posterize, // params: levels
     };
     Type type = Type::Blur;
     bool enabled = true;
@@ -60,6 +116,8 @@ struct LayerEffect {
 
     static QString typeName(Type t);
     static LayerEffect create(Type t); // With sensible default params
+    static QVector<ParamSpec> paramSpecs(Type t);
+    static QVector<Type> allTypes();
 };
 
 // An extra named layer inside every drawing (cel) of a drawing layer, like a
@@ -111,6 +169,7 @@ public:
     BlendMode blend = BlendMode::Normal;
     LayerTransform transform;
     QVector<LayerEffect> effects;
+    GeneratorSettings generator; // Generator layers only
 
     // --- Drawing layers --------------------------------------------------
     std::array<ArtMode, kArtLayerCount> artMode { ArtMode::Vector, ArtMode::Vector, ArtMode::Vector,
@@ -126,7 +185,7 @@ public:
     // Children, front to back (index 0 is drawn on top, as in the timeline).
     std::vector<std::unique_ptr<Layer>> children;
 
-    bool isContainer() const { return type != LayerType::Drawing; }
+    bool isContainer() const { return type == LayerType::Peg || type == LayerType::Group; }
     bool isDrawingLayer() const { return type == LayerType::Drawing; }
     int indexInParent() const;
     int depth() const; // 0 for top-level layers

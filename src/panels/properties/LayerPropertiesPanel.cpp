@@ -7,8 +7,8 @@
 #include <QAction>
 #include <QButtonGroup>
 #include <QCheckBox>
-#include <QCoreApplication>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -49,8 +49,8 @@ namespace {
             100000, 1, " %", 100 },
         { Channel::ScaleY, QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Scale Y"), -100000,
             100000, 1, " %", 100 },
-        { Channel::Skew, QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Skew"), -89, 89, 2,
-            "°", 1 },
+        { Channel::Skew, QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Skew"), -89, 89, 2, "°",
+            1 },
         { Channel::PivotX, QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Pivot X"), -1e6, 1e6, 2,
             " px", 1 },
         { Channel::PivotY, QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Pivot Y"), -1e6, 1e6, 2,
@@ -205,9 +205,8 @@ void LayerPropertiesPanel::build()
 
     m_tag = new QComboBox;
     for (const TagColor &t : tagColors()) {
-        m_tag->addItem(QIcon(swatch(t.color)), QCoreApplication::translate(
-                                                   "wp::LayerPropertiesPanel", t.name),
-            t.color);
+        m_tag->addItem(QIcon(swatch(t.color)),
+            QCoreApplication::translate("wp::LayerPropertiesPanel", t.name), t.color);
     }
     connect(m_tag, &QComboBox::activated, this, [this](int i) {
         if (!m_updating)
@@ -262,8 +261,8 @@ void LayerPropertiesPanel::build()
         connect(s, &KeyedSpin::keyToggled, this, [this, ch]() { toggleKey(ch); });
         tform->addWidget(QCoreApplication::translate("wp::LayerPropertiesPanel", r.label), s);
         if (ch == Channel::ScaleY) {
-            tform->addCheck(tr("Lock scale aspect"), m_lockAspect,
-                [this](bool on) { m_lockAspect = on; });
+            tform->addCheck(
+                tr("Lock scale aspect"), m_lockAspect, [this](bool on) { m_lockAspect = on; });
         }
     }
     v->addWidget(tform);
@@ -383,8 +382,8 @@ void LayerPropertiesPanel::setLayerLocked(bool locked)
     Layer *l = layer();
     if (!l || l->locked == locked)
         return;
-    editLayer(locked ? tr("Lock Layer") : tr("Unlock Layer"),
-        [locked](Layer &x) { x.locked = locked; });
+    editLayer(
+        locked ? tr("Lock Layer") : tr("Unlock Layer"), [locked](Layer &x) { x.locked = locked; });
 }
 
 void LayerPropertiesPanel::setTagColor(const QColor &color)
@@ -450,8 +449,8 @@ void LayerPropertiesPanel::toggleKey(Channel channel)
     const int f = m_doc->currentFrame();
     const bool has = l->transform.channel(channel).hasKey(f);
     m_selfEdit = true;
-    m_doc->modifyTransform(m_uid, has ? tr("Delete Keyframe") : tr("Insert Keyframe"),
-        [&](LayerTransform &t) {
+    m_doc->modifyTransform(
+        m_uid, has ? tr("Delete Keyframe") : tr("Insert Keyframe"), [&](LayerTransform &t) {
             AnimatedValue &a = t.channel(channel);
             if (has)
                 a.removeKey(f);
@@ -493,8 +492,8 @@ void LayerPropertiesPanel::rebuildArt()
         return;
     auto *form = new OptionsForm(m_artHost);
     form->addSection(tr("Art Layers"));
-    const ArtLayer order[] = { ArtLayer::Overlay, ArtLayer::Line, ArtLayer::Colour,
-        ArtLayer::Underlay };
+    const ArtLayer order[]
+        = { ArtLayer::Overlay, ArtLayer::Line, ArtLayer::Colour, ArtLayer::Underlay };
     for (ArtLayer art : order) {
         auto *row = new QWidget;
         auto *h = new QHBoxLayout(row);
@@ -504,7 +503,8 @@ void LayerPropertiesPanel::rebuildArt()
         group->setExclusive(true);
         const ArtMode mode = l->artMode[size_t(art)];
         const QString names[] = { tr("Vector"), tr("Bitmap") };
-        const QString icons[] = { QStringLiteral("actions/vector"), QStringLiteral("actions/bitmap") };
+        const QString icons[]
+            = { QStringLiteral("actions/vector"), QStringLiteral("actions/bitmap") };
         for (int i = 0; i < 2; ++i) {
             auto *b = new QToolButton(row);
             b->setCheckable(true);
@@ -594,31 +594,34 @@ void LayerPropertiesPanel::addParamEditors(OptionsForm *form, int index, const L
         form->addColor(label, fx.params.value(key).value<QColor>(),
             [this, index, key](const QColor &c) { setEffectParam(index, key, c); });
     };
-    switch (fx.type) {
-    case LayerEffect::Type::Blur:
-        slider(tr("Radius"), QStringLiteral("radius"), 0, 100, 1);
-        break;
-    case LayerEffect::Type::Glow:
-        slider(tr("Radius"), QStringLiteral("radius"), 0, 100, 1);
-        slider(tr("Intensity"), QStringLiteral("intensity"), 0, 2, 2);
-        color(tr("Colour"), QStringLiteral("color"));
-        break;
-    case LayerEffect::Type::DropShadow:
-        slider(tr("Offset X"), QStringLiteral("offsetX"), -100, 100, 1);
-        slider(tr("Offset Y"), QStringLiteral("offsetY"), -100, 100, 1);
-        slider(tr("Radius"), QStringLiteral("radius"), 0, 100, 1);
-        color(tr("Colour"), QStringLiteral("color"));
-        break;
-    case LayerEffect::Type::ColorAdjust:
-        slider(tr("Brightness"), QStringLiteral("brightness"), -100, 100, 0);
-        slider(tr("Contrast"), QStringLiteral("contrast"), -100, 100, 0);
-        slider(tr("Saturation"), QStringLiteral("saturation"), -100, 100, 0);
-        slider(tr("Hue"), QStringLiteral("hue"), -180, 180, 0);
-        break;
-    case LayerEffect::Type::Tint:
-        color(tr("Colour"), QStringLiteral("color"));
-        slider(tr("Amount"), QStringLiteral("amount"), 0, 1, 2);
-        break;
+    for (const ParamSpec &spec : LayerEffect::paramSpecs(fx.type)) {
+        switch (spec.kind) {
+        case ParamSpec::Kind::Number:
+            slider(spec.label, spec.key, spec.min, spec.max, spec.decimals);
+            break;
+        case ParamSpec::Kind::Color:
+            color(spec.label, spec.key);
+            break;
+        case ParamSpec::Kind::Bool: {
+            const QString key = spec.key;
+            form->addCheck(spec.label, fx.params.value(key).toBool(),
+                [this, index, key](bool v) { setEffectParam(index, key, v); });
+            break;
+        }
+        case ParamSpec::Kind::Choice: {
+            const QString key = spec.key;
+            const QVariant cur = fx.params.value(key);
+            int idx = cur.typeId() == QMetaType::QString ? int(spec.choices.indexOf(cur.toString()))
+                                                         : cur.toInt();
+            const QStringList choices = spec.choices;
+            const bool asIndex = cur.typeId() != QMetaType::QString;
+            form->addCombo(
+                spec.label, choices, std::max(0, idx), [this, index, key, choices, asIndex](int i) {
+                    setEffectParam(index, key, asIndex ? QVariant(i) : QVariant(choices.value(i)));
+                });
+            break;
+        }
+        }
     }
 }
 
@@ -639,8 +642,7 @@ void LayerPropertiesPanel::rebuildEffects()
     add->setPopupMode(QToolButton::InstantPopup);
     add->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto *menu = new QMenu(add);
-    const LayerEffect::Type types[] = { LayerEffect::Type::Blur, LayerEffect::Type::Glow,
-        LayerEffect::Type::DropShadow, LayerEffect::Type::ColorAdjust, LayerEffect::Type::Tint };
+    const QVector<LayerEffect::Type> types = LayerEffect::allTypes();
     for (LayerEffect::Type t : types) {
         QAction *a = menu->addAction(LayerEffect::typeName(t));
         connect(a, &QAction::triggered, this, [this, t]() { addEffect(t); });
@@ -662,9 +664,9 @@ void LayerPropertiesPanel::rebuildEffects()
         const LayerEffect &fx = l->effects[i];
         auto *card = new QFrame;
         card->setObjectName(QStringLiteral("effectCard"));
-        card->setStyleSheet(
-            QStringLiteral("#effectCard { background: %1; border: 1px solid %2; border-radius: 6px; }")
-                .arg(c.panelAlt.name(), c.border.name()));
+        card->setStyleSheet(QStringLiteral(
+            "#effectCard { background: %1; border: 1px solid %2; border-radius: 6px; }")
+                                .arg(c.panelAlt.name(), c.border.name()));
         auto *cv = new QVBoxLayout(card);
         cv->setContentsMargins(8, 6, 8, 4);
         cv->setSpacing(2);
@@ -676,8 +678,8 @@ void LayerPropertiesPanel::rebuildEffects()
         hr->addWidget(en, 1);
         auto *up = miniButton(card, {}, QStringLiteral("▲"), tr("Move effect up"));
         auto *down = miniButton(card, {}, QStringLiteral("▼"), tr("Move effect down"));
-        auto *del = miniButton(card, QStringLiteral("actions/delete"), QStringLiteral("✕"),
-            tr("Remove effect"));
+        auto *del = miniButton(
+            card, QStringLiteral("actions/delete"), QStringLiteral("✕"), tr("Remove effect"));
         up->setEnabled(i > 0);
         down->setEnabled(i + 1 < l->effects.size());
         connect(up, &QToolButton::clicked, this, [this, i]() { moveEffect(i, -1); });
@@ -699,11 +701,10 @@ void LayerPropertiesPanel::rebuildEffects()
     }
 }
 
-WP_REGISTER_PANEL(
-    { "layerproperties", QT_TRANSLATE_NOOP("wp::Panels", "Layer Properties"),
-        Qt::RightDockWidgetArea, true, 20, "right-top",
-        [](const AppContext &ctx, QWidget *parent) -> QWidget * {
-            return new LayerPropertiesPanel(ctx, parent);
-        } })
+WP_REGISTER_PANEL({ "layerproperties", QT_TRANSLATE_NOOP("wp::Panels", "Layer Properties"),
+    Qt::RightDockWidgetArea, true, 20, "right-top",
+    [](const AppContext &ctx, QWidget *parent) -> QWidget * {
+        return new LayerPropertiesPanel(ctx, parent);
+    } })
 
 } // namespace wp

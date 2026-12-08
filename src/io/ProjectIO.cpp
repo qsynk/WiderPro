@@ -272,6 +272,31 @@ namespace {
         return out;
     }
 
+    QJsonObject paramsToJson(const QVariantMap &params)
+    {
+        QJsonObject out;
+        for (auto it = params.cbegin(); it != params.cend(); ++it) {
+            if (it.value().typeId() == QMetaType::QColor)
+                out[it.key()]
+                    = QJsonObject { { "color", colorToString(it.value().value<QColor>()) } };
+            else
+                out[it.key()] = QJsonValue::fromVariant(it.value());
+        }
+        return out;
+    }
+
+    QVariantMap paramsFromJson(const QJsonObject &o, QVariantMap defaults)
+    {
+        for (auto it = o.begin(); it != o.end(); ++it) {
+            if (it.value().isObject() && it.value().toObject().contains("color"))
+                defaults[it.key()]
+                    = colorFromString(it.value().toObject().value("color").toString());
+            else
+                defaults[it.key()] = it.value().toVariant();
+        }
+        return defaults;
+    }
+
     QJsonObject effectToJson(const LayerEffect &e)
     {
         QJsonObject params;
@@ -287,8 +312,8 @@ namespace {
 
     LayerEffect effectFromJson(const QJsonObject &o)
     {
-        LayerEffect e
-            = LayerEffect::create(LayerEffect::Type(std::clamp(o.value("type").toInt(), 0, 4)));
+        LayerEffect e = LayerEffect::create(LayerEffect::Type(
+            std::clamp(o.value("type").toInt(), 0, int(LayerEffect::Type::Posterize))));
         e.enabled = o.value("enabled").toBool(true);
         const QJsonObject params = o.value("params").toObject();
         for (auto it = params.begin(); it != params.end(); ++it) {
@@ -375,6 +400,9 @@ QJsonObject layerToJson(const Layer &l)
     QJsonObject o { { "uid", idToString(l.uid) }, { "name", l.name }, { "type", int(l.type) },
         { "visible", l.visible }, { "locked", l.locked }, { "expanded", l.expanded },
         { "blend", int(l.blend) }, { "transform", transformToJson(l.transform) } };
+    if (l.type == LayerType::Generator)
+        o["generator"] = QJsonObject { { "type", int(l.generator.type) },
+            { "params", paramsToJson(l.generator.params) } };
     if (l.tagColor.isValid())
         o["tag"] = colorToString(l.tagColor);
     if (!l.effects.isEmpty()) {
@@ -431,13 +459,20 @@ QJsonObject layerToJson(const Layer &l)
 std::unique_ptr<Layer> layerFromJson(const QJsonObject &o)
 {
     auto l = std::make_unique<Layer>(
-        LayerType(std::clamp(o.value("type").toInt(), 0, 2)), o.value("name").toString());
+        LayerType(std::clamp(o.value("type").toInt(), 0, int(LayerType::Generator))),
+        o.value("name").toString());
     if (const quint64 uid = idFromString(o.value("uid").toString()))
         l->uid = uid;
     l->visible = o.value("visible").toBool(true);
     l->locked = o.value("locked").toBool(false);
     l->expanded = o.value("expanded").toBool(true);
     l->blend = BlendMode(std::clamp(o.value("blend").toInt(), 0, int(BlendMode::Add)));
+    if (o.contains("generator")) {
+        const QJsonObject go = o.value("generator").toObject();
+        l->generator = GeneratorSettings::create(GeneratorSettings::Type(
+            std::clamp(go.value("type").toInt(), 0, int(GeneratorSettings::Type::LensFlare))));
+        l->generator.params = paramsFromJson(go.value("params").toObject(), l->generator.params);
+    }
     l->tagColor = colorFromString(o.value("tag").toString());
     l->transform = transformFromJson(o.value("transform").toObject());
     for (const QJsonValue &v : o.value("effects").toArray())
@@ -581,6 +616,13 @@ QJsonObject sceneToJson(const Scene &scene)
         { "camera", transformToJson(scene.camera) }, { "guides", guides }, { "layers", layers } };
     QJsonObject sceneObj = s;
     {
+        const CameraShake &cs = scene.cameraShake;
+        sceneObj["cameraShake"]
+            = QJsonObject { { "enabled", cs.enabled }, { "amplitude", cs.amplitude },
+                  { "rotation", cs.rotation }, { "frequency", cs.frequency }, { "seed", cs.seed },
+                  { "start", cs.startFrame }, { "end", cs.endFrame }, { "decay", cs.decay } };
+    }
+    {
         const Timesheet &ts = scene.timesheet;
         QJsonArray dialogue;
         for (const DialogueEntry &d : ts.dialogue)
@@ -625,6 +667,18 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     for (const QJsonValue &v : s.value("palettes").toArray())
         scene->palettes.palettes.push_back(paletteFromJson(v.toObject()));
     scene->camera = transformFromJson(s.value("camera").toObject());
+    {
+        const QJsonObject sh = s.value("cameraShake").toObject();
+        CameraShake &cs = scene->cameraShake;
+        cs.enabled = sh.value("enabled").toBool(false);
+        cs.amplitude = sh.value("amplitude").toDouble(cs.amplitude);
+        cs.rotation = sh.value("rotation").toDouble(cs.rotation);
+        cs.frequency = sh.value("frequency").toDouble(cs.frequency);
+        cs.seed = sh.value("seed").toInt(cs.seed);
+        cs.startFrame = sh.value("start").toInt(cs.startFrame);
+        cs.endFrame = sh.value("end").toInt(cs.endFrame);
+        cs.decay = sh.value("decay").toDouble(cs.decay);
+    }
     for (const QJsonValue &v : s.value("guides").toArray())
         scene->guides.push_back(guideFromJson(v.toObject()));
     {

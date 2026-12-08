@@ -579,6 +579,12 @@ Layer *Document::addLayer(LayerType type, const QString &name, Uid parentUid, in
         case LayerType::Group:
             base = tr("Group");
             break;
+        case LayerType::Adjustment:
+            base = tr("Adjustment");
+            break;
+        case LayerType::Generator:
+            base = tr("Generator");
+            break;
         }
     }
     auto layer = std::make_unique<Layer>(type, m_scene->uniqueLayerName(base));

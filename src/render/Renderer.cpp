@@ -1,6 +1,9 @@
 #include "render/Renderer.h"
 
 #include "geom/StrokeGeometry.h"
+#include "render/Effects.h"
+#include "render/Generators.h"
+#include "render/Slate.h"
 
 #include <QCache>
 #include <QPaintDevice>
@@ -158,6 +161,146 @@ void Renderer::drawCel(QPainter &p, const Layer &layer, const Drawing &drawing,
     }
 }
 
+namespace {
+
+    QSize devicePixelSize(QPaintDevice *device)
+    {
+        if (!device)
+            return {};
+        if (device->devType() == QInternal::Image)
+            return static_cast<QImage *>(device)->size();
+        const qreal dpr = device->devicePixelRatioF();
+        return QSize(int(device->width() * dpr), int(device->height() * dpr));
+    }
+
+    bool canComposite(QPaintDevice *device)
+    {
+        return device && device->width() > 0
+            && (device->devType() == QInternal::Image || device->devType() == QInternal::Widget);
+    }
+
+    bool hasEnabledEffects(const Layer &l)
+    {
+        return std::any_of(
+            l.effects.begin(), l.effects.end(), [](const LayerEffect &e) { return e.enabled; });
+    }
+
+} // namespace
+
+void Renderer::drawGenerator(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+    const Options &options, double opacityFactor)
+{
+    if (options.filter && !options.filter(layer))
+        return;
+    const double opacity = layer.worldOpacity(frame) * opacityFactor
+        * (options.focusLayer && layer.uid != options.focusLayer ? options.otherLayersOpacity
+                                                                 : 1.0);
+    if (opacity <= 0.001)
+        return;
+    const QPolygonF area = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
+    QPaintDevice *device = p.device();
+    const bool offscreen
+        = canComposite(device) && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal);
+    if (!offscreen) {
+        p.save();
+        p.setOpacity(p.opacity() * opacity);
+        p.setCompositionMode(toCompositionMode(layer.blend));
+        renderGenerator(p, scene, layer, frame, area);
+        p.restore();
+        return;
+    }
+    const qreal dpr = device->devicePixelRatioF();
+    QImage img(devicePixelSize(device), QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio(dpr);
+    img.fill(Qt::transparent);
+    {
+        QPainter gp(&img);
+        gp.setRenderHints(p.renderHints());
+        gp.setTransform(p.transform());
+        renderGenerator(gp, scene, layer, frame, area);
+    }
+    const double ppu = std::sqrt(std::abs(p.transform().determinant())) * dpr;
+    for (const LayerEffect &e : layer.effects)
+        if (e.enabled)
+            applyEffect(img, e, ppu, frame);
+    p.save();
+    p.resetTransform();
+    p.setOpacity(p.opacity() * opacity);
+    p.setCompositionMode(toCompositionMode(layer.blend));
+    p.drawImage(QPointF(0, 0), img);
+    p.restore();
+}
+
+void Renderer::drawContainer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+    const Options &options, double opacityFactor)
+{
+    // Composited separately when the container has its own effects/blend
+    // (precomp) or holds adjustment layers.
+    const bool ownComp
+        = options.applyEffects && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal);
+    bool hasAdjustment = false;
+    for (const auto &c : layer.children)
+        if (c->visible && c->type == LayerType::Adjustment && hasEnabledEffects(*c))
+            hasAdjustment = true;
+    QPaintDevice *device = p.device();
+    if ((!ownComp && !(hasAdjustment && options.applyEffects)) || !canComposite(device)) {
+        // Children are stored front to back; draw back to front.
+        for (auto it = layer.children.rbegin(); it != layer.children.rend(); ++it)
+            drawLayer(p, scene, **it, frame, options, opacityFactor);
+        return;
+    }
+
+    const qreal dpr = device->devicePixelRatioF();
+    const double ppu = std::sqrt(std::abs(p.transform().determinant())) * dpr;
+    QImage acc(devicePixelSize(device), QImage::Format_ARGB32_Premultiplied);
+    acc.setDevicePixelRatio(dpr);
+    acc.fill(Qt::transparent);
+    const double childOpacity = ownComp ? 1.0 : opacityFactor;
+    {
+        QPainter ap(&acc);
+        ap.setRenderHints(p.renderHints());
+        ap.setTransform(p.transform());
+        for (auto it = layer.children.rbegin(); it != layer.children.rend(); ++it) {
+            const Layer &child = **it;
+            if (child.type != LayerType::Adjustment || !child.visible) {
+                drawLayer(ap, scene, child, frame, options, childOpacity);
+                continue;
+            }
+            // Adjustment layer: its effects apply to everything drawn so far.
+            ap.end();
+            const QImage before = acc;
+            for (const LayerEffect &e : child.effects)
+                if (e.enabled)
+                    applyEffect(acc, e, ppu, frame);
+            const double amount = child.worldOpacity(frame);
+            if (amount < 0.999) {
+                QImage mixed = before;
+                QPainter mp(&mixed);
+                mp.setOpacity(amount);
+                mp.drawImage(QPointF(0, 0), acc);
+                mp.end();
+                acc = mixed;
+            }
+            ap.begin(&acc);
+            ap.setRenderHints(p.renderHints());
+            ap.setTransform(p.transform());
+        }
+    }
+    if (ownComp) {
+        for (const LayerEffect &e : layer.effects)
+            if (e.enabled)
+                applyEffect(acc, e, ppu, frame);
+    }
+    p.save();
+    p.resetTransform();
+    if (ownComp) {
+        p.setOpacity(p.opacity() * opacityFactor * layer.transform.opacityAt(frame));
+        p.setCompositionMode(toCompositionMode(layer.blend));
+    }
+    p.drawImage(QPointF(0, 0), acc);
+    p.restore();
+}
+
 void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
     const Options &options, double opacityFactor)
 {
@@ -165,9 +308,13 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
         return;
 
     if (layer.isContainer()) {
-        // Children are stored front to back; draw back to front.
-        for (auto it = layer.children.rbegin(); it != layer.children.rend(); ++it)
-            drawLayer(p, scene, **it, frame, options, opacityFactor);
+        drawContainer(p, scene, layer, frame, options, opacityFactor);
+        return;
+    }
+    if (layer.type == LayerType::Adjustment)
+        return; // Applied by its parent while compositing (drawContainer)
+    if (layer.type == LayerType::Generator) {
+        drawGenerator(p, scene, layer, frame, options, opacityFactor);
         return;
     }
     if (options.filter && !options.filter(layer))
@@ -228,7 +375,7 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
         const double ppu = transformScale(layerToDevice) * dpr;
         for (const LayerEffect &e : layer.effects)
             if (e.enabled)
-                applyEffect(layerImg, e, ppu);
+                applyEffect(layerImg, e, ppu, frame);
     }
     p.save();
     p.resetTransform();
@@ -244,8 +391,7 @@ void Renderer::drawStage(QPainter &p, const Scene &scene, int frame, const Optio
     p.setRenderHint(QPainter::Antialiasing, true);
     if (options.drawBackground)
         p.fillRect(scene.cameraRect(), scene.backgroundColor);
-    for (auto it = scene.root->children.rbegin(); it != scene.root->children.rend(); ++it)
-        drawLayer(p, scene, **it, frame, options);
+    drawLayer(p, scene, *scene.root, frame, options);
     p.restore();
 }
 
@@ -333,8 +479,9 @@ QImage Renderer::renderFrame(const Scene &scene, int frame, double scale, bool t
     Options opt;
     opt.drawBackground = false;
     opt.output = true;
-    for (auto it = scene.root->children.rbegin(); it != scene.root->children.rend(); ++it)
-        drawLayer(p, scene, **it, frame, opt);
+    drawLayer(p, scene, *scene.root, frame, opt);
+    if (scene.cut.slateOnRenders)
+        paintSlate(p, scene, frame, size);
     p.end();
     return img;
 }
@@ -405,8 +552,10 @@ void Renderer::boxBlur(QImage &image, int radius)
     }
 }
 
-void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu)
+void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu, int frame)
 {
+    if (applyExtendedEffect(image, effect, ppu, frame))
+        return;
     const auto num = [&](const char *key, double def) {
         return effect.params.value(QLatin1String(key), def).toDouble();
     };
@@ -507,6 +656,8 @@ void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu)
         }
         break;
     }
+    default:
+        break; // Extended effects: render/Effects.cpp
     }
 }
 

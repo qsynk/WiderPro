@@ -189,7 +189,7 @@ void CanvasView::fitStageRect(const QRectF &r)
 void CanvasView::resetView()
 {
     const Scene &s = m_doc->scene();
-    const QRectF cam = s.camera.matrixAt(m_doc->currentFrame()).mapRect(s.cameraRect());
+    const QRectF cam = s.cameraMatrixAt(m_doc->currentFrame()).mapRect(s.cameraRect());
     const bool mirror = m_mirror;
     m_mirror = false;
     fitStageRect(cam);
@@ -247,7 +247,7 @@ void CanvasView::renderScene()
     p.setTransform(stageToView());
 
     // Stage background inside the camera frame.
-    const QPolygonF camPoly = scene.camera.matrixAt(frame).map(QPolygonF(scene.cameraRect()));
+    const QPolygonF camPoly = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
     p.setPen(Qt::NoPen);
     p.setBrush(scene.backgroundColor);
     p.drawPolygon(camPoly);
@@ -263,8 +263,7 @@ void CanvasView::renderScene()
         opt.focusLayer = m_doc->currentLayerUid();
         opt.focusArtLayer = m_doc->currentArtLayer();
     }
-    for (auto it = scene.root->children.rbegin(); it != scene.root->children.rend(); ++it)
-        Renderer::drawLayer(p, scene, **it, frame, opt);
+    Renderer::drawLayer(p, scene, *scene.root, frame, opt);
 
     const OnionSkinSettings &onion = m_doc->onionSkin();
     if (onion.enabled) {
@@ -284,7 +283,7 @@ void CanvasView::paintCameraFrame(QPainter &p)
     const Scene &scene = m_doc->scene();
     const int frame = m_doc->currentFrame();
     const ViewOptions &view = m_doc->viewOptions();
-    const QTransform camToView = scene.camera.matrixAt(frame) * stageToView();
+    const QTransform camToView = scene.cameraMatrixAt(frame) * stageToView();
     const QPolygonF cam = camToView.map(QPolygonF(scene.cameraRect()));
 
     if (view.showCameraMask) {

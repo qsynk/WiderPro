@@ -62,6 +62,83 @@ QString blendModeName(BlendMode mode)
     return blendModeNames().value(int(mode));
 }
 
+QString layerTypeName(LayerType type)
+{
+    switch (type) {
+    case LayerType::Drawing:
+        return QCoreApplication::translate("wp", "Drawing");
+    case LayerType::Peg:
+        return QCoreApplication::translate("wp", "Peg");
+    case LayerType::Group:
+        return QCoreApplication::translate("wp", "Group");
+    case LayerType::Adjustment:
+        return QCoreApplication::translate("wp", "Adjustment");
+    case LayerType::Generator:
+        return QCoreApplication::translate("wp", "Generator");
+    }
+    return {};
+}
+
+QString GeneratorSettings::typeName(Type t)
+{
+    switch (t) {
+    case Type::Gradient:
+        return QCoreApplication::translate("wp", "Gradient (Para)");
+    case Type::Solid:
+        return QCoreApplication::translate("wp", "Solid Colour");
+    case Type::Noise:
+        return QCoreApplication::translate("wp", "Noise");
+    case Type::LightLeak:
+        return QCoreApplication::translate("wp", "Light Leak");
+    case Type::Particles:
+        return QCoreApplication::translate("wp", "Particles");
+    case Type::SpeedLines:
+        return QCoreApplication::translate("wp", "Speed Lines");
+    case Type::LensFlare:
+        return QCoreApplication::translate("wp", "Lens Flare");
+    }
+    return {};
+}
+
+GeneratorSettings GeneratorSettings::create(Type t)
+{
+    GeneratorSettings g;
+    g.type = t;
+    switch (t) {
+    case Type::Gradient:
+        g.params = { { "color1", QColor(255, 214, 160, 150) },
+            { "color2", QColor(255, 255, 255, 0) }, { "angle", 90.0 }, { "radial", false },
+            { "centerX", 0.0 }, { "centerY", 0.0 }, { "radius", 900.0 } };
+        break;
+    case Type::Solid:
+        g.params = { { "color", QColor(20, 24, 40) } };
+        break;
+    case Type::Noise:
+        g.params = { { "scale", 120.0 }, { "contrast", 0.5 },
+            { "color", QColor(255, 255, 255, 60) }, { "seed", 1 }, { "speed", 1.0 } };
+        break;
+    case Type::LightLeak:
+        g.params = { { "color1", QColor(255, 120, 60) }, { "color2", QColor(255, 220, 120) },
+            { "intensity", 0.6 }, { "speed", 1.0 }, { "seed", 7 } };
+        break;
+    case Type::Particles:
+        g.params = { { "preset", "sparkles" }, { "count", 120 }, { "size", 6.0 }, { "speed", 1.0 },
+            { "color", QColor(255, 245, 200) }, { "seed", 3 }, { "spread", 1.0 },
+            { "gravity", 0.0 } };
+        break;
+    case Type::SpeedLines:
+        g.params = { { "mode", "radial" }, { "count", 80 }, { "color", QColor(255, 255, 255, 200) },
+            { "centerX", 0.0 }, { "centerY", 0.0 }, { "innerRadius", 300.0 }, { "thickness", 4.0 },
+            { "seed", 5 } };
+        break;
+    case Type::LensFlare:
+        g.params = { { "x", -400.0 }, { "y", -250.0 }, { "color", QColor(255, 230, 190) },
+            { "intensity", 1.0 }, { "rays", 8 } };
+        break;
+    }
+    return g;
+}
+
 QString LayerEffect::typeName(Type t)
 {
     switch (t) {
@@ -75,6 +152,26 @@ QString LayerEffect::typeName(Type t)
         return QCoreApplication::translate("wp", "Colour Adjust");
     case Type::Tint:
         return QCoreApplication::translate("wp", "Tint");
+    case Type::Diffusion:
+        return QCoreApplication::translate("wp", "Diffusion");
+    case Type::Bloom:
+        return QCoreApplication::translate("wp", "Bloom");
+    case Type::ChromaticAberration:
+        return QCoreApplication::translate("wp", "Chromatic Aberration");
+    case Type::FilmGrain:
+        return QCoreApplication::translate("wp", "Film Grain");
+    case Type::PaperTexture:
+        return QCoreApplication::translate("wp", "Paper Texture");
+    case Type::Vignette:
+        return QCoreApplication::translate("wp", "Vignette");
+    case Type::MotionBlur:
+        return QCoreApplication::translate("wp", "Motion Blur");
+    case Type::ColorGrade:
+        return QCoreApplication::translate("wp", "Colour Grade");
+    case Type::Outline:
+        return QCoreApplication::translate("wp", "Outline");
+    case Type::Posterize:
+        return QCoreApplication::translate("wp", "Posterize");
     }
     return {};
 }
@@ -100,6 +197,41 @@ LayerEffect LayerEffect::create(Type t)
         break;
     case Type::Tint:
         e.params = { { "color", QColor(255, 140, 60) }, { "amount", 0.35 } };
+        break;
+    case Type::Diffusion:
+        e.params
+            = { { "radius", 18.0 }, { "intensity", 0.5 }, { "mode", 0 }, { "threshold", 0.0 } };
+        break;
+    case Type::Bloom:
+        e.params = { { "threshold", 0.75 }, { "radius", 24.0 }, { "intensity", 1.0 },
+            { "color", QColor(255, 255, 255) } };
+        break;
+    case Type::ChromaticAberration:
+        e.params = { { "amount", 3.0 }, { "angle", 0.0 } };
+        break;
+    case Type::FilmGrain:
+        e.params
+            = { { "amount", 0.08 }, { "size", 1.0 }, { "monochrome", true }, { "animated", true } };
+        break;
+    case Type::PaperTexture:
+        e.params = { { "amount", 0.15 }, { "scale", 1.0 }, { "seed", 11 } };
+        break;
+    case Type::Vignette:
+        e.params = { { "amount", 0.4 }, { "softness", 0.6 }, { "color", QColor(0, 0, 0) } };
+        break;
+    case Type::MotionBlur:
+        e.params = { { "angle", 0.0 }, { "distance", 24.0 } };
+        break;
+    case Type::ColorGrade:
+        e.params = { { "lift", QColor(0, 0, 0) }, { "gamma", QColor(128, 128, 128) },
+            { "gain", QColor(255, 255, 255) }, { "saturation", 1.0 }, { "temperature", 0.0 },
+            { "tint", 0.0 } };
+        break;
+    case Type::Outline:
+        e.params = { { "width", 3.0 }, { "color", QColor(255, 255, 255) } };
+        break;
+    case Type::Posterize:
+        e.params = { { "levels", 6 } };
         break;
     }
     return e;
@@ -305,6 +437,7 @@ std::unique_ptr<Layer> Layer::clone(bool newUids) const
     c->blend = blend;
     c->transform = transform;
     c->effects = effects;
+    c->generator = generator;
     c->artMode = artMode;
     c->drawings = drawings;
     c->exposure = exposure;
@@ -343,6 +476,161 @@ QString SubLayerDef::roleName(Role r)
         return QCoreApplication::translate("wp", "Colour Trace");
     case Role::Notes:
         return QCoreApplication::translate("wp", "Notes");
+    }
+    return {};
+}
+
+namespace {
+
+    QString trp(const char *s)
+    {
+        return QCoreApplication::translate("wp::Params", s);
+    }
+
+    ParamSpec num(const char *key, const char *label, double min, double max, int decimals)
+    {
+        ParamSpec p;
+        p.key = QString::fromLatin1(key);
+        p.label = trp(label);
+        p.kind = ParamSpec::Kind::Number;
+        p.min = min;
+        p.max = max;
+        p.decimals = decimals;
+        return p;
+    }
+
+    ParamSpec col(const char *key, const char *label)
+    {
+        ParamSpec p;
+        p.key = QString::fromLatin1(key);
+        p.label = trp(label);
+        p.kind = ParamSpec::Kind::Color;
+        return p;
+    }
+
+    ParamSpec flag(const char *key, const char *label)
+    {
+        ParamSpec p;
+        p.key = QString::fromLatin1(key);
+        p.label = trp(label);
+        p.kind = ParamSpec::Kind::Bool;
+        return p;
+    }
+
+    ParamSpec choice(const char *key, const char *label, const QStringList &choices)
+    {
+        ParamSpec p;
+        p.key = QString::fromLatin1(key);
+        p.label = trp(label);
+        p.kind = ParamSpec::Kind::Choice;
+        p.choices = choices;
+        return p;
+    }
+
+} // namespace
+
+QVector<LayerEffect::Type> LayerEffect::allTypes()
+{
+    QVector<Type> out;
+    for (int i = 0; i <= int(Type::Posterize); ++i)
+        out << Type(i);
+    return out;
+}
+
+QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
+{
+    switch (t) {
+    case Type::Blur:
+        return { num("radius", "Radius", 0, 200, 1) };
+    case Type::Glow:
+        return { num("radius", "Radius", 0, 200, 1), num("intensity", "Intensity", 0, 3, 2),
+            col("color", "Colour") };
+    case Type::DropShadow:
+        return { num("offsetX", "Offset X", -200, 200, 1), num("offsetY", "Offset Y", -200, 200, 1),
+            num("radius", "Softness", 0, 200, 1), col("color", "Colour") };
+    case Type::ColorAdjust:
+        return { num("brightness", "Brightness", -100, 100, 0),
+            num("contrast", "Contrast", -100, 100, 0),
+            num("saturation", "Saturation", -100, 100, 0), num("hue", "Hue", -180, 180, 0) };
+    case Type::Tint:
+        return { col("color", "Colour"), num("amount", "Amount", 0, 1, 2) };
+    case Type::Diffusion:
+        return { num("radius", "Radius", 0, 200, 1), num("intensity", "Intensity", 0, 2, 2),
+            choice("mode", "Mode", { trp("Screen"), trp("Lighten") }),
+            num("threshold", "Threshold", 0, 1, 2) };
+    case Type::Bloom:
+        return { num("threshold", "Threshold", 0, 1, 2), num("radius", "Radius", 0, 300, 1),
+            num("intensity", "Intensity", 0, 4, 2), col("color", "Colour") };
+    case Type::ChromaticAberration:
+        return { num("amount", "Amount (px)", 0, 40, 1), num("angle", "Angle", -180, 180, 0) };
+    case Type::FilmGrain:
+        return { num("amount", "Amount", 0, 1, 2), num("size", "Size", 0.5, 8, 1),
+            flag("monochrome", "Monochrome"), flag("animated", "Animated") };
+    case Type::PaperTexture:
+        return { num("amount", "Amount", 0, 1, 2), num("scale", "Scale", 0.2, 8, 1),
+            num("seed", "Seed", 0, 9999, 0) };
+    case Type::Vignette:
+        return { num("amount", "Amount", 0, 1, 2), num("softness", "Softness", 0, 1, 2),
+            col("color", "Colour") };
+    case Type::MotionBlur:
+        return { num("angle", "Angle", -180, 180, 0), num("distance", "Distance", 0, 400, 1) };
+    case Type::ColorGrade:
+        return { col("lift", "Lift (shadows)"), col("gamma", "Gamma (midtones)"),
+            col("gain", "Gain (highlights)"), num("saturation", "Saturation", 0, 3, 2),
+            num("temperature", "Temperature", -100, 100, 0), num("tint", "Tint", -100, 100, 0) };
+    case Type::Outline:
+        return { num("width", "Width", 0, 60, 1), col("color", "Colour") };
+    case Type::Posterize:
+        return { num("levels", "Levels", 2, 32, 0) };
+    }
+    return {};
+}
+
+QVector<GeneratorSettings::Type> GeneratorSettings::allTypes()
+{
+    QVector<Type> out;
+    for (int i = 0; i <= int(Type::LensFlare); ++i)
+        out << Type(i);
+    return out;
+}
+
+QVector<ParamSpec> GeneratorSettings::paramSpecs(Type t)
+{
+    switch (t) {
+    case Type::Gradient:
+        return { col("color1", "Colour 1"), col("color2", "Colour 2"),
+            num("angle", "Angle", -180, 180, 0), flag("radial", "Radial"),
+            num("centerX", "Centre X", -4000, 4000, 0), num("centerY", "Centre Y", -4000, 4000, 0),
+            num("radius", "Radius", 1, 8000, 0) };
+    case Type::Solid:
+        return { col("color", "Colour") };
+    case Type::Noise:
+        return { num("scale", "Scale", 1, 2000, 0), num("contrast", "Contrast", 0, 1, 2),
+            col("color", "Colour"), num("seed", "Seed", 0, 9999, 0),
+            num("speed", "Speed", 0, 10, 2) };
+    case Type::LightLeak:
+        return { col("color1", "Colour 1"), col("color2", "Colour 2"),
+            num("intensity", "Intensity", 0, 2, 2), num("speed", "Speed", 0, 10, 2),
+            num("seed", "Seed", 0, 9999, 0) };
+    case Type::Particles:
+        return { choice("preset", "Preset",
+                     { QStringLiteral("sparkles"), QStringLiteral("dust"), QStringLiteral("snow"),
+                         QStringLiteral("rain"), QStringLiteral("fireworks"),
+                         QStringLiteral("petals") }),
+            num("count", "Count", 1, 5000, 0), num("size", "Size", 0.5, 100, 1),
+            num("speed", "Speed", 0, 10, 2), col("color", "Colour"),
+            num("seed", "Seed", 0, 9999, 0), num("spread", "Spread", 0, 4, 2),
+            num("gravity", "Gravity", -5, 5, 2) };
+    case Type::SpeedLines:
+        return { choice("mode", "Mode", { QStringLiteral("radial"), QStringLiteral("parallel") }),
+            num("count", "Count", 1, 600, 0), col("color", "Colour"),
+            num("centerX", "Centre X", -4000, 4000, 0), num("centerY", "Centre Y", -4000, 4000, 0),
+            num("innerRadius", "Inner radius", 0, 4000, 0),
+            num("thickness", "Thickness", 0.5, 60, 1), num("seed", "Seed", 0, 9999, 0) };
+    case Type::LensFlare:
+        return { num("x", "X", -4000, 4000, 0), num("y", "Y", -4000, 4000, 0),
+            col("color", "Colour"), num("intensity", "Intensity", 0, 3, 2),
+            num("rays", "Rays", 0, 32, 0) };
     }
     return {};
 }

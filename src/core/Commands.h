@@ -69,6 +69,7 @@ struct LayerProps {
     BlendMode blend = BlendMode::Normal;
     LayerTransform transform;
     QVector<LayerEffect> effects;
+    GeneratorSettings generator;
     std::array<ArtMode, kArtLayerCount> artMode {};
     QVector<SubLayerDef> subLayers;
     QMap<int, QString> cellNotes;
