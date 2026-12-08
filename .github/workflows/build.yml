@@ -109,7 +109,9 @@ jobs:
           echo "APP_VERSION=$(cat build/version.txt)" >> "$GITHUB_ENV"
 
       - name: Build
-        run: cmake --build build --config Release --parallel
+        # An explicit job count: with Makefiles a bare --parallel means
+        # unlimited "make -j", which runs the Linux runners out of memory.
+        run: cmake --build build --config Release --parallel 4
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
