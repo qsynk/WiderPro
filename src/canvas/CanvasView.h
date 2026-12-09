@@ -1,5 +1,6 @@
 #pragma once
 
+#include "canvas/LayerRunCache.h"
 #include "tools/Tool.h"
 
 #include <QImage>
@@ -111,6 +112,7 @@ private:
     QImage m_current;
     QImage m_above;
     QSize m_lastSize;
+    LayerRunCache m_runCache; // Runs of layers that are the same on every frame
     bool m_dirty = true; // Re-render all three
     bool m_dirtyCurrent = false; // Re-render the current layer only
     bool m_split = false; // Last render used the split caches

@@ -1,0 +1,249 @@
+#include "canvas/LayerRunCache.h"
+
+#include "core/Document.h"
+
+#include <QPainter>
+
+#include <algorithm>
+#include <atomic>
+
+namespace wp {
+
+namespace {
+
+    std::atomic<bool> &enabledFlag()
+    {
+        static std::atomic<bool> flag { qEnvironmentVariableIntValue("WIDERPRO_NO_RUN_CACHE")
+            == 0 };
+        return flag;
+    }
+
+    bool hasEnabledEffects(const Layer &l)
+    {
+        return std::any_of(
+            l.effects.begin(), l.effects.end(), [](const LayerEffect &e) { return e.enabled; });
+    }
+
+    // Draws straight into its parent with "source over" and looks the same on
+    // every frame (as far as the layer and its parents are concerned).
+    bool plainAndStill(const Layer &l)
+    {
+        return l.blend == BlendMode::Normal && !hasEnabledEffects(l) && !l.transform.isAnimated();
+    }
+
+    bool isCacheable(const Layer &leaf, int frameCount)
+    {
+        if (!leaf.visible)
+            return true; // Draws nothing
+        if (leaf.type != LayerType::Drawing || !plainAndStill(leaf))
+            return false;
+        for (const Layer *p = leaf.parent; p; p = p->parent)
+            if (!plainAndStill(*p))
+                return false;
+        // The same cel on every frame.
+        const QString first = leaf.drawingNameAt(0);
+        for (int f = 1; f < frameCount; ++f)
+            if (leaf.drawingNameAt(f) != first)
+                return false;
+        return true;
+    }
+
+    // Unused runs are dropped after this many render passes.
+    constexpr quint64 kMaxIdlePasses = 16;
+
+    // Bounding box of the pixels with any alpha (premultiplied ARGB32).
+    QRect paintedRect(const QImage &img)
+    {
+        int top = -1, bottom = -1, left = img.width(), right = -1;
+        for (int y = 0; y < img.height(); ++y) {
+            const auto *row = reinterpret_cast<const QRgb *>(img.constScanLine(y));
+            int x0 = 0;
+            while (x0 < img.width() && qAlpha(row[x0]) == 0)
+                ++x0;
+            if (x0 == img.width())
+                continue;
+            int x1 = img.width() - 1;
+            while (qAlpha(row[x1]) == 0)
+                --x1;
+            if (top < 0)
+                top = y;
+            bottom = y;
+            left = std::min(left, x0);
+            right = std::max(right, x1);
+        }
+        return top < 0 ? QRect() : QRect(QPoint(left, top), QPoint(right, bottom));
+    }
+
+} // namespace
+
+void LayerRunCache::setEnabled(bool enabled)
+{
+    enabledFlag() = enabled;
+}
+
+bool LayerRunCache::isEnabled()
+{
+    return enabledFlag();
+}
+
+QVector<LayerRunCache::Leaf> LayerRunCache::leaves(const Document &doc)
+{
+    const Scene &scene = doc.scene();
+    QVector<Leaf> out;
+    QHash<Uid, Classified> seen;
+    seen.reserve(m_classes.size());
+    // Back to front: children are stored front to back.
+    std::function<void(const Layer &, quint64)> walk = [&](const Layer &parent, quint64 parentGen) {
+        for (auto it = parent.children.rbegin(); it != parent.children.rend(); ++it) {
+            const Layer &l = **it;
+            const quint64 gen = std::max(parentGen, doc.layerGeneration(l.uid));
+            if (l.isContainer()) {
+                walk(l, gen);
+                continue;
+            }
+            Leaf leaf;
+            leaf.layer = &l;
+            leaf.generation = gen;
+            const auto known = m_classes.constFind(l.uid);
+            if (known != m_classes.cend() && known->generation == gen
+                && known->frameCount == scene.frameCount) {
+                leaf.cacheable = known->cacheable;
+                seen.insert(l.uid, *known);
+            } else {
+                leaf.cacheable = isCacheable(l, scene.frameCount);
+                seen.insert(l.uid, { gen, scene.frameCount, leaf.cacheable });
+            }
+            out.push_back(leaf);
+        }
+    };
+    if (scene.root)
+        walk(*scene.root, doc.layerGeneration(scene.root->uid));
+    m_classes = std::move(seen); // Forget deleted layers
+    return out;
+}
+
+void LayerRunCache::beginPass()
+{
+    ++m_useCounter;
+    for (auto it = m_runs.begin(); it != m_runs.end();) {
+        if (it->lastUse + kMaxIdlePasses < m_useCounter)
+            it = m_runs.erase(it);
+        else
+            ++it;
+    }
+}
+
+void LayerRunCache::compose(QImage &target, const QVector<Leaf> &leaves, int from, int to,
+    quint64 viewKey, const RenderRange &render)
+{
+    from = std::max(from, 0);
+    to = std::min(to, int(leaves.size()));
+    if (from >= to)
+        return;
+    if (!isEnabled()) {
+        render(target, from, to);
+        return;
+    }
+    if (viewKey != m_viewKey) {
+        m_runs.clear();
+        m_viewKey = viewKey;
+    }
+
+    // Length of the cacheable stretch starting at i.
+    auto stretch = [&](int i) {
+        int j = i;
+        while (j < to && leaves[j].cacheable)
+            ++j;
+        return j - i;
+    };
+
+    int i = from;
+    while (i < to) {
+        const int n = stretch(i);
+        if (n >= kMinRun) {
+            if (const Run *r = run(leaves, i, i + n, target, render)) {
+                if (!r->painted.isEmpty()) {
+                    // Device pixels to device pixels, only where the run has any.
+                    QPainter p(&target);
+                    const qreal dpr = target.devicePixelRatio();
+                    p.drawImage(QRectF(QPointF(r->painted.topLeft()) / dpr,
+                                    QSizeF(r->painted.size()) / dpr),
+                        r->image, QRectF(r->painted));
+                }
+                i += n;
+                continue;
+            }
+            render(target, i, i + n); // Over budget
+            i += n;
+            continue;
+        }
+        // Draw directly up to the next stretch long enough to cache.
+        int k = i + n;
+        while (k < to) {
+            if (!leaves[k].cacheable) {
+                ++k;
+                continue;
+            }
+            const int m = stretch(k);
+            if (m >= kMinRun)
+                break;
+            k += m;
+        }
+        render(target, i, k);
+        i = k;
+    }
+}
+
+const LayerRunCache::Run *LayerRunCache::run(const QVector<Leaf> &leaves, int from, int to,
+    const QImage &target, const RenderRange &render)
+{
+    size_t h = qHashMulti(size_t(m_viewKey), from, to);
+    for (int i = from; i < to; ++i)
+        h = qHashMulti(h, leaves[i].layer->uid, leaves[i].generation);
+    const quint64 key = quint64(h);
+
+    const auto found = m_runs.find(key);
+    if (found != m_runs.end()) {
+        found->lastUse = m_useCounter;
+        return &*found;
+    }
+
+    const qsizetype need = target.sizeInBytes();
+    qsizetype total = cachedBytes();
+    while (total + need > kBudgetBytes) {
+        // Drop the least recently used run that this pass has not used.
+        auto victim = m_runs.end();
+        for (auto it = m_runs.begin(); it != m_runs.end(); ++it)
+            if (it->lastUse < m_useCounter && (victim == m_runs.end() || it->lastUse < victim->lastUse))
+                victim = it;
+        if (victim == m_runs.end())
+            return nullptr;
+        total -= victim->image.sizeInBytes();
+        m_runs.erase(victim);
+    }
+
+    Run r;
+    r.image = QImage(target.size(), target.format());
+    r.image.setDevicePixelRatio(target.devicePixelRatio());
+    r.image.fill(Qt::transparent);
+    render(r.image, from, to);
+    r.painted = paintedRect(r.image);
+    r.lastUse = m_useCounter;
+    return &*m_runs.insert(key, std::move(r));
+}
+
+void LayerRunCache::clear()
+{
+    m_runs.clear();
+    m_classes.clear();
+}
+
+qsizetype LayerRunCache::cachedBytes() const
+{
+    qsizetype total = 0;
+    for (const Run &r : m_runs)
+        total += r.image.sizeInBytes();
+    return total;
+}
+
+} // namespace wp

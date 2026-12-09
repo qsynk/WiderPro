@@ -54,6 +54,7 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     connect(doc, &Document::onionSkinChanged, this, dirty);
     connect(doc, &Document::documentReset, this, [this]() {
         cancelGesture();
+        m_runCache.clear();
         resetView();
     });
 }
@@ -318,7 +319,8 @@ void CanvasView::renderScene()
     // Renders layers into `img`, across all cores when the layers allow it.
     const QTransform stageXf = stageToView();
     const bool smooth = m_zoom < 2.0;
-    auto renderLayers = [&](QImage &img, const Renderer::Options &opt, bool background) {
+    auto renderLayers = [&](QImage &img, const Renderer::Options &opt, bool background,
+                            bool allowBands = true) {
         auto paint = [&](QPainter &p) {
             p.setRenderHint(QPainter::Antialiasing, true);
             p.setRenderHint(QPainter::SmoothPixmapTransform, smooth);
@@ -335,7 +337,7 @@ void CanvasView::renderScene()
             drawBackground(p);
         }
         static const bool serialOnly = qEnvironmentVariableIntValue("WIDERPRO_SERIAL_RENDER") != 0;
-        if (!serialOnly && Renderer::canRenderInBands(scene, opt)
+        if (allowBands && !serialOnly && Renderer::canRenderInBands(scene, opt)
             && Renderer::renderInBands(img, scene, frame, paint))
             return;
         QPainter p(&img);
@@ -361,19 +363,12 @@ void CanvasView::renderScene()
         return;
     }
 
-    // Order of renderable layers, back to front.
+    // Leaf layers back to front, classified for the run cache.
+    const QVector<LayerRunCache::Leaf> leaves = m_runCache.leaves(*m_doc);
     QHash<const Layer *, int> order;
-    int counter = 0;
-    std::function<void(const Layer &)> walk = [&](const Layer &l) {
-        for (auto it = l.children.rbegin(); it != l.children.rend(); ++it) {
-            const Layer &c = **it;
-            if (c.isContainer())
-                walk(c);
-            else
-                order.insert(&c, counter++);
-        }
-    };
-    walk(*scene.root);
+    order.reserve(leaves.size());
+    for (int i = 0; i < leaves.size(); ++i)
+        order.insert(leaves[i].layer, i);
     const int cur = order.value(current, -1);
     auto rangeFilter = [&](auto pred) {
         return [pred, &order, soloFilter](const Layer &l) {
@@ -385,16 +380,33 @@ void CanvasView::renderScene()
 
     const bool all = m_dirty || !m_split || m_splitLayer != current->uid || m_below.size() != px;
     if (all) {
+        // Below and above the current layer: runs of layers that are the same
+        // on every frame come from the run cache, the rest is drawn.
+        auto renderRange = [&](QImage &img, int from, int to) {
+            Renderer::Options opt = base;
+            opt.filter = rangeFilter([from, to](int i) { return i >= from && i < to; });
+            // A few layers: not worth dispatching bands (each walks the scene).
+            renderLayers(img, opt, false, to - from >= 8);
+        };
+        const quint64 viewKey = qHashMulti(size_t(0), stageXf.m11(), stageXf.m12(),
+            stageXf.m21(), stageXf.m22(), stageXf.dx(), stageXf.dy(), px.width(), px.height(), dpr,
+            smooth, base.showInvisible, base.focusLayer, base.otherLayersOpacity,
+            base.focusArtLayer ? int(*base.focusArtLayer) : -1, view.soloLayer);
+        m_runCache.beginPass();
+
         ensure(m_below);
         m_below.fill(Theme::colors().pasteboard);
-        Renderer::Options opt = base;
-        opt.filter = rangeFilter([cur](int i) { return i >= 0 && i < cur; });
-        renderLayers(m_below, opt, true);
+        {
+            QPainter p(&m_below); // Unclipped, before any band (see renderLayers)
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setTransform(stageXf);
+            drawBackground(p);
+        }
+        m_runCache.compose(m_below, leaves, 0, cur, viewKey, renderRange);
 
         ensure(m_above);
         m_above.fill(Qt::transparent);
-        opt.filter = rangeFilter([cur](int i) { return i > cur; });
-        renderLayers(m_above, opt, false);
+        m_runCache.compose(m_above, leaves, cur + 1, int(leaves.size()), viewKey, renderRange);
     }
     ensure(m_current);
     m_current.fill(Qt::transparent);

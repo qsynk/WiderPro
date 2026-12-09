@@ -3,6 +3,7 @@
 // not re-render the whole stage.
 
 #include "canvas/CanvasView.h"
+#include "canvas/LayerRunCache.h"
 #include "core/Document.h"
 #include "render/Renderer.h"
 #include "tools/ToolSupport.h"
@@ -80,6 +81,46 @@ void fillRich(Document &doc, int count)
         if (i % 13 == 5)
             l->visible = false;
     }
+}
+
+// A cut where most layers hold one cel for the whole scene and every
+// `animatedEvery`-th layer changes: a new cel on frame 1, or a moving peg.
+// Also a multiply layer and a group, which are never cached.
+void fillCut(Document &doc, int count, int animatedEvery)
+{
+    const int last = doc.scene().frameCount - 1;
+    Layer *group = doc.addLayer(LayerType::Group, QStringLiteral("group"));
+    for (int i = 0; i < count; ++i) {
+        Layer *l = doc.addLayer(LayerType::Drawing, {}, (i % 9 == 4) ? group->uid : 0);
+        doc.setCurrentLayer(l->uid);
+        const QString name = doc.createDrawing(l->uid, 0);
+        doc.exposeDrawing(l->uid, 0, last, name);
+        Drawing *d = l->findDrawing(name);
+        d->layer(ArtLayer::Line)
+            .strokes.push_back(strokeAt(-400 + (i % 80) * 10, doc.currentColor()));
+        if (i % 3 == 0) {
+            FillRegion f;
+            f.uid = newUid();
+            f.color = doc.currentColor();
+            QPainterPath path;
+            path.addEllipse(QPointF(-500 + (i * 37) % 1000, -250 + (i * 23) % 500), 50, 30);
+            f.path = path;
+            d->layer(ArtLayer::Colour).fills.push_back(f);
+        }
+        if (animatedEvery > 0 && i % animatedEvery == 0) {
+            if ((i / animatedEvery) % 2 == 0) {
+                const QString second = doc.createDrawing(l->uid, 1);
+                l->findDrawing(second)->layer(ArtLayer::Line)
+                    .strokes.push_back(strokeAt(300 - (i % 60) * 10, doc.currentColor()));
+            } else {
+                l->transform.channel(Channel::PosX).setKey(0, 0);
+                l->transform.channel(Channel::PosX).setKey(10, 120);
+            }
+        }
+        if (i == count / 2)
+            l->blend = BlendMode::Multiply;
+    }
+    doc.notifyLayersChanged();
 }
 
 QImage newImage(QSize logical, qreal dpr)
@@ -203,6 +244,97 @@ private slots:
                         .arg(d.maxChannel)
                         .arg(d.worstRow)));
         }
+    }
+
+    void runCacheMatchesDirectRendering()
+    {
+        Document doc;
+        fillCut(doc, 120, 10);
+        const QVector<Layer *> layers = doc.scene().drawingLayers();
+        doc.setCurrentLayer(layers[70]->uid);
+        CanvasView canvas(&doc);
+        canvas.resize(900, 560);
+        auto renderBoth = [&](QImage &cached, QImage &direct) {
+            LayerRunCache::setEnabled(true);
+            canvas.invalidate();
+            cached = canvas.grab().toImage();
+            LayerRunCache::setEnabled(false);
+            canvas.invalidate();
+            direct = canvas.grab().toImage();
+            LayerRunCache::setEnabled(true);
+        };
+        auto check = [&](const char *what) {
+            QImage cached, direct;
+            renderBoth(cached, direct);
+            const ImageDiff d = compareImages(cached, direct);
+            // Compositing a pre-rendered run rounds 8-bit channels slightly
+            // differently from drawing its layers one by one.
+            QVERIFY2(d.maxChannel <= 3,
+                qPrintable(QStringLiteral("%1: %2 pixels differ, max %3")
+                        .arg(QLatin1String(what))
+                        .arg(d.pixels)
+                        .arg(d.maxChannel)));
+        };
+        for (int frame : { 0, 1, 5, 12 }) {
+            doc.setCurrentFrame(frame);
+            check("frame");
+        }
+        // Light table: other layers dimmed, depends on the current layer.
+        ViewOptions view = doc.viewOptions();
+        view.lightTable = true;
+        view.lightTableOpacity = 0.35;
+        doc.setViewOptions(view);
+        check("light table");
+        doc.setCurrentLayer(layers[20]->uid);
+        check("light table, other layer");
+        view.lightTable = false;
+        doc.setViewOptions(view);
+
+        // Editing a cached (not current) layer shows at once.
+        Layer *edited = layers[30];
+        QVERIFY(edited->uid != doc.currentLayerUid());
+        Drawing *d = edited->drawingAt(doc.currentFrame());
+        QVERIFY(d);
+        d->layer(ArtLayer::Line).strokes.push_back(strokeAt(-100, doc.currentColor()));
+        doc.notifyDrawingChanged(edited->uid, d->name);
+        check("after editing a cached layer");
+        // Hiding a layer.
+        layers[40]->visible = false;
+        doc.notifyLayerChanged(layers[40]->uid);
+        check("after hiding a layer");
+        // Moving a group.
+        Layer *group = layers[4]->parent;
+        QVERIFY(group && group->isContainer() && group != doc.scene().root.get());
+        group->transform.channel(Channel::PosY).setBaseValue(60);
+        doc.notifyLayerChanged(group->uid);
+        check("after moving a group");
+    }
+
+    void frameChangeReusesStaticRuns()
+    {
+        Document doc;
+        fillCut(doc, 600, 20); // 5% of the layers change
+        doc.setCurrentLayer(doc.scene().drawingLayers()[300]->uid);
+        CanvasView canvas(&doc);
+        canvas.resize(1280, 720);
+        (void)canvas.grab(); // Fill the run cache
+        auto frameChanges = [&]() {
+            QElapsedTimer t;
+            t.start();
+            for (int f = 1; f <= 6; ++f) {
+                doc.setCurrentFrame(f % 3);
+                (void)canvas.grab();
+            }
+            return t.elapsed() / 6;
+        };
+        const qint64 cachedMs = frameChanges();
+        LayerRunCache::setEnabled(false);
+        const qint64 directMs = frameChanges();
+        LayerRunCache::setEnabled(true);
+        qInfo("600 layers, 5%% changing: frame change %lld ms with run cache, %lld ms without",
+            cachedMs, directMs);
+        QVERIFY2(cachedMs * 2 <= std::max<qint64>(directMs, 20),
+            qPrintable(QStringLiteral("%1 ms vs %2 ms").arg(cachedMs).arg(directMs)));
     }
 
     void bandingIsRefusedForOffscreenLayers()
