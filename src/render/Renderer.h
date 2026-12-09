@@ -4,6 +4,7 @@
 #include "core/ViewOptions.h"
 
 #include <QImage>
+#include <QThreadPool>
 #include <QPainter>
 
 #include <array>
@@ -71,12 +72,17 @@ public:
     // neighbouring pixels), so they keep the serial path.
     static bool canRenderInBands(const Scene &scene, const Options &options);
 
-    // Fills `image` by calling `paint` once per horizontal band on the global
+    // Fills `image` by calling `paint` once per horizontal band on the render
     // thread pool, each with a painter clipped to its band; the bands split
     // the pixels exactly, so the result equals one call on the whole image.
-    // `paint` must only read shared state and must not change the clip.
-    // Returns false (and paints nothing) when the image cannot be banded.
-    static bool renderInBands(QImage &image, const std::function<void(QPainter &)> &paint);
+    // `scene` at `frame` is what `paint` draws (used to skip, per band, what
+    // the band does not cover). `paint` must only read shared state and must
+    // not change the clip. Returns false (and paints nothing) when the image
+    // cannot be banded.
+    static bool renderInBands(QImage &image, const Scene &scene, int frame,
+        const std::function<void(QPainter &)> &paint);
+    // The pool parallel renders run on (threads never expire).
+    static QThreadPool *renderThreadPool();
 
     // Final image of `frame` seen through the camera. `scale` resizes the output.
     static QImage renderFrame(

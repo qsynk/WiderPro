@@ -7,10 +7,14 @@
 
 #include <QCache>
 #include <QPaintDevice>
+#include <QMutex>
+#include <QThread>
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentMap>
 
 #include <cmath>
+#include <memory>
+#include <vector>
 
 namespace wp {
 
@@ -26,9 +30,33 @@ namespace {
         return quint64(h) ^ (quint64(s.points.size()) << 48);
     }
 
+    // Parallel rendering state. Each band task owns a slot with its own
+    // caches: QPainterPath caches data lazily inside its shared part (bounds,
+    // the vector-path converter), so a path read by several threads at once
+    // is a data race. A task always takes the same bands, so its caches hold
+    // the paths of its own part of the image.
+    struct BandSlot {
+        QCache<quint64, QPainterPath> outlines { 20000 };
+        QCache<quint64, QPainterPath> fills { 10000 };
+    };
+
+    // Conservative local bounds of the parts of one ArtContent, computed on
+    // the calling thread before the bands start so that bands can skip what
+    // they do not cover without hashing or building outlines.
+    struct ArtBounds {
+        QRectF all;
+        QVector<QRectF> strokes;
+        QVector<QRectF> fills;
+    };
+    using BoundsTable = QHash<const ArtContent *, ArtBounds>;
+
+    thread_local BandSlot *t_slot = nullptr; // Set while a band task paints
+    thread_local const BoundsTable *t_bounds = nullptr;
+
     const QPainterPath &cachedOutline(const VectorStroke &s)
     {
-        thread_local QCache<quint64, QPainterPath> cache(40000);
+        thread_local QCache<quint64, QPainterPath> serialCache(40000);
+        QCache<quint64, QPainterPath> &cache = t_slot ? t_slot->outlines : serialCache;
         const quint64 key = strokeKey(s);
         if (QPainterPath *p = cache.object(key))
             return *p;
@@ -37,16 +65,11 @@ namespace {
         return *cache.object(key);
     }
 
-    // Set while a thread renders one band of a parallel render.
-    thread_local bool t_inBand = false;
-
-    // QPainterPath fills lazily cache data inside their shared private part
-    // (bounds, the vector-path converter), so a path read by several render
-    // threads at once is a data race. Band threads draw per-thread deep
-    // copies instead, keyed by content.
+    // The fill path to draw: the shared one on the serial path, a deep copy
+    // owned by the band task otherwise.
     const QPainterPath &bandSafePath(const QPainterPath &shared)
     {
-        if (!t_inBand)
+        if (!t_slot)
             return shared;
         const int n = shared.elementCount();
         size_t h = qHash(int(shared.fillRule()));
@@ -55,14 +78,80 @@ namespace {
             h = qHashMulti(h, e.x, e.y, int(e.type));
         }
         const quint64 key = quint64(h) ^ (quint64(n) << 40);
-        thread_local QCache<quint64, QPainterPath> cache(20000);
-        if (QPainterPath *p = cache.object(key))
+        if (QPainterPath *p = t_slot->fills.object(key))
             return *p;
         auto *copy = new QPainterPath;
         copy->setFillRule(shared.fillRule());
         copy->addPath(shared);
-        cache.insert(key, copy, 1);
-        return *cache.object(key);
+        t_slot->fills.insert(key, copy, 1);
+        return *t_slot->fills.object(key);
+    }
+
+    // Bounds of a stroke's outline from its points, without building it:
+    // half the width, plus room for joins/caps and for smoothing, whose
+    // curve can leave the points' box by part of a segment.
+    QRectF strokeBounds(const VectorStroke &s)
+    {
+        if (s.points.isEmpty())
+            return {};
+        double minX = s.points[0].pos.x(), maxX = minX;
+        double minY = s.points[0].pos.y(), maxY = minY;
+        double longest = 0;
+        for (int i = 0; i < s.points.size(); ++i) {
+            const QPointF p = s.points[i].pos;
+            minX = std::min(minX, p.x());
+            maxX = std::max(maxX, p.x());
+            minY = std::min(minY, p.y());
+            maxY = std::max(maxY, p.y());
+            if (i > 0) {
+                const QPointF d = p - s.points[i - 1].pos;
+                longest = std::max(longest, d.x() * d.x() + d.y() * d.y());
+            }
+        }
+        // Half the width plus as much again for miter joins; smoothing stays
+        // within a third of a segment of the points (Catmull-Rom handles).
+        const double pad
+            = 1.0 * std::max<double>(s.width, s.minWidth) + std::sqrt(longest) * 0.5 + 1.0;
+        return QRectF(QPointF(minX - pad, minY - pad), QPointF(maxX + pad, maxY + pad));
+    }
+
+    // Control-point box of a path: contains the path, and reading elements
+    // does not touch the path's lazily filled caches.
+    QRectF controlBounds(const QPainterPath &path)
+    {
+        const int n = path.elementCount();
+        if (n == 0)
+            return {};
+        QPainterPath::Element e = path.elementAt(0);
+        double minX = e.x, maxX = e.x, minY = e.y, maxY = e.y;
+        for (int i = 1; i < n; ++i) {
+            e = path.elementAt(i);
+            minX = std::min(minX, e.x);
+            maxX = std::max(maxX, e.x);
+            minY = std::min(minY, e.y);
+            maxY = std::max(maxY, e.y);
+        }
+        return QRectF(QPointF(minX, minY), QPointF(maxX, maxY));
+    }
+
+    void addArtBounds(BoundsTable &table, const ArtContent &art)
+    {
+        if (art.isEmpty() || table.contains(&art))
+            return;
+        ArtBounds b;
+        b.strokes.reserve(art.strokes.size());
+        for (const VectorStroke &s : art.strokes) {
+            b.strokes.push_back(strokeBounds(s));
+            b.all |= b.strokes.back();
+        }
+        b.fills.reserve(art.fills.size());
+        for (const FillRegion &f : art.fills) {
+            b.fills.push_back(controlBounds(f.path));
+            b.all |= b.fills.back();
+        }
+        if (!art.bitmap.isNull())
+            b.all |= art.bitmap.bounds();
+        table.insert(&art, std::move(b));
     }
 
     QColor withAlpha(QColor c, double opacity)
@@ -96,6 +185,17 @@ void Renderer::drawArt(
     auto outside = [&visible](const QRectF &r) {
         return !visible.isNull() && !visible.intersects(r);
     };
+    // Precomputed bounds (parallel bands) let us skip parts before hashing
+    // or building them.
+    const ArtBounds *bounds = nullptr;
+    if (!visible.isNull() && t_bounds) {
+        const auto it = t_bounds->constFind(&art);
+        if (it != t_bounds->cend()) {
+            bounds = &*it;
+            if (outside(bounds->all))
+                return;
+        }
+    }
 
     p.save();
     p.setPen(Qt::NoPen);
@@ -117,9 +217,12 @@ void Renderer::drawArt(
     }
 
     if (!style.outlineOnly) {
-        for (const FillRegion &fill : art.fills) {
+        for (qsizetype i = 0; i < art.fills.size(); ++i) {
+            const FillRegion &fill = art.fills[i];
+            if (bounds && outside(bounds->fills[i]))
+                continue;
             const QPainterPath &path = bandSafePath(fill.path);
-            if (outside(path.controlPointRect()))
+            if (outside(path.controlPointRect())) // Exact box, cached per copy
                 continue;
             if (style.tint)
                 p.setBrush(withAlpha(*style.tint, style.opacity));
@@ -141,7 +244,10 @@ void Renderer::drawArt(
         }
     }
 
-    for (const VectorStroke &s : art.strokes) {
+    for (qsizetype i = 0; i < art.strokes.size(); ++i) {
+        const VectorStroke &s = art.strokes[i];
+        if (bounds && outside(bounds->strokes[i]))
+            continue;
         if (s.type == StrokeType::Invisible) {
             if (style.showInvisible) {
                 QPen pen(QColor(0, 160, 255), 0, Qt::DashLine);
@@ -154,7 +260,7 @@ void Renderer::drawArt(
             continue;
         }
         const QPainterPath &outline = cachedOutline(s);
-        if (outside(outline.controlPointRect()))
+        if (outside(outline.controlPointRect())) // Exact box, cached per outline
             continue;
         QColor c = style.tint ? *style.tint : palettes.colorOf(s.color);
         if (!style.tint) {
@@ -563,12 +669,28 @@ bool Renderer::canRenderInBands(const Scene &scene, const Options &options)
     return scene.root && bandSafe(*scene.root, options);
 }
 
-bool Renderer::renderInBands(QImage &image, const std::function<void(QPainter &)> &paint)
+QThreadPool *Renderer::renderThreadPool()
+{
+    // A pool of its own: its threads never expire (their band caches stay
+    // warm) and other users of the global pool cannot starve the canvas.
+    static QThreadPool *pool = [] {
+        auto *p = new QThreadPool;
+        p->setExpiryTimeout(-1);
+        p->setMaxThreadCount(std::max(1, QThread::idealThreadCount()));
+        return p;
+    }();
+    return pool;
+}
+
+bool Renderer::renderInBands(QImage &image, const Scene &scene, int frame,
+    const std::function<void(QPainter &)> &paint)
 {
     if (image.isNull())
         return false;
-    QThreadPool *pool = QThreadPool::globalInstance();
-    const int threads = pool->maxThreadCount();
+    QThreadPool *pool = renderThreadPool();
+    // One task per thread; each takes three interleaved bands, which
+    // balanced better than more tasks with dynamic scheduling (measured).
+    const int tasks = pool->maxThreadCount();
     const qreal dpr = image.devicePixelRatio();
     const int logicalHeight = int(image.height() / dpr);
     // Band edges must be whole logical rows that are also whole device rows,
@@ -577,23 +699,47 @@ bool Renderer::renderInBands(QImage &image, const std::function<void(QPainter &)
     for (int k = 1; k <= 8 && !step; ++k)
         if (std::abs(k * dpr - std::round(k * dpr)) < 1e-6)
             step = k;
-    const int bands = std::min(threads * 3, logicalHeight / 32);
-    if (threads < 2 || step == 0 || bands < 2)
+    // A few bands per task balance uneven content; each band costs a walk of
+    // the layers, so not many more.
+    const int bandCount = std::min(tasks * 3, logicalHeight / 48);
+    if (tasks < 2 || step == 0 || bandCount < 2)
         return false;
 
-    QList<Band> list;
+    QVector<Band> bands;
     int top = 0;
-    for (int i = 1; i <= bands; ++i) {
-        int bottom = i == bands
+    for (int i = 1; i <= bandCount; ++i) {
+        const int bottom = i == bandCount
             ? logicalHeight
-            : int(std::lround(double(logicalHeight) * i / bands / step)) * step;
+            : int(std::lround(double(logicalHeight) * i / bandCount / step)) * step;
         if (bottom <= top)
             continue;
-        list.push_back({ top, bottom, i == bands });
+        bands.push_back({ top, bottom, i == bandCount });
         top = bottom;
     }
-    if (list.size() < 2)
+    if (bands.size() < 2)
         return false;
+
+    // Bounds of everything that can be drawn at this frame, so bands skip
+    // what they do not cover before any per-path work.
+    BoundsTable table;
+    for (const Layer *layer : scene.layersInOrder()) {
+        if (!layer->isDrawingLayer())
+            continue;
+        const Drawing *d = layer->drawingAt(frame);
+        if (!d)
+            continue;
+        for (const ArtContent &art : d->art)
+            addArtBounds(table, art);
+        for (const auto &[uid, art] : d->subArt)
+            addArtBounds(table, art);
+    }
+
+    // One render at a time owns the slots (callers on other threads wait).
+    static QMutex mutex;
+    QMutexLocker lock(&mutex);
+    static std::vector<std::unique_ptr<BandSlot>> bandSlots;
+    while (int(bandSlots.size()) < tasks)
+        bandSlots.push_back(std::make_unique<BandSlot>());
 
     uchar *bits = image.bits(); // Detach once, on this thread
     const int width = image.width();
@@ -602,18 +748,28 @@ bool Renderer::renderInBands(QImage &image, const std::function<void(QPainter &)
     const QImage::Format format = image.format();
     const int logicalWidth = int(std::ceil(width / dpr)) + 1;
 
-    QtConcurrent::blockingMap(pool, list, [&](const Band &band) {
-        // A separate QImage over the same pixels gives each thread its own
-        // paint engine; the clips keep the threads' writes apart.
-        QImage view(bits, width, height, stride, format);
-        view.setDevicePixelRatio(dpr);
-        QPainter p(&view);
-        const int bottom = band.last ? logicalHeight + 1 : band.bottom;
-        p.setClipRect(QRect(0, band.top, logicalWidth, bottom - band.top));
-        const bool wasInBand = t_inBand;
-        t_inBand = true;
-        paint(p);
-        t_inBand = wasInBand;
+    QList<int> taskIds;
+    for (int t = 0; t < tasks && t < bands.size(); ++t)
+        taskIds.push_back(t);
+    QtConcurrent::blockingMap(pool, taskIds, [&](const int &t) {
+        BandSlot *const previousSlot = t_slot;
+        const BoundsTable *const previousBounds = t_bounds;
+        t_slot = bandSlots[size_t(t)].get();
+        t_bounds = &table;
+        // The same task always takes the same, interleaved bands.
+        for (qsizetype b = t; b < bands.size(); b += taskIds.size()) {
+            const Band &band = bands[b];
+            // A separate QImage over the same pixels gives each band its own
+            // paint engine; the clips keep the writes apart.
+            QImage view(bits, width, height, stride, format);
+            view.setDevicePixelRatio(dpr);
+            QPainter p(&view);
+            const int bottom = band.last ? logicalHeight + 1 : band.bottom;
+            p.setClipRect(QRect(0, band.top, logicalWidth, bottom - band.top));
+            paint(p);
+        }
+        t_slot = previousSlot;
+        t_bounds = previousBounds;
     });
     return true;
 }

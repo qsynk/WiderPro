@@ -336,7 +336,7 @@ void CanvasView::renderScene()
         }
         static const bool serialOnly = qEnvironmentVariableIntValue("WIDERPRO_SERIAL_RENDER") != 0;
         if (!serialOnly && Renderer::canRenderInBands(scene, opt)
-            && Renderer::renderInBands(img, paint))
+            && Renderer::renderInBands(img, scene, frame, paint))
             return;
         QPainter p(&img);
         paint(p);

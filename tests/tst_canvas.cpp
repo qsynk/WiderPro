@@ -11,6 +11,9 @@
 #include <QTest>
 #include <QThreadPool>
 
+#include <algorithm>
+#include <cstdlib>
+
 using namespace wp;
 
 namespace {
@@ -124,8 +127,8 @@ private slots:
     void initTestCase()
     {
         // Exercise the parallel path even on small CI machines.
-        QThreadPool::globalInstance()->setMaxThreadCount(
-            std::max(4, QThreadPool::globalInstance()->maxThreadCount()));
+        QThreadPool *pool = Renderer::renderThreadPool();
+        pool->setMaxThreadCount(std::max(4, pool->maxThreadCount()));
     }
 
     void bandRenderMatchesSerial_data()
@@ -184,7 +187,7 @@ private slots:
         for (int round = 0; round < 3; ++round) { // Repeat to shake out races
             QImage banded = newImage(size, dpr);
             background(banded);
-            QVERIFY(Renderer::renderInBands(banded, paint));
+            QVERIFY(Renderer::renderInBands(banded, scene, 0, paint));
             if (qEnvironmentVariableIsSet("WP_DUMP")) {
                 serial.save(qEnvironmentVariable("WP_DUMP") + QStringLiteral("/serial.png"));
                 banded.save(qEnvironmentVariable("WP_DUMP") + QStringLiteral("/banded.png"));
@@ -236,7 +239,7 @@ private slots:
         QVERIFY(!Renderer::canRenderInBands(scene, opt));
     }
 
-    void bandedFullRenderIsFaster()
+    void bandedFullRenderTiming() // Reports timings; speed is not asserted (noisy CI)
     {
         Document doc;
         fill(doc, 600);
@@ -249,11 +252,12 @@ private slots:
             Renderer::drawStage(p, scene, 0, opt);
         };
         QImage img = newImage(QSize(1280, 720), 1.0);
-        { // Warm the outline caches of every thread first.
+        { // Warm the serial and the per-task caches first.
             QPainter p(&img);
             paint(p);
         }
-        QVERIFY(Renderer::renderInBands(img, paint));
+        QVERIFY(Renderer::renderInBands(img, scene, 0, paint));
+        QVERIFY(Renderer::renderInBands(img, scene, 0, paint));
         QElapsedTimer t;
         t.start();
         {
@@ -261,10 +265,10 @@ private slots:
             paint(p);
         }
         const qint64 serialMs = t.restart();
-        QVERIFY(Renderer::renderInBands(img, paint));
+        QVERIFY(Renderer::renderInBands(img, scene, 0, paint));
         const qint64 bandedMs = t.elapsed();
         qInfo("600 layers full render: serial %lld ms, banded %lld ms on %d threads", serialMs,
-            bandedMs, QThreadPool::globalInstance()->maxThreadCount());
+            bandedMs, Renderer::renderThreadPool()->maxThreadCount());
     }
 
     void splitCacheMatchesFullRender()
