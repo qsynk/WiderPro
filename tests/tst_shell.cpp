@@ -231,7 +231,7 @@ private slots:
         QVERIFY(!docks["toolproperties"]->isHidden());
         QVERIFY(!docks["colour"]->isHidden());
         QVERIFY(!docks["layers"]->isHidden());
-        QVERIFY(docks["timeline"]->isHidden());
+        QVERIFY(!docks["timeline"]->isHidden()); // Flipping drawings while drawing
         QVERIFY(docks["timesheet"]->isHidden());
 
         pages.switchTo("animate");

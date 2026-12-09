@@ -18,8 +18,9 @@ QVector<PageDef> PageManager::builtinPages()
 {
     // Panel ids that do not exist (yet) are skipped when a page is applied.
     return {
+        // Animators flip drawings all the time: Draw keeps the timeline.
         { QStringLiteral("draw"), QCoreApplication::translate("wp::Pages", "Draw"),
-            { "toolproperties", "colour", "layers" }, {} },
+            { "toolproperties", "colour", "layers", "timeline" }, {} },
         { QStringLiteral("animate"), QCoreApplication::translate("wp::Pages", "Animate"),
             { "timeline", "onionskin", "substitutions" }, {} },
         { QStringLiteral("timesheet"), QCoreApplication::translate("wp::Pages", "Timesheet"),

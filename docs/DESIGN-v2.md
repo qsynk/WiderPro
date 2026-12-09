@@ -39,7 +39,7 @@ compositing.
   that opens Cut Information; undo/redo; **page tabs** in the centre; command
   palette and settings on the right.
 * **Pages** are named layouts (panel visibility, dock positions, preferred
-  tool) stored per user: **Draw** (canvas large, layers + colour), **Animate**
+  tool) stored per user: **Draw** (canvas large, layers + colour + timeline), **Animate**
   (timeline + onion skin + substitutions), **Timesheet** (vertical exposure
   sheet on the left, canvas right), **Paint** (palette, colour trace tools,
   references), **Composite** (layers with effects, effect stack, camera), **Export**
