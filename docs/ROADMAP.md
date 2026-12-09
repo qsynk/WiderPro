@@ -16,6 +16,7 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 - 3D: built-in engine with our own UI; Blender's core may be used directly
   (private personal project, GPL is fine).
 - GPU rendering through Qt RHI (D3D12/11, Metal, Vulkan/OpenGL).
+- Canvas/playback performance for 1000+ layer cuts: see `docs/PERF-PLAN.md`.
 
 ## Chapter 2 — Workspace and views
 
