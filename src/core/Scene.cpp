@@ -62,16 +62,22 @@ QTransform Scene::cameraMatrixAt(double frame) const
     return shake * cam;
 }
 
+static Layer *findIn(const Layer *parent, Uid uid)
+{
+    for (const auto &child : parent->children) {
+        if (child->uid == uid)
+            return child.get();
+        if (Layer *found = findIn(child.get(), uid))
+            return found;
+    }
+    return nullptr;
+}
+
 Layer *Scene::findLayer(Uid uid) const
 {
-    if (!uid)
-        return nullptr;
-    Layer *found = nullptr;
-    forEachLayer([&](Layer *l) {
-        if (!found && l->uid == uid)
-            found = l;
-    });
-    return found;
+    // Called a lot (panels, commands): walk the tree directly and stop at
+    // the first match instead of listing every layer.
+    return uid && root ? findIn(root.get(), uid) : nullptr;
 }
 
 static void collect(Layer *parent, bool visibleRowsOnly, QVector<Layer *> &out)
@@ -113,16 +119,27 @@ void Scene::setFrameCount(int count)
 
 QString Scene::uniqueLayerName(const QString &base) const
 {
-    QSet<QString> used;
-    for (Layer *l : layersInOrder())
-        used.insert(l->name);
-    if (!used.contains(base))
-        return base;
-    for (int i = 2;; ++i) {
-        const QString candidate = QStringLiteral("%1 %2").arg(base).arg(i);
-        if (!used.contains(candidate))
-            return candidate;
+    // One pass, no string building per candidate: scenes reach thousands of
+    // layers, and imports add them one by one.
+    bool baseUsed = false;
+    QSet<int> numbers; // N of every "base N" already in use
+    const QString prefix = base + QLatin1Char(' ');
+    for (Layer *l : layersInOrder()) {
+        if (l->name == base) {
+            baseUsed = true;
+        } else if (l->name.startsWith(prefix)) {
+            bool ok = false;
+            const int n = QStringView(l->name).mid(prefix.size()).toInt(&ok);
+            if (ok && n >= 2 && QString::number(n).size() == l->name.size() - prefix.size())
+                numbers.insert(n);
+        }
     }
+    if (!baseUsed)
+        return base;
+    int i = 2;
+    while (numbers.contains(i))
+        ++i;
+    return prefix + QString::number(i);
 }
 
 std::unique_ptr<Scene> Scene::createDefault()

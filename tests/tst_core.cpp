@@ -33,6 +33,39 @@ class TestCore : public QObject {
     Q_OBJECT
 
 private slots:
+    void uniqueLayerNamesFillGaps()
+    {
+        Document doc;
+        Scene &scene = doc.scene();
+        auto add = [&](const QString &name) { doc.addLayer(LayerType::Drawing)->name = name; };
+        const QString fresh = QStringLiteral("Brand new");
+        QCOMPARE(scene.uniqueLayerName(fresh), fresh);
+        add(QStringLiteral("Cel"));
+        QCOMPARE(scene.uniqueLayerName(QStringLiteral("Cel")), QStringLiteral("Cel 2"));
+        add(QStringLiteral("Cel 2"));
+        add(QStringLiteral("Cel 4"));
+        add(QStringLiteral("Cel 03")); // Not "Cel 3"
+        add(QStringLiteral("Cel 3b"));
+        add(QStringLiteral("Cel  5"));
+        QCOMPARE(scene.uniqueLayerName(QStringLiteral("Cel")), QStringLiteral("Cel 3"));
+        add(QStringLiteral("Cel 3"));
+        QCOMPARE(scene.uniqueLayerName(QStringLiteral("Cel")), QStringLiteral("Cel 5"));
+        // "Cel 2" itself as a base
+        QCOMPARE(scene.uniqueLayerName(QStringLiteral("Cel 2")), QStringLiteral("Cel 2 2"));
+    }
+
+    void findLayerSearchesNestedLayers()
+    {
+        Document doc;
+        Layer *group = doc.addLayer(LayerType::Group);
+        Layer *inner = doc.addLayer(LayerType::Group, {}, group->uid);
+        Layer *leaf = doc.addLayer(LayerType::Drawing, {}, inner->uid);
+        QCOMPARE(doc.scene().findLayer(leaf->uid), leaf);
+        QCOMPARE(doc.scene().findLayer(inner->uid), inner);
+        QCOMPARE(doc.scene().findLayer(0), nullptr);
+        QCOMPARE(doc.scene().findLayer(leaf->uid + 987654321ULL), nullptr);
+    }
+
     void animatedValueInterpolation()
     {
         AnimatedValue v(5);
