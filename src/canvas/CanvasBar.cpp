@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QToolButton>
 
+#include <algorithm>
 #include <cmath>
 
 namespace wp {
@@ -23,12 +24,13 @@ CanvasBar::CanvasBar(Document *doc, CanvasView *canvas, QWidget *parent)
     setObjectName(QStringLiteral("canvasBar"));
     setAutoFillBackground(true);
     auto *h = new QHBoxLayout(this);
-    h->setContentsMargins(8, 3, 8, 3);
+    h->setContentsMargins(10, 4, 10, 4);
     h->setSpacing(4);
+    setFixedHeight(34);
 
     m_layerLabel = new QLabel(this);
     m_layerLabel->setProperty("dim", true);
-    m_layerLabel->setMinimumWidth(120);
+    m_layerLabel->setMinimumWidth(180);
     h->addWidget(m_layerLabel);
 
     // Art layer switcher, front to back: O L C U
@@ -39,7 +41,7 @@ CanvasBar::CanvasBar(Document *doc, CanvasView *canvas, QWidget *parent)
         b->setText(artLayerShortName(a));
         b->setToolTip(tr("Draw on %1").arg(artLayerName(a)));
         b->setCheckable(true);
-        b->setFixedSize(24, 22);
+        b->setFixedSize(26, 26);
         connect(b, &QToolButton::clicked, this, [this, a]() { m_doc->setCurrentArtLayer(a); });
         m_art[int(a)] = b;
         h->addWidget(b);
@@ -89,12 +91,16 @@ CanvasBar::CanvasBar(Document *doc, CanvasView *canvas, QWidget *parent)
     auto *reset = new QToolButton(this);
     reset->setIcon(icon(QStringLiteral("actions/fit")));
     reset->setToolTip(tr("Reset View (Shift+M)"));
+    reset->setFixedSize(26, 26);
+    reset->setIconSize(QSize(20, 20));
+    reset->setAutoRaise(true);
     connect(reset, &QToolButton::clicked, m_canvas, &CanvasView::resetView);
     h->addWidget(reset);
 
     m_zoom = new QComboBox(this);
     m_zoom->setEditable(true);
-    m_zoom->setFixedWidth(76);
+    m_zoom->setFixedWidth(80);
+    m_zoom->setFixedHeight(26);
     for (int z : { 10, 25, 50, 75, 100, 150, 200, 400, 800 })
         m_zoom->addItem(QStringLiteral("%1%").arg(z), z / 100.0);
     connect(m_zoom, &QComboBox::activated, this,
@@ -133,6 +139,8 @@ QToolButton *CanvasBar::makeToggle(const QString &iconName, const QString &tip)
     b->setToolTip(tip);
     b->setCheckable(true);
     b->setAutoRaise(true);
+    b->setFixedSize(26, 26);
+    b->setIconSize(QSize(20, 20));
     return b;
 }
 
@@ -163,9 +171,12 @@ void CanvasBar::refresh()
         m_zoom->setEditText(QStringLiteral("%1%").arg(std::lround(m_canvas->zoom() * 100)));
     m_rotation->setText(QStringLiteral("%1°").arg(std::lround(m_canvas->rotation())));
 
-    QString layerText;
+    // HUD: frame, seconds + frames, then the layer / drawing / art mode.
+    const Scene &scene = m_doc->scene();
+    QString layerText = tr("Frame %1  ·  %2").arg(m_doc->currentFrame() + 1)
+                            .arg(secondsPlusFrames(m_doc->currentFrame(), scene.fps));
     if (Layer *l = m_doc->currentLayer()) {
-        layerText = l->name;
+        layerText += QStringLiteral("  ·  ") + l->name;
         if (l->isDrawingLayer()) {
             const QString cell = l->drawingNameAt(m_doc->currentFrame());
             layerText += cell.isEmpty() ? tr("  ·  empty cell") : tr("  ·  drawing %1").arg(cell);
@@ -174,6 +185,7 @@ void CanvasBar::refresh()
         }
     }
     m_layerLabel->setText(layerText);
+    m_layerLabel->setMinimumWidth(std::max(180, m_layerLabel->fontMetrics().horizontalAdvance(layerText)));
 }
 
 } // namespace wp

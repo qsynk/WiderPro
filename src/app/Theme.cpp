@@ -50,20 +50,27 @@ namespace {
             c.exposure = QColor("#2d2a52");
             c.warning = QColor("#f59e0b");
         } else {
-            c.window = QColor("#1c1d21");
-            c.panel = QColor("#232429");
-            c.panelAlt = QColor("#2a2c32");
-            c.base = QColor("#1a1b1f");
-            c.border = QColor("#33353c");
-            c.text = QColor("#d9dce3");
-            c.textDim = QColor("#8b8f99");
-            c.accent = QColor("#3d8bff");
+            // DESIGN-v2 section 2
+            c.window = QColor("#17181b");
+            c.panel = QColor("#1d1e22");
+            c.panelAlt = QColor("#25272c");
+            c.base = QColor("#16171a");
+            c.border = QColor("#2e3036");
+            c.text = QColor("#e1e3e8");
+            c.textDim = QColor("#8b909c");
+            c.accent = QColor("#4f8cff");
             c.accentText = QColor("#ffffff");
             c.pasteboard = QColor("#141518");
-            c.keyframe = QColor("#ffc247");
-            c.exposure = QColor("#2f4a73");
+            c.keyframe = QColor("#f5b13d");
+            c.exposure = QColor("#2b4468");
             c.warning = QColor("#f59e0b");
         }
+        // Semantic colours shared by every theme.
+        c.breakdown = QColor("#5aa0ff");
+        c.inbetween = QColor("#9aa0ab");
+        c.traceRed = QColor("#ff5252");
+        c.traceBlue = QColor("#4f8cff");
+        c.traceGreen = QColor("#3ccf7a");
         return c;
     }
 
@@ -74,40 +81,53 @@ namespace {
 QMainWindow, QDialog { background: %window; }
 QMainWindow::separator { background: %window; width: 4px; height: 4px; }
 QMainWindow::separator:hover { background: %accent; }
-QDockWidget { color: %textDim; font-weight: 600; titlebar-close-icon: none; }
+QDockWidget { color: %textDim; font-weight: 600; }
 QDockWidget::title { background: %window; padding: 6px 8px 4px 8px; text-align: left; }
 QDockWidget > QWidget { background: %panel; border: 1px solid %border; border-radius: 6px; }
-QToolBar { background: %window; border: none; spacing: 2px; padding: 3px; }
+QDockWidget > QWidget#dockTitle { background: transparent; border: none; border-radius: 0; }
+QDockWidget QLabel#dockTitleLabel { color: %textDim; }
+QToolBar { background: %window; border: none; spacing: 2px; padding: 4px; }
 QToolBar::separator { background: %border; width: 1px; height: 1px; margin: 4px; }
-QToolButton { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 3px; color: %text; }
+QToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px; color: %text; }
 QToolButton:hover { background: %panelAlt; border-color: %border; }
 QToolButton:checked, QToolButton:pressed { background: %accentSoft; border-color: %accent; }
-QToolButton[popupMode="1"] { padding-right: 10px; }
+QToolButton:disabled { color: %textDim; }
+QToolButton[popupMode="1"] { padding-right: 3px; }
 QToolButton::menu-indicator { image: none; width: 0px; }
-QMenuBar { background: %window; color: %text; padding: 2px; }
-QMenuBar::item { padding: 4px 10px; border-radius: 4px; background: transparent; }
-QMenuBar::item:selected { background: %panelAlt; }
-QMenu { background: %panel; color: %text; border: 1px solid %border; border-radius: 6px; padding: 4px; }
-QMenu::item { padding: 5px 24px 5px 22px; border-radius: 4px; }
+QToolButton#cutChip { background: %base; border: 1px solid %border; border-radius: 7px; padding: 0 10px; color: %text; }
+QToolButton#cutChip:hover { border-color: %accent; }
+QPushButton#paletteButton { background: %base; border: 1px solid %border; border-radius: 7px; padding: 0 10px; color: %textDim; text-align: left; min-height: 0px; }
+QPushButton#paletteButton:hover { border-color: %accent; color: %text; }
+QFrame#barSeparator { background: %border; border: none; }
+QMenuBar { background: transparent; color: %text; padding: 0px; spacing: 0px; }
+QMenuBar::item { padding: 5px 8px; margin: 0px 1px; border-radius: 6px; background: transparent; }
+QMenuBar::item:selected, QMenuBar::item:pressed { background: %panelAlt; }
+QMenu { background: %panel; color: %text; border: 1px solid %border; border-radius: 8px; padding: 5px; }
+QMenu::item { padding: 5px 22px 5px 30px; border-radius: 5px; margin: 0px; }
 QMenu::item:selected { background: %accent; color: %accentText; }
-QMenu::item:disabled { color: %textDim; }
-QMenu::separator { height: 1px; background: %border; margin: 4px 6px; }
-QMenu::indicator { width: 14px; height: 14px; left: 4px; }
+QMenu::item:disabled { color: %textDim; background: transparent; }
+QMenu::icon { left: 8px; }
+QMenu::separator { height: 1px; background: %border; margin: 5px 8px; }
+QMenu::indicator { width: 14px; height: 14px; left: 8px; }
+QMenu::right-arrow { margin-right: 6px; }
 QStatusBar { background: %window; color: %textDim; border-top: 1px solid %border; }
 QStatusBar::item { border: none; }
 QLabel { color: %text; background: transparent; }
 QLabel[dim="true"] { color: %textDim; }
-QPushButton { background: %panelAlt; color: %text; border: 1px solid %border; border-radius: 5px; padding: 5px 12px; }
+QPushButton { background: %panelAlt; color: %text; border: 1px solid %border; border-radius: 6px; padding: 3px 14px; min-height: 18px; }
 QPushButton:hover { border-color: %accent; }
 QPushButton:pressed, QPushButton:checked { background: %accentSoft; border-color: %accent; }
 QPushButton:default { border-color: %accent; }
 QPushButton:disabled { color: %textDim; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit, QKeySequenceEdit {
-    background: %base; color: %text; border: 1px solid %border; border-radius: 5px; padding: 3px 6px;
+    background: %base; color: %text; border: 1px solid %border; border-radius: 6px; padding: 3px 8px; min-height: 18px;
     selection-background-color: %accent; selection-color: %accentText; }
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus { border-color: %accent; }
+QPlainTextEdit, QTextEdit { min-height: 0px; }
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: %accent; }
+QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { color: %textDim; }
+QDoubleSpinBox[buttonSymbols="2"], QSpinBox[buttonSymbols="2"] { padding: 2px 6px; }
 QComboBox::drop-down { border: none; width: 18px; }
-QComboBox QAbstractItemView { background: %panel; color: %text; border: 1px solid %border; selection-background-color: %accent; }
+QComboBox QAbstractItemView { background: %panel; color: %text; border: 1px solid %border; selection-background-color: %accent; outline: none; }
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 14px; border: none; }
 QCheckBox, QRadioButton { color: %text; spacing: 6px; background: transparent; }
 QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid %border; border-radius: 4px; background: %base; }
@@ -118,24 +138,31 @@ QRadioButton::indicator:checked { background: %accent; border: 3px solid %base; 
 QGroupBox { color: %textDim; border: 1px solid %border; border-radius: 6px; margin-top: 14px; padding-top: 6px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
 QTabWidget::pane { border: 1px solid %border; border-radius: 6px; background: %panel; top: -1px; }
-QTabBar::tab { background: transparent; color: %textDim; padding: 5px 12px; border: none; border-bottom: 2px solid transparent; }
+QTabBar::tab { background: transparent; color: %textDim; padding: 6px 12px; border: none; border-bottom: 2px solid transparent; }
 QTabBar::tab:selected { color: %text; border-bottom-color: %accent; }
 QTabBar::tab:hover { color: %text; }
 QSlider::groove:horizontal { height: 4px; background: %border; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: %accent; border-radius: 2px; }
 QSlider::handle:horizontal { background: %text; width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
-QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
-QScrollBar::handle { background: %border; border-radius: 4px; min-height: 24px; min-width: 24px; }
-QScrollBar::handle:hover { background: %textDim; }
+QSlider::handle:horizontal:hover { background: %accent; }
+QSlider::groove:horizontal:disabled { background: %border; }
+QSlider::sub-page:horizontal:disabled { background: %textDim; }
+QSlider::handle:horizontal:disabled { background: %textDim; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 2px 2px 0px; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 0px 2px 2px 2px; }
+QScrollBar::handle { background: %border; border-radius: 3px; min-height: 28px; min-width: 28px; }
+QScrollBar::handle:hover, QScrollBar::handle:pressed { background: %textDim; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QListView, QTreeView, QTableView, QListWidget, QTreeWidget, QTableWidget {
-    background: %base; color: %text; border: 1px solid %border; border-radius: 5px;
+    background: %base; color: %text; border: 1px solid %border; border-radius: 6px;
     alternate-background-color: %panelAlt; selection-background-color: %accent; selection-color: %accentText; outline: none; }
 QHeaderView::section { background: %panelAlt; color: %textDim; border: none; border-right: 1px solid %border; padding: 4px; }
-QToolTip { background: %panel; color: %text; border: 1px solid %border; border-radius: 4px; padding: 4px 6px; }
+QToolTip { background: %panel; color: %text; border: 1px solid %border; border-radius: 6px; padding: 4px 8px; }
 QSplitter::handle { background: %border; }
+QLineEdit#paletteEdit { background: transparent; border: none; border-radius: 0px; padding: 0px 18px; }
+QListView#paletteList { background: transparent; border: none; border-radius: 0px; padding: 4px 0px; }
+QWidget#toolOptionsRow { background: transparent; }
 )");
         QColor soft = c.accent;
         soft.setAlpha(c.dark ? 70 : 45);

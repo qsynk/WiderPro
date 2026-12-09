@@ -23,6 +23,12 @@ struct ThemeColors {
     QColor keyframe; // Timeline keyframe diamonds
     QColor exposure; // Timeline exposure blocks
     QColor warning;
+    // Semantic colours of the animation workflow (DESIGN-v2 section 2).
+    QColor breakdown; // Breakdown drawings
+    QColor inbetween; // In-betweens
+    QColor traceRed; // Colour-trace lines
+    QColor traceBlue;
+    QColor traceGreen;
     bool dark = true;
 };
 

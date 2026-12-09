@@ -15,10 +15,17 @@ class QDockWidget;
 namespace wp {
 
 class CanvasBar;
+class CanvasInteraction;
 class CanvasView;
+class ColourChips;
+class CommandPalette;
 class Document;
+class PageManager;
 class PlaybackController;
+struct ScenePreset;
 class ToolManager;
+class ToolOptionsBar;
+class TopBar;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -31,23 +38,35 @@ public:
     CanvasView *canvas() const { return m_canvas; }
     ToolManager *tools() const { return m_tools; }
     PlaybackController *playback() const { return m_playback; }
+    PageManager *pages() const { return m_pages; }
+    TopBar *topBar() const { return m_topBar; }
+    ToolOptionsBar *optionsBar() const { return m_optionsBar; }
+    CanvasInteraction *interaction() const { return m_interaction; }
     AppContext context() const;
 
     // File handling
     void newScene();
+    void newSceneFromPreset(const ScenePreset &preset);
     bool openFile(const QString &path);
     void openDialog();
     bool save();
     bool saveAs();
     bool maybeSave(); // Asks to save unsaved changes; false = cancelled
 
-    // Layout
-    void applyWorkspace(const QString &name); // "default", "drawing", "animation"
-    void saveWorkspace();
-    void resetLayout();
+    // Pages and layout
+    void switchPage(const QString &id);
+    void savePageLayout();
+    void resetPage();
     void rebuildToolbar();
     QDockWidget *panelDock(const QString &id) const { return m_docks.value(id); }
     void showPanel(const QString &id);
+
+    // Shell
+    void showCommandPalette();
+    void showWelcome();
+    void showCutInfo();
+    void swapColours();
+    void updateAllMenuStates(); // Refreshes enabled/checked state of every menu command
 
     void showStatus(const QString &message, int timeoutMs = 3000);
 
@@ -58,10 +77,12 @@ protected:
 
 private:
     void setupCanvas();
+    void setupTopBar();
     void setupDocks();
     void setupMenus();
     void setupStatusBar();
     void updateTitle();
+    void updateCutChip();
     void updateRecentMenu();
     void updateMenuStates(QMenu *menu);
     void autosave();
@@ -70,6 +91,12 @@ private:
     Document *m_doc;
     CanvasView *m_canvas = nullptr;
     CanvasBar *m_canvasBar = nullptr;
+    ToolOptionsBar *m_optionsBar = nullptr;
+    TopBar *m_topBar = nullptr;
+    PageManager *m_pages = nullptr;
+    CanvasInteraction *m_interaction = nullptr;
+    CommandPalette *m_palette = nullptr;
+    ColourChips *m_chips = nullptr;
     ToolManager *m_tools = nullptr;
     PlaybackController *m_playback = nullptr;
     QToolBar *m_toolBar = nullptr;
@@ -79,7 +106,6 @@ private:
     QLabel *m_posLabel = nullptr;
     QLabel *m_frameLabel = nullptr;
     QTimer m_autosaveTimer;
-    QString m_workspace = QStringLiteral("default");
     QByteArray m_defaultState;
 };
 
