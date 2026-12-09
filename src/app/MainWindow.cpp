@@ -5,6 +5,17 @@
 #include "app/PlaybackController.h"
 #include "app/Preferences.h"
 #include "app/Theme.h"
+#include "app/shell/CanvasInteraction.h"
+#include "app/shell/CommandPalette.h"
+#include "app/shell/CutInfoDialog.h"
+#include "app/shell/DockTitleBar.h"
+#include "app/shell/PageManager.h"
+#include "app/shell/RadialMenu.h"
+#include "app/shell/RailWidgets.h"
+#include "app/shell/ToolOptionsBar.h"
+#include "app/shell/TopBar.h"
+#include "app/welcome/ScenePresets.h"
+#include "app/welcome/WelcomeDialog.h"
 #include "canvas/CanvasBar.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
@@ -20,6 +31,7 @@
 #include <QDragEnterEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -32,6 +44,8 @@
 #include <QToolButton>
 #include <QUndoStack>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace wp {
 
@@ -99,8 +113,18 @@ MainWindow::MainWindow(QWidget *parent)
     if (!m_tools->currentTool() && !m_tools->tools().isEmpty())
         m_tools->setCurrentTool(m_tools->tools().first());
 
+    {
+        // Tool options bar above the canvas; canvas gestures (radial menu, quick resize).
+        m_optionsBar = new ToolOptionsBar(m_tools, centralWidget());
+        static_cast<QVBoxLayout *>(centralWidget()->layout())->insertWidget(0, m_optionsBar);
+        connect(m_optionsBar, &ToolOptionsBar::toolPropertiesRequested, this,
+            [this]() { showPanel(QStringLiteral("toolproperties")); });
+        m_interaction = new CanvasInteraction(m_canvas, m_tools, &prefs->settings(), this);
+    }
+
     rebuildToolbar();
     setupDocks();
+    setupTopBar();
     setupMenus();
     setupStatusBar();
 
@@ -148,12 +172,25 @@ MainWindow::MainWindow(QWidget *parent)
     const QByteArray geometry = prefs->value("window/geometry").toByteArray();
     if (!geometry.isEmpty())
         restoreGeometry(geometry);
-    m_workspace = prefs->value("window/workspace", "default").toString();
-    const QByteArray state = prefs->value("window/state/" + m_workspace).toByteArray();
-    if (!state.isEmpty())
-        restoreState(state);
+    m_pages = new PageManager(this, &m_docks, &prefs->settings(), this);
+    m_pages->setBaseState(m_defaultState);
+    m_topBar->setPages(m_pages->pages());
+    connect(m_pages, &PageManager::pageChanged, m_topBar, &TopBar::setCurrentPage);
+    m_pages->activate(PageManager::storedCurrentPage(prefs->settings()));
     updateTitle();
+    updateCutChip();
     m_canvas->setFocus();
+
+    // Start screen when no scene was given on the command line.
+    QTimer::singleShot(0, this, [this]() {
+        if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+            return;
+        if (!Preferences::instance()->value("welcome/showOnStartup", true).toBool())
+            return;
+        if (!m_doc->filePath().isEmpty() || m_doc->isModified())
+            return;
+        showWelcome();
+    });
 }
 
 MainWindow::~MainWindow() = default;
@@ -191,14 +228,19 @@ void MainWindow::rebuildToolbar()
         m_toolBar->setFloatable(false);
         addToolBar(Qt::LeftToolBarArea, m_toolBar);
     }
+    if (m_chips)
+        m_chips->deleteLater();
+    m_chips = nullptr;
     m_toolBar->clear();
     const int iconSize = int(22 * Preferences::instance()->uiScale());
     m_toolBar->setIconSize(QSize(iconSize, iconSize));
     const bool flat = Preferences::instance()->flatToolbar();
+    constexpr int kRailButton = 36;
 
     Tool::Category lastCategory = Tool::Category(-1);
-    QToolButton *groupButton = nullptr;
+    FlyoutToolButton *groupButton = nullptr;
     QMenu *groupMenu = nullptr;
+    QVector<FlyoutToolButton *> groups;
     for (Tool *t : m_tools->tools()) {
         QAction *a = m_tools->actionFor(t->id());
         if (!a)
@@ -212,22 +254,37 @@ void MainWindow::rebuildToolbar()
         }
         if (flat) {
             m_toolBar->addAction(a);
+            if (auto *b = qobject_cast<QToolButton *>(m_toolBar->widgetForAction(a)))
+                b->setFixedSize(kRailButton, kRailButton);
             continue;
         }
         // Flyout: one button per category showing the last used tool; hold
         // or right-click it to pick another tool of the category.
         if (!groupButton) {
-            groupButton = new QToolButton(m_toolBar);
+            groupButton = new FlyoutToolButton(m_toolBar);
             groupButton->setPopupMode(QToolButton::DelayedPopup);
             groupButton->setAutoRaise(true);
             groupButton->setIconSize(m_toolBar->iconSize());
+            groupButton->setFixedSize(kRailButton, kRailButton);
             groupMenu = new QMenu(groupButton);
             groupButton->setMenu(groupMenu);
             groupButton->setDefaultAction(a);
             groupButton->setContextMenuPolicy(Qt::CustomContextMenu);
+            FlyoutToolButton *gb = groupButton;
             connect(groupButton, &QToolButton::customContextMenuRequested, groupButton,
-                [groupButton]() { groupButton->showMenu(); });
+                [gb]() { gb->showMenu(); });
             m_toolBar->addWidget(groupButton);
+            groups << groupButton;
+            // Tools chosen elsewhere (radial menu, command palette, shortcuts)
+            // show up on their flyout button too.
+            QMenu *menu = groupMenu;
+            connect(m_tools, &ToolManager::currentToolChanged, gb, [this, gb, menu](Tool *tool) {
+                if (!tool)
+                    return;
+                QAction *act = m_tools->actionFor(tool->id());
+                if (act && menu->actions().contains(act) && gb->defaultAction() != act)
+                    gb->setDefaultAction(act);
+            });
         }
         groupMenu->addAction(a);
         QToolButton *button = groupButton;
@@ -237,11 +294,22 @@ void MainWindow::rebuildToolbar()
         });
         if (a->isChecked())
             button->setDefaultAction(a);
-        if (groupMenu->actions().size() > 1) {
-            // Small corner triangle hints that the button holds more tools.
-            button->setToolTip(button->defaultAction()->toolTip() + tr("\nHold for more tools"));
-        }
     }
+    for (FlyoutToolButton *g : groups) {
+        const bool more = g->menu() && g->menu()->actions().size() > 1;
+        g->setHasFlyout(more);
+        if (more)
+            g->setToolTip(g->defaultAction()->toolTip() + tr("\nHold for more tools"));
+    }
+
+    // Foreground / background colour chips at the bottom of the rail.
+    auto *spacer = new QWidget(m_toolBar);
+    spacer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    m_toolBar->addWidget(spacer);
+    m_chips = new ColourChips(m_doc, m_toolBar);
+    connect(m_chips, &ColourChips::clicked, this,
+        [this]() { showPanel(QStringLiteral("colour")); });
+    m_toolBar->addWidget(m_chips);
 }
 
 void MainWindow::setupDocks()
@@ -261,6 +329,7 @@ void MainWindow::setupDocks()
             continue;
         }
         dock->setWidget(content);
+        dock->setTitleBarWidget(new DockTitleBar(dock));
         if (!info.tabGroup.isEmpty() && firstInGroup.contains(info.tabGroup)) {
             tabifyDockWidget(firstInGroup.value(info.tabGroup), dock);
         } else {
@@ -301,7 +370,7 @@ QMenu *MainWindow::menuFor(const QString &path)
     const int slash = path.lastIndexOf(QLatin1Char('/'));
     QMenu *menu = nullptr;
     if (slash < 0) {
-        menu = menuBar()->addMenu(menuTitle(path));
+        menu = m_topBar->menuBar()->addMenu(menuTitle(path));
     } else {
         QMenu *parent = menuFor(path.left(slash));
         menu = parent->addMenu(
@@ -379,21 +448,20 @@ void MainWindow::setupMenus()
         window->addAction(toggle);
     }
     window->addSeparator();
-    QMenu *workspaces = window->addMenu(tr("&Workspace"));
-    auto *group = new QActionGroup(workspaces);
-    const QList<QPair<QString, QString>> spaces { { "default", tr("Default") },
-        { "drawing", tr("Drawing") }, { "animation", tr("Animation") } };
-    for (const auto &ws : spaces) {
-        QAction *a = workspaces->addAction(ws.second);
-        a->setCheckable(true);
-        a->setChecked(ws.first == m_workspace);
-        group->addAction(a);
-        const QString name = ws.first;
-        connect(a, &QAction::triggered, this, [this, name]() { applyWorkspace(name); });
+    QMenu *radial = window->addMenu(tr("Radial Menu"));
+    for (int i = 0; i < RadialSlots::kCount; ++i)
+        radial->addAction(tr("Assign Current Tool to Slot %1").arg(i + 1), this,
+            [this, i]() { m_interaction->assignCurrentToolToSlot(i); });
+    radial->addSeparator();
+    radial->addAction(tr("Reset Radial Menu"), this, [this]() { m_interaction->resetRadialSlots(); });
+
+    if (QAction *palette = ActionManager::instance()->action(QStringLiteral("shell.palette"))) {
+        auto updateHint = [this, palette]() {
+            m_topBar->setPaletteHint(palette->shortcut().toString(QKeySequence::NativeText));
+        };
+        connect(ActionManager::instance(), &ActionManager::shortcutsChanged, this, updateHint);
+        updateHint();
     }
-    workspaces->addSeparator();
-    workspaces->addAction(tr("Save Workspace"), this, &MainWindow::saveWorkspace);
-    workspaces->addAction(tr("Reset Workspace"), this, &MainWindow::resetLayout);
 
     QAction *flat = window->addAction(tr("Flat Tools Toolbar"));
     flat->setCheckable(true);
@@ -422,6 +490,174 @@ void MainWindow::updateMenuStates(QMenu *menu)
             break;
         }
     }
+}
+
+void MainWindow::setupTopBar()
+{
+    m_topBar = new TopBar(this);
+    setMenuWidget(m_topBar);
+    connect(m_topBar, &TopBar::pageRequested, this, &MainWindow::switchPage);
+    connect(m_topBar, &TopBar::paletteRequested, this, &MainWindow::showCommandPalette);
+    connect(m_topBar, &TopBar::cutInfoRequested, this, &MainWindow::showCutInfo);
+    connect(m_topBar, &TopBar::settingsRequested, this, []() {
+        if (QAction *a = ActionManager::instance()->action(QStringLiteral("edit.preferences")))
+            a->trigger();
+    });
+    QUndoStack *stack = m_doc->undoStack();
+    connect(m_topBar, &TopBar::undoRequested, stack, &QUndoStack::undo);
+    connect(m_topBar, &TopBar::redoRequested, stack, &QUndoStack::redo);
+    auto refreshUndo = [this, stack]() {
+        m_topBar->setUndoState(
+            stack->canUndo(), stack->undoText(), stack->canRedo(), stack->redoText());
+    };
+    connect(stack, &QUndoStack::indexChanged, this, refreshUndo);
+    connect(stack, &QUndoStack::canUndoChanged, this, refreshUndo);
+    connect(stack, &QUndoStack::canRedoChanged, this, refreshUndo);
+    connect(stack, &QUndoStack::undoTextChanged, this, refreshUndo);
+    connect(stack, &QUndoStack::redoTextChanged, this, refreshUndo);
+    refreshUndo();
+
+    connect(m_doc, &Document::cutInfoChanged, this, &MainWindow::updateCutChip);
+    connect(m_doc, &Document::documentReset, this, &MainWindow::updateCutChip);
+    connect(m_doc, &Document::filePathChanged, this, &MainWindow::updateCutChip);
+}
+
+void MainWindow::updateCutChip()
+{
+    if (!m_topBar)
+        return;
+    const QString path = m_doc->filePath();
+    QString name = path.isEmpty() ? m_doc->scene().name : QFileInfo(path).completeBaseName();
+    if (name.isEmpty())
+        name = tr("Untitled");
+    m_topBar->setCutText(name, CutInfoDialog::chipText(m_doc->scene().cut));
+}
+
+void MainWindow::showCutInfo()
+{
+    CutInfoDialog dlg(m_doc, this);
+    dlg.exec();
+}
+
+void MainWindow::swapColours()
+{
+    if (m_chips && !m_chips->swap())
+        showStatus(tr("No background colour yet: pick another colour first"), 2500);
+}
+
+void MainWindow::updateAllMenuStates()
+{
+    for (QMenu *menu : std::as_const(m_menus))
+        updateMenuStates(menu);
+}
+
+void MainWindow::showWelcome()
+{
+    WelcomeDialog dlg(this);
+    dlg.exec();
+    switch (dlg.action()) {
+    case WelcomeDialog::Action::NewScene:
+        newSceneFromPreset(dlg.preset());
+        break;
+    case WelcomeDialog::Action::OpenFile:
+        if (maybeSave())
+            openFile(dlg.path());
+        break;
+    case WelcomeDialog::Action::OpenDialog:
+        openDialog();
+        break;
+    case WelcomeDialog::Action::None:
+        break;
+    }
+    m_canvas->setFocus();
+}
+
+void MainWindow::showCommandPalette()
+{
+    updateAllMenuStates();
+    ActionManager *am = ActionManager::instance();
+    auto cleaned = [](QString text) {
+        text.replace(QLatin1String("&&"), QLatin1String("\x01"));
+        text.remove(QLatin1Char('&'));
+        text.replace(QLatin1Char('\x01'), QLatin1Char('&'));
+        return text;
+    };
+    QVector<PaletteEntry> entries;
+    for (const ActionManager::Info &info : am->all()) {
+        QAction *a = info.action;
+        // Tools and pages get their own entries below.
+        if (!a || info.id.startsWith(QLatin1String("tool."))
+            || info.id.startsWith(QLatin1String("shell.page.")))
+            continue;
+        PaletteEntry e;
+        e.key = QStringLiteral("action:") + info.id;
+        e.title = cleaned(a->text());
+        if (e.title.isEmpty())
+            continue;
+        e.category = info.category;
+        e.shortcut = a->shortcut().toString(QKeySequence::NativeText);
+        e.kind = PaletteEntry::Kind::Action;
+        e.enabled = a->isEnabled();
+        e.icon = a->icon();
+        entries.push_back(e);
+    }
+    for (Tool *t : m_tools->tools()) {
+        PaletteEntry e;
+        e.key = QStringLiteral("tool:") + t->id();
+        e.title = t->name();
+        e.category = tr("Tools");
+        if (QAction *a = m_tools->actionFor(t->id()))
+            e.shortcut = a->shortcut().toString(QKeySequence::NativeText);
+        e.kind = PaletteEntry::Kind::Tool;
+        e.icon = icon(t->iconName());
+        entries.push_back(e);
+    }
+    for (auto it = m_docks.cbegin(); it != m_docks.cend(); ++it) {
+        PaletteEntry e;
+        e.key = QStringLiteral("panel:") + it.key();
+        e.title = tr("Show %1").arg(it.value()->windowTitle());
+        e.category = tr("Panels");
+        e.kind = PaletteEntry::Kind::Panel;
+        entries.push_back(e);
+    }
+    for (const PageDef &page : m_pages->pages()) {
+        PaletteEntry e;
+        e.key = QStringLiteral("page:") + page.id;
+        e.title = tr("Go to %1 page").arg(page.title);
+        e.category = tr("Pages");
+        if (QAction *a = am->action(QStringLiteral("shell.page.") + page.id))
+            e.shortcut = a->shortcut().toString(QKeySequence::NativeText);
+        e.kind = PaletteEntry::Kind::Page;
+        entries.push_back(e);
+    }
+
+    if (!m_palette) {
+        m_palette = new CommandPalette(this);
+        connect(m_palette, &CommandPalette::entryActivated, this, [this](const PaletteEntry &e) {
+            Preferences *prefs = Preferences::instance();
+            prefs->setValue("shell/recentCommands",
+                pushRecentKey(prefs->value("shell/recentCommands").toStringList(), e.key));
+            const QString id = e.key.section(QLatin1Char(':'), 1);
+            switch (e.kind) {
+            case PaletteEntry::Kind::Action:
+                if (QAction *a = ActionManager::instance()->action(id); a && a->isEnabled())
+                    a->trigger();
+                break;
+            case PaletteEntry::Kind::Tool:
+                m_tools->setCurrentTool(id);
+                break;
+            case PaletteEntry::Kind::Panel:
+                showPanel(id);
+                break;
+            case PaletteEntry::Kind::Page:
+                switchPage(id);
+                break;
+            }
+        });
+    }
+    m_palette->setEntries(
+        entries, Preferences::instance()->value("shell/recentCommands").toStringList());
+    m_palette->popup(this);
 }
 
 void MainWindow::setupStatusBar()
@@ -488,6 +724,21 @@ void MainWindow::updateRecentMenu()
 
 // ---------------------------------------------------------------------------
 // Files
+
+void MainWindow::newSceneFromPreset(const ScenePreset &preset)
+{
+    if (!maybeSave())
+        return;
+    auto scene = Scene::createDefault();
+    scene->width = preset.width;
+    scene->height = preset.height;
+    scene->fps = preset.fps;
+    scene->setFrameCount(preset.frameCount());
+    m_playback->stop();
+    m_doc->resetScene(std::move(scene));
+    m_canvas->resetView();
+    showStatus(tr("New scene: %1").arg(preset.name));
+}
 
 void MainWindow::newScene()
 {
@@ -558,6 +809,7 @@ bool MainWindow::save()
     m_doc->markSaved();
     QFile::remove(m_doc->filePath() + QStringLiteral(".autosave"));
     Preferences::instance()->addRecentFile(m_doc->filePath());
+    WelcomeDialog::saveThumbnail(m_doc->scene(), m_doc->currentFrame(), m_doc->filePath());
     showStatus(tr("Saved %1").arg(QFileInfo(m_doc->filePath()).fileName()));
     return true;
 }
@@ -608,49 +860,24 @@ void MainWindow::autosave()
 }
 
 // ---------------------------------------------------------------------------
-// Workspaces
+// Pages
 
-void MainWindow::saveWorkspace()
+void MainWindow::switchPage(const QString &id)
 {
-    Preferences::instance()->setValue("window/state/" + m_workspace, saveState());
-    showStatus(tr("Workspace saved"));
+    m_pages->switchTo(id);
+    m_canvas->setFocus();
 }
 
-void MainWindow::applyWorkspace(const QString &name)
+void MainWindow::savePageLayout()
 {
-    saveWorkspace();
-    m_workspace = name;
-    Preferences::instance()->setValue("window/workspace", name);
-    const QByteArray state = Preferences::instance()->value("window/state/" + name).toByteArray();
-    if (!state.isEmpty()) {
-        restoreState(state);
-        return;
-    }
-    // Built-in presets.
-    restoreState(m_defaultState);
-    auto show = [this](const QString &id, bool on) {
-        if (QDockWidget *d = m_docks.value(id))
-            d->setVisible(on);
-    };
-    if (name == QLatin1String("drawing")) {
-        show("timeline", false);
-        show("xsheet", false);
-        show("functions", false);
-        show("reference", true);
-        show("onionskin", true);
-    } else if (name == QLatin1String("animation")) {
-        show("timeline", true);
-        show("xsheet", true);
-        show("functions", true);
-        show("substitutions", true);
-    }
+    m_pages->saveCurrent();
+    showStatus(tr("Page layout saved"));
 }
 
-void MainWindow::resetLayout()
+void MainWindow::resetPage()
 {
-    Preferences::instance()->settings().remove("window/state/" + m_workspace);
-    restoreState(m_defaultState);
-    applyWorkspace(m_workspace);
+    m_pages->resetPage(m_pages->currentPage());
+    showStatus(tr("Page reset"));
 }
 
 void MainWindow::showPanel(const QString &id)
@@ -658,6 +885,8 @@ void MainWindow::showPanel(const QString &id)
     if (QDockWidget *d = m_docks.value(id)) {
         d->show();
         d->raise();
+        if (d->isFloating())
+            d->activateWindow();
     }
 }
 
@@ -674,7 +903,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     m_tools->saveSettings();
     Preferences *prefs = Preferences::instance();
     prefs->setValue("window/geometry", saveGeometry());
-    prefs->setValue("window/state/" + m_workspace, saveState());
+    m_pages->saveCurrent();
     prefs->settings().sync();
     event->accept();
 }

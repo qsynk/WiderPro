@@ -1,6 +1,7 @@
 #include "tools/BrushTool.h"
 
 #include "app/Preferences.h"
+#include "app/shell/BarWidgets.h"
 #include "canvas/CanvasView.h"
 #include "geom/StrokeGeometry.h"
 #include "guides/GuideMath.h"
@@ -8,9 +9,11 @@
 #include "tools/ToolRegistry.h"
 #include "widgets/OptionsForm.h"
 
+#include <QHBoxLayout>
 #include <QLineF>
 #include <QPainter>
 #include <QRadialGradient>
+#include <QToolButton>
 
 #include <cmath>
 
@@ -266,6 +269,52 @@ QWidget *BrushTool::createOptionsWidget(QWidget *parent)
         tr("New strokes go under the existing art of the layer."));
     f->addStretch();
     return f;
+}
+
+QWidget *BrushTool::createOptionsBar(QWidget *parent)
+{
+    auto *w = new QWidget(parent);
+    auto *h = new QHBoxLayout(w);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(10);
+
+    auto *size = new BarSlider(tr("Size"), 0.5, 300, m_settings.maxSize, 1, tr(" px"), 2.0, w);
+    connect(size, &BarSlider::valueChanged, this, [this](double v) {
+        m_settings.maxSize = v;
+        requestRepaint();
+    });
+    h->addWidget(size);
+
+    auto *opacity = new BarSlider(tr("Opacity"), 1, 100, m_settings.opacity * 100, 0, tr(" %"),
+        1.0, w);
+    connect(opacity, &BarSlider::valueChanged, this,
+        [this](double v) { m_settings.opacity = v / 100.0; });
+    h->addWidget(opacity);
+
+    auto *pressure = makeBarButton(QStringLiteral("shell/pressure"),
+        tr("Pen pressure controls size"), true, w);
+    pressure->setChecked(m_settings.pressureSize);
+    connect(pressure, &QToolButton::toggled, this,
+        [this](bool on) { m_settings.pressureSize = on; });
+    h->addWidget(pressure);
+
+    h->addWidget(makeBarSeparator(w));
+
+    auto *strength = new BarSlider(tr("Strength"), 0, 100, m_settings.stabilizerAmount * 100, 0,
+        tr(" %"), 1.0, w);
+    strength->setEnabled(m_settings.stabilizerMode != 0);
+    connect(strength, &BarSlider::valueChanged, this,
+        [this](double v) { m_settings.stabilizerAmount = v / 100.0; });
+    QWidget *mode = makeBarCombo(tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") },
+        m_settings.stabilizerMode,
+        [this, strength](int i) {
+            m_settings.stabilizerMode = i;
+            strength->setEnabled(i != 0);
+        },
+        nullptr, w);
+    h->addWidget(mode);
+    h->addWidget(strength);
+    return w;
 }
 
 void BrushTool::saveSettings(QSettings &s) const

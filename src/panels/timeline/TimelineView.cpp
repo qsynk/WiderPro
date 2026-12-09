@@ -128,6 +128,12 @@ TimelineView::TimelineView(Document *doc, PlaybackController *playback, QWidget 
         rebuild();
     });
     connect(m_doc, &Document::layersChanged, this, &TimelineView::rebuild);
+    connect(m_doc, &Document::viewOptionsChanged, this, [this]() {
+        if (m_hideShyApplied != m_doc->viewOptions().hideShyLayers) {
+            m_hideShyApplied = m_doc->viewOptions().hideShyLayers;
+            rebuild();
+        }
+    });
     connect(m_doc, &Document::layerChanged, this, &TimelineView::updateRow);
     connect(m_doc, &Document::exposureChanged, this, &TimelineView::updateRow);
     connect(m_doc, &Document::drawingChanged, this,
@@ -155,8 +161,18 @@ void TimelineView::rebuild()
     m_rows.clear();
     m_rowIndex.clear();
     if (m_doc) {
+        const bool hideShy = m_doc->viewOptions().hideShyLayers;
+        m_hideShyApplied = hideShy;
         const QVector<Layer *> layers = m_doc->scene().layersInOrder(true);
         for (Layer *l : layers) {
+            // Shy layers (and everything inside a shy group) are left out.
+            if (hideShy) {
+                bool shy = false;
+                for (const Layer *a = l; a && a->parent; a = a->parent)
+                    shy = shy || a->shy;
+                if (shy)
+                    continue;
+            }
             m_rowIndex.insert(l->uid, int(m_rows.size()));
             m_rows.push_back(l);
         }
