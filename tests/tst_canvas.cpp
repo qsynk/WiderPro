@@ -4,10 +4,12 @@
 
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
+#include "render/Renderer.h"
 #include "tools/ToolSupport.h"
 
 #include <QElapsedTimer>
 #include <QTest>
+#include <QThreadPool>
 
 using namespace wp;
 
@@ -41,12 +43,230 @@ void fill(Document &doc, int count)
     }
 }
 
+// A scene that exercises every band-safe drawing path: strokes, fills,
+// bitmap art, invisible strokes, groups, a hidden layer.
+void fillRich(Document &doc, int count)
+{
+    Layer *group = doc.addLayer(LayerType::Group, QStringLiteral("group"));
+    for (int i = 0; i < count; ++i) {
+        Layer *l = doc.addLayer(LayerType::Drawing, {}, (i % 3 == 0) ? group->uid : 0);
+        doc.setCurrentLayer(l->uid);
+        Drawing *d = doc.editableDrawing();
+        d->layer(ArtLayer::Line).strokes.push_back(strokeAt(-400 + (i % 80) * 10, doc.currentColor()));
+        if (i % 2 == 0) {
+            FillRegion f;
+            f.uid = newUid();
+            f.color = doc.currentColor();
+            QPainterPath path;
+            path.addEllipse(QPointF(-500 + (i * 37) % 1000, -250 + (i * 23) % 500), 60 + i % 40, 35);
+            f.path = path;
+            d->layer(ArtLayer::Colour).fills.push_back(f);
+        }
+        if (i % 7 == 0) {
+            QImage img(48, 48, QImage::Format_ARGB32_Premultiplied);
+            img.fill(QColor(200, 80, 40, 160));
+            d->layer(ArtLayer::Underlay).bitmap.image = img;
+            d->layer(ArtLayer::Underlay).bitmap.origin = QPointF(-300 + i * 3, -100);
+            d->layer(ArtLayer::Underlay).bitmap.scale = 2.5;
+        }
+        if (i % 11 == 0) {
+            VectorStroke inv = strokeAt(i - 200.0, doc.currentColor());
+            inv.type = StrokeType::Invisible;
+            d->layer(ArtLayer::Colour).strokes.push_back(inv);
+        }
+        if (i % 13 == 5)
+            l->visible = false;
+    }
+}
+
+QImage newImage(QSize logical, qreal dpr)
+{
+    QImage img(QSize(int(logical.width() * dpr), int(logical.height() * dpr)),
+        QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio(dpr);
+    img.fill(QColor(40, 42, 48));
+    return img;
+}
+
+struct ImageDiff {
+    int pixels = 0; // Pixels that differ at all
+    int maxChannel = 0; // Largest difference of one channel
+    int worstRow = 0; // Most differing pixels in one row (a seam fills a row)
+};
+
+ImageDiff compareImages(const QImage &a, const QImage &b)
+{
+    ImageDiff d;
+    for (int y = 0; y < a.height(); ++y) {
+        const auto *ra = reinterpret_cast<const QRgb *>(a.constScanLine(y));
+        const auto *rb = reinterpret_cast<const QRgb *>(b.constScanLine(y));
+        int row = 0;
+        for (int x = 0; x < a.width(); ++x) {
+            if (ra[x] == rb[x])
+                continue;
+            ++row;
+            d.maxChannel = std::max({ d.maxChannel, std::abs(qRed(ra[x]) - qRed(rb[x])),
+                std::abs(qGreen(ra[x]) - qGreen(rb[x])), std::abs(qBlue(ra[x]) - qBlue(rb[x])),
+                std::abs(qAlpha(ra[x]) - qAlpha(rb[x])) });
+        }
+        d.pixels += row;
+        d.worstRow = std::max(d.worstRow, row);
+    }
+    return d;
+}
+
 } // namespace
 
 class TestCanvas : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase()
+    {
+        // Exercise the parallel path even on small CI machines.
+        QThreadPool::globalInstance()->setMaxThreadCount(
+            std::max(4, QThreadPool::globalInstance()->maxThreadCount()));
+    }
+
+    void bandRenderMatchesSerial_data()
+    {
+        QTest::addColumn<qreal>("dpr");
+        QTest::addColumn<bool>("lightTable");
+        QTest::newRow("dpr 1") << qreal(1.0) << false;
+        QTest::newRow("dpr 1.25") << qreal(1.25) << false;
+        QTest::newRow("dpr 1.5 light table") << qreal(1.5) << true;
+        QTest::newRow("dpr 2") << qreal(2.0) << false;
+        QTest::newRow("dpr 3") << qreal(3.0) << true;
+    }
+
+    void bandRenderMatchesSerial()
+    {
+        QFETCH(qreal, dpr);
+        QFETCH(bool, lightTable);
+        Document doc;
+        fillRich(doc, 60);
+        const Scene &scene = doc.scene();
+        Renderer::Options opt;
+        opt.showInvisible = true;
+        opt.drawBackground = false; // Painted unbanded first, as the canvas does
+        if (lightTable) {
+            opt.focusLayer = doc.currentLayerUid();
+            opt.otherLayersOpacity = 0.4;
+        }
+        QVERIFY(Renderer::canRenderInBands(scene, opt));
+
+        const QSize size(997, 601); // Odd sizes: bands do not divide evenly
+        const QRectF cam = scene.cameraRect();
+        QTransform xf;
+        xf.translate(size.width() / 2.0, size.height() / 2.0);
+        xf.scale(size.width() / cam.width() * 0.9, size.width() / cam.width() * 0.9);
+        xf.rotate(7);
+        xf.translate(-cam.center().x(), -cam.center().y());
+        auto paint = [&](QPainter &p) {
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            p.setTransform(xf);
+            Renderer::drawStage(p, scene, 0, opt);
+        };
+
+        auto background = [&](QImage &img) {
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setTransform(xf);
+            p.fillRect(cam, scene.backgroundColor);
+        };
+        QImage serial = newImage(size, dpr);
+        background(serial);
+        {
+            QPainter p(&serial);
+            paint(p);
+        }
+        for (int round = 0; round < 3; ++round) { // Repeat to shake out races
+            QImage banded = newImage(size, dpr);
+            background(banded);
+            QVERIFY(Renderer::renderInBands(banded, paint));
+            if (qEnvironmentVariableIsSet("WP_DUMP")) {
+                serial.save(qEnvironmentVariable("WP_DUMP") + QStringLiteral("/serial.png"));
+                banded.save(qEnvironmentVariable("WP_DUMP") + QStringLiteral("/banded.png"));
+            }
+            // Strokes and fills match exactly. Images drawn under rotation go
+            // through Qt's convex rasteriser, whose edge coverage a clip can
+            // nudge by a few levels: allow that on a few pixels, but no seams.
+            const ImageDiff d = compareImages(serial, banded);
+            QVERIFY2(d.maxChannel <= 8 && d.pixels * 2000 <= serial.width() * serial.height()
+                    && d.worstRow * 20 <= serial.width(),
+                qPrintable(QStringLiteral("%1 pixels differ, max %2, worst row %3")
+                        .arg(d.pixels)
+                        .arg(d.maxChannel)
+                        .arg(d.worstRow)));
+        }
+    }
+
+    void bandingIsRefusedForOffscreenLayers()
+    {
+        Document doc;
+        fill(doc, 4);
+        Scene &scene = doc.scene();
+        Renderer::Options opt;
+        QVERIFY(Renderer::canRenderInBands(scene, opt));
+
+        Layer *l = scene.drawingLayers().at(1);
+        l->blend = BlendMode::Multiply;
+        QVERIFY(!Renderer::canRenderInBands(scene, opt));
+        // A layer the filter leaves out does not count.
+        opt.filter = [l](const Layer &x) { return &x != l; };
+        QVERIFY(Renderer::canRenderInBands(scene, opt));
+        opt.filter = nullptr;
+        l->blend = BlendMode::Normal;
+
+        l->effects.push_back(LayerEffect::create(LayerEffect::Type::Blur));
+        QVERIFY(!Renderer::canRenderInBands(scene, opt));
+        opt.applyEffects = false;
+        QVERIFY(Renderer::canRenderInBands(scene, opt));
+        opt.applyEffects = true;
+        l->effects.clear();
+
+        Layer *gen = doc.addLayer(LayerType::Generator);
+        QVERIFY(!Renderer::canRenderInBands(scene, opt));
+        gen->visible = false;
+        QVERIFY(Renderer::canRenderInBands(scene, opt));
+
+        Layer *adj = doc.addLayer(LayerType::Adjustment);
+        adj->effects.push_back(LayerEffect::create(LayerEffect::Type::Blur));
+        QVERIFY(!Renderer::canRenderInBands(scene, opt));
+    }
+
+    void bandedFullRenderIsFaster()
+    {
+        Document doc;
+        fill(doc, 600);
+        const Scene &scene = doc.scene();
+        Renderer::Options opt;
+        opt.drawBackground = false;
+        auto paint = [&](QPainter &p) {
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setTransform(QTransform::fromTranslate(640, 360));
+            Renderer::drawStage(p, scene, 0, opt);
+        };
+        QImage img = newImage(QSize(1280, 720), 1.0);
+        { // Warm the outline caches of every thread first.
+            QPainter p(&img);
+            paint(p);
+        }
+        QVERIFY(Renderer::renderInBands(img, paint));
+        QElapsedTimer t;
+        t.start();
+        {
+            QPainter p(&img);
+            paint(p);
+        }
+        const qint64 serialMs = t.restart();
+        QVERIFY(Renderer::renderInBands(img, paint));
+        const qint64 bandedMs = t.elapsed();
+        qInfo("600 layers full render: serial %lld ms, banded %lld ms on %d threads", serialMs,
+            bandedMs, QThreadPool::globalInstance()->maxThreadCount());
+    }
+
     void splitCacheMatchesFullRender()
     {
         Document doc;

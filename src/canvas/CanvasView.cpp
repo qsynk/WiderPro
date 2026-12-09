@@ -315,16 +315,42 @@ void CanvasView::renderScene()
         p.drawPolygon(camPoly);
     };
 
+    // Renders layers into `img`, across all cores when the layers allow it.
+    const QTransform stageXf = stageToView();
+    const bool smooth = m_zoom < 2.0;
+    auto renderLayers = [&](QImage &img, const Renderer::Options &opt, bool background) {
+        auto paint = [&](QPainter &p) {
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, smooth);
+            p.setTransform(stageXf);
+            Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+        };
+        if (background) {
+            // One convex polygon, painted unclipped: Qt's convex-polygon
+            // rasteriser steps from the first visible row, so a band clip
+            // would shift its edge antialiasing slightly.
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setTransform(stageXf);
+            drawBackground(p);
+        }
+        static const bool serialOnly = qEnvironmentVariableIntValue("WIDERPRO_SERIAL_RENDER") != 0;
+        if (!serialOnly && Renderer::canRenderInBands(scene, opt)
+            && Renderer::renderInBands(img, paint))
+            return;
+        QPainter p(&img);
+        paint(p);
+    };
+
     const bool split = canSplitAround(current) && !m_doc->onionSkin().allLayers;
     if (!split) {
         ensure(m_current);
         m_current.fill(Theme::colors().pasteboard);
-        QPainter p;
-        begin(m_current, p);
-        drawBackground(p);
         Renderer::Options opt = base;
         opt.filter = soloFilter;
-        Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+        renderLayers(m_current, opt, true);
+        QPainter p;
+        begin(m_current, p);
         drawOnion(p);
         p.end();
         m_below = QImage();
@@ -361,20 +387,14 @@ void CanvasView::renderScene()
     if (all) {
         ensure(m_below);
         m_below.fill(Theme::colors().pasteboard);
-        QPainter p;
-        begin(m_below, p);
-        drawBackground(p);
         Renderer::Options opt = base;
         opt.filter = rangeFilter([cur](int i) { return i >= 0 && i < cur; });
-        Renderer::drawLayer(p, scene, *scene.root, frame, opt);
-        p.end();
+        renderLayers(m_below, opt, true);
 
         ensure(m_above);
         m_above.fill(Qt::transparent);
-        begin(m_above, p);
         opt.filter = rangeFilter([cur](int i) { return i > cur; });
-        Renderer::drawLayer(p, scene, *scene.root, frame, opt);
-        p.end();
+        renderLayers(m_above, opt, false);
     }
     ensure(m_current);
     m_current.fill(Qt::transparent);

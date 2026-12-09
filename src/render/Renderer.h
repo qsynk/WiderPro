@@ -64,6 +64,20 @@ public:
     static void drawOnionSkins(QPainter &p, const Scene &scene, const Layer &layer, int frame,
         const OnionSkinSettings &settings);
 
+    // Parallel rendering. True when every layer `options` would draw can be
+    // rasterised in independent horizontal bands: drawing layers and plain
+    // containers only. Effects, blend modes, adjustment layers and
+    // generators composite through full-frame offscreens (and blurs need
+    // neighbouring pixels), so they keep the serial path.
+    static bool canRenderInBands(const Scene &scene, const Options &options);
+
+    // Fills `image` by calling `paint` once per horizontal band on the global
+    // thread pool, each with a painter clipped to its band; the bands split
+    // the pixels exactly, so the result equals one call on the whole image.
+    // `paint` must only read shared state and must not change the clip.
+    // Returns false (and paints nothing) when the image cannot be banded.
+    static bool renderInBands(QImage &image, const std::function<void(QPainter &)> &paint);
+
     // Final image of `frame` seen through the camera. `scale` resizes the output.
     static QImage renderFrame(
         const Scene &scene, int frame, double scale = 1.0, bool transparent = false);

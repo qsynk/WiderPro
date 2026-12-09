@@ -7,6 +7,8 @@
 
 #include <QCache>
 #include <QPaintDevice>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentMap>
 
 #include <cmath>
 
@@ -35,6 +37,34 @@ namespace {
         return *cache.object(key);
     }
 
+    // Set while a thread renders one band of a parallel render.
+    thread_local bool t_inBand = false;
+
+    // QPainterPath fills lazily cache data inside their shared private part
+    // (bounds, the vector-path converter), so a path read by several render
+    // threads at once is a data race. Band threads draw per-thread deep
+    // copies instead, keyed by content.
+    const QPainterPath &bandSafePath(const QPainterPath &shared)
+    {
+        if (!t_inBand)
+            return shared;
+        const int n = shared.elementCount();
+        size_t h = qHash(int(shared.fillRule()));
+        for (int i = 0; i < n; ++i) {
+            const QPainterPath::Element e = shared.elementAt(i);
+            h = qHashMulti(h, e.x, e.y, int(e.type));
+        }
+        const quint64 key = quint64(h) ^ (quint64(n) << 40);
+        thread_local QCache<quint64, QPainterPath> cache(20000);
+        if (QPainterPath *p = cache.object(key))
+            return *p;
+        auto *copy = new QPainterPath;
+        copy->setFillRule(shared.fillRule());
+        copy->addPath(shared);
+        cache.insert(key, copy, 1);
+        return *cache.object(key);
+    }
+
     QColor withAlpha(QColor c, double opacity)
     {
         c.setAlphaF(float(std::clamp(c.alphaF() * opacity, 0.0, 1.0)));
@@ -51,12 +81,26 @@ namespace {
 void Renderer::drawArt(
     QPainter &p, const ArtContent &art, const PaletteList &palettes, const DrawingStyle &style)
 {
-    if (style.opacity <= 0.001)
+    if (style.opacity <= 0.001 || art.isEmpty())
         return;
+    // With a clip (parallel bands set one), skip what lies outside it: Qt
+    // only rejects paths outside the whole device, so every band would
+    // otherwise rasterise every path. The margin absorbs rounding.
+    QRectF visible;
+    if (p.hasClipping()) {
+        const QTransform &xf = p.combinedTransform();
+        const double unitsPerPixel = 1.0 / std::max(1e-9, std::sqrt(std::abs(xf.determinant())));
+        const double m = 2.0 * unitsPerPixel;
+        visible = p.clipBoundingRect().adjusted(-m, -m, m, m);
+    }
+    auto outside = [&visible](const QRectF &r) {
+        return !visible.isNull() && !visible.intersects(r);
+    };
+
     p.save();
     p.setPen(Qt::NoPen);
 
-    if (!style.outlineOnly && !art.bitmap.isNull()) {
+    if (!style.outlineOnly && !art.bitmap.isNull() && !outside(art.bitmap.bounds())) {
         p.setOpacity(p.opacity() * style.opacity);
         if (style.tint) {
             QImage tinted = art.bitmap.image;
@@ -73,11 +117,14 @@ void Renderer::drawArt(
     }
 
     if (!style.outlineOnly) {
-        for (const FillRegion &f : art.fills) {
+        for (const FillRegion &fill : art.fills) {
+            const QPainterPath &path = bandSafePath(fill.path);
+            if (outside(path.controlPointRect()))
+                continue;
             if (style.tint)
                 p.setBrush(withAlpha(*style.tint, style.opacity));
             else {
-                QBrush b = palettes.brushOf(f.color, f.path.boundingRect());
+                QBrush b = palettes.brushOf(fill.color, path.boundingRect());
                 if (style.opacity < 1.0) {
                     if (b.style() == Qt::SolidPattern)
                         b.setColor(withAlpha(b.color(), style.opacity));
@@ -86,10 +133,10 @@ void Renderer::drawArt(
             }
             if (style.opacity < 1.0 && !style.tint && p.brush().style() != Qt::SolidPattern) {
                 p.setOpacity(p.opacity() * style.opacity);
-                p.drawPath(f.path);
+                p.drawPath(path);
                 p.setOpacity(p.opacity() / style.opacity);
             } else {
-                p.drawPath(f.path);
+                p.drawPath(path);
             }
         }
     }
@@ -107,6 +154,8 @@ void Renderer::drawArt(
             continue;
         }
         const QPainterPath &outline = cachedOutline(s);
+        if (outside(outline.controlPointRect()))
+            continue;
         QColor c = style.tint ? *style.tint : palettes.colorOf(s.color);
         if (!style.tint) {
             if (const Swatch *sw = palettes.resolve(s.color);
@@ -464,6 +513,109 @@ void Renderer::drawOnionSkins(
         drawCel(p, layer, *d, scene.palettes, style);
         p.restore();
     }
+}
+
+namespace {
+
+    // Mirrors the decisions of drawLayer/drawContainer/drawGenerator: true
+    // when nothing under `layer` goes through an offscreen image.
+    bool bandSafe(const Layer &layer, const Renderer::Options &options)
+    {
+        if (!layer.visible)
+            return true;
+        if (layer.isContainer()) {
+            if (options.applyEffects
+                && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal))
+                return false;
+            for (const auto &child : layer.children) {
+                if (options.applyEffects && child->visible
+                    && child->type == LayerType::Adjustment && hasEnabledEffects(*child))
+                    return false;
+                if (!bandSafe(*child, options))
+                    return false;
+            }
+            return true;
+        }
+        switch (layer.type) {
+        case LayerType::Adjustment:
+            return true; // Checked by its parent; draws nothing itself
+        case LayerType::Drawing:
+            if (options.filter && !options.filter(layer))
+                return true;
+            if (options.applyEffects && hasEnabledEffects(layer))
+                return false;
+            return layer.blend == BlendMode::Normal;
+        default:
+            return false; // Generators, and any layer type added later
+        }
+    }
+
+    struct Band {
+        int top = 0; // Logical rows [top, bottom); the last band runs to the end
+        int bottom = 0;
+        bool last = false;
+    };
+
+} // namespace
+
+bool Renderer::canRenderInBands(const Scene &scene, const Options &options)
+{
+    return scene.root && bandSafe(*scene.root, options);
+}
+
+bool Renderer::renderInBands(QImage &image, const std::function<void(QPainter &)> &paint)
+{
+    if (image.isNull())
+        return false;
+    QThreadPool *pool = QThreadPool::globalInstance();
+    const int threads = pool->maxThreadCount();
+    const qreal dpr = image.devicePixelRatio();
+    const int logicalHeight = int(image.height() / dpr);
+    // Band edges must be whole logical rows that are also whole device rows,
+    // or neighbouring bands would share a partly covered row.
+    int step = 0;
+    for (int k = 1; k <= 8 && !step; ++k)
+        if (std::abs(k * dpr - std::round(k * dpr)) < 1e-6)
+            step = k;
+    const int bands = std::min(threads * 3, logicalHeight / 32);
+    if (threads < 2 || step == 0 || bands < 2)
+        return false;
+
+    QList<Band> list;
+    int top = 0;
+    for (int i = 1; i <= bands; ++i) {
+        int bottom = i == bands
+            ? logicalHeight
+            : int(std::lround(double(logicalHeight) * i / bands / step)) * step;
+        if (bottom <= top)
+            continue;
+        list.push_back({ top, bottom, i == bands });
+        top = bottom;
+    }
+    if (list.size() < 2)
+        return false;
+
+    uchar *bits = image.bits(); // Detach once, on this thread
+    const int width = image.width();
+    const int height = image.height();
+    const qsizetype stride = image.bytesPerLine();
+    const QImage::Format format = image.format();
+    const int logicalWidth = int(std::ceil(width / dpr)) + 1;
+
+    QtConcurrent::blockingMap(pool, list, [&](const Band &band) {
+        // A separate QImage over the same pixels gives each thread its own
+        // paint engine; the clips keep the threads' writes apart.
+        QImage view(bits, width, height, stride, format);
+        view.setDevicePixelRatio(dpr);
+        QPainter p(&view);
+        const int bottom = band.last ? logicalHeight + 1 : band.bottom;
+        p.setClipRect(QRect(0, band.top, logicalWidth, bottom - band.top));
+        const bool wasInBand = t_inBand;
+        t_inBand = true;
+        paint(p);
+        t_inBand = wasInBand;
+    });
+    return true;
 }
 
 QImage Renderer::renderFrame(const Scene &scene, int frame, double scale, bool transparent)
