@@ -54,6 +54,35 @@ private slots:
         QCOMPARE(scene.uniqueLayerName(QStringLiteral("Cel 2")), QStringLiteral("Cel 2 2"));
     }
 
+    void changeGenerationsAreScoped()
+    {
+        Document doc;
+        Layer *a = doc.addLayer(LayerType::Drawing);
+        Layer *b = doc.addLayer(LayerType::Drawing);
+        const quint64 a0 = doc.layerGeneration(a->uid);
+        const quint64 b0 = doc.layerGeneration(b->uid);
+
+        doc.notifyDrawingChanged(a->uid, QStringLiteral("1"));
+        QVERIFY(doc.layerGeneration(a->uid) > a0);
+        QCOMPARE(doc.layerGeneration(b->uid), b0);
+
+        const quint64 a1 = doc.layerGeneration(a->uid);
+        doc.notifyExposureChanged(b->uid);
+        QCOMPARE(doc.layerGeneration(a->uid), a1);
+        QVERIFY(doc.layerGeneration(b->uid) > b0);
+
+        doc.notifyPaletteChanged(); // Unscoped: every layer is newer
+        QVERIFY(doc.layerGeneration(a->uid) > a1);
+        QVERIFY(doc.sceneGeneration() >= doc.layerGeneration(b->uid));
+
+        // A new scene never reuses a generation of the old one.
+        const quint64 before = doc.layerGeneration(a->uid);
+        doc.resetScene(Scene::createDefault());
+        QVERIFY(doc.sceneGeneration() > before);
+        Document other;
+        QVERIFY(other.sceneGeneration() != doc.sceneGeneration());
+    }
+
     void findLayerSearchesNestedLayers()
     {
         Document doc;

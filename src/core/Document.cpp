@@ -4,9 +4,18 @@
 
 #include <QCoreApplication>
 
+#include <atomic>
+
 namespace wp {
 
 namespace {
+
+    // Change generations come from one counter so they never repeat.
+    quint64 nextGeneration()
+    {
+        static std::atomic<quint64> counter { 0 };
+        return ++counter;
+    }
 
     struct SceneSettings {
         int width = 0, height = 0;
@@ -22,6 +31,7 @@ Document::Document(QObject *parent)
     : QObject(parent)
     , m_scene(Scene::createDefault())
 {
+    m_sceneGeneration = nextGeneration();
     m_undo.setUndoLimit(500);
     connect(&m_undo, &QUndoStack::cleanChanged, this,
         [this](bool clean) { emit modifiedChanged(!clean); });
@@ -36,9 +46,18 @@ Document::~Document()
     m_undo.clear();
 }
 
+quint64 Document::layerGeneration(Uid layer) const
+{
+    return std::max(m_sceneGeneration, m_layerGenerations.value(layer, 0));
+}
+
 void Document::bump()
 {
     ++m_revision;
+    if (m_changeScope)
+        m_layerGenerations.insert(m_changeScope, nextGeneration());
+    else
+        m_sceneGeneration = nextGeneration();
     emit sceneChanged();
 }
 
@@ -67,6 +86,8 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
     setFilePath(path);
     m_undo.setClean();
     ++m_revision;
+    m_layerGenerations.clear();
+    m_sceneGeneration = nextGeneration();
     emit documentReset();
     emit layersChanged();
     emit paletteChanged();
@@ -209,7 +230,9 @@ void Document::notifyDrawingChanged(Uid layer, const QString &name)
 
 void Document::notifyExposureChanged(Uid layer)
 {
+    m_changeScope = layer; // Only this layer's content changes
     bump();
+    m_changeScope = 0;
     emit exposureChanged(layer);
 }
 

@@ -3,6 +3,7 @@
 #include "core/Scene.h"
 #include "core/ViewOptions.h"
 
+#include <QHash>
 #include <QObject>
 #include <QUndoStack>
 
@@ -45,6 +46,12 @@ public:
     // While sceneChanged() is being emitted: the layer the change is limited
     // to (drawing edit or one layer's properties), or 0 for a wider change.
     Uid changeScope() const { return m_changeScope; }
+    // Change generations, for caches: every change stamps the layer it was
+    // scoped to (or the whole scene) with a new number from a process-wide
+    // counter that never repeats, also across documents. A cache built when
+    // a layer's generation was G is still valid while it is G.
+    quint64 sceneGeneration() const { return m_sceneGeneration; }
+    quint64 layerGeneration(Uid layer) const;
 
     // --- File ---------------------------------------------------------------
     QString filePath() const { return m_filePath; }
@@ -209,6 +216,8 @@ private:
     QString m_filePath;
     quint64 m_revision = 1;
     Uid m_changeScope = 0;
+    quint64 m_sceneGeneration = 0;
+    QHash<Uid, quint64> m_layerGenerations;
 
     int m_frame = 0;
     Uid m_currentLayer = 0;
