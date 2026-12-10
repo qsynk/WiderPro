@@ -423,6 +423,61 @@ private slots:
         QCOMPARE(compareImages(after, canvas.grab().toImage()).pixels, 0);
     }
 
+    void runCacheFollowsRarelyChangingCels()
+    {
+        // Background layers that change cel once in the cut are cached, one
+        // image per stretch; a layer animated on twos is drawn every frame.
+        Document doc;
+        fillCut(doc, 60, 0);
+        const QVector<Layer *> layers = doc.scene().drawingLayers();
+        const int last = doc.scene().frameCount - 1;
+        auto swapCelAt = [&](Layer *l, int from, double y) {
+            const QString name = doc.createDrawing(l->uid, from);
+            doc.exposeDrawing(l->uid, from, last, name);
+            l->findDrawing(name)->layer(ArtLayer::Line)
+                .strokes.push_back(strokeAt(y, doc.currentColor()));
+        };
+        for (int i : { 5, 6, 7, 8, 9 })
+            swapCelAt(layers[i], 24, 200 - i * 9.0); // A BG change at frame 24
+        for (int f = 0; f <= last; f += 2) // On twos
+            swapCelAt(layers[30], f, (f % 4) ? 100.0 : -100.0);
+        doc.notifyLayersChanged();
+
+        LayerRunCache probe;
+        QHash<const Layer *, bool> cacheable;
+        for (const LayerRunCache::Leaf &leaf : probe.leaves(doc))
+            cacheable.insert(leaf.layer, leaf.cacheable);
+        QVERIFY(cacheable.value(layers[5]));
+        QVERIFY(!cacheable.value(layers[30]));
+        // A one-frame blink: a cached run would be re-rendered twice for it.
+        swapCelAt(layers[12], 10, 50);
+        swapCelAt(layers[12], 11, -50);
+        doc.notifyLayersChanged();
+        for (const LayerRunCache::Leaf &leaf : probe.leaves(doc))
+            if (leaf.layer == layers[12])
+                QVERIFY(!leaf.cacheable);
+
+        doc.setCurrentLayer(layers[45]->uid);
+        CanvasView canvas(&doc);
+        canvas.resize(900, 560);
+        for (int frame : { 3, 20, 24, 30, 3 }) {
+            doc.setCurrentFrame(frame);
+            LayerRunCache::setEnabled(true);
+            canvas.invalidate();
+            const QImage cached = canvas.grab().toImage();
+            LayerRunCache::setEnabled(false);
+            canvas.invalidate();
+            const QImage direct = canvas.grab().toImage();
+            LayerRunCache::setEnabled(true);
+            const ImageDiff d = compareImages(cached, direct);
+            QVERIFY2(d.maxChannel <= 3,
+                qPrintable(QStringLiteral("frame %1: %2 pixels differ, max %3")
+                        .arg(frame)
+                        .arg(d.pixels)
+                        .arg(d.maxChannel)));
+        }
+    }
+
     void runCacheKeepsLayersWithStillEffects()
     {
         Document doc;

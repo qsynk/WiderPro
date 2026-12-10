@@ -17,8 +17,13 @@ class Layer;
 // scene (held cels, backgrounds, book layers), so that changing frames,
 // scrubbing and playback only rasterise the layers that change.
 //
-// A run is a stretch of consecutive layers (back to front) that are all
-// cacheable. It is rendered once onto a transparent image and composited
+// A layer is cacheable when it changes cels at most kMaxCelChanges times
+// in the cut, holding each for at least kMinHold frames (held backgrounds,
+// book layers, a pose held for a long time),
+// has no transform animation, Normal blend and no effect that changes over
+// time. A run is a stretch of consecutive layers (back to front) that are all
+// cacheable; the cels they show at the current frame are part of its key, so
+// each stretch of frames over which none of them changes gets its own image. It is rendered once onto a transparent image and composited
 // with "source over", which gives the same picture as drawing its layers
 // one by one (up to rounding of 8-bit channels).
 //
@@ -31,6 +36,7 @@ public:
         const Layer *layer = nullptr;
         bool cacheable = false;
         quint64 generation = 0; // Newest change of the layer or a parent
+        size_t cel = 0; // Which cel the layer shows at the current frame
     };
 
     // The leaf layers of the scene, back to front, classified.
@@ -60,6 +66,10 @@ public:
     // Runs shorter than this are drawn directly: a blit costs about as much
     // as rasterising a few layers.
     static constexpr int kMinRun = 4;
+    // Layers that change cels more often than this, or hold a cel for fewer
+    // frames than kMinHold, are drawn every frame.
+    static constexpr int kMaxCelChanges = 2;
+    static constexpr int kMinHold = 12;
     // Memory for cached runs (all views of one canvas).
     static constexpr qsizetype kBudgetBytes = qsizetype(512) * 1024 * 1024;
 

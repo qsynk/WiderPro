@@ -51,12 +51,27 @@ namespace {
         for (const LayerEffect &e : leaf.effects)
             if (e.enabled && effectChangesOverTime(e))
                 return false;
-        // The same cel on every frame.
-        const QString first = leaf.drawingNameAt(0);
-        for (int f = 1; f < frameCount; ++f)
-            if (leaf.drawingNameAt(f) != first)
+        // Few cel changes over the cut, each cel held long enough that its
+        // cached run is reused (each stretch gets its own cached image; a
+        // one-frame blink would cost a whole run re-render twice).
+        int changes = 0;
+        int held = 1; // Length of the current stretch
+        int shortest = frameCount;
+        QString previous = leaf.drawingNameAt(0);
+        for (int f = 1; f < frameCount; ++f) {
+            QString name = leaf.drawingNameAt(f);
+            if (name == previous) {
+                ++held;
+                continue;
+            }
+            if (++changes > LayerRunCache::kMaxCelChanges)
                 return false;
-        return true;
+            shortest = std::min(shortest, held);
+            held = 1;
+            previous = std::move(name);
+        }
+        shortest = std::min(shortest, held);
+        return changes == 0 || shortest >= LayerRunCache::kMinHold;
     }
 
     // Unused runs are dropped after this many render passes.
@@ -115,6 +130,7 @@ QVector<LayerRunCache::Leaf> LayerRunCache::leaves(const Document &doc)
             Leaf leaf;
             leaf.layer = &l;
             leaf.generation = gen;
+            leaf.cel = qHash(l.drawingNameAt(doc.currentFrame()));
             const auto known = m_classes.constFind(l.uid);
             if (known != m_classes.cend() && known->generation == gen
                 && known->frameCount == scene.frameCount) {
@@ -210,7 +226,7 @@ const LayerRunCache::Run *LayerRunCache::run(const QVector<Leaf> &leaves, int fr
 {
     size_t h = qHashMulti(size_t(m_viewKey), from, to);
     for (int i = from; i < to; ++i)
-        h = qHashMulti(h, leaves[i].layer->uid, leaves[i].generation);
+        h = qHashMulti(h, leaves[i].layer->uid, leaves[i].generation, leaves[i].cel);
     const quint64 key = quint64(h);
 
     const auto found = m_runs.find(key);
