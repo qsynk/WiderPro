@@ -310,6 +310,68 @@ private slots:
         check("after moving a group");
     }
 
+    void runCacheKeepsCompositedGroupsWhole()
+    {
+        // A multiply group at 50% holding A, four hidden layers, then B, with A
+        // and B overlapping. The group must be composited once, as a whole:
+        // its hidden layers must not form a cached run that splits it.
+        Document doc;
+        const int last = doc.scene().frameCount - 1;
+        Layer *base = doc.addLayer(LayerType::Drawing, QStringLiteral("base"));
+        Layer *group = doc.addLayer(LayerType::Group, QStringLiteral("multiply"));
+        group->blend = BlendMode::Multiply;
+        group->transform.channel(Channel::Opacity).setBaseValue(50);
+        // A mid-tone swatch: multiplying it twice is visibly darker.
+        ColorId tone = 0;
+        for (const Swatch &sw : doc.scene().palettes.palettes[0].swatches)
+            if (sw.type == Swatch::Type::Solid && sw.color.lightness() > 120
+                && sw.color.lightness() < 200 && sw.color.alpha() == 255)
+                tone = sw.id;
+        QVERIFY(tone);
+        auto addFilled = [&](Uid parent, double x) {
+            Layer *l = doc.addLayer(LayerType::Drawing, {}, parent);
+            const QString name = doc.createDrawing(l->uid, 0);
+            doc.exposeDrawing(l->uid, 0, last, name);
+            FillRegion f;
+            f.uid = newUid();
+            f.color = tone;
+            QPainterPath path;
+            path.addRect(QRectF(x, -200, 500, 400));
+            f.path = path;
+            l->findDrawing(name)->layer(ArtLayer::Colour).fills.push_back(f);
+            return l;
+        };
+        addFilled(base->uid, -600);
+        // Children are stored front to back: B, hidden x4, A.
+        addFilled(group->uid, -300); // A (back)
+        for (int i = 0; i < 4; ++i)
+            addFilled(group->uid, 0)->visible = false;
+        addFilled(group->uid, -100); // B (front)
+        // Current layer outside (in front of) the group, so the view is split.
+        Layer *top = doc.addLayer(
+            LayerType::Drawing, QStringLiteral("top"), doc.scene().root->uid, 0);
+        doc.setCurrentLayer(top->uid);
+        doc.notifyLayersChanged();
+
+        {
+            LayerRunCache probe;
+            for (const LayerRunCache::Leaf &leaf : probe.leaves(doc))
+                QVERIFY(!leaf.cacheable || leaf.layer->parent != group);
+        }
+        CanvasView canvas(&doc);
+        canvas.resize(800, 500);
+        LayerRunCache::setEnabled(true);
+        canvas.invalidate();
+        const QImage cached = canvas.grab().toImage();
+        LayerRunCache::setEnabled(false);
+        canvas.invalidate();
+        const QImage direct = canvas.grab().toImage();
+        LayerRunCache::setEnabled(true);
+        const ImageDiff d = compareImages(cached, direct);
+        QVERIFY2(d.maxChannel <= 3,
+            qPrintable(QStringLiteral("%1 pixels differ, max %2").arg(d.pixels).arg(d.maxChannel)));
+    }
+
     void frameChangeReusesStaticRuns()
     {
         Document doc;

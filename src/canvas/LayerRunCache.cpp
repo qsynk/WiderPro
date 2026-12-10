@@ -33,13 +33,16 @@ namespace {
 
     bool isCacheable(const Layer &leaf, int frameCount)
     {
+        // Parents first, even for hidden layers: the children of a group
+        // that composites on its own (blend mode, effects) must all be drawn
+        // in one go, so none of them may start or end a cached run.
+        for (const Layer *p = leaf.parent; p; p = p->parent)
+            if (!plainAndStill(*p))
+                return false;
         if (!leaf.visible)
             return true; // Draws nothing
         if (leaf.type != LayerType::Drawing || !plainAndStill(leaf))
             return false;
-        for (const Layer *p = leaf.parent; p; p = p->parent)
-            if (!plainAndStill(*p))
-                return false;
         // The same cel on every frame.
         const QString first = leaf.drawingNameAt(0);
         for (int f = 1; f < frameCount; ++f)
