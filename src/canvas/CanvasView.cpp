@@ -56,6 +56,13 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
         cancelGesture();
         m_runCache.clear();
         resetView();
+        invalidate(); // New content: no moved preview of the old document
+    });
+    m_refineTimer.setSingleShot(true);
+    m_refineTimer.setInterval(150);
+    connect(&m_refineTimer, &QTimer::timeout, this, [this]() {
+        if (m_viewMoved)
+            invalidate();
     });
 }
 
@@ -85,6 +92,13 @@ Tool *CanvasView::tool() const
 void CanvasView::invalidate()
 {
     m_dirty = true;
+    update();
+}
+
+void CanvasView::viewMoved()
+{
+    m_viewMoved = true;
+    m_refineTimer.start(); // Restarts while the view keeps moving
     update();
 }
 
@@ -118,7 +132,7 @@ void CanvasView::setZoomAt(double zoom, const QPointF &anchor)
     const QPointF stagePt = mapToStage(anchor);
     m_zoom = zoom;
     m_pan += anchor - mapToView(stagePt);
-    invalidate();
+    viewMoved();
     emit viewChanged();
 }
 
@@ -136,7 +150,7 @@ void CanvasView::setRotation(double degrees)
     const QPointF stagePt = mapToStage(c);
     m_rotation = degrees;
     m_pan += c - mapToView(stagePt);
-    invalidate();
+    viewMoved();
     emit viewChanged();
 }
 
@@ -148,7 +162,7 @@ void CanvasView::setMirrored(bool mirrored)
     const QPointF stagePt = mapToStage(c);
     m_mirror = mirrored;
     m_pan += c - mapToView(stagePt);
-    invalidate();
+    viewMoved();
     emit viewChanged();
 }
 
@@ -185,7 +199,7 @@ void CanvasView::fitStageRect(const QRectF &r)
         kMinZoom, kMaxZoom);
     m_pan = QPointF(0, 0);
     m_pan = QPointF(width() / 2.0, height() / 2.0) - mapToView(r.center());
-    invalidate();
+    viewMoved();
     emit viewChanged();
 }
 
@@ -212,7 +226,7 @@ void CanvasView::panBy(const QPointF &viewDelta)
     if (viewDelta.isNull())
         return;
     m_pan += viewDelta;
-    invalidate();
+    viewMoved();
     emit viewChanged();
 }
 
@@ -261,6 +275,11 @@ bool CanvasView::canSplitAround(const Layer *layer) const
 
 void CanvasView::renderScene()
 {
+    // Everything below is rendered with the current view.
+    const bool viewChangedSinceLastRender = m_renderedXf != stageToView();
+    m_renderedXf = stageToView();
+    m_viewMoved = false;
+    m_refineTimer.stop();
     const qreal dpr = devicePixelRatioF();
     const QSize px(int(width() * dpr), int(height() * dpr));
     auto ensure = [&](QImage &img) {
@@ -378,7 +397,8 @@ void CanvasView::renderScene()
         };
     };
 
-    const bool all = m_dirty || !m_split || m_splitLayer != current->uid || m_below.size() != px;
+    const bool all = m_dirty || viewChangedSinceLastRender || !m_split
+        || m_splitLayer != current->uid || m_below.size() != px;
     if (all) {
         // Below and above the current layer: runs of layers that are the same
         // on every frame come from the run cache, the rest is drawn.
@@ -508,14 +528,25 @@ void CanvasView::paintGrid(QPainter &p)
 
 void CanvasView::paintEvent(QPaintEvent *)
 {
-    if (m_dirty || m_dirtyCurrent || m_current.isNull())
+    // While the view moves, show the cached images moved along with it
+    // (instant on any scene) and render properly once it rests.
+    const bool preview = m_viewMoved && !m_dirty && !m_dirtyCurrent && !m_current.isNull();
+    if (!preview && (m_dirty || m_dirtyCurrent || m_viewMoved || m_current.isNull()))
         renderScene();
     QPainter p(this);
+    if (preview) {
+        p.fillRect(rect(), Theme::colors().pasteboard);
+        p.save();
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        p.setTransform(m_renderedXf.inverted() * stageToView());
+    }
     if (!m_below.isNull())
         p.drawImage(QPointF(0, 0), m_below);
     p.drawImage(QPointF(0, 0), m_current);
     if (!m_above.isNull())
         p.drawImage(QPointF(0, 0), m_above);
+    if (preview)
+        p.restore();
     p.setRenderHint(QPainter::Antialiasing, true);
     paintCameraFrame(p);
     paintGrid(p);
@@ -628,7 +659,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     switch (m_nav) {
     case Nav::Pan:
         m_pan = m_navPanStart + (pos - m_navStart);
-        invalidate();
+        viewMoved();
         emit viewChanged();
         return;
     case Nav::Rotate: {
@@ -663,6 +694,8 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
     if (m_nav != Nav::None) {
         m_nav = Nav::None;
         updateCursor();
+        if (m_viewMoved)
+            invalidate(); // The gesture is over: render properly now
         return;
     }
     if (m_toolPressed) {
@@ -731,6 +764,8 @@ void CanvasView::tabletEvent(QTabletEvent *event)
         if (m_nav != Nav::None) {
             m_nav = Nav::None;
             updateCursor();
+            if (m_viewMoved)
+                invalidate();
             return;
         }
         if (m_toolPressed) {
@@ -757,7 +792,7 @@ void CanvasView::wheelEvent(QWheelEvent *event)
     } else {
         // Trackpad two-finger scroll pans.
         m_pan += QPointF(pixel);
-        invalidate();
+        viewMoved();
         emit viewChanged();
     }
     event->accept();

@@ -372,6 +372,56 @@ private slots:
             qPrintable(QStringLiteral("%1 pixels differ, max %2").arg(d.pixels).arg(d.maxChannel)));
     }
 
+    void panShowsMovedImagesThenRefines()
+    {
+        Document doc;
+        fillCut(doc, 600, 20);
+        doc.setCurrentLayer(doc.scene().drawingLayers()[300]->uid);
+        CanvasView canvas(&doc);
+        canvas.resize(1280, 720);
+        (void)canvas.grab();
+        QElapsedTimer t;
+        canvas.zoomIn(); // A new view: no cached run fits it
+        canvas.invalidate(); // Render now instead of previewing
+        t.start();
+        (void)canvas.grab();
+        const qint64 fullMs = t.restart();
+
+        // Panning shows the cached images moved along at once.
+        canvas.panBy(QPointF(40, 25));
+        t.restart();
+        const QImage preview = canvas.grab().toImage();
+        const qint64 previewMs = t.elapsed();
+        qInfo("600 layers: pan preview %lld ms, full render %lld ms", previewMs, fullMs);
+        QVERIFY2(previewMs * 3 <= std::max<qint64>(fullMs, 15),
+            qPrintable(QStringLiteral("%1 ms vs %2 ms").arg(previewMs).arg(fullMs)));
+
+        // Once the view rests it is rendered properly, like a fresh render.
+        QTest::qWait(300);
+        const QImage refined = canvas.grab().toImage();
+        canvas.invalidate();
+        const QImage fresh = canvas.grab().toImage();
+        QCOMPARE(compareImages(refined, fresh).pixels, 0);
+        // A whole-pixel pan moves the picture without changing it: the
+        // preview matches the proper render except at the uncovered edges.
+        const ImageDiff d = compareImages(preview, refined);
+        QVERIFY2(d.pixels * 10 <= preview.width() * preview.height(),
+            qPrintable(QStringLiteral("%1 pixels differ").arg(d.pixels)));
+    }
+
+    void newDocumentNeverShowsTheOldOne()
+    {
+        Document doc;
+        fillCut(doc, 20, 0);
+        CanvasView canvas(&doc);
+        canvas.resize(640, 400);
+        (void)canvas.grab();
+        doc.resetScene(Scene::createDefault());
+        const QImage after = canvas.grab().toImage();
+        canvas.invalidate();
+        QCOMPARE(compareImages(after, canvas.grab().toImage()).pixels, 0);
+    }
+
     void frameChangeReusesStaticRuns()
     {
         Document doc;

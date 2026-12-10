@@ -5,6 +5,7 @@
 
 #include <QImage>
 #include <QPointer>
+#include <QTimer>
 #include <QTransform>
 #include <QWidget>
 
@@ -86,6 +87,9 @@ private:
     void renderScene();
     bool canSplitAround(const Layer *layer) const;
     void onSceneChanged();
+    // The view moved (pan/zoom/rotate/mirror): show the cached images moved
+    // along at once, and render properly once the view rests.
+    void viewMoved();
     void paintCameraFrame(QPainter &p);
     void paintGrid(QPainter &p);
     ToolEvent makeEvent(const QPointF &viewPos, Qt::MouseButton button, Qt::MouseButtons buttons,
@@ -112,6 +116,9 @@ private:
     QImage m_current;
     QImage m_above;
     QSize m_lastSize;
+    QTransform m_renderedXf; // stageToView() the cached images were made with
+    bool m_viewMoved = false; // Cached images are from an older view
+    QTimer m_refineTimer; // Renders properly once the view rests
     LayerRunCache m_runCache; // Runs of layers that are the same on every frame
     bool m_dirty = true; // Re-render all three
     bool m_dirtyCurrent = false; // Re-render the current layer only
