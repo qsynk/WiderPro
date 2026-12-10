@@ -9,6 +9,7 @@
 #include "tools/ToolSupport.h"
 
 #include <QElapsedTimer>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTest>
 #include <QThreadPool>
@@ -421,6 +422,54 @@ private slots:
         const QImage after = canvas.grab().toImage();
         canvas.invalidate();
         QCOMPARE(compareImages(after, canvas.grab().toImage()).pixels, 0);
+    }
+
+    void cacheVerifierFindsNoMismatchInNormalUse()
+    {
+        CanvasView::setCacheVerification(true);
+        auto off = qScopeGuard([] { CanvasView::setCacheVerification(false); });
+        const int before = CanvasView::cacheMismatches();
+        Document doc;
+        fillCut(doc, 120, 10);
+        const QVector<Layer *> layers = doc.scene().drawingLayers();
+        layers[3]->effects = { LayerEffect::create(LayerEffect::Type::Glow) };
+        doc.setCurrentLayer(layers[60]->uid);
+        CanvasView canvas(&doc);
+        canvas.resize(800, 500);
+        for (int f : { 0, 1, 2, 1, 0, 5 }) { // Frame cache and run cache hits
+            doc.setCurrentFrame(f);
+            (void)canvas.grab();
+        }
+        // Edit the current layer, then a cached one; hide one; move the view.
+        DrawingEdit edit(&doc);
+        QVERIFY(edit.begin());
+        edit.art().strokes.push_back(strokeAt(10, doc.currentColor()));
+        edit.touch();
+        (void)canvas.grab();
+        edit.commit(QStringLiteral("stroke"));
+        (void)canvas.grab();
+        Drawing *d = layers[20]->drawingAt(doc.currentFrame());
+        d->layer(ArtLayer::Line).strokes.push_back(strokeAt(-60, doc.currentColor()));
+        doc.notifyDrawingChanged(layers[20]->uid, d->name);
+        (void)canvas.grab();
+        layers[33]->visible = false;
+        doc.notifyLayerChanged(layers[33]->uid);
+        (void)canvas.grab();
+        doc.undoStack()->undo();
+        (void)canvas.grab();
+        canvas.zoomIn();
+        canvas.invalidate();
+        (void)canvas.grab();
+        QCOMPARE(CanvasView::cacheMismatches(), before);
+
+        // The verifier does catch a change that skipped the Document.
+        Drawing *stale = layers[25]->drawingAt(doc.currentFrame());
+        stale->layer(ArtLayer::Line).strokes.push_back(strokeAt(120, doc.currentColor()));
+        doc.setCurrentFrame(doc.currentFrame() == 0 ? 1 : 0); // Served from caches
+        QTest::ignoreMessage(QtWarningMsg,
+            QRegularExpression(QStringLiteral("WIDERPRO_VERIFY_CACHES.*")));
+        (void)canvas.grab();
+        QVERIFY(CanvasView::cacheMismatches() > before);
     }
 
     void runCacheFollowsRarelyChangingCels()

@@ -18,6 +18,7 @@
 #include <QTabletEvent>
 #include <QtMath>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -326,6 +327,110 @@ bool CanvasView::canSplitAround(const Layer *layer) const
     return !hasAdjustment;
 }
 
+Renderer::Options CanvasView::renderOptions() const
+{
+    const ViewOptions &view = m_doc->viewOptions();
+    Renderer::Options base;
+    base.drawBackground = false;
+    base.showInvisible = view.showInvisibleStrokes;
+    if (view.lightTable) {
+        base.focusLayer = m_doc->currentLayerUid();
+        base.otherLayersOpacity = view.lightTableOpacity;
+    }
+    if (view.showCurrentArtLayerOnly) {
+        base.focusLayer = m_doc->currentLayerUid();
+        base.focusArtLayer = m_doc->currentArtLayer();
+    }
+    return base;
+}
+
+std::function<bool(const Layer &)> CanvasView::soloFilter() const
+{
+    const Uid soloUid = m_doc->viewOptions().soloLayer;
+    if (!soloUid)
+        return {};
+    const Layer *solo = m_doc->scene().findLayer(soloUid);
+    if (!solo)
+        return {};
+    return [solo](const Layer &l) { return &l == solo || solo->isAncestorOf(&l); };
+}
+
+QImage CanvasView::renderDirect() const
+{
+    const qreal dpr = devicePixelRatioF();
+    QImage img(QSize(int(width() * dpr), int(height() * dpr)), QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio(dpr);
+    img.fill(Theme::colors().pasteboard);
+    const Scene &scene = m_doc->scene();
+    const int frame = m_doc->currentFrame();
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
+    p.setTransform(stageToView());
+    p.setPen(Qt::NoPen);
+    p.setBrush(scene.backgroundColor);
+    p.drawPolygon(scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())));
+    Renderer::Options opt = renderOptions();
+    opt.filter = soloFilter();
+    Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+    return img;
+}
+
+namespace {
+    std::atomic<bool> &verifyFlag()
+    {
+        static std::atomic<bool> flag { qEnvironmentVariableIntValue("WIDERPRO_VERIFY_CACHES")
+            != 0 };
+        return flag;
+    }
+    std::atomic<int> g_cacheMismatches { 0 };
+} // namespace
+
+void CanvasView::setCacheVerification(bool on)
+{
+    verifyFlag() = on;
+}
+
+int CanvasView::cacheMismatches()
+{
+    return g_cacheMismatches;
+}
+
+void CanvasView::verifyShown(const QImage &shown)
+{
+    // Onion skins sit under the layers above the current one in the split
+    // view, so a direct render (all layers, no onion) cannot match: skip.
+    if (m_doc->onionSkin().enabled || shown.isNull())
+        return;
+    const QImage direct = renderDirect();
+    if (direct.size() != shown.size())
+        return;
+    int pixels = 0;
+    int worst = 0;
+    for (int y = 0; y < shown.height(); ++y) {
+        const auto *a = reinterpret_cast<const QRgb *>(shown.constScanLine(y));
+        const auto *b = reinterpret_cast<const QRgb *>(direct.constScanLine(y));
+        for (int x = 0; x < shown.width(); ++x) {
+            if (a[x] == b[x])
+                continue;
+            const int d = std::max({ std::abs(qRed(a[x]) - qRed(b[x])),
+                std::abs(qGreen(a[x]) - qGreen(b[x])), std::abs(qBlue(a[x]) - qBlue(b[x])),
+                std::abs(qAlpha(a[x]) - qAlpha(b[x])) });
+            // Caches and bands round 8-bit channels slightly differently.
+            if (d > 8) {
+                ++pixels;
+                worst = std::max(worst, d);
+            }
+        }
+    }
+    if (pixels > 0) {
+        ++g_cacheMismatches;
+        qWarning("WIDERPRO_VERIFY_CACHES: the canvas differs from a direct render at frame %d "
+                 "(%d pixels, up to %d levels): a scene change missed a Document notification?",
+            m_doc->currentFrame() + 1, pixels, worst);
+    }
+}
+
 void CanvasView::renderScene()
 {
     // Everything below is rendered with the current view.
@@ -347,22 +452,8 @@ void CanvasView::renderScene()
     const ViewOptions &view = m_doc->viewOptions();
     Layer *current = m_doc->currentLayer();
 
-    Renderer::Options base;
-    base.drawBackground = false;
-    base.showInvisible = view.showInvisibleStrokes;
-    if (view.lightTable) {
-        base.focusLayer = m_doc->currentLayerUid();
-        base.otherLayersOpacity = view.lightTableOpacity;
-    }
-    std::function<bool(const Layer &)> soloFilter;
-    if (view.soloLayer) {
-        if (const Layer *solo = scene.findLayer(view.soloLayer))
-            soloFilter = [solo](const Layer &l) { return &l == solo || solo->isAncestorOf(&l); };
-    }
-    if (view.showCurrentArtLayerOnly) {
-        base.focusLayer = m_doc->currentLayerUid();
-        base.focusArtLayer = m_doc->currentArtLayer();
-    }
+    const Renderer::Options base = renderOptions();
+    const std::function<bool(const Layer &)> soloFilter = this->soloFilter();
 
     auto begin = [&](QImage &img, QPainter &p) {
         p.begin(&img);
@@ -601,6 +692,22 @@ void CanvasView::paintEvent(QPaintEvent *)
             storeFrame(m_doc->currentFrame());
     }
     m_frameChanged = false;
+
+    if (verifyFlag() && !preview) {
+        if (cachedFrame) {
+            verifyShown(*cachedFrame);
+        } else if (m_below.isNull()) {
+            verifyShown(m_current);
+        } else {
+            QImage shown = m_below.copy();
+            QPainter c(&shown);
+            c.drawImage(QPointF(0, 0), m_current);
+            if (!m_above.isNull())
+                c.drawImage(QPointF(0, 0), m_above);
+            c.end();
+            verifyShown(shown);
+        }
+    }
 
     QPainter p(this);
     if (cachedFrame) {

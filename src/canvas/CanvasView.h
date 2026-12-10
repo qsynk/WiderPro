@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas/LayerRunCache.h"
+#include "render/Renderer.h"
 #include "tools/Tool.h"
 
 #include <QHash>
@@ -10,6 +11,8 @@
 #include <QTimer>
 #include <QTransform>
 #include <QWidget>
+
+#include <functional>
 
 namespace wp {
 
@@ -58,6 +61,14 @@ public:
     void invalidate();
     // The frame cache (tests and debugging; also WIDERPRO_NO_FRAME_CACHE=1).
     static void setFrameCacheEnabled(bool enabled);
+    // Safety net for the render caches (also WIDERPRO_VERIFY_CACHES=1): every
+    // painted frame is compared with a direct render; differences are
+    // reported with qWarning and counted.
+    static void setCacheVerification(bool on);
+    static int cacheMismatches();
+    // Everything the canvas shows under the overlays, rendered in one serial
+    // pass without any cache (onion skins left out).
+    QImage renderDirect() const;
     static constexpr qsizetype kFrameCacheBytes = qsizetype(1024) * 1024 * 1024;
 
 signals:
@@ -92,6 +103,9 @@ private:
     void renderScene();
     bool canSplitAround(const Layer *layer) const;
     void onSceneChanged();
+    Renderer::Options renderOptions() const;
+    std::function<bool(const Layer &)> soloFilter() const;
+    void verifyShown(const QImage &shown);
     // The view moved (pan/zoom/rotate/mirror): show the cached images moved
     // along at once, and render properly once the view rests.
     void viewMoved();
