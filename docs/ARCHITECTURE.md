@@ -150,7 +150,9 @@ on `Document` notifications. A scene change that does not go through a
   non-const container access); `QPainterPath` objects shared between threads
   must be per-thread copies (see `bandSafePath`).
 * Debug switches: `WIDERPRO_SERIAL_RENDER=1`, `WIDERPRO_NO_RUN_CACHE=1`,
-  `WIDERPRO_NO_FRAME_CACHE=1`. Plan and measurements: `docs/PERF-PLAN.md`.
+  `WIDERPRO_NO_FRAME_CACHE=1`, and `WIDERPRO_VERIFY_CACHES=1`, which compares
+  every painted frame with a direct render and warns about stale caches (run
+  it after adding code that changes the scene). Plan and measurements: `docs/PERF-PLAN.md`.
 
 ## UI style
 

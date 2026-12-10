@@ -49,8 +49,8 @@ production-pipeline-first) scored by two reviewers (CPU-first 8/8,
 pipeline 7/6.5, GPU 6/5) and corrected by the profile above.
 
 1. **Static-run caches** (largest win for held-cel cuts) — done; see
-   `src/canvas/LayerRunCache.h`. Remaining: a debug-build check that
-   compares cached frames with a full render.
+   `src/canvas/LayerRunCache.h`. `WIDERPRO_VERIFY_CACHES=1` compares every
+   painted frame with a direct render (tested in `tst_canvas`).
 2. **Instant pan/zoom/rotate** — done (moved preview, refine when the view
    rests). Remaining: render only the exposed strips after a pan.
 3. **Band-safe effects.** Offscreens limited to the layer's bounding box,
