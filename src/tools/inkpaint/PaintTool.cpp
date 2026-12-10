@@ -1,10 +1,13 @@
 #include "tools/inkpaint/PaintTool.h"
 
 #include "canvas/CanvasView.h"
+#include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
+#include "tools/drawing/BarSupport.h"
 #include "widgets/OptionsForm.h"
 
 #include <QCheckBox>
+#include <QHBoxLayout>
 #include <QLineF>
 #include <QPainter>
 #include <QSet>
@@ -358,6 +361,38 @@ void PaintTool::paintOverlay(QPainter &p, const CanvasView &view)
     p.setPen(white);
     p.setBrush(Qt::NoBrush);
     p.drawPolygon(poly);
+}
+
+QWidget *PaintTool::createOptionsBar(QWidget *parent)
+{
+    QHBoxLayout *h = nullptr;
+    QWidget *w = bar::row(parent, &h);
+    PaintSettings &s = settings();
+    // The four paint modes are separate tools; this combo switches between them.
+    static const char *const ids[] = { "paint", "paint-unpainted", "repaint", "unpaint" };
+    h->addWidget(makeBarCombo(tr("Mode"),
+        { tr("Paint"), tr("Paint unpainted"), tr("Repaint"), tr("Unpaint") }, int(m_mode),
+        [this](int i) {
+            if (toolManager() && i >= 0 && i < 4)
+                toolManager()->setCurrentTool(QString::fromLatin1(ids[i]));
+        },
+        nullptr, w));
+    h->addWidget(makeBarSeparator(w));
+    auto *custom = new BarSlider(tr("Gap"), 1, 60, s.customGap, 0, tr(" px"), 1.0, w);
+    custom->setEnabled(s.gapIndex == 4);
+    connect(custom, &BarSlider::valueChanged, this, [](double v) { settings().customGap = v; });
+    h->addWidget(makeBarCombo(tr("Close gap"),
+        { tr("None"), tr("Small"), tr("Medium"), tr("Large"), tr("Custom") }, s.gapIndex,
+        [custom](int i) {
+            settings().gapIndex = i;
+            custom->setEnabled(i == 4);
+        },
+        nullptr, w));
+    h->addWidget(custom);
+    h->addWidget(bar::toggle(w, QStringLiteral("linepaint/all-drawings"),
+        tr("Apply to all exposed drawings"), s.allDrawings,
+        [](bool v) { settings().allDrawings = v; }));
+    return w;
 }
 
 QWidget *PaintTool::createOptionsWidget(QWidget *parent)

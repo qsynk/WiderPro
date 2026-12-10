@@ -3,6 +3,7 @@
 #include "core/Types.h"
 
 #include <QColor>
+#include <QVector>
 
 namespace wp {
 
@@ -11,6 +12,7 @@ struct OnionSkinSettings {
         Wash, // Tinted (red before, green after)
         Outline, // Tinted outlines only
         Original, // Original colours, faded
+        KeyColours, // Every drawing gets its own colour from a palette of 6
     };
     enum class MarkFilter {
         All,
@@ -28,6 +30,20 @@ struct OnionSkinSettings {
     bool allLayers = false; // Onion-skin every visible drawing layer, not just the current one
     QColor previousColor { 230, 60, 60 };
     QColor nextColor { 40, 170, 80 };
+    // Opacity per offset (index 0 = nearest drawing/frame), 0..1. Used instead
+    // of `opacity` and the automatic fade when an entry exists for the offset.
+    QVector<double> previousOpacities;
+    QVector<double> nextOpacities;
+
+    // Palette of the KeyColours mode: red, blue, green, orange, purple, teal.
+    static constexpr int kKeyColourCount = 6;
+    static QColor keyColour(int index)
+    {
+        static const int rgb[kKeyColourCount][3] = { { 230, 60, 60 }, { 60, 120, 235 },
+            { 50, 175, 90 }, { 240, 150, 40 }, { 160, 90, 220 }, { 30, 175, 175 } };
+        const int i = ((index % kKeyColourCount) + kKeyColourCount) % kKeyColourCount;
+        return QColor(rgb[i][0], rgb[i][1], rgb[i][2]);
+    }
 };
 
 struct ViewOptions {

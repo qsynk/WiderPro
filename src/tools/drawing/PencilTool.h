@@ -24,6 +24,7 @@ public:
         double stabilizerAmount = 0.2;
         bool lineBuilding = true;
         bool drawBehind = false;
+        int traceLine = 0; // 0 off, 1 red (highlight), 2 blue (shadow), 3 green (secondary)
     };
 
     QString id() const override { return QStringLiteral("pencil"); }
@@ -43,6 +44,7 @@ public:
     void cancel() override;
     void paintOverlay(QPainter &p, const CanvasView &view) override;
     QWidget *createOptionsWidget(QWidget *parent) override;
+    QWidget *createOptionsBar(QWidget *parent) override;
     void saveSettings(QSettings &s) const override;
     void loadSettings(QSettings &s) override;
 
@@ -50,6 +52,12 @@ public:
     const Settings &settings() const { return m_settings; }
     QVariantMap toVariant() const;
     void fromVariant(const QVariantMap &m);
+
+    // Quick trace-line selector: 0 = normal pencil, 1..3 = red/blue/green
+    // trace line drawn into the layer's ColourTrace sub-layer.
+    void setTraceLine(int index);
+    // Colour strokes are drawn with (a trace swatch while a trace line is selected).
+    ColorId strokeColor() const;
 
     static Qt::PenCapStyle capFromIndex(int i);
     static Qt::PenJoinStyle joinFromIndex(int i);
@@ -62,6 +70,8 @@ private:
     void finishVector();
     VectorStroke makeStroke(const QVector<StrokePoint> &localPoints) const;
     bool mergeWithExisting(ArtContent &art, VectorStroke &stroke);
+
+    void prepareTraceLayer();
 
     Settings m_settings;
     DrawingEdit m_edit;

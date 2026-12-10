@@ -5,6 +5,7 @@
 #include "geom/StrokeGeometry.h"
 #include "guides/GuideMath.h"
 #include "tools/ToolRegistry.h"
+#include "tools/drawing/BarSupport.h"
 #include "widgets/OptionsForm.h"
 
 #include <QLineF>
@@ -168,6 +169,23 @@ void StrokeTool::paintOverlay(QPainter &p, const CanvasView &view)
     p.setBrush(Qt::NoBrush);
     p.drawPath(view.stageToView().map(path));
     p.restore();
+}
+
+QWidget *StrokeTool::createOptionsBar(QWidget *parent)
+{
+    QHBoxLayout *h = nullptr;
+    QWidget *w = bar::row(parent, &h);
+    h->addWidget(makeBarCombo(tr("Mode"), { tr("Freehand"), tr("Line") }, m_settings.mode,
+        [this](int i) { m_settings.mode = i; }, nullptr, w));
+    h->addWidget(bar::toggle(w, QStringLiteral("tools/close-gap"), tr("Snap to nearby line ends"),
+        m_settings.connectEnds, [this](bool v) { m_settings.connectEnds = v; }));
+    h->addWidget(makeBarSeparator(w));
+    auto *smooth = new BarSlider(
+        tr("Smooth"), 0, 100, m_settings.smoothing * 100, 0, tr(" %"), 1.0, w);
+    connect(smooth, &BarSlider::valueChanged, this,
+        [this](double v) { m_settings.smoothing = v / 100.0; });
+    h->addWidget(smooth);
+    return w;
 }
 
 QWidget *StrokeTool::createOptionsWidget(QWidget *parent)

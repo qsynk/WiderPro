@@ -599,6 +599,12 @@ void Renderer::drawOnionSkins(
         }
     }
 
+    // Drawings in order of first appearance: gives each one a stable key colour.
+    QStringList uniqueOrder;
+    for (const QString &n : layer.exposure)
+        if (!n.isEmpty() && !uniqueOrder.contains(n))
+            uniqueOrder.push_back(n);
+
     const QTransform stage = p.transform();
     // Farthest first so nearer skins draw on top.
     std::sort(skins.begin(), skins.end(),
@@ -609,14 +615,24 @@ void Renderer::drawOnionSkins(
             continue;
         const int count = skin.before ? s.previous : s.next;
         const double fade = count > 0 ? 1.0 - double(skin.distance - 1) / double(count) : 1.0;
+        const QVector<double> &perOffset = skin.before ? s.previousOpacities : s.nextOpacities;
         DrawingStyle style;
-        style.opacity = std::clamp(s.opacity * fade, 0.05, 1.0);
-        if (s.mode != OnionSkinSettings::Mode::Original)
+        if (skin.distance - 1 < perOffset.size())
+            style.opacity = std::clamp(perOffset[skin.distance - 1], 0.0, 1.0);
+        else
+            style.opacity = std::clamp(s.opacity * fade, 0.05, 1.0);
+        if (style.opacity <= 0.0)
+            continue;
+        if (s.mode == OnionSkinSettings::Mode::KeyColours)
+            style.tint = OnionSkinSettings::keyColour(
+                int(uniqueOrder.indexOf(layer.exposure.value(skin.frame))));
+        else if (s.mode != OnionSkinSettings::Mode::Original)
             style.tint = skin.before ? s.previousColor : s.nextColor;
         style.outlineOnly = s.mode == OnionSkinSettings::Mode::Outline;
         p.save();
         p.setTransform(layer.worldTransform(skin.frame) * stage);
-        drawCel(p, layer, *d, scene.palettes, style);
+        // Notes never show in onion skins; roughs do.
+        drawCel(p, layer, *d, scene.palettes, style, true, true);
         p.restore();
     }
 }

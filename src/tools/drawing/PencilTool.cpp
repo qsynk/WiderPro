@@ -5,14 +5,18 @@
 #include "guides/GuideMath.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
+#include "app/shell/BarWidgets.h"
 #include "tools/drawing/PresetBar.h"
+#include "tools/drawing/TraceLines.h"
 #include "widgets/OptionsForm.h"
 
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLineF>
 #include <QPainter>
 #include <QPen>
 #include <QTimer>
+#include <QToolButton>
 
 #include <algorithm>
 #include <cmath>
@@ -58,6 +62,7 @@ QVariantMap PencilTool::toVariant() const
     m[QStringLiteral("stabilizerAmount")] = m_settings.stabilizerAmount;
     m[QStringLiteral("lineBuilding")] = m_settings.lineBuilding;
     m[QStringLiteral("drawBehind")] = m_settings.drawBehind;
+    m[QStringLiteral("traceLine")] = m_settings.traceLine;
     return m;
 }
 
@@ -77,6 +82,40 @@ void PencilTool::fromVariant(const QVariantMap &m)
         m.value(QStringLiteral("stabilizerAmount"), s.stabilizerAmount).toDouble(), 0.0, 1.0);
     s.lineBuilding = m.value(QStringLiteral("lineBuilding"), s.lineBuilding).toBool();
     s.drawBehind = m.value(QStringLiteral("drawBehind"), s.drawBehind).toBool();
+    s.traceLine = std::clamp(m.value(QStringLiteral("traceLine"), s.traceLine).toInt(), 0, 3);
+}
+
+ColorId PencilTool::strokeColor() const
+{
+    if (m_settings.traceLine > 0 && document()) {
+        const tracelines::Colours c = tracelines::ensureSwatches(document());
+        if (const ColorId id = c.byIndex(m_settings.traceLine))
+            return id;
+    }
+    return document() ? document()->currentColor() : 0;
+}
+
+void PencilTool::prepareTraceLayer()
+{
+    if (!document() || m_settings.traceLine == 0 || !document()->canEditCurrentLayer())
+        return;
+    tracelines::ensureSwatches(document());
+    tracelines::activateTraceLayer(document());
+}
+
+void PencilTool::setTraceLine(int index)
+{
+    m_settings.traceLine = std::clamp(index, 0, 3);
+    if (!document())
+        return;
+    if (m_settings.traceLine > 0) {
+        prepareTraceLayer();
+    } else if (Layer *l = document()->currentLayer()) {
+        const SubLayerDef *d = l->subLayer(document()->currentSubLayer());
+        if (d && d->role == SubLayerDef::Role::ColourTrace)
+            document()->setCurrentSubLayer(0);
+    }
+    emit optionsChanged();
 }
 
 QVector<StrokePoint> PencilTool::effectivePoints() const
@@ -96,6 +135,7 @@ void PencilTool::press(const ToolEvent &e)
         return;
     }
     m_edit.setDocument(document());
+    prepareTraceLayer();
     QString error;
     if (!m_edit.begin(&error)) {
         showMessage(error);
@@ -211,7 +251,7 @@ void PencilTool::drawBitmapSegment(const StrokePoint &a, const StrokePoint &b, b
         QPointF(std::max(la.x(), lb.x()) + pad, std::max(la.y(), lb.y()) + pad)));
     if (art.bitmap.isNull())
         return;
-    const QColor c = document()->scene().palettes.colorOf(document()->currentColor());
+    const QColor c = document()->scene().palettes.colorOf(strokeColor());
     const double pw = std::max(1.0, width / art.bitmap.scale);
     QPainter p(&art.bitmap.image);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -247,7 +287,7 @@ VectorStroke PencilTool::makeStroke(const QVector<StrokePoint> &localPoints) con
     VectorStroke s;
     s.uid = newUid();
     s.type = StrokeType::Pencil;
-    s.color = document()->currentColor();
+    s.color = strokeColor();
     const double scale = m_edit.isActive() ? std::max(1e-6, m_edit.stageScale()) : 1.0;
     s.width = float(m_settings.size / scale);
     s.minWidth = float(m_settings.pressureSize ? s.width * m_settings.minSizeRatio : s.width);
@@ -339,7 +379,7 @@ void PencilTool::paintOverlay(QPainter &p, const CanvasView &view)
     s.cap = capFromIndex(m_settings.cap);
     s.join = joinFromIndex(m_settings.join);
     s.points = pts;
-    const QColor c = document()->scene().palettes.colorOf(document()->currentColor());
+    const QColor c = document()->scene().palettes.colorOf(strokeColor());
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setPen(Qt::NoPen);
@@ -404,6 +444,10 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
     f->addSlider(
         tr("Smooth stroke"), 0, 100, m_settings.smoothing * 100, 0,
         [this](double v) { m_settings.smoothing = v / 100.0; }, tr(" %"));
+    f->addSection(tr("Colour trace"));
+    f->addCombo(tr("Trace line"),
+        { tr("Off"), tr("Red (highlight)"), tr("Blue (shadow)"), tr("Green (secondary)") },
+        m_settings.traceLine, [this](int i) { setTraceLine(i); });
     f->addSection(tr("Options"));
     f->addCheck(
         tr("Line building"), m_settings.lineBuilding,
@@ -414,6 +458,45 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
         tr("New strokes go under the existing art of the layer."));
     f->addStretch();
     return f;
+}
+
+QWidget *PencilTool::createOptionsBar(QWidget *parent)
+{
+    auto *w = new QWidget(parent);
+    auto *h = new QHBoxLayout(w);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(10);
+    auto *size = new BarSlider(tr("Size"), 0.1, 100, m_settings.size, 1, tr(" px"), 2.0, w);
+    connect(size, &BarSlider::valueChanged, this, [this](double v) {
+        m_settings.size = v;
+        requestRepaint();
+    });
+    h->addWidget(size);
+    auto *pressure = makeBarButton(
+        QStringLiteral("shell/pressure"), tr("Pen pressure controls width"), true, w);
+    pressure->setChecked(m_settings.pressureSize);
+    connect(pressure, &QToolButton::toggled, this,
+        [this](bool on) { m_settings.pressureSize = on; });
+    h->addWidget(pressure);
+    h->addWidget(makeBarSeparator(w));
+    auto *strength = new BarSlider(
+        tr("Strength"), 0, 100, m_settings.stabilizerAmount * 100, 0, tr(" %"), 1.0, w);
+    strength->setEnabled(m_settings.stabilizerMode != 0);
+    connect(strength, &BarSlider::valueChanged, this,
+        [this](double v) { m_settings.stabilizerAmount = v / 100.0; });
+    h->addWidget(makeBarCombo(
+        tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") }, m_settings.stabilizerMode,
+        [this, strength](int i) {
+            m_settings.stabilizerMode = i;
+            strength->setEnabled(i != 0);
+        },
+        nullptr, w));
+    h->addWidget(strength);
+    h->addWidget(makeBarSeparator(w));
+    h->addWidget(makeBarCombo(
+        tr("Trace"), { tr("Off"), tr("Red"), tr("Blue"), tr("Green") }, m_settings.traceLine,
+        [this](int i) { setTraceLine(i); }, nullptr, w));
+    return w;
 }
 
 void PencilTool::saveSettings(QSettings &s) const
