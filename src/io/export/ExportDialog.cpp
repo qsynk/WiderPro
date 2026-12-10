@@ -54,7 +54,9 @@ public:
         else
             m_formats = { ExportFormat::PngSequence, ExportFormat::SinglePng,
                 ExportFormat::SingleJpeg, ExportFormat::Gif, ExportFormat::SpriteSheet,
-                ExportFormat::VideoMp4, ExportFormat::VideoMov, ExportFormat::VideoWebm };
+                ExportFormat::VideoMp4, ExportFormat::VideoMov, ExportFormat::VideoWebm,
+                ExportFormat::PngSequence16, ExportFormat::TiffSequence16,
+                ExportFormat::ExrSequence, ExportFormat::PsdSequence };
         QStringList names;
         for (ExportFormat f : m_formats)
             names << io::exportFormatName(f);
@@ -136,6 +138,15 @@ public:
         m_trim = form->addCheck(tr("Trim transparent margins"),
             prefs->value(QStringLiteral("export/sheetTrim"), false).toBool(), [](bool) {});
 
+        m_tiffLzw = form->addCheck(tr("TIFF 16-bit: LZW compression"),
+            prefs->value(QStringLiteral("export/tiffLzw"), true).toBool(), [](bool) {},
+            tr("Smaller files; every TIFF reader supports it."));
+        m_exrZip = form->addCheck(tr("OpenEXR: ZIP compression"),
+            prefs->value(QStringLiteral("export/exrZip"), true).toBool(), [](bool) {},
+            tr("Lossless. Colour is written as linear light, premultiplied, 16-bit half float."));
+        m_psdDepth = form->addCombo(tr("Layered PSD depth"), { tr("8 bit"), tr("16 bit") },
+            prefs->value(QStringLiteral("export/psd16"), true).toBool() ? 1 : 0, [](int) {});
+
         form->addSection(tr("Output"));
         auto *pathRow = new QWidget(this);
         auto *ph = new QHBoxLayout(pathRow);
@@ -186,6 +197,9 @@ public:
         s.sprite.columns = m_columns->value();
         s.sprite.padding = m_padding->value();
         s.sprite.trim = m_trim->isChecked();
+        s.tiffLzw = m_tiffLzw->isChecked();
+        s.exrZip = m_exrZip->isChecked();
+        s.psd16 = m_psdDepth->currentIndex() == 1;
         s.path = m_path->text().trimmed();
         return s;
     }
@@ -200,7 +214,7 @@ public:
         const ExportFormat f = currentFormat();
         QString path = m_path->text().trimmed();
         const QString ext = io::exportFormatExtension(f);
-        if (f != ExportFormat::PngSequence && f != ExportFormat::SpriteSheet
+        if (!io::exportFormatIsSequence(f) && f != ExportFormat::SpriteSheet
             && QFileInfo(path).suffix().compare(ext, Qt::CaseInsensitive) != 0
             && !(f == ExportFormat::SingleJpeg
                 && QFileInfo(path).suffix().compare(QStringLiteral("jpeg"), Qt::CaseInsensitive)
@@ -210,7 +224,7 @@ public:
 
         const io::ExportSettings s = settings();
         QString probe = s.path;
-        if (f == ExportFormat::PngSequence)
+        if (io::exportFormatIsSequence(f))
             probe = io::sequenceFileName(s.path, s.from, ext);
         if (QFileInfo::exists(probe)) {
             const auto r = QMessageBox::question(this, windowTitle(),
@@ -227,6 +241,9 @@ public:
         prefs->setValue(QStringLiteral("export/sheetColumns"), m_columns->value());
         prefs->setValue(QStringLiteral("export/sheetPadding"), m_padding->value());
         prefs->setValue(QStringLiteral("export/sheetTrim"), m_trim->isChecked());
+        prefs->setValue(QStringLiteral("export/tiffLzw"), m_tiffLzw->isChecked());
+        prefs->setValue(QStringLiteral("export/exrZip"), m_exrZip->isChecked());
+        prefs->setValue(QStringLiteral("export/psd16"), m_psdDepth->currentIndex() == 1);
         prefs->setValue(QStringLiteral("export/dir"), QFileInfo(s.path).absolutePath());
         QDialog::accept();
     }
@@ -283,6 +300,9 @@ private:
         m_columns->setEnabled(sheet);
         m_padding->setEnabled(sheet);
         m_trim->setEnabled(sheet);
+        m_tiffLzw->setEnabled(f == ExportFormat::TiffSequence16);
+        m_exrZip->setEnabled(f == ExportFormat::ExrSequence);
+        m_psdDepth->setEnabled(f == ExportFormat::PsdSequence);
     }
 
     void updateSize()
@@ -318,6 +338,9 @@ private:
     QSpinBox *m_columns = nullptr;
     QSpinBox *m_padding = nullptr;
     QCheckBox *m_trim = nullptr;
+    QCheckBox *m_tiffLzw = nullptr;
+    QCheckBox *m_exrZip = nullptr;
+    QComboBox *m_psdDepth = nullptr;
     QLineEdit *m_path = nullptr;
 };
 
