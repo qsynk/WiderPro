@@ -18,6 +18,38 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 - GPU rendering through Qt RHI (D3D12/11, Metal, Vulkan/OpenGL).
 - Canvas/playback performance for 1000+ layer cuts: see `docs/PERF-PLAN.md`.
 
+## Delivered in v2 (December 2026)
+
+- **Universal shell** (`docs/DESIGN-v2.md`): top bar with task pages (Draw,
+  Animate, Timesheet, Paint, Composite, Export; Ctrl+1..6), tool options bar,
+  command palette (Ctrl+Shift+P), radial menu (Tab / pen button hold), quick
+  brush resize (Ctrl+Alt+drag), welcome screen with scene presets, cut info.
+- **Layers panel** for 1000+ layers: thumbnails, cel sub-layers (rough,
+  colour trace, notes), shy/solo, colour labels, search.
+- **Japanese timesheet** (タイムシート): dialogue/cel/camera/memo columns, mouth
+  shapes, in-between charts, XDTS import/export, timesheet PDF.
+- **Satsuei**: diffusion, bloom, chromatic aberration, film grain, paper
+  texture, vignette, motion blur, colour grade, outline, posterize; generator
+  layers (para gradient, light leak, sparkles, fireworks, rain, speed lines,
+  lens flare); Effects panel with presets; camera shake.
+- **Studio files**: PSD/PSB import and export, OpenToonz scene import, 16-bit
+  PNG/TIFF and OpenEXR export, layered PSD sequences, `.wpkg` packages.
+- **Line & paint**: selective and segment erase, colour trace lines and their
+  conversion to paint boundaries, annotation tool, key-colour onion skins
+  with per-offset opacity, layout paper template, camera frames.
+- **Performance**: parallel band rendering, split / run / frame caches,
+  instant pan/zoom; see `docs/PERF-PLAN.md`.
+- **Icons**: every tool and action redrawn, each with an active state.
+
+## Next (in order)
+
+1. Audio tracks, waveform, scrubbing and lip-sync (feeds the timesheet's
+   dialogue and mouth-shape columns).
+2. Node compositing view on top of the satsuei effects (Chapter 7–8).
+3. GPU rendering backend (Qt RHI) — see `docs/PERF-PLAN.md` step 6.
+4. Rigging: deformers, IK, constraints (Chapter 6); vector morphing.
+5. 3D staging and models with Blender's core; storyboard.
+
 ## Chapter 2 — Workspace and views
 
 | View | Status | Notes |
@@ -38,6 +70,7 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 | Top / Side / Perspective 3D views | ⏭ Phase 4 | Multiplane 3D staging |
 | Script Editor, Python console | ⏭ Phase 4 | Scripting API |
 | Art Layer Manager (batch) | ⏭ Phase 2 | Per-layer art modes exist |
+| Layers panel, Timesheet (Japanese), Effects panel, task pages | ✅ v2 | See "Delivered in v2" |
 
 ## Chapter 3 — Tools
 
@@ -92,9 +125,10 @@ kinematic output, IK, constraints, master controllers.
 
 ## Chapters 7–8 — Compositing, FX, particles, 3D
 
-🔶 Phase 1 has per-layer blend modes and effects (blur, glow, drop shadow,
-colour adjust, tint). ⏭ Phase 3: node-based compositing graph, matte/cutter
-nodes, full filter library, 16/32-bit HDR, OCIO. ⏭ Phase 4: particles, 3D
+✅ Per-layer blend modes and effects, adjustment layers, precomp groups, and
+the v2 satsuei effects and generator layers. 🔶 16-bit and EXR export exist;
+⏭ Phase 3: node-based compositing graph, matte/cutter nodes, 32-bit float
+pipeline, OCIO. ⏭ Phase 4: particles, 3D
 models, game engine export (Phase 1 already exports sprite sheets + JSON).
 
 ## Chapter 9 — Storyboarding
@@ -109,6 +143,7 @@ models, game engine export (Phase 1 already exports sprite sheets + JSON).
 | HiDPI, dark / light / midnight themes, workspaces | ✅ |
 | JSON project format, templates, palettes, autosave + recovery | ✅ |
 | Export: PNG sequence, GIF, sprite sheet, MP4 / MOV / WebM via FFmpeg | ✅ |
+| Studio interchange: PSD/PSB, OpenToonz .tnz import, XDTS, 16-bit PNG/TIFF, OpenEXR, .wpkg | ✅ v2 |
 | Command-line batch rendering | ⏭ Phase 2 |
 | Installers (MSI/NSIS), code signing, notarisation | ⏭ Phase 2 |
 | Database server / multi-user | ⏭ Not planned |
