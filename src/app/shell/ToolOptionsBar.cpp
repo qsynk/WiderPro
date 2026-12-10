@@ -1,5 +1,7 @@
 #include "app/shell/ToolOptionsBar.h"
 
+#include "widgets/ClipBox.h"
+
 #include "app/Theme.h"
 #include "app/shell/BarWidgets.h"
 #include "tools/ToolManager.h"
@@ -63,9 +65,17 @@ void ToolOptionsBar::rebuild()
 
     auto *row = new QWidget(this);
     row->setObjectName(QStringLiteral("toolOptionsRow"));
-    auto *h = new QHBoxLayout(row);
+    auto *outer = new QHBoxLayout(row);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(8);
+    // The tool's options clip at the right instead of imposing their width
+    // on the canvas column (which would squeeze every docked panel); the
+    // "more" button stays visible outside the clipped part.
+    auto *options = new QWidget;
+    auto *h = new QHBoxLayout(options);
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(8);
+    outer->addWidget(new ClipBox(options, row), 1);
 
     Tool *tool = m_tool;
     if (tool) {
@@ -99,12 +109,12 @@ void ToolOptionsBar::rebuild()
         button->setFixedHeight(26);
         button->setFocusPolicy(Qt::NoFocus);
         connect(button, &QPushButton::clicked, this, &ToolOptionsBar::toolPropertiesRequested);
-        h->addWidget(button);
+        outer->addWidget(button);
     } else if (tool) {
         auto *more = makeBarButton(QStringLiteral("actions/more"),
             tr("More options (Tool Properties)"), false, row);
         connect(more, &QToolButton::clicked, this, &ToolOptionsBar::toolPropertiesRequested);
-        h->addWidget(more);
+        outer->addWidget(more);
     }
 
     m_content = row;

@@ -17,6 +17,7 @@
 #include "app/welcome/ScenePresets.h"
 #include "app/welcome/WelcomeDialog.h"
 #include "canvas/CanvasBar.h"
+#include "widgets/ClipBox.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "io/ProjectIO.h"
@@ -215,7 +216,8 @@ void MainWindow::setupCanvas()
     m_canvas = new CanvasView(m_doc, central);
     m_canvasBar = new CanvasBar(m_doc, m_canvas, central);
     v->addWidget(m_canvas, 1);
-    v->addWidget(m_canvasBar);
+    // Clipped when narrow, so it never widens the canvas column.
+    v->addWidget(new ClipBox(m_canvasBar, central));
     setCentralWidget(central);
 }
 

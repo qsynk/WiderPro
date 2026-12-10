@@ -12,8 +12,10 @@
 #include "app/welcome/ScenePresets.h"
 #include "core/Document.h"
 #include "tools/BrushTool.h"
+#include "widgets/ClipBox.h"
 
 #include <QDockWidget>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QMainWindow>
 #include <QSettings>
@@ -68,6 +70,24 @@ class TestShell : public QObject {
     Q_OBJECT
 
 private slots:
+    void clipBoxNeverWidensItsColumn()
+    {
+        // A bar wider than the room it gets keeps its natural layout and is
+        // clipped, instead of forcing the canvas column (and the docks) wider.
+        auto *content = new QWidget;
+        auto *h = new QHBoxLayout(content);
+        for (int i = 0; i < 12; ++i)
+            h->addWidget(new QLabel(QStringLiteral("Option %1").arg(i)));
+        ClipBox box(content);
+        box.show(); // Hidden widgets get their resize events later
+        QCOMPARE(box.minimumSizeHint().width(), 0);
+        QCOMPARE(box.sizeHint().width(), content->sizeHint().width());
+        box.resize(120, 30);
+        QCOMPARE(content->width(), content->sizeHint().width()); // Not squeezed
+        box.resize(content->sizeHint().width() + 200, 30);
+        QCOMPARE(content->width(), box.width()); // Fills a wider box
+    }
+
     // --- Command palette ---------------------------------------------------
     void fuzzyScoring()
     {

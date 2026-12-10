@@ -3,7 +3,9 @@
 #include <QCoreApplication>
 #include <QDockWidget>
 #include <QMainWindow>
+#include <QPointer>
 #include <QSettings>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -151,8 +153,20 @@ void PageManager::applyDefault(const PageDef &def)
             dock->setVisible(true);
             left << dock;
         }
-    if (!left.isEmpty())
+    if (!left.isEmpty()) {
         m_window->resizeDocks(left, QList<int>(left.size(), 520), Qt::Horizontal);
+        // A dock just moved to an area is laid out later, which drops the
+        // size asked for above: ask again once the layout has settled.
+        QList<QPointer<QDockWidget>> docks(left.cbegin(), left.cend());
+        QTimer::singleShot(0, m_window, [window = m_window, docks]() {
+            QList<QDockWidget *> alive;
+            for (const QPointer<QDockWidget> &d : docks)
+                if (d && d->isVisible())
+                    alive << d;
+            if (!alive.isEmpty())
+                window->resizeDocks(alive, QList<int>(alive.size(), 520), Qt::Horizontal);
+        });
+    }
     // First listed panel ends up on top of its tab group.
     for (int i = def.panels.size() - 1; i >= 0; --i)
         if (QDockWidget *dock = m_docks->value(def.panels.at(i)))
