@@ -1,15 +1,149 @@
 #include "panels/onion/OnionSkinPanel.h"
 
+#include "app/Theme.h"
 #include "panels/properties/PropertyWidgets.h"
 #include "widgets/OptionsForm.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace wp {
+
+// ---- OnionOffsetBars ---------------------------------------------------------
+
+OnionOffsetBars::OnionOffsetBars(QWidget *parent)
+    : QWidget(parent)
+{
+    setObjectName(QStringLiteral("onionBars"));
+    setMinimumHeight(56);
+    setCursor(Qt::PointingHandCursor);
+    setToolTip(tr("Drag across the bars to set the opacity of each onion skin. "
+                  "Right-click to reset."));
+}
+
+QSize OnionOffsetBars::sizeHint() const
+{
+    return { 220, 64 };
+}
+
+void OnionOffsetBars::setSettings(const OnionSkinSettings &s)
+{
+    m_settings = s;
+    update();
+}
+
+double OnionOffsetBars::effectiveOpacity(const OnionSkinSettings &s, int offset)
+{
+    if (offset == 0)
+        return 1.0;
+    const bool before = offset < 0;
+    const int distance = before ? -offset : offset;
+    const QVector<double> &v = before ? s.previousOpacities : s.nextOpacities;
+    if (distance - 1 < v.size())
+        return std::clamp(v[distance - 1], 0.0, 1.0);
+    const int count = before ? s.previous : s.next;
+    const double fade = count > 0 ? 1.0 - double(distance - 1) / double(count) : 1.0;
+    return std::clamp(s.opacity * fade, 0.05, 1.0);
+}
+
+void OnionOffsetBars::setOffsetOpacity(OnionSkinSettings &s, int offset, double opacity)
+{
+    if (offset == 0)
+        return;
+    const bool before = offset < 0;
+    const int distance = before ? -offset : offset;
+    const int count = before ? s.previous : s.next;
+    QVector<double> &v = before ? s.previousOpacities : s.nextOpacities;
+    // Freeze the automatic fade of the nearer/all offsets so they keep their look.
+    const int wanted = std::max(count, distance);
+    while (v.size() < wanted)
+        v.push_back(effectiveOpacity(s, before ? -(int(v.size()) + 1) : int(v.size()) + 1));
+    v[distance - 1] = std::clamp(opacity, 0.0, 1.0);
+}
+
+double OnionOffsetBars::opacityAt(int offset) const
+{
+    return effectiveOpacity(m_settings, offset);
+}
+
+QRectF OnionOffsetBars::slotRect(int slot) const
+{
+    const double w = double(width()) / std::max(1, slotCount());
+    return QRectF(slot * w, 0, w, height());
+}
+
+void OnionOffsetBars::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const ThemeColors &c = Theme::colors();
+    const int n = slotCount();
+    const double top = 4, bottom = height() - 14;
+    for (int i = 0; i < n; ++i) {
+        const int off = offsetOfSlot(i);
+        const QRectF r = slotRect(i).adjusted(2, 0, -2, 0);
+        const QRectF track(r.left(), top, r.width(), bottom - top);
+        p.setPen(Qt::NoPen);
+        p.setBrush(c.base);
+        p.drawRoundedRect(track, 3, 3);
+        const double v = opacityAt(off);
+        QColor fill = off == 0 ? c.accent : (off < 0 ? m_settings.previousColor : m_settings.nextColor);
+        if (m_settings.mode == OnionSkinSettings::Mode::KeyColours && off != 0)
+            fill = c.textDim;
+        fill.setAlphaF(off == 0 ? 1.0 : 0.35 + 0.65 * v);
+        const double h = track.height() * v;
+        p.setBrush(fill);
+        p.drawRoundedRect(QRectF(track.left(), track.bottom() - h, track.width(), h), 3, 3);
+        p.setPen(off == 0 ? c.text : c.textDim);
+        QFont f = font();
+        f.setPixelSize(10);
+        p.setFont(f);
+        p.drawText(QRectF(r.left(), bottom + 1, r.width(), 12), Qt::AlignCenter,
+            off == 0 ? QStringLiteral("0") : (off > 0 ? QStringLiteral("+%1").arg(off) : QString::number(off)));
+    }
+}
+
+void OnionOffsetBars::setFromPos(const QPointF &pos)
+{
+    const int n = slotCount();
+    const double w = double(width()) / std::max(1, n);
+    const int slot = std::clamp(int(pos.x() / w), 0, n - 1);
+    const int off = offsetOfSlot(slot);
+    if (off == 0)
+        return;
+    const double top = 4, bottom = height() - 14;
+    const double v = std::clamp((bottom - pos.y()) / (bottom - top), 0.0, 1.0);
+    setOffsetOpacity(m_settings, off, v);
+    update();
+    emit offsetOpacityChanged(off, v);
+}
+
+void OnionOffsetBars::mousePressEvent(QMouseEvent *e)
+{
+    if (e->button() == Qt::RightButton) {
+        emit resetRequested();
+        return;
+    }
+    if (e->button() == Qt::LeftButton)
+        setFromPos(e->position());
+}
+
+void OnionOffsetBars::mouseMoveEvent(QMouseEvent *e)
+{
+    if (e->buttons() & Qt::LeftButton)
+        setFromPos(e->position());
+}
+
+// ---- OnionSkinPanel ------------------------------------------------------------
 
 OnionSkinPanel::OnionSkinPanel(const AppContext &ctx, QWidget *parent)
     : QWidget(parent)
@@ -57,12 +191,24 @@ OnionSkinPanel::OnionSkinPanel(const AppContext &ctx, QWidget *parent)
         },
         QStringLiteral(" %"));
     m_opacity->setObjectName(QStringLiteral("onionOpacity"));
-    m_mode = form->addCombo(tr("Mode"), { tr("Wash"), tr("Outline"), tr("Original") },
+    m_mode = form->addCombo(tr("Mode"), { tr("Wash"), tr("Outline"), tr("Original"), tr("Key colours") },
         int(o.mode), [this](int i) {
             if (!m_updating)
                 applyOnion([i](OnionSkinSettings &s) { s.mode = OnionSkinSettings::Mode(i); });
         });
     m_mode->setObjectName(QStringLiteral("onionMode"));
+    m_bars = new OnionOffsetBars;
+    connect(m_bars, &OnionOffsetBars::offsetOpacityChanged, this, [this](int off, double v) {
+        if (!m_updating)
+            applyOnion([off, v](OnionSkinSettings &s) { OnionOffsetBars::setOffsetOpacity(s, off, v); });
+    });
+    connect(m_bars, &OnionOffsetBars::resetRequested, this, [this]() {
+        applyOnion([](OnionSkinSettings &s) {
+            s.previousOpacities.clear();
+            s.nextOpacities.clear();
+        });
+    });
+    form->addWidget(tr("Per frame"), m_bars);
     m_filter = form->addCombo(tr("Marks"),
         { tr("All drawings"), tr("Keys"), tr("Keys + Breakdowns") }, int(o.markFilter),
         [this](int i) {
@@ -152,6 +298,9 @@ void OnionSkinPanel::refresh()
     m_lightOpacity->setValue(v.lightTableOpacity * 100.0);
     setColorButton(m_prevColor, o.previousColor);
     setColorButton(m_nextColor, o.nextColor);
+    m_bars->setSettings(o);
+    m_prevColor->setEnabled(o.mode != OnionSkinSettings::Mode::KeyColours);
+    m_nextColor->setEnabled(o.mode != OnionSkinSettings::Mode::KeyColours);
     m_prev->setEnabled(o.enabled);
     m_next->setEnabled(o.enabled);
     m_updating = false;

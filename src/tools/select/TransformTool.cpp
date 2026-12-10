@@ -4,10 +4,14 @@
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "tools/ToolRegistry.h"
+#include "tools/drawing/BarSupport.h"
 #include "tools/select/SelectionSupport.h"
 #include "widgets/OptionsForm.h"
 
 #include <QCheckBox>
+#include <QHBoxLayout>
+#include <QSignalBlocker>
+#include <QToolButton>
 #include <QLineF>
 #include <QPainter>
 
@@ -424,6 +428,52 @@ QWidget *TransformTool::createOptionsWidget(QWidget *parent)
                   "pivot."));
     f->addStretch();
     return f;
+}
+
+QWidget *TransformTool::createOptionsBar(QWidget *parent)
+{
+    QHBoxLayout *h = nullptr;
+    QWidget *w = bar::row(parent, &h);
+    QToolButton *animate = bar::toggle(w, QStringLiteral("actions/animate"),
+        tr("Animate mode: transform changes create keyframes"),
+        document() ? document()->viewOptions().animateMode : true, [this](bool v) {
+            if (!document())
+                return;
+            ViewOptions o = document()->viewOptions();
+            o.animateMode = v;
+            document()->setViewOptions(o);
+        });
+    animate->setText(tr("Animate"));
+    animate->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    animate->setFixedWidth(88);
+    h->addWidget(animate);
+    if (document()) {
+        connect(document(), &Document::viewOptionsChanged, animate, [this, animate]() {
+            QSignalBlocker b(animate);
+            animate->setChecked(document()->viewOptions().animateMode);
+        });
+    }
+    h->addWidget(makeBarSeparator(w));
+    QToolButton *peg = bar::toggle(w, QStringLiteral("actions/peg"),
+        tr("Peg mode: transform the nearest parent peg"), m_settings.pegMode, [this](bool v) {
+            m_settings.pegMode = v;
+            requestRepaint();
+        });
+    peg->setText(tr("Peg"));
+    peg->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    peg->setFixedWidth(64);
+    h->addWidget(peg);
+    h->addWidget(bar::toggle(w, QStringLiteral("actions/camera"),
+        tr("Transform the scene camera instead of a layer"), m_settings.camera, [this](bool v) {
+            m_settings.camera = v;
+            requestRepaint();
+        }));
+    h->addWidget(bar::toggle(w, QStringLiteral("actions/curve"), tr("Show motion path"),
+        m_settings.showMotionPath, [this](bool v) {
+            m_settings.showMotionPath = v;
+            requestRepaint();
+        }));
+    return w;
 }
 
 void TransformTool::saveSettings(QSettings &s) const

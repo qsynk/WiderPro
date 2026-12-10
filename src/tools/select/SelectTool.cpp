@@ -4,6 +4,7 @@
 #include "canvas/CanvasView.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
+#include "tools/drawing/BarSupport.h"
 #include "widgets/OptionsForm.h"
 
 #include <QClipboard>
@@ -1194,6 +1195,40 @@ QWidget *SelectTool::createOptionsWidget(QWidget *parent)
     f->addNote(tr("Shift: add. Ctrl: toggle. Alt: lasso. Arrow keys nudge (Shift = 10 px)."));
     f->addStretch();
     return f;
+}
+
+QWidget *SelectTool::createOptionsBar(QWidget *parent)
+{
+    QHBoxLayout *h = nullptr;
+    QWidget *w = bar::row(parent, &h);
+    h->addWidget(makeBarCombo(tr("Shape"), { tr("Marquee"), tr("Lasso") }, m_settings.lasso ? 1 : 0,
+        [this](int i) { m_settings.lasso = (i == 1); }, nullptr, w));
+    h->addWidget(bar::toggle(w, QStringLiteral("linepaint/art-layers"),
+        tr("Select on every vector art layer of the drawing"), m_settings.allArtLayers,
+        [this](bool v) { m_settings.allArtLayers = v; }));
+    h->addWidget(bar::toggle(w, QStringLiteral("actions/lock"),
+        tr("Keep the selection when the frame or layer changes"), m_settings.permanent,
+        [this](bool v) { m_settings.permanent = v; }));
+    h->addWidget(makeBarSeparator(w));
+    const QRectF r = selectionBounds();
+    const bool has = !r.isNull();
+    auto field = [&](const QString &label, double value, double min) {
+        QWidget *f = bar::spin(w, label, min, 100000, has ? value : 0, 1, QString(), 64,
+            [this, w](double) {
+                // Read all four boxes so one edit applies a consistent geometry.
+                const auto boxes = w->findChildren<QDoubleSpinBox *>();
+                if (boxes.size() >= 4)
+                    setGeometry(boxes[0]->value(), boxes[1]->value(), std::max(0.1, boxes[2]->value()),
+                        std::max(0.1, boxes[3]->value()));
+            });
+        f->setEnabled(has);
+        return f;
+    };
+    h->addWidget(field(tr("X"), r.x(), -100000));
+    h->addWidget(field(tr("Y"), r.y(), -100000));
+    h->addWidget(field(tr("W"), r.width(), 0.1));
+    h->addWidget(field(tr("H"), r.height(), 0.1));
+    return w;
 }
 
 void SelectTool::saveSettings(QSettings &s) const

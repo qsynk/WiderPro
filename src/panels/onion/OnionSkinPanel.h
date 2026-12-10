@@ -14,6 +14,46 @@ namespace wp {
 
 class SliderSpin;
 
+// Krita-style row of vertical bars for the offsets -N ... -1, 0, +1 ... +N.
+// Drag across the bars to set the opacity of each onion skin offset; the
+// centre marks the current drawing. Right-click resets to the automatic fade.
+class OnionOffsetBars : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit OnionOffsetBars(QWidget *parent = nullptr);
+    // `previous`/`next` are the counts of skins; the opacity vectors may be
+    // shorter (missing offsets show the automatic fade).
+    void setSettings(const OnionSkinSettings &s);
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return { 120, 56 }; }
+
+    // Opacity of the bar for `offset` (negative = previous, 1.. = next).
+    double opacityAt(int offset) const;
+    // Pure helpers, also used by tests: set one offset in the settings (fills
+    // earlier offsets with the automatic fade values first).
+    static void setOffsetOpacity(OnionSkinSettings &s, int offset, double opacity);
+    static double effectiveOpacity(const OnionSkinSettings &s, int offset);
+
+signals:
+    // Emitted while dragging with the offset and new opacity.
+    void offsetOpacityChanged(int offset, double opacity);
+    void resetRequested();
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+
+private:
+    int slotCount() const { return m_settings.previous + m_settings.next + 1; }
+    QRectF slotRect(int slot) const;
+    int offsetOfSlot(int slot) const { return slot - m_settings.previous; }
+    void setFromPos(const QPointF &pos);
+
+    OnionSkinSettings m_settings;
+};
+
 // Onion skin and light table settings. Every widget has an objectName
 // (onionEnabled, onionPrevious, ...) and edits apply live to the document.
 class OnionSkinPanel : public QWidget {
@@ -37,6 +77,7 @@ private:
     QComboBox *m_count = nullptr;
     SliderSpin *m_opacity = nullptr;
     QComboBox *m_mode = nullptr;
+    OnionOffsetBars *m_bars = nullptr;
     QComboBox *m_filter = nullptr;
     QCheckBox *m_allLayers = nullptr;
     QWidget *m_prevColor = nullptr;

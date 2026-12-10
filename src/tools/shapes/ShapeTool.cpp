@@ -4,10 +4,12 @@
 #include "canvas/CanvasView.h"
 #include "geom/StrokeGeometry.h"
 #include "tools/ToolRegistry.h"
+#include "tools/drawing/BarSupport.h"
 #include "tools/inkpaint/PaintOps.h"
 #include "widgets/OptionsForm.h"
 
 #include <QFontMetricsF>
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLineF>
 #include <QPainter>
@@ -242,6 +244,26 @@ QWidget *ShapeTool::createOptionsWidget(QWidget *parent)
         tr("New strokes go under the existing art of the layer."));
     f->addStretch();
     return f;
+}
+
+QWidget *ShapeTool::createOptionsBar(QWidget *parent)
+{
+    QHBoxLayout *h = nullptr;
+    QWidget *w = bar::row(parent, &h);
+    ShapeSettings &s = settings();
+    auto *width = new BarSlider(tr("Width"), 0.5, 100, s.width, 1, tr(" px"), 2.0, w);
+    connect(width, &BarSlider::valueChanged, this, [](double v) { settings().width = v; });
+    h->addWidget(width);
+    h->addWidget(makeBarCombo(tr("Style"), { tr("Pencil"), tr("Invisible") }, s.style,
+        [](int i) { settings().style = i; }, nullptr, w));
+    if (supportsFill())
+        h->addWidget(bar::toggle(w, QStringLiteral("linepaint/auto-fill"),
+            tr("Auto fill the closed shape with the current colour"), s.autoFill,
+            [](bool v) { settings().autoFill = v; }));
+    h->addWidget(bar::toggle(w, QStringLiteral("linepaint/draw-behind"),
+        tr("Draw behind the existing art"), s.drawBehind,
+        [](bool v) { settings().drawBehind = v; }));
+    return w;
 }
 
 void ShapeTool::saveSettings(QSettings &s) const

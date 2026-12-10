@@ -49,6 +49,7 @@ public:
     void cancel() override;
     void paintOverlay(QPainter &p, const CanvasView &view) override;
     QWidget *createOptionsWidget(QWidget *parent) override;
+    QWidget *createOptionsBar(QWidget *parent) override;
     bool handleEditAction(EditAction action) override;
     void saveSettings(QSettings &s) const override;
     void loadSettings(QSettings &s) override;

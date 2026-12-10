@@ -31,6 +31,7 @@ class ShapeTool : public Tool {
 public:
     Category category() const override { return Category::Shapes; }
     QWidget *createOptionsWidget(QWidget *parent) override;
+    QWidget *createOptionsBar(QWidget *parent) override;
     void saveSettings(QSettings &s) const override;
     void loadSettings(QSettings &s) override;
 

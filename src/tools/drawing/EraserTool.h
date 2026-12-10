@@ -2,6 +2,7 @@
 
 #include "tools/Tool.h"
 #include "tools/ToolSupport.h"
+#include "tools/drawing/EraseOps.h"
 
 #include <QElapsedTimer>
 #include <QPainterPath>
@@ -21,6 +22,14 @@ public:
         bool pressureSize = true;
         bool allArtLayers = false;
         double hardness = 0.8; // Bitmap only
+        int eraseOnly = 0; // eraseops::Filter::Only: All / Current colour / Lines / Areas
+        int eraseMode = 0; // 0 Normal, 1 Lasso, 2 Segment
+        int tolerance = 40; // Bitmap colour tolerance for "Current colour" (0..255)
+    };
+    enum Mode {
+        Normal = 0,
+        Lasso = 1,
+        Segment = 2,
     };
 
     QString id() const override { return QStringLiteral("eraser"); }
@@ -35,9 +44,17 @@ public:
     void move(const ToolEvent &e) override;
     void release(const ToolEvent &e) override;
     void cancel() override;
+    void paintOverlay(QPainter &p, const CanvasView &view) override;
     QWidget *createOptionsWidget(QWidget *parent) override;
+    QWidget *createOptionsBar(QWidget *parent) override;
     void saveSettings(QSettings &s) const override;
     void loadSettings(QSettings &s) override;
+
+    // Segment mode click / lasso release as complete undoable edits (also used
+    // by tests). They erase on the current drawing of the current layer.
+    bool eraseSegmentAt(const QPointF &stagePos);
+    bool eraseLasso(const QVector<QPointF> &stagePoints);
+    eraseops::Filter currentFilter() const;
 
     Settings &settings() { return m_settings; }
     const Settings &settings() const { return m_settings; }
@@ -46,12 +63,12 @@ public:
 
 private:
     void processPoint(const QPointF &stagePos, float pressure);
-    bool eraseVector(ArtContent &art, const QPainterPath &area);
-    void eraseBitmap(ArtContent &art, const QPointF &localCentre, double localRadius);
+    void beginTargets();
 
     Settings m_settings;
     DrawingEdit m_edit;
     QVector<ArtLayer> m_targets;
+    QVector<QPointF> m_lasso; // Stage points of the running lasso
     QPointF m_lastLocal;
     bool m_hasLast = false;
     double m_dabCarry = 0;
