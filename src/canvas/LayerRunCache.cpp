@@ -1,6 +1,7 @@
 #include "canvas/LayerRunCache.h"
 
 #include "core/Document.h"
+#include "render/Effects.h"
 
 #include <QPainter>
 
@@ -41,8 +42,15 @@ namespace {
                 return false;
         if (!leaf.visible)
             return true; // Draws nothing
-        if (leaf.type != LayerType::Drawing || !plainAndStill(leaf))
+        // The layer's own effects apply to its own pixels before it is
+        // composited, so a run holding it still equals drawing it directly,
+        // as long as no effect changes with the frame.
+        if (leaf.type != LayerType::Drawing || leaf.blend != BlendMode::Normal
+            || leaf.transform.isAnimated())
             return false;
+        for (const LayerEffect &e : leaf.effects)
+            if (e.enabled && effectChangesOverTime(e))
+                return false;
         // The same cel on every frame.
         const QString first = leaf.drawingNameAt(0);
         for (int f = 1; f < frameCount; ++f)

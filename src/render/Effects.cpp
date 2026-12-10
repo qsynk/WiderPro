@@ -598,6 +598,31 @@ namespace {
 
 } // namespace
 
+bool effectChangesOverTime(const LayerEffect &effect)
+{
+    using T = LayerEffect::Type;
+    switch (effect.type) {
+    case T::Blur:
+    case T::Glow:
+    case T::DropShadow:
+    case T::ColorAdjust:
+    case T::Tint:
+    case T::Diffusion:
+    case T::Bloom:
+    case T::ChromaticAberration:
+    case T::PaperTexture:
+    case T::Vignette:
+    case T::MotionBlur:
+    case T::ColorGrade:
+    case T::Outline:
+    case T::Posterize:
+        return false;
+    case T::FilmGrain:
+        return effect.params.value(QStringLiteral("animated"), true).toBool();
+    }
+    return true;
+}
+
 bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame)
 {
     using T = LayerEffect::Type;

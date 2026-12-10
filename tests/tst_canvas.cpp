@@ -423,6 +423,79 @@ private slots:
         QCOMPARE(compareImages(after, canvas.grab().toImage()).pixels, 0);
     }
 
+    void runCacheKeepsLayersWithStillEffects()
+    {
+        Document doc;
+        fillCut(doc, 200, 10);
+        const QVector<Layer *> layers = doc.scene().drawingLayers();
+        // Satsuei-style layers: blurred background, glow, drop shadow.
+        layers[2]->effects = { LayerEffect::create(LayerEffect::Type::Blur) };
+        layers[13]->effects = { LayerEffect::create(LayerEffect::Type::Glow) };
+        layers[27]->effects = { LayerEffect::create(LayerEffect::Type::DropShadow),
+            LayerEffect::create(LayerEffect::Type::Diffusion) };
+        LayerEffect grain = LayerEffect::create(LayerEffect::Type::FilmGrain);
+        grain.params[QStringLiteral("animated")] = true;
+        layers[44]->effects = { grain };
+        LayerEffect stillGrain = grain;
+        stillGrain.params[QStringLiteral("animated")] = false;
+        layers[57]->effects = { stillGrain };
+        LayerEffect offGrain = grain;
+        offGrain.enabled = false;
+        layers[61]->effects = { offGrain };
+        doc.notifyLayersChanged();
+
+        LayerRunCache probe;
+        QHash<const Layer *, bool> cacheable;
+        for (const LayerRunCache::Leaf &leaf : probe.leaves(doc))
+            cacheable.insert(leaf.layer, leaf.cacheable);
+        QVERIFY(cacheable.value(layers[2]));
+        QVERIFY(cacheable.value(layers[13]));
+        QVERIFY(cacheable.value(layers[27]));
+        QVERIFY(!cacheable.value(layers[44])); // Grain changes every frame
+        QVERIFY(cacheable.value(layers[57]));
+        QVERIFY(cacheable.value(layers[61])); // Disabled effects do not count
+
+        doc.setCurrentLayer(layers[100]->uid);
+        CanvasView canvas(&doc);
+        canvas.resize(900, 560);
+        CanvasView::setFrameCacheEnabled(false);
+        auto restore = qScopeGuard([] { CanvasView::setFrameCacheEnabled(true); });
+        for (int frame : { 0, 1, 2 }) {
+            doc.setCurrentFrame(frame);
+            LayerRunCache::setEnabled(true);
+            canvas.invalidate();
+            const QImage cached = canvas.grab().toImage();
+            LayerRunCache::setEnabled(false);
+            canvas.invalidate();
+            const QImage direct = canvas.grab().toImage();
+            LayerRunCache::setEnabled(true);
+            const ImageDiff d = compareImages(cached, direct);
+            QVERIFY2(d.maxChannel <= 3,
+                qPrintable(QStringLiteral("frame %1: %2 pixels differ, max %3")
+                        .arg(frame)
+                        .arg(d.pixels)
+                        .arg(d.maxChannel)));
+        }
+
+        // Frame changes skip the effect layers' blurs now.
+        (void)canvas.grab();
+        auto frameChanges = [&]() {
+            QElapsedTimer t;
+            t.start();
+            for (int f = 1; f <= 4; ++f) {
+                doc.setCurrentFrame(f % 2);
+                (void)canvas.grab();
+            }
+            return t.elapsed() / 4;
+        };
+        const qint64 cachedMs = frameChanges();
+        LayerRunCache::setEnabled(false);
+        const qint64 directMs = frameChanges();
+        LayerRunCache::setEnabled(true);
+        qInfo("200 layers with effect layers: frame change %lld ms cached, %lld ms direct",
+            cachedMs, directMs);
+    }
+
     void framesSeenBeforeAreInstant()
     {
         Document doc;
