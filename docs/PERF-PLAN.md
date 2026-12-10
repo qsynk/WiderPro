@@ -28,6 +28,10 @@ layers was quadratic (`Scene::uniqueLayerName` string building); that is fixed.
 | Parallel band rendering (`Renderer::renderInBands`) | Full redraw 320 ms → ~155 ms; scales with cores |
 | Clip culling in `drawArt`; empty-art early-out | Bands skip paths outside them |
 | `Scene::findLayer` / `uniqueLayerName` | No full-list copies; linear naming |
+| Band render review fixes: bounds table before bands, per-task caches on a pool that never expires | Same speed, memory no longer grows with cores |
+| `Document::layerGeneration` (per-layer change stamps, never repeating) | Basis for cache validity |
+| Static-run cache (`LayerRunCache`, step 1 below) | Frame change, 600 layers with 5% changing: 220 ms → 27 ms |
+| Instant pan/zoom/rotate (step 2 below) | A pan step shows in ~3 ms; proper render when the view rests |
 
 Band rendering rules: only band-safe layers (`Renderer::canRenderInBands`:
 drawing layers and plain containers). Effects, blend modes, adjustment layers
@@ -41,17 +45,12 @@ The order comes from three independent designs (CPU-first, GPU-first,
 production-pipeline-first) scored by two reviewers (CPU-first 8/8,
 pipeline 7/6.5, GPU 6/5) and corrected by the profile above.
 
-1. **Static-run caches** (largest win for held-cel cuts). Generalise the
-   three-way split: maximal z-runs of layers that do not change over the
-   playback/scrub range are cached as images; only changing layers are
-   rasterised per frame. The edited layer is always dynamic. Needs per-layer
-   generations in `Document` (layer, drawing, exposure, palette, structure)
-   and fingerprint validation on lookup, so a stale hit is impossible, plus a
-   debug check that compares with a full render. Expected: frame change in a
-   typical cut (5% of layers changing) ~10–20 ms at 1000 layers.
-2. **Instant pan/zoom/rotate.** Draw the previous images shifted/scaled at
-   once, then refine after the gesture settles (short timer), rendering only
-   exposed strips for pans.
+1. **Static-run caches** (largest win for held-cel cuts) — done; see
+   `src/canvas/LayerRunCache.h`. Remaining: classify "static over the
+   playback range" rather than the whole cut, and a debug-build check that
+   compares cached frames with a full render.
+2. **Instant pan/zoom/rotate** — done (moved preview, refine when the view
+   rests). Remaining: render only the exposed strips after a pan.
 3. **Band-safe effects.** Offscreens limited to the layer's bounding box,
    pooled, with an effect margin (blur radius) so effect layers can be
    banded; parallel blur kernels.
