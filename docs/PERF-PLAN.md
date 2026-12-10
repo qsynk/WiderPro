@@ -32,6 +32,9 @@ layers was quadratic (`Scene::uniqueLayerName` string building); that is fixed.
 | `Document::layerGeneration` (per-layer change stamps, never repeating) | Basis for cache validity |
 | Static-run cache (`LayerRunCache`, step 1 below) | Frame change, 600 layers with 5% changing: 220 ms → 27 ms |
 | Instant pan/zoom/rotate (step 2 below) | A pan step shows in ~3 ms; proper render when the view rests |
+| Frame cache (part of step 4): final pictures of frames shown after a frame change | Revisiting frames is one blit; second playback loop real time |
+| Run cache also takes layers with still effects (`effectChangesOverTime`) | 200 layers with blur/glow/shadow layers: frame change 180 → 62 ms |
+| Run cache also takes rarely changing cels (≤ 2 changes, each held ≥ 12 frames), keyed by the cel shown | BG swaps and long holds no longer redrawn every frame |
 
 Band rendering rules: only band-safe layers (`Renderer::canRenderInBands`:
 drawing layers and plain containers). Effects, blend modes, adjustment layers
@@ -46,15 +49,16 @@ production-pipeline-first) scored by two reviewers (CPU-first 8/8,
 pipeline 7/6.5, GPU 6/5) and corrected by the profile above.
 
 1. **Static-run caches** (largest win for held-cel cuts) — done; see
-   `src/canvas/LayerRunCache.h`. Remaining: classify "static over the
-   playback range" rather than the whole cut, and a debug-build check that
+   `src/canvas/LayerRunCache.h`. Remaining: a debug-build check that
    compares cached frames with a full render.
 2. **Instant pan/zoom/rotate** — done (moved preview, refine when the view
    rests). Remaining: render only the exposed strips after a pan.
 3. **Band-safe effects.** Offscreens limited to the layer's bounding box,
    pooled, with an effect margin (blur radius) so effect layers can be
    banded; parallel blur kernels.
-4. **RAM frame cache + prefetch** for playback: immutable, structurally
+4. **RAM frame cache + prefetch** for playback — the frame cache is done
+   (frames are kept once shown); remaining: prefetch ahead of the playhead
+   in the background: immutable, structurally
    shared scene snapshots (Qt implicit sharing) rendered by background
    threads around the playhead, a memory budget, frame hold instead of GUI
    stalls, and a cache bar on the timeline.
