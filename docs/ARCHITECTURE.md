@@ -21,14 +21,14 @@ to add files.** Re-run the configure step after adding new files.
 |---|---|
 | `src/core` | Data model: `Scene`, `Layer`, `Drawing` (4 art layers), `Palette` (colour ids), `AnimatedValue`/`LayerTransform`, `Guide`, `Document` (undoable operations + signals), `Commands` |
 | `src/geom` | Pure geometry: stroke outlines, smoothing, clipping (`StrokeGeometry`), paint-bucket region detection (`FillAlgorithm`) |
-| `src/render` | `Renderer`: draws drawings/layers/onion skins, applies layer effects, renders output frames and thumbnails |
-| `src/io` | Project/template/palette files (`ProjectIO`), import and export |
-| `src/canvas` | `CanvasView` (the Camera View: navigation, tablet input, overlays) and `CanvasBar` |
+| `src/render` | `Renderer`: draws drawings/layers/onion skins, applies layer effects, renders output frames and thumbnails; parallel band rendering (`canRenderInBands`, `renderInBands`). `Effects`/`Generators` and `render/fx/`: satsuei effects and procedural layers |
+| `src/io` | Project/template/palette files (`ProjectIO`), import and export. Studio formats: `io/psd` (PSD/PSB), `io/opentoonz` (.tnz import), `io/exr`, `io/package` (.wpkg), `io/xdts` (timesheet exchange) |
+| `src/canvas` | `CanvasView` (the Camera View: navigation, tablet input, overlays, render caches), `LayerRunCache` and `CanvasBar` |
 | `src/tools` | `Tool` base class, `ToolManager`, `ToolRegistry`, `ToolSupport` (DrawingEdit, Stabilizer) and the tools |
 | `src/panels` | Dockable panels ("views") and `PanelRegistry` |
 | `src/guides` | Drawing guide maths/painting (`GuideMath`) |
-| `src/widgets` | Reusable widgets (`OptionsForm`, `SliderSpin`, ...) |
-| `src/app` | `MainWindow`, `Application`, `Theme`/`icon()`, `Preferences`, `ActionManager`, `CommandRegistry`, `PlaybackController`, `BuiltinCommands` |
+| `src/widgets` | Reusable widgets (`OptionsForm`, `SliderSpin`, `ClipBox`, ...) |
+| `src/app` | `MainWindow`, `Application`, `Theme`/`icon()`, `Preferences`, `ActionManager`, `CommandRegistry`, `PlaybackController`, `BuiltinCommands`. `app/shell`: top bar, pages (`PageManager`), tool options bar, command palette (Ctrl+Shift+P), radial menu, quick resize, dock title bars. `app/welcome`: welcome screen and scene presets |
 | `resources/icons` | SVG icons, auto-embedded as `:/icons/<path>.svg` |
 
 ## Extension points (no central file to edit)
@@ -124,6 +124,34 @@ Overlay (`ArtLayer` enum). Each art layer of a layer is `ArtMode::Vector` or
 (`StrokeType::Brush/Pencil/Invisible`) + `fills` (`FillRegion` paths). Bitmap art =
 `bitmap` (`BitmapCanvas`, grows with `ensureCovers`).
 
+## Canvas render caches (read before touching rendering or `Document`)
+
+The canvas stays interactive on 1000+ layer cuts through caches that all rely
+on `Document` notifications. A scene change that does not go through a
+`Document` method (or at least a `notify*` call) leaves stale pixels on screen.
+
+* **Change generations**: every notify stamps the layer it is scoped to (or
+  the whole scene) via `Document::layerGeneration(uid)` / `sceneGeneration()`.
+  Scope a notify to a layer only when the change affects that layer alone.
+* **Split caches** (`CanvasView`): layers below / the current layer / above.
+  A change scoped to the current layer re-renders only that layer (~5 ms).
+* **Run cache** (`LayerRunCache`): runs of 4+ layers that look the same on
+  every frame are rendered once; frame changes only draw the others. Keyed by
+  members, their generations (incl. parents) and the view, so never stale.
+  Layers inside a group that composites on its own are never cached.
+* **Frame cache** (`CanvasView`): final pictures of frames shown after a frame
+  change; cleared on any content, view, option, current-layer or size change.
+* **Moved-view preview**: pan/zoom/rotate draw the cached images moved along,
+  and the canvas renders properly once the view rests (`viewMoved()`).
+  Use `invalidate()` for anything that changes content or options.
+* **Band rendering**: layers without offscreen compositing are rasterised in
+  horizontal bands on `Renderer::renderThreadPool()`. Code reachable from
+  `Renderer::drawLayer` must only read shared data (no lazy caches, no
+  non-const container access); `QPainterPath` objects shared between threads
+  must be per-thread copies (see `bandSafePath`).
+* Debug switches: `WIDERPRO_SERIAL_RENDER=1`, `WIDERPRO_NO_RUN_CACHE=1`,
+  `WIDERPRO_NO_FRAME_CACHE=1`. Plan and measurements: `docs/PERF-PLAN.md`.
+
 ## UI style
 
 * Clean and minimal. Use the theme: `Theme::colors()` for custom painting,
@@ -132,6 +160,12 @@ Overlay (`ArtLayer` enum). Each art layer of a layer is `ArtMode::Vector` or
 * Build option panels with `OptionsForm` (`addSection`, `addSlider`, `addCheck`,
   `addCombo`, `addButtonRow`, `addColor`).
 * All user-visible text through `tr()` / `QCoreApplication::translate`.
+* Bars next to the canvas go in a `ClipBox` so they clip instead of widening
+  the canvas column (which would squeeze every dock).
+* Tools can provide `createOptionsBar()` (3–6 most used options, shown above
+  the canvas); the full set stays in Tool Properties.
+* Pages (Draw, Animate, Timesheet, Paint, Composite, Export; Ctrl+1..6) are
+  defined in `PageManager::builtinPages()` by panel id.
 * Panels that use Delete/Copy/Paste/Enter themselves must accept the
   `QEvent::ShortcutOverride` for those keys while they have focus, otherwise the
   global Edit actions (which go to the canvas tool) fire instead.
