@@ -722,7 +722,7 @@ void LayersPanel::setLayerOpacity(double percent)
     if (!l)
         return;
     m_doc->setChannelValue(l->uid, Channel::Opacity, m_doc->currentFrame(), percent,
-        QStringLiteral("layers-opacity"));
+        QStringLiteral("layers-opacity-f%1").arg(m_doc->currentFrame()));
 }
 
 void LayersPanel::setLayerBlend(int blendIndex)

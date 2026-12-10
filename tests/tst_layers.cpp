@@ -4,6 +4,7 @@
 #include "panels/layers/LayersPanel.h"
 #include "panels/layers/SubLayersWidget.h"
 #include "panels/timeline/TimelinePanel.h"
+#include "widgets/OptionsForm.h"
 
 #include <QElapsedTimer>
 #include <QScrollBar>
@@ -210,6 +211,78 @@ private slots:
         panel.setHideShyLayers(false);
         QCOMPARE(panel.model()->totalRows(), 2);
         QCOMPARE(timeline.rowCount(), 2);
+    }
+
+    void shyToggleRefreshesFilters()
+    {
+        Document doc;
+        LayersPanel panel(contextFor(doc));
+        TimelineView timeline(&doc, nullptr);
+        Layer *a = doc.addLayer(LayerType::Drawing, QStringLiteral("Alpha"));
+        const Uid uid = a->uid;
+        panel.setHideShyLayers(true);
+        QCOMPARE(panel.model()->totalRows(), 2);
+        QCOMPARE(timeline.rowCount(), 2);
+        panel.toggleShy(uid);
+        QCOMPARE(panel.model()->totalRows(), 1);
+        QCOMPARE(timeline.rowCount(), 1);
+        doc.undoStack()->undo();
+        QCOMPARE(panel.model()->totalRows(), 2);
+        QCOMPARE(timeline.rowCount(), 2);
+        doc.undoStack()->redo();
+        QCOMPARE(panel.model()->totalRows(), 1);
+        QCOMPARE(timeline.rowCount(), 1);
+        doc.undoStack()->undo();
+
+        // Rename under a search.
+        panel.setHideShyLayers(false);
+        panel.setSearchText(QStringLiteral("Alpha"));
+        QCOMPARE(panel.model()->totalRows(), 1);
+        doc.modifyLayer(uid, QStringLiteral("Rename"), [](Layer &x) { x.name = QStringLiteral("Zed"); });
+        QCOMPARE(panel.model()->totalRows(), 0);
+        doc.undoStack()->undo();
+        QCOMPARE(panel.model()->totalRows(), 1);
+    }
+
+    void opacityMergeKeysAreScoped()
+    {
+        Document doc;
+        LayersPanel panel(contextFor(doc));
+        const int before = doc.undoStack()->count();
+        doc.setCurrentFrame(1);
+        panel.setLayerOpacity(50);
+        doc.setCurrentFrame(5);
+        panel.setLayerOpacity(30);
+        QCOMPARE(doc.undoStack()->count(), before + 2);
+
+        Layer *l = doc.currentLayer();
+        const Uid s1 = doc.addSubLayer(
+            l->uid, QStringLiteral("A"), SubLayerDef::Role::Normal, ArtLayer::Line, ArtMode::Vector);
+        const Uid s2 = doc.addSubLayer(
+            l->uid, QStringLiteral("B"), SubLayerDef::Role::Normal, ArtLayer::Line, ArtMode::Vector);
+        SubLayersSection section(&doc);
+        auto *slider = section.findChild<SliderSpin *>();
+        QVERIFY(slider);
+        const int n = doc.undoStack()->count();
+        doc.setCurrentSubLayer(s1);
+        emit slider->valueChanged(50);
+        doc.setCurrentSubLayer(s2);
+        emit slider->valueChanged(30);
+        QCOMPARE(doc.undoStack()->count(), n + 2);
+    }
+
+    void expandAllEmitsOnce()
+    {
+        Document doc;
+        LayersPanel panel(contextFor(doc));
+        TimelineView timeline(&doc, nullptr);
+        for (int i = 0; i < 5; ++i)
+            doc.addLayer(LayerType::Group, QStringLiteral("G%1").arg(i));
+        timeline.expandAll(false);
+        int emitted = 0;
+        connect(&doc, &Document::layersChanged, this, [&]() { ++emitted; });
+        timeline.expandAll(true);
+        QCOMPARE(emitted, 1);
     }
 
     void subLayerPresets_data()

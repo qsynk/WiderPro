@@ -79,6 +79,7 @@ public:
     void setViewOptions(const ViewOptions &options);
     const OnionSkinSettings &onionSkin() const { return m_onion; }
     void setOnionSkin(const OnionSkinSettings &settings);
+    void setLayersExpanded(const QVector<Uid> &uids, bool expanded); // One layersChanged
     void setLayerExpanded(Uid uid, bool expanded); // Timeline tree state
     const CellSelection &cellSelection() const { return m_cells; }
     void setCellSelection(const CellSelection &selection);

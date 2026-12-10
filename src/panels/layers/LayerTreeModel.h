@@ -108,6 +108,7 @@ private:
     };
 
     bool collect(Layer *layer, Uid parentUid, bool ancestorMatched, std::vector<Entry> &out) const;
+    static QString sigOf(const Layer &l); // shy/type/name: what row membership depends on
     bool matchesSearch(const Layer *layer) const;
     void emitRowChanged(Uid uid);
     void emitChildrenChanged(Node *parent);
@@ -123,6 +124,7 @@ private:
     QString m_search;
     bool m_drawingOnly = false;
     bool m_hideShy = false;
+    QHash<Uid, QString> m_sig; // Filled while a filter is active
 
     QHash<Uid, Thumb> m_thumbs;
     QHash<Uid, quint64> m_revision;

@@ -8,6 +8,7 @@
 #include <QPainter>
 
 #include <algorithm>
+#include <functional>
 
 namespace wp {
 
@@ -37,6 +38,16 @@ LayerTreeModel::LayerTreeModel(Document *doc, QObject *parent)
     });
     connect(m_doc, &Document::layerChanged, this, [this](Uid uid) {
         invalidateThumb(uid);
+        // Shy / name / type decide row membership under the filters.
+        if (m_hideShy || isFiltered()) {
+            const Layer *l = m_doc->layer(uid);
+            const auto it = m_sig.constFind(uid);
+            if (l && (it == m_sig.constEnd() || *it != sigOf(*l))) {
+                rebuild();
+                emit visualChanged();
+                return;
+            }
+        }
         emitRowChanged(uid);
     });
     auto drawingTouched = [this](Uid uid) {
@@ -55,6 +66,11 @@ LayerTreeModel::LayerTreeModel(Document *doc, QObject *parent)
         rebuild();
         emit visualChanged();
     });
+}
+
+QString LayerTreeModel::sigOf(const Layer &l)
+{
+    return QStringLiteral("%1|%2|%3").arg(l.shy ? 1 : 0).arg(int(l.type)).arg(l.name);
 }
 
 // --- Filters ------------------------------------------------------------------------
@@ -119,6 +135,17 @@ bool LayerTreeModel::rebuild(bool forceReset)
                 continue;
             collect(child.get(), root->uid, false, entries);
         }
+    }
+
+    m_sig.clear();
+    if (root && (m_hideShy || isFiltered())) {
+        std::function<void(const Layer *)> walk = [&](const Layer *l) {
+            for (const auto &c : l->children) {
+                m_sig.insert(c->uid, sigOf(*c));
+                walk(c.get());
+            }
+        };
+        walk(root);
     }
 
     bool same = !forceReset && entries.size() == m_flat.size();

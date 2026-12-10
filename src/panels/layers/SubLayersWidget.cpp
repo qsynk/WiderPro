@@ -590,7 +590,7 @@ SubLayersSection::SubLayersSection(Document *doc, QWidget *parent)
             return;
         m_doc->modifySubLayer(
             m_doc->currentLayerUid(), sub, tr("Sub-Layer Opacity"),
-            [v](SubLayerDef &d) { d.opacity = v / 100.0; }, QStringLiteral("sublayer-opacity"));
+            [v](SubLayerDef &d) { d.opacity = v / 100.0; }, QStringLiteral("sublayer-opacity-%1-").arg(sub));
     });
     bl->addWidget(m_opacityRow);
     root->addWidget(m_body);
