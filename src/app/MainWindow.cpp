@@ -20,6 +20,7 @@
 #include "widgets/ClipBox.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
+#include "io/package/Package.h"
 #include "io/ProjectIO.h"
 #include "tools/ToolManager.h"
 #include "version.h"
@@ -759,6 +760,24 @@ void MainWindow::newScene()
 bool MainWindow::openFile(const QString &path)
 {
     QString error;
+    if (path.endsWith(QStringLiteral(".wpkg"), Qt::CaseInsensitive)) {
+        // A package bundles a scene with its assets; it opens untitled so
+        // Save asks where to put the .wpro.
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        std::unique_ptr<Scene> scene = io::loadPackage(path, &error);
+        QApplication::restoreOverrideCursor();
+        if (!scene) {
+            QMessageBox::warning(this, tr("Open Package"),
+                tr("Could not open %1.\n%2").arg(QFileInfo(path).fileName(), error));
+            return false;
+        }
+        m_playback->stop();
+        m_doc->resetScene(std::move(scene));
+        Preferences::instance()->addRecentFile(path);
+        Preferences::instance()->setLastDirectory(QFileInfo(path).absolutePath());
+        showStatus(tr("Opened package %1").arg(QFileInfo(path).fileName()));
+        return true;
+    }
     // Offer the autosave if it is newer than the file.
     QString source = path;
     const QString backup = path + QStringLiteral(".autosave");
@@ -792,7 +811,7 @@ void MainWindow::openDialog()
         return;
     const QString path = QFileDialog::getOpenFileName(this, tr("Open Scene"),
         Preferences::instance()->lastDirectory(),
-        tr("WiderPro Scenes (*.%1);;All Files (*)").arg(io::kProjectExtension));
+        tr("WiderPro Scenes (*.%1 *.wpkg);;All Files (*)").arg(io::kProjectExtension));
     if (!path.isEmpty())
         openFile(path);
 }
@@ -920,7 +939,8 @@ void MainWindow::dropEvent(QDropEvent *event)
 {
     for (const QUrl &url : event->mimeData()->urls()) {
         const QString path = url.toLocalFile();
-        if (path.endsWith(QStringLiteral(".") + io::kProjectExtension, Qt::CaseInsensitive)) {
+        if (path.endsWith(QStringLiteral(".") + io::kProjectExtension, Qt::CaseInsensitive)
+            || path.endsWith(QStringLiteral(".wpkg"), Qt::CaseInsensitive)) {
             if (maybeSave())
                 openFile(path);
             return;
