@@ -3,7 +3,9 @@
 #include "canvas/LayerRunCache.h"
 #include "tools/Tool.h"
 
+#include <QHash>
 #include <QImage>
+#include <QList>
 #include <QPointer>
 #include <QTimer>
 #include <QTransform>
@@ -54,6 +56,9 @@ public:
 
     // Forces the scene image to be redrawn on the next paint.
     void invalidate();
+    // The frame cache (tests and debugging; also WIDERPRO_NO_FRAME_CACHE=1).
+    static void setFrameCacheEnabled(bool enabled);
+    static constexpr qsizetype kFrameCacheBytes = qsizetype(1024) * 1024 * 1024;
 
 signals:
     void viewChanged();
@@ -119,6 +124,16 @@ private:
     QTransform m_renderedXf; // stageToView() the cached images were made with
     bool m_viewMoved = false; // Cached images are from an older view
     QTimer m_refineTimer; // Renders properly once the view rests
+
+    // Final pictures of frames rendered because the frame changed, for
+    // scrubbing and playback. Cleared on any change to content, view,
+    // options or current layer, so every entry shows the current state.
+    QHash<int, QImage> m_frames;
+    QList<int> m_frameOrder; // Oldest first
+    qsizetype m_frameBytes = 0;
+    bool m_frameChanged = false; // The pending render is for a new frame
+    void clearFrameCache();
+    void storeFrame(int frame);
     LayerRunCache m_runCache; // Runs of layers that are the same on every frame
     bool m_dirty = true; // Re-render all three
     bool m_dirtyCurrent = false; // Re-render the current layer only

@@ -9,6 +9,7 @@
 #include "tools/ToolSupport.h"
 
 #include <QElapsedTimer>
+#include <QScopeGuard>
 #include <QTest>
 #include <QThreadPool>
 
@@ -422,6 +423,51 @@ private slots:
         QCOMPARE(compareImages(after, canvas.grab().toImage()).pixels, 0);
     }
 
+    void framesSeenBeforeAreInstant()
+    {
+        Document doc;
+        fillCut(doc, 300, 2); // Half of the layers change: the run cache helps little
+        const QVector<Layer *> layers = doc.scene().drawingLayers();
+        doc.setCurrentLayer(layers[150]->uid);
+        CanvasView canvas(&doc);
+        canvas.resize(1000, 600);
+        (void)canvas.grab();
+        auto flip = [&](QVector<QImage> *shots) {
+            QElapsedTimer t;
+            t.start();
+            for (int f = 0; f < 6; ++f) {
+                doc.setCurrentFrame(f);
+                const QImage shot = canvas.grab().toImage();
+                if (shots)
+                    shots->push_back(shot);
+            }
+            return t.elapsed();
+        };
+        QVector<QImage> first, second;
+        const qint64 firstMs = flip(&first);
+        const qint64 secondMs = flip(&second);
+        qInfo("300 layers, half changing, 6 frames: first pass %lld ms, again %lld ms", firstMs,
+            secondMs);
+        QVERIFY2(secondMs * 3 <= std::max<qint64>(firstMs, 15),
+            qPrintable(QStringLiteral("%1 ms vs %2 ms").arg(secondMs).arg(firstMs)));
+        for (int f = 0; f < 6; ++f)
+            QCOMPARE(compareImages(first[f], second[f]).pixels, 0);
+
+        // An edit outdates every cached frame.
+        Drawing *d = layers[10]->drawingAt(3);
+        QVERIFY(d);
+        d->layer(ArtLayer::Line).strokes.push_back(strokeAt(150, doc.currentColor()));
+        doc.notifyDrawingChanged(layers[10]->uid, d->name);
+        QVector<QImage> after;
+        flip(&after);
+        CanvasView::setFrameCacheEnabled(false);
+        QVector<QImage> direct;
+        flip(&direct);
+        CanvasView::setFrameCacheEnabled(true);
+        for (int f = 0; f < 6; ++f)
+            QCOMPARE(compareImages(after[f], direct[f]).pixels, 0);
+    }
+
     void frameChangeReusesStaticRuns()
     {
         Document doc;
@@ -429,6 +475,8 @@ private slots:
         doc.setCurrentLayer(doc.scene().drawingLayers()[300]->uid);
         CanvasView canvas(&doc);
         canvas.resize(1280, 720);
+        CanvasView::setFrameCacheEnabled(false); // Measure the run cache alone
+        auto restore = qScopeGuard([] { CanvasView::setFrameCacheEnabled(true); });
         (void)canvas.grab(); // Fill the run cache
         auto frameChanges = [&]() {
             QElapsedTimer t;

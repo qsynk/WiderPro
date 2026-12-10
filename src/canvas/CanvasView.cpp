@@ -18,6 +18,7 @@
 #include <QTabletEvent>
 #include <QtMath>
 
+#include <atomic>
 #include <cmath>
 #include <functional>
 
@@ -44,7 +45,10 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     connect(doc, &Document::sceneChanged, this, &CanvasView::onSceneChanged);
     connect(doc, &Document::currentFrameChanged, this, [this]() {
         cancelGesture();
-        invalidate();
+        // Not invalidate(): the frame cache stays valid across frames.
+        m_dirty = true;
+        m_frameChanged = true;
+        update();
     });
     connect(doc, &Document::currentLayerChanged, this, [this]() {
         cancelGesture();
@@ -89,14 +93,62 @@ Tool *CanvasView::tool() const
     return m_tools ? m_tools->currentTool() : nullptr;
 }
 
+namespace {
+    std::atomic<bool> &frameCacheFlag()
+    {
+        static std::atomic<bool> flag { qEnvironmentVariableIntValue("WIDERPRO_NO_FRAME_CACHE")
+            == 0 };
+        return flag;
+    }
+} // namespace
+
+void CanvasView::setFrameCacheEnabled(bool enabled)
+{
+    frameCacheFlag() = enabled;
+}
+
 void CanvasView::invalidate()
 {
+    clearFrameCache();
     m_dirty = true;
     update();
 }
 
+void CanvasView::clearFrameCache()
+{
+    m_frames.clear();
+    m_frameOrder.clear();
+    m_frameBytes = 0;
+}
+
+void CanvasView::storeFrame(int frame)
+{
+    if (!frameCacheFlag() || m_current.isNull())
+        return;
+    QImage picture = m_below.isNull() ? m_current : m_below.copy();
+    if (!m_below.isNull()) {
+        QPainter p(&picture);
+        p.drawImage(QPointF(0, 0), m_current);
+        if (!m_above.isNull())
+            p.drawImage(QPointF(0, 0), m_above);
+    }
+    if (const auto old = m_frames.constFind(frame); old != m_frames.cend()) {
+        m_frameBytes -= old->sizeInBytes();
+        m_frameOrder.removeOne(frame);
+    }
+    m_frameBytes += picture.sizeInBytes();
+    m_frames.insert(frame, std::move(picture));
+    m_frameOrder.push_back(frame);
+    while (m_frameBytes > kFrameCacheBytes && m_frameOrder.size() > 1) {
+        const int oldest = m_frameOrder.takeFirst();
+        m_frameBytes -= m_frames.value(oldest).sizeInBytes();
+        m_frames.remove(oldest);
+    }
+}
+
 void CanvasView::viewMoved()
 {
+    clearFrameCache();
     m_viewMoved = true;
     m_refineTimer.start(); // Restarts while the view keeps moving
     update();
@@ -246,6 +298,7 @@ void CanvasView::frameCurrentDrawing()
 
 void CanvasView::onSceneChanged()
 {
+    clearFrameCache(); // Content changed: every cached frame is outdated
     // A change limited to the current layer only needs that layer redrawn.
     const Uid scope = m_doc->changeScope();
     if (scope && scope == m_doc->currentLayerUid() && m_split && m_splitLayer == scope && !m_dirty)
@@ -531,22 +584,42 @@ void CanvasView::paintEvent(QPaintEvent *)
     // While the view moves, show the cached images moved along with it
     // (instant on any scene) and render properly once it rests.
     const bool preview = m_viewMoved && !m_dirty && !m_dirtyCurrent && !m_current.isNull();
-    if (!preview && (m_dirty || m_dirtyCurrent || m_viewMoved || m_current.isNull()))
-        renderScene();
-    QPainter p(this);
-    if (preview) {
-        p.fillRect(rect(), Theme::colors().pasteboard);
-        p.save();
-        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        p.setTransform(m_renderedXf.inverted() * stageToView());
+    // A frame shown before, with nothing changed since: one blit. The split
+    // caches stay outdated (m_dirty stays set) until a real render.
+    const QImage *cachedFrame = nullptr;
+    if (!preview && m_dirty && !m_dirtyCurrent && frameCacheFlag()) {
+        const qreal dpr = devicePixelRatioF();
+        const auto it = m_frames.constFind(m_doc->currentFrame());
+        if (it != m_frames.cend() && it->size() == QSize(int(width() * dpr), int(height() * dpr)))
+            cachedFrame = &*it;
     }
-    if (!m_below.isNull())
-        p.drawImage(QPointF(0, 0), m_below);
-    p.drawImage(QPointF(0, 0), m_current);
-    if (!m_above.isNull())
-        p.drawImage(QPointF(0, 0), m_above);
-    if (preview)
-        p.restore();
+    if (!cachedFrame && !preview
+        && (m_dirty || m_dirtyCurrent || m_viewMoved || m_current.isNull())) {
+        const bool newFrame = m_frameChanged;
+        renderScene();
+        if (newFrame)
+            storeFrame(m_doc->currentFrame());
+    }
+    m_frameChanged = false;
+
+    QPainter p(this);
+    if (cachedFrame) {
+        p.drawImage(QPointF(0, 0), *cachedFrame);
+    } else {
+        if (preview) {
+            p.fillRect(rect(), Theme::colors().pasteboard);
+            p.save();
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            p.setTransform(m_renderedXf.inverted() * stageToView());
+        }
+        if (!m_below.isNull())
+            p.drawImage(QPointF(0, 0), m_below);
+        p.drawImage(QPointF(0, 0), m_current);
+        if (!m_above.isNull())
+            p.drawImage(QPointF(0, 0), m_above);
+        if (preview)
+            p.restore();
+    }
     p.setRenderHint(QPainter::Antialiasing, true);
     paintCameraFrame(p);
     paintGrid(p);
