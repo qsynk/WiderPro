@@ -136,7 +136,7 @@ struct PreparedFill {
     QVector<Drawing> drawings;
     FillContext ctx;
     QString text;
-    int undoIndex = -1;
+    quint64 editSerial = 0; // Document::editSerial() when prepared
 };
 using ItemOp
     = std::function<paintops::Result(Drawing &, const TargetInfo &, const FillContext &)>;

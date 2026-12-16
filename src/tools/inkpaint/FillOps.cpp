@@ -112,7 +112,7 @@ bool bitmapDiffers(const BitmapCanvas &now, const BitmapCanvas &was)
 }
 
 // Selection clip and lock transparent pixels for every bitmap the op changed.
-// Returns whether a bitmap of the target art really changed.
+// Returns whether any bitmap of the drawing really changed.
 bool enforceBitmaps(Drawing &d, const Drawing &before, const TargetInfo &t, const FillContext &c)
 {
     bool any = false;
@@ -135,14 +135,46 @@ bool enforceBitmaps(Drawing &d, const Drawing &before, const TargetInfo &t, cons
         if (bitmapDiffers(now, was))
             any = true;
     };
-    if (t.subLayer) {
-        const auto it = before.subArt.find(t.subLayer);
-        static const BitmapCanvas none;
-        one(d.subArt[t.subLayer].bitmap, it != before.subArt.end() ? it->second.bitmap : none);
-    } else {
-        one(d.layer(t.art).bitmap, before.layer(t.art).bitmap);
+    // Every art layer and sub-layer: range erasing may touch more than the target art.
+    for (int a = 0; a < kArtLayerCount; ++a)
+        one(d.art[size_t(a)].bitmap, before.art[size_t(a)].bitmap);
+    static const BitmapCanvas none;
+    for (auto &kv : d.subArt) {
+        const auto it = before.subArt.find(kv.first);
+        one(kv.second.bitmap, it != before.subArt.end() ? it->second.bitmap : none);
     }
     return any;
+}
+
+// Whether the vector part (strokes, fills) of any art layer looks different.
+bool vectorDiffers(const ArtContent &a, const ArtContent &b)
+{
+    if (a.strokes.size() != b.strokes.size() || a.fills.size() != b.fills.size())
+        return true;
+    for (int i = 0; i < a.strokes.size(); ++i) {
+        const VectorStroke &x = a.strokes[i], &y = b.strokes[i];
+        if (x.uid != y.uid || x.points.size() != y.points.size() || x.color != y.color)
+            return true;
+    }
+    for (int i = 0; i < a.fills.size(); ++i)
+        if (a.fills[i].uid != b.fills[i].uid || a.fills[i].color != b.fills[i].color
+            || a.fills[i].path != b.fills[i].path)
+            return true;
+    return false;
+}
+
+bool anyVectorDiffers(const Drawing &now, const Drawing &was)
+{
+    for (int a = 0; a < kArtLayerCount; ++a)
+        if (vectorDiffers(now.art[size_t(a)], was.art[size_t(a)]))
+            return true;
+    for (const auto &kv : now.subArt) {
+        const auto it = was.subArt.find(kv.first);
+        static const ArtContent none;
+        if (vectorDiffers(kv.second, it != was.subArt.end() ? it->second : none))
+            return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -278,6 +310,45 @@ QVector<TargetInfo> followingTargets(Document &doc, int count, QString *why)
     return out;
 }
 
+namespace {
+// QPainterPath shares its data (and fills lazy bound caches without locking)
+// between copies; the worker reads the snapshot while the GUI thread keeps
+// painting the live scene, so every fill path gets its own data.
+void detachFillPaths(ArtContent &art)
+{
+    for (FillRegion &f : art.fills) {
+        QPainterPath own;
+        own.setFillRule(f.path.fillRule());
+        const int n = f.path.elementCount();
+        for (int i = 0; i < n; ++i) {
+            const QPainterPath::Element e = f.path.elementAt(i);
+            if (e.type == QPainterPath::MoveToElement) {
+                own.moveTo(e.x, e.y);
+            } else if (e.type == QPainterPath::LineToElement) {
+                own.lineTo(e.x, e.y);
+            } else if (e.type == QPainterPath::CurveToElement && i + 2 < n) {
+                own.cubicTo(e.x, e.y, f.path.elementAt(i + 1).x, f.path.elementAt(i + 1).y,
+                    f.path.elementAt(i + 2).x, f.path.elementAt(i + 2).y);
+                i += 2;
+            }
+        }
+        f.path = own;
+    }
+}
+
+void detachLayerPaths(Layer &l)
+{
+    for (auto &kv : l.drawings) {
+        for (ArtContent &a : kv.second.art)
+            detachFillPaths(a);
+        for (auto &sub : kv.second.subArt)
+            detachFillPaths(sub.second);
+    }
+    for (const auto &child : l.children)
+        detachLayerPaths(*child);
+}
+} // namespace
+
 std::shared_ptr<Scene> snapshotScene(const Scene &scene)
 {
     auto c = std::make_shared<Scene>();
@@ -294,6 +365,7 @@ std::shared_ptr<Scene> snapshotScene(const Scene &scene)
     c->timesheet = scene.timesheet;
     c->cut = scene.cut;
     c->root = scene.root->clone(false);
+    detachLayerPaths(*c->root);
     return c;
 }
 
@@ -811,7 +883,7 @@ std::shared_ptr<PreparedFill> prepareFill(
     auto job = std::make_shared<PreparedFill>();
     job->targets = targets;
     job->text = text;
-    job->undoIndex = doc.undoStack()->index();
+    job->editSerial = doc.editSerial();
     for (const TargetInfo &t : targets) {
         const Layer *l = doc.layer(t.layer);
         const Drawing *d = l ? l->findDrawing(t.name) : nullptr;
@@ -853,11 +925,9 @@ FillOutcome runPrepared(PreparedFill &job, const ItemOp &op)
             out.error = r.error;
         if (r.changes() <= 0)
             continue;
-        bool changed = true;
-        if (t.mode == ArtMode::Bitmap)
-            changed = enforceBitmaps(d, before, t, c);
-        else
-            enforceBitmaps(d, before, t, c);
+        bool changed = enforceBitmaps(d, before, t, c);
+        if (!changed)
+            changed = t.mode != ArtMode::Bitmap || anyVectorDiffers(d, before);
         if (!changed)
             continue;
         out.changed.push_back(i);
@@ -877,7 +947,7 @@ bool commitFill(Document &doc, const PreparedFill &job, const FillOutcome &outco
     };
     if (outcome.changed.isEmpty())
         return fail(outcome.error.isEmpty() ? tr("Nothing to change here.") : outcome.error);
-    if (doc.undoStack()->index() != job.undoIndex)
+    if (doc.editSerial() != job.editSerial)
         return fail(tr("The drawing changed while the fill was running; the fill was dropped."));
     bool create = false;
     for (int idx : outcome.changed) {

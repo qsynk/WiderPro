@@ -44,6 +44,9 @@ public:
     const Scene &scene() const { return *m_scene; }
     QUndoStack *undoStack() { return &m_undo; }
     quint64 revision() const { return m_revision; } // Bumps on every scene change
+    // Counts every undo-stack push, undo and redo and every scene change; unlike
+    // QUndoStack::index() it never returns to an earlier value.
+    quint64 editSerial() const { return m_editSerial + m_revision; }
     // While sceneChanged() is being emitted: the layer the change is limited
     // to (drawing edit or one layer's properties), or 0 for a wider change.
     Uid changeScope() const { return m_changeScope; }
@@ -234,6 +237,7 @@ private:
     QUndoStack m_undo;
     QString m_filePath;
     quint64 m_revision = 1;
+    quint64 m_editSerial = 0;
     Uid m_changeScope = 0;
     quint64 m_sceneGeneration = 0;
     QHash<Uid, quint64> m_layerGenerations;

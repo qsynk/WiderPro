@@ -136,6 +136,25 @@ eraseops::Filter EraserTool::currentFilter() const
     return f;
 }
 
+namespace {
+// Calls fn(art, mode) for what an erase over another drawing of the range
+// reaches: the sub-layer's own art when one is selected and "all art layers"
+// is off, else the anchored art layer or all four.
+template <class Fn>
+void forEachRangeTarget(Drawing &d, const fillops::TargetInfo &t, bool allArt, Fn fn)
+{
+    if (t.subLayer && !allArt) {
+        fn(d.subArt[t.subLayer], t.mode);
+        return;
+    }
+    for (int a = 0; a < kArtLayerCount; ++a) {
+        if (!allArt && ArtLayer(a) != t.art)
+            continue;
+        fn(d.art[size_t(a)], t.artModes[size_t(a)]);
+    }
+}
+} // namespace
+
 void EraserTool::beginTargets()
 {
     m_targets.clear();
@@ -184,7 +203,7 @@ void EraserTool::commitEdit(const QString &text, const RangeErase &erase)
         });
     doc->beginMacro(text);
     m_edit.commit(text);
-    job->undoIndex = doc->undoStack()->index();
+    job->editSerial = doc->editSerial();
     QString why;
     fillops::commitFill(*doc, *job, outcome, &why);
     doc->endMacro();
@@ -232,15 +251,12 @@ bool EraserTool::eraseSegmentAt(const QPointF &stagePos)
                 const fillops::FillContext &c) {
                 const QPointF local = t.toLocal.map(at);
                 const double tol = tolStage / std::max(1e-6, t.stageScale);
-                for (int a = 0; a < kArtLayerCount; ++a) {
-                    if (!allArt && ArtLayer(a) != t.art)
-                        continue;
-                    if (t.artModes[size_t(a)] == ArtMode::Bitmap)
-                        continue;
-                    if (eraseops::eraseSegment(d.art[size_t(a)], local, tol, filter, c.palettes, showInv))
-                        return true;
-                }
-                return false;
+                bool done = false;
+                forEachRangeTarget(d, t, allArt, [&](ArtContent &art, ArtMode mode) {
+                    if (!done && mode != ArtMode::Bitmap)
+                        done = eraseops::eraseSegment(art, local, tol, filter, c.palettes, showInv);
+                });
+                return done;
             });
     } else {
         m_edit.cancel();
@@ -292,15 +308,12 @@ bool EraserTool::eraseLasso(const QVector<QPointF> &stagePoints)
                 area.addPolygon(poly);
                 area.closeSubpath();
                 bool any = false;
-                for (int a = 0; a < kArtLayerCount; ++a) {
-                    if (!allArt && ArtLayer(a) != t.art)
-                        continue;
-                    ArtContent &art = d.art[size_t(a)];
-                    if (t.artModes[size_t(a)] == ArtMode::Bitmap)
+                forEachRangeTarget(d, t, allArt, [&](ArtContent &art, ArtMode mode) {
+                    if (mode == ArtMode::Bitmap)
                         any |= eraseops::eraseBitmapArea(art.bitmap, area, filter);
                     else
                         any |= eraseops::eraseVectorArea(art, area, filter, c.palettes, showInv);
-                }
+                });
                 return any;
             });
     } else {
@@ -402,18 +415,15 @@ void EraserTool::release(const ToolEvent &)
                     const double radius = std::max(0.25, sw.radius / scale);
                     const QPainterPath area
                         = capsule(t.toLocal.map(sw.from), t.toLocal.map(sw.to), radius);
-                    for (int a = 0; a < kArtLayerCount; ++a) {
-                        if (!allArt && ArtLayer(a) != t.art)
-                            continue;
-                        ArtContent &art = d.art[size_t(a)];
-                        if (t.artModes[size_t(a)] == ArtMode::Bitmap) {
+                    forEachRangeTarget(d, t, allArt, [&](ArtContent &art, ArtMode mode) {
+                        if (mode == ArtMode::Bitmap) {
                             for (const QPointF &dab : sw.dabs)
                                 any |= eraseops::eraseBitmapDab(
                                     art.bitmap, t.toLocal.map(dab), radius, hardness, filter);
                         } else {
                             any |= eraseops::eraseVectorArea(art, area, filter, c.palettes, showInv);
                         }
-                    }
+                    });
                 }
                 return any;
             });

@@ -33,6 +33,7 @@ Document::Document(QObject *parent)
 {
     m_sceneGeneration = nextGeneration();
     m_undo.setUndoLimit(500);
+    connect(&m_undo, &QUndoStack::indexChanged, this, [this] { ++m_editSerial; });
     connect(&m_undo, &QUndoStack::cleanChanged, this,
         [this](bool clean) { emit modifiedChanged(!clean); });
     ensureValidCurrentLayer();

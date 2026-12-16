@@ -21,6 +21,7 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <functional>
 #include <memory>
 
 namespace {
@@ -92,19 +93,36 @@ void removeDustDialog(const AppContext &c)
     d.form->addRow(QObject::tr("Found"), preview);
     // The count is computed off the UI thread on a copy of the bitmap.
     auto watcher = std::make_shared<QFutureWatcher<int>>();
-    QObject::connect(watcher.get(), &QFutureWatcher<int>::finished, &d.dlg,
-        [watcher, preview]() { preview->setText(QObject::tr("%n speck(s)", nullptr, watcher->result())); });
     QImage bitmap;
     if (const wp::Drawing *dr = c.doc->currentDrawing()) {
         const wp::Uid sub = c.doc->currentSubLayer();
         bitmap = sub ? (dr->subArt.count(sub) ? dr->subArt.at(sub).bitmap.image : QImage())
                      : dr->layer(c.doc->currentArtLayer()).bitmap.image;
     }
-    auto update = [watcher, bitmap, preview](int v) {
+    // `wanted` is the newest size; `counting` the one the running count is for.
+    // A change made while a count runs is counted when it finishes.
+    auto wanted = std::make_shared<int>(spin->value());
+    auto counting = std::make_shared<int>(-1);
+    auto start = std::make_shared<std::function<void()>>();
+    *start = [watcher, bitmap, preview, wanted, counting]() {
         if (watcher->isRunning())
             return;
+        const int v = *wanted;
+        *counting = v;
         preview->setText(QObject::tr("counting..."));
         watcher->setFuture(QtConcurrent::run([bitmap, v]() { return cu::countDust(bitmap, v); }));
+    };
+    QObject::connect(watcher.get(), &QFutureWatcher<int>::finished, &d.dlg,
+        [watcher, preview, wanted, counting, start]() {
+            if (*counting != *wanted) {
+                (*start)();
+                return;
+            }
+            preview->setText(QObject::tr("%n speck(s)", nullptr, watcher->result()));
+        });
+    auto update = [wanted, start](int v) {
+        *wanted = v;
+        (*start)();
     };
     QObject::connect(spin, &QSpinBox::valueChanged, &d.dlg, update);
     update(spin->value());

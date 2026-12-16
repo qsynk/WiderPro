@@ -889,6 +889,97 @@ private slots:
         }
     }
 
+    // ---- Review fixes -----------------------------------------------------------------------
+
+    static void solid(BitmapCanvas &b, const QRect &r)
+    {
+        b.image = QImage(r.size(), QImage::Format_ARGB32_Premultiplied);
+        b.image.fill(0xff000000u);
+        b.origin = r.topLeft();
+        b.scale = 1.0;
+    }
+
+    void eraserRangeReachesTheSubLayerArt()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *l = doc.addLayer(LayerType::Drawing);
+        doc.setCurrentLayer(l->uid);
+        doc.setCurrentArtLayer(ArtLayer::Colour);
+        const Uid sub = doc.addSubLayer(
+            l->uid, QStringLiteral("S"), SubLayerDef::Role::Normal, ArtLayer::Colour, ArtMode::Bitmap);
+        for (int f = 0; f < 2; ++f) {
+            const QString n = doc.createDrawing(l->uid, f);
+            Drawing *d = l->findDrawing(n);
+            solid(d->layer(ArtLayer::Colour).bitmap, QRect(-50, -20, 100, 40));
+            solid(d->subArt[sub].bitmap, QRect(-50, -20, 100, 40));
+        }
+        doc.setCurrentSubLayer(sub);
+        doc.setCurrentFrame(0);
+        EraserTool eraser;
+        ctx(eraser, doc);
+        eraser.settings().applyTo = int(fillops::ApplyTo::AllDrawings);
+        eraser.settings().eraseMode = EraserTool::Lasso;
+        QVERIFY(eraser.eraseLasso({ { -10, -10 }, { 10, -10 }, { 10, 10 }, { -10, 10 } }));
+        for (int f = 0; f < 2; ++f) {
+            const Drawing *d = l->drawingAt(f);
+            QCOMPARE(alphaAt(d->subArt.at(sub).bitmap, 0, 0), 0);
+            QCOMPARE(qAlpha(d->layer(ArtLayer::Colour).bitmap.image.pixel(50, 20)), 255);
+        }
+    }
+
+    void eraserRangeInOtherArtLayersIsKeptAndClipped()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *l = doc.addLayer(LayerType::Drawing);
+        doc.setCurrentLayer(l->uid);
+        doc.setCurrentArtLayer(ArtLayer::Colour);
+        for (int f = 0; f < 2; ++f) {
+            const QString n = doc.createDrawing(l->uid, f);
+            // Only the Line art holds pixels; the anchored Colour art is empty.
+            solid(l->findDrawing(n)->layer(ArtLayer::Line).bitmap, QRect(-50, -20, 100, 40));
+        }
+        l->artMode.fill(ArtMode::Bitmap);
+        doc.setCurrentFrame(0);
+        QPainterPath r;
+        r.addRect(QRectF(-100, -50, 100, 100)); // Left half only
+        doc.setSelection(SelectionMask::fromPath(r, false), QStringLiteral("S"));
+        EraserTool eraser;
+        ctx(eraser, doc);
+        eraser.settings().applyTo = int(fillops::ApplyTo::AllDrawings);
+        eraser.settings().allArtLayers = true;
+        eraser.settings().eraseMode = EraserTool::Lasso;
+        QVERIFY(eraser.eraseLasso({ { -20, -10 }, { 20, -10 }, { 20, 10 }, { -20, 10 } }));
+        const BitmapCanvas &b1 = l->drawingAt(1)->layer(ArtLayer::Line).bitmap;
+        QCOMPARE(alphaAt(b1, -10, 0), 0); // Inside the selection: erased in the other drawing
+        QCOMPARE(alphaAt(b1, 10, 0), 255); // Outside the selection: kept
+    }
+
+    void aFillIsDroppedAfterUndoAndANewEdit()
+    {
+        Document doc;
+        useColours(doc);
+        Layer *l = bitmapLayer(doc, QRect(-800, -500, 1600, 1000), Qt::transparent, [](QPainter &p) {
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.fillRect(0, 0, 1600, 1000, Qt::black);
+            p.fillRect(10, 10, 1580, 980, Qt::transparent);
+        });
+        QPainterPath r;
+        r.addRect(QRectF(-5, -5, 10, 10));
+        doc.setSelection(SelectionMask::fromPath(r, false), QStringLiteral("S1"));
+        PaintToolPaint paint;
+        ctx(paint, doc);
+        QVERIFY(paint.applyAtAsync({ 0, 0 }));
+        // Undo + a different edit brings QUndoStack::index() back to its old value.
+        doc.undoStack()->undo();
+        doc.setSelection(SelectionMask::fromPath(r, false), QStringLiteral("S2"));
+        const int steps = undoCount(doc);
+        QVERIFY(queue().waitIdle(60000));
+        QCOMPARE(undoCount(doc), steps);
+        QCOMPARE(alphaAt(bitmapOf(l), 0, 0), 0);
+    }
+
     // ---- G189: fills on a worker thread ------------------------------------------------------------
 
     void bigBitmapFillRunsOnAWorker()
