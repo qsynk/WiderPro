@@ -320,7 +320,11 @@ WP_REGISTER_COMMAND({ "drawing.clearArt",
         if (!d)
             return;
         const std::optional<wp::Drawing> before = *d;
-        d->layer(c.doc->currentArtLayer()).clear();
+        // With a sub-layer selected the tools draw into it, so clear that one.
+        if (const wp::Uid sub = c.doc->currentSubLayer())
+            d->subArt[sub].clear();
+        else
+            d->layer(c.doc->currentArtLayer()).clear();
         c.doc->commitDrawing(
             c.doc->currentLayerUid(), d->name, before, QObject::tr("Clear Art Layer"));
     },

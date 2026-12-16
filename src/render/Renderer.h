@@ -90,8 +90,10 @@ public:
     static QImage renderFrame(
         const Scene &scene, int frame, double scale = 1.0, bool transparent = false);
 
-    // Small preview of a drawing (thumbnails), fitted into `size`.
-    static QImage renderThumbnail(const Drawing &drawing, const PaletteList &palettes,
+    // Small preview of a drawing (thumbnails), fitted into `size`. Draws the
+    // visible sub-layers of `layer` in the same order as the canvas (drawCel).
+    static QImage renderThumbnail(const Layer &layer, const Drawing &drawing,
+        const PaletteList &palettes,
         const QSize &size, const QColor &background = Qt::white);
 
     // Applies a layer effect to an image (premultiplied ARGB, device pixels).

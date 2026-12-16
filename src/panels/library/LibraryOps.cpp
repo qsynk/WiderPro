@@ -48,7 +48,7 @@ QImage render(const Layer &layer, const PaletteList &palettes, const QSize &size
     }
     if (!d)
         return {};
-    return Renderer::renderThumbnail(*d, palettes, size, QColor(245, 245, 245));
+    return Renderer::renderThumbnail(*dl, *d, palettes, size, QColor(245, 245, 245));
 }
 
 void fitExposure(Layer &l, int frames)

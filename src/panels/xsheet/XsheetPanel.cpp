@@ -5,6 +5,7 @@
 #include "app/ActionManager.h"
 #include "app/Theme.h"
 #include "core/Document.h"
+#include "widgets/KeyUtil.h"
 
 #include <QContextMenuEvent>
 #include <QFile>
@@ -263,6 +264,8 @@ bool XsheetPanel::event(QEvent *e)
         const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
         const int k = ke->key();
         const bool plain = (mods & ~Qt::ShiftModifier) == Qt::NoModifier;
+        if (!isPlainKey(ke))
+            return QAbstractScrollArea::event(e);
         if (k == Qt::Key_Delete || k == Qt::Key_Backspace || k == Qt::Key_Return
             || k == Qt::Key_Enter
             || (plain && !ke->text().isEmpty() && ke->text().at(0).isLetterOrNumber())) {
