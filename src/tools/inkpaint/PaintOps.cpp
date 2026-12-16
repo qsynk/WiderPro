@@ -330,6 +330,8 @@ void paintPathIntoBitmap(ArtContent &art, const QPainterPath &path, const QColor
 {
     BitmapCanvas &bm = art.bitmap;
     bm.ensureCovers(path.boundingRect().adjusted(-2, -2, 2, 2));
+    if (bm.isNull())
+        return;
     QPainter p(&bm.image);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.scale(1.0 / bm.scale, 1.0 / bm.scale);
@@ -343,6 +345,8 @@ void strokePathIntoBitmap(
     BitmapCanvas &bm = art.bitmap;
     const double w = std::max(1.0, pen.widthF());
     bm.ensureCovers(path.boundingRect().adjusted(-w - 2, -w - 2, w + 2, w + 2));
+    if (bm.isNull())
+        return;
     QPainter p(&bm.image);
     p.setRenderHint(QPainter::Antialiasing, true);
     if (behind)

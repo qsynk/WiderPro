@@ -29,26 +29,33 @@ QRectF BitmapCanvas::bounds() const
     return QRectF(origin, QSizeF(image.width() * scale, image.height() * scale));
 }
 
-void BitmapCanvas::ensureCovers(const QRectF &area)
+bool BitmapCanvas::ensureCovers(const QRectF &area)
 {
-    if (area.isEmpty())
-        return;
+    if (area.isEmpty() || !std::isfinite(area.left()) || !std::isfinite(area.top())
+        || !std::isfinite(area.right()) || !std::isfinite(area.bottom()))
+        return !image.isNull();
     // Grow in generous blocks to avoid reallocating on every dab.
     constexpr int kBlock = 256;
     QRectF want = area;
     if (!image.isNull())
         want = want.united(bounds());
     if (!image.isNull() && bounds().contains(area))
-        return;
+        return true;
 
     const double left = std::floor(want.left() / (kBlock * scale)) * kBlock * scale;
     const double top = std::floor(want.top() / (kBlock * scale)) * kBlock * scale;
     const double right = std::ceil(want.right() / (kBlock * scale)) * kBlock * scale;
     const double bottom = std::ceil(want.bottom() / (kBlock * scale)) * kBlock * scale;
-    const int w = std::max(1, int(std::lround((right - left) / scale)));
-    const int h = std::max(1, int(std::lround((bottom - top) / scale)));
+    const double wd = std::max(1.0, std::round((right - left) / scale));
+    const double hd = std::max(1.0, std::round((bottom - top) / scale));
+    constexpr double kMaxPixels = 64.0 * 1024 * 1024; // 256 MB of ARGB32
+    if (wd * hd > kMaxPixels || wd > 32767 || hd > 32767)
+        return !image.isNull();
+    const int w = int(wd), h = int(hd);
 
     QImage grown(w, h, QImage::Format_ARGB32_Premultiplied);
+    if (grown.isNull())
+        return !image.isNull();
     grown.fill(Qt::transparent);
     if (!image.isNull()) {
         QPainter p(&grown);
@@ -57,6 +64,7 @@ void BitmapCanvas::ensureCovers(const QRectF &area)
     }
     image = grown;
     origin = QPointF(left, top);
+    return true;
 }
 
 bool ArtContent::isEmpty() const

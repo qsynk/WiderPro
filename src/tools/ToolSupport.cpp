@@ -2,6 +2,8 @@
 
 #include <QCoreApplication>
 #include <QLineF>
+#include <QUndoCommand>
+#include <QUndoStack>
 
 #include <cmath>
 
@@ -29,6 +31,13 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     const int frame = m_doc->currentFrame();
     m_artLayer = m_doc->currentArtLayer();
     m_subLayer = m_doc->currentSubLayer();
+    if (const SubLayerDef *def = l->subLayer(m_subLayer); def && !def->visible) {
+        if (error)
+            *error = QCoreApplication::translate(
+                "wp::DrawingEdit", "The sub-layer \"%1\" is hidden.")
+                         .arg(def->name);
+        return false;
+    }
     if (const SubLayerDef *def = l->subLayer(m_subLayer); def && def->locked) {
         if (error)
             *error
@@ -104,7 +113,7 @@ ArtMode DrawingEdit::artMode() const
 
 double DrawingEdit::stageScale() const
 {
-    return std::sqrt(std::abs(m_toStage.determinant()));
+    return std::max(1e-6, std::sqrt(std::abs(m_toStage.determinant())));
 }
 
 void DrawingEdit::touch()
@@ -125,6 +134,18 @@ void DrawingEdit::commit(const QString &text)
     }
 }
 
+void DrawingEdit::abandon()
+{
+    if (!m_active)
+        return;
+    m_active = false;
+    m_before.reset();
+    if (m_macroOpen) {
+        m_doc->endMacro();
+        m_macroOpen = false;
+    }
+}
+
 void DrawingEdit::cancel()
 {
     if (!m_active)
@@ -136,6 +157,11 @@ void DrawingEdit::cancel()
         m_doc->endMacro();
         m_macroOpen = false;
         m_doc->undoStack()->undo(); // Removes the drawing created for this edit
+        // The undone macro would stay on the stack as a redoable "Draw" step. Pushing an
+        // obsolete command drops it (Qt deletes obsolete commands right after clearing redo).
+        auto *dropRedo = new QUndoCommand;
+        dropRedo->setObsolete(true);
+        m_doc->undoStack()->push(dropRedo);
     }
     m_doc->notifyDrawingChanged(m_layer, m_name);
 }

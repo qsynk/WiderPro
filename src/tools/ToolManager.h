@@ -57,6 +57,8 @@ private:
     QPointer<Tool> m_springReturn;
     QElapsedTimer m_springTimer;
     QKeySequence m_springKey;
+    int m_lastKeyPress = 0; // Last non-repeat key press seen globally
+    QElapsedTimer m_keyPressTimer;
 };
 
 } // namespace wp

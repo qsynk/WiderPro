@@ -5,6 +5,8 @@
 
 #include <QVariantMap>
 
+class QTimer;
+
 namespace wp {
 
 // Pencil: centreline strokes (StrokeType::Pencil) on vector art, hard
@@ -63,6 +65,9 @@ public:
     static Qt::PenJoinStyle joinFromIndex(int i);
 
 private:
+    // Tells the other settings UI (options bar <-> Tool Properties panel) to
+    // re-read; debounced so a slider drag is not rebuilt under the cursor.
+    void notifyOptions();
     QVector<StrokePoint> effectivePoints() const;
     void addPoints(const QVector<StrokePoint> &stagePoints);
     void drawBitmapSegment(const StrokePoint &a, const StrokePoint &b, bool dotOnly);
@@ -75,6 +80,7 @@ private:
 
     Settings m_settings;
     DrawingEdit m_edit;
+    QTimer *m_notifyTimer = nullptr;
     Stabilizer m_stabilizer;
     QVector<StrokePoint> m_stagePoints; // Freehand points (stage coordinates)
     StrokePoint m_start;

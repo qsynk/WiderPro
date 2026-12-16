@@ -22,6 +22,16 @@ QString artMimeType()
     return QStringLiteral("application/x-widerpro-art");
 }
 
+const ArtContent &currentArt(const Document *doc, const Drawing &d)
+{
+    static const ArtContent empty;
+    if (const Uid sub = doc->currentSubLayer()) {
+        const auto it = d.subArt.find(sub);
+        return it != d.subArt.end() ? it->second : empty;
+    }
+    return d.art[size_t(int(doc->currentArtLayer()))];
+}
+
 bool ItemSet::isEmpty() const
 {
     return std::all_of(ids.begin(), ids.end(), [](const QSet<Uid> &s) { return s.isEmpty(); });

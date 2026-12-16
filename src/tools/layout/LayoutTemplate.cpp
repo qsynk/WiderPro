@@ -321,17 +321,19 @@ WP_REGISTER_COMMAND({ "scene.cameraFrames",
             &dlg));
         auto *b = new QSpinBox(&dlg);
         b->setRange(1, total);
-        auto *cc = new QSpinBox(&dlg);
-        cc->setRange(1, total);
+        QSpinBox *cc = n == 3 ? new QSpinBox(&dlg) : nullptr;
+        if (cc)
+            cc->setRange(1, total);
         const int last = total;
         if (n == 3) {
             b->setValue(std::clamp(cur + 1 + (last - cur - 1) / 2, 1, total));
-            cc->setValue(last);
+            if (cc)
+                cc->setValue(last);
         } else {
             b->setValue(last);
         }
         form->addRow(QObject::tr("Frame B"), b);
-        if (n == 3)
+        if (cc)
             form->addRow(QObject::tr("Frame C"), cc);
         auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
         form->addRow(box);
@@ -340,7 +342,7 @@ WP_REGISTER_COMMAND({ "scene.cameraFrames",
         if (dlg.exec() != QDialog::Accepted)
             return;
         QVector<int> frames { cur, b->value() - 1 };
-        if (n == 3)
+        if (cc)
             frames.push_back(cc->value() - 1);
         wp::layout::keyCameraFrames(c.doc, rects.mid(0, n), frames);
     },

@@ -62,8 +62,10 @@ void ToolManager::setCurrentTool(Tool *t)
     if (!t || t == m_current)
         return;
     if (m_current) {
-        m_current->cancel();
+        // deactivate() first: tools such as Text and Polyline commit pending work there.
+        // cancel() afterwards clears whatever is left (e.g. a stroke in progress).
         m_current->deactivate();
+        m_current->cancel();
         m_previous = m_current;
     }
     m_current = t;
@@ -109,7 +111,9 @@ void ToolManager::activateFromShortcut(const QString &id)
     setCurrentTool(id);
     // Remember for spring-loading if this came from a key press.
     QAction *a = m_actions.value(id);
-    if (a && !a->shortcut().isEmpty()) {
+    // Only when the tool was reached by actually pressing its key (not a toolbar click).
+    if (a && !a->shortcut().isEmpty() && m_keyPressTimer.isValid() && m_keyPressTimer.elapsed() < 250
+        && a->shortcut().count() > 0 && m_lastKeyPress == a->shortcut()[0].key()) {
         m_springTool = id;
         m_springReturn = before;
         m_springKey = a->shortcut();
@@ -119,12 +123,21 @@ void ToolManager::activateFromShortcut(const QString &id)
 
 bool ToolManager::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (!ke->isAutoRepeat()) {
+            m_lastKeyPress = ke->key();
+            m_keyPressTimer.start();
+        }
+    }
     if (event->type() == QEvent::KeyRelease && !m_springTool.isEmpty()) {
         auto *ke = static_cast<QKeyEvent *>(event);
         if (!ke->isAutoRepeat() && m_springKey.count() > 0) {
             const int key = m_springKey[0].key();
             if (ke->key() == key) {
-                const bool held = m_springTimer.isValid() && m_springTimer.elapsed() > 350;
+                const bool plain = !(ke->modifiers()
+                    & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+                const bool held = plain && m_springTimer.isValid() && m_springTimer.elapsed() > 350;
                 const QString id = m_springTool;
                 m_springTool.clear();
                 if (held && m_springReturn && m_current && m_current->id() == id)

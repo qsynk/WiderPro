@@ -49,6 +49,9 @@ public:
     void touch();
     void commit(const QString &text);
     void cancel();
+    // Ends the edit without touching the drawing or the undo stack (the scene
+    // was changed under us, e.g. by an undo, and the snapshot is stale).
+    void abandon();
 
 private:
     Document *m_doc = nullptr;

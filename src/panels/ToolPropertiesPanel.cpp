@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QPointer>
 #include <QScrollArea>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace wp {
@@ -49,17 +50,32 @@ private:
             empty->setContentsMargins(10, 16, 10, 10);
             content = empty;
         }
-        m_scroll->setWidget(content); // Deletes the previous widget
+        // Never delete the old tree synchronously: rebuild() can run from a signal handler of
+        // one of its own child widgets (spinbox, combo). Detach it and delete when idle.
+        if (QWidget *old = m_scroll->takeWidget())
+            old->deleteLater();
+        m_scroll->setWidget(content);
         m_header->setText(tool ? tool->name() : QString());
         if (tool)
             m_connection
-                = connect(tool, &Tool::optionsChanged, this, [this, tool]() { rebuild(tool); });
+                = connect(tool, &Tool::optionsChanged, this, [this, tool]() {
+                    if (m_rebuildPending)
+                        return;
+                    m_rebuildPending = true;
+                    QPointer<Tool> guard(tool);
+                    QTimer::singleShot(0, this, [this, guard]() {
+                        m_rebuildPending = false;
+                        if (guard)
+                            rebuild(guard);
+                    });
+                });
     }
 
     QPointer<ToolManager> m_tools;
     QLabel *m_header;
     QScrollArea *m_scroll;
     QMetaObject::Connection m_connection;
+    bool m_rebuildPending = false;
 };
 
 WP_REGISTER_PANEL(

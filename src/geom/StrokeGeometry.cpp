@@ -356,6 +356,18 @@ QVector<VectorStroke> clipStroke(const VectorStroke &s, const QPainterPath &area
     const double spacing = std::clamp(double(s.width) / 4.0, 0.5, 3.0);
     const QVector<StrokePoint> pts = resamplePoints(src, spacing);
 
+    // Nothing crosses the boundary: the stroke is kept whole (or dropped whole).
+    const bool allKept = std::all_of(pts.begin(), pts.end(),
+        [&](const StrokePoint &p) { return area.contains(p.pos) == keepInside; });
+    if (allKept) {
+        pieces.push_back(s);
+        return pieces;
+    }
+    const bool noneKept = std::none_of(pts.begin(), pts.end(),
+        [&](const StrokePoint &p) { return area.contains(p.pos) == keepInside; });
+    if (noneKept)
+        return pieces;
+
     QVector<StrokePoint> current;
     auto flush = [&]() {
         if (current.size() >= 2) {
@@ -375,11 +387,6 @@ QVector<VectorStroke> clipStroke(const VectorStroke &s, const QPainterPath &area
             flush();
     }
     flush();
-    // A closed stroke that wasn't touched keeps its original form.
-    if (pieces.size() == 1 && pieces[0].points.size() >= pts.size() - 1 && s.closed
-        && !keepInside) {
-        pieces[0] = s;
-    }
     return pieces;
 }
 

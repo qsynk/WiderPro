@@ -392,6 +392,17 @@ void PencilTool::paintOverlay(QPainter &p, const CanvasView &view)
     p.restore();
 }
 
+void PencilTool::notifyOptions()
+{
+    if (!m_notifyTimer) {
+        m_notifyTimer = new QTimer(this);
+        m_notifyTimer->setSingleShot(true);
+        m_notifyTimer->setInterval(300);
+        connect(m_notifyTimer, &QTimer::timeout, this, &PencilTool::optionsChanged);
+    }
+    m_notifyTimer->start();
+}
+
 QWidget *PencilTool::createOptionsWidget(QWidget *parent)
 {
     auto *f = new OptionsForm(parent);
@@ -423,27 +434,28 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
         tr("Size"), 0.1, 100, m_settings.size, 1,
         [this](double v) {
             m_settings.size = v;
+            notifyOptions();
             requestRepaint();
         },
         tr(" px"));
     f->addSlider(
         tr("Min size"), 0, 100, m_settings.minSizeRatio * 100, 0,
-        [this](double v) { m_settings.minSizeRatio = v / 100.0; }, tr(" %"));
+        [this](double v) { m_settings.minSizeRatio = v / 100.0; notifyOptions(); }, tr(" %"));
     f->addCheck(tr("Pressure controls width"), m_settings.pressureSize,
-        [this](bool v) { m_settings.pressureSize = v; });
+        [this](bool v) { m_settings.pressureSize = v; notifyOptions(); });
     f->addCombo(tr("Cap"), { tr("Round"), tr("Flat"), tr("Square") }, m_settings.cap,
-        [this](int i) { m_settings.cap = i; });
+        [this](int i) { m_settings.cap = i; notifyOptions(); });
     f->addCombo(tr("Join"), { tr("Round"), tr("Miter"), tr("Bevel") }, m_settings.join,
-        [this](int i) { m_settings.join = i; });
+        [this](int i) { m_settings.join = i; notifyOptions(); });
     f->addSection(tr("Smoothing"));
     f->addCombo(tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") },
-        m_settings.stabilizerMode, [this](int i) { m_settings.stabilizerMode = i; });
+        m_settings.stabilizerMode, [this](int i) { m_settings.stabilizerMode = i; notifyOptions(); });
     f->addSlider(
         tr("Strength"), 0, 100, m_settings.stabilizerAmount * 100, 0,
-        [this](double v) { m_settings.stabilizerAmount = v / 100.0; }, tr(" %"));
+        [this](double v) { m_settings.stabilizerAmount = v / 100.0; notifyOptions(); }, tr(" %"));
     f->addSlider(
         tr("Smooth stroke"), 0, 100, m_settings.smoothing * 100, 0,
-        [this](double v) { m_settings.smoothing = v / 100.0; }, tr(" %"));
+        [this](double v) { m_settings.smoothing = v / 100.0; notifyOptions(); }, tr(" %"));
     f->addSection(tr("Colour trace"));
     f->addCombo(tr("Trace line"),
         { tr("Off"), tr("Red (highlight)"), tr("Blue (shadow)"), tr("Green (secondary)") },
@@ -451,10 +463,10 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
     f->addSection(tr("Options"));
     f->addCheck(
         tr("Line building"), m_settings.lineBuilding,
-        [this](bool v) { m_settings.lineBuilding = v; },
+        [this](bool v) { m_settings.lineBuilding = v; notifyOptions(); },
         tr("A line that starts at the end of a pencil line of the same colour continues it."));
     f->addCheck(
-        tr("Draw behind"), m_settings.drawBehind, [this](bool v) { m_settings.drawBehind = v; },
+        tr("Draw behind"), m_settings.drawBehind, [this](bool v) { m_settings.drawBehind = v; notifyOptions(); },
         tr("New strokes go under the existing art of the layer."));
     f->addStretch();
     return f;
@@ -469,6 +481,7 @@ QWidget *PencilTool::createOptionsBar(QWidget *parent)
     auto *size = new BarSlider(tr("Size"), 0.1, 100, m_settings.size, 1, tr(" px"), 2.0, w);
     connect(size, &BarSlider::valueChanged, this, [this](double v) {
         m_settings.size = v;
+        notifyOptions();
         requestRepaint();
     });
     h->addWidget(size);
@@ -476,18 +489,19 @@ QWidget *PencilTool::createOptionsBar(QWidget *parent)
         QStringLiteral("shell/pressure"), tr("Pen pressure controls width"), true, w);
     pressure->setChecked(m_settings.pressureSize);
     connect(pressure, &QToolButton::toggled, this,
-        [this](bool on) { m_settings.pressureSize = on; });
+        [this](bool on) { m_settings.pressureSize = on; notifyOptions(); });
     h->addWidget(pressure);
     h->addWidget(makeBarSeparator(w));
     auto *strength = new BarSlider(
         tr("Strength"), 0, 100, m_settings.stabilizerAmount * 100, 0, tr(" %"), 1.0, w);
     strength->setEnabled(m_settings.stabilizerMode != 0);
     connect(strength, &BarSlider::valueChanged, this,
-        [this](double v) { m_settings.stabilizerAmount = v / 100.0; });
+        [this](double v) { m_settings.stabilizerAmount = v / 100.0; notifyOptions(); });
     h->addWidget(makeBarCombo(
         tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") }, m_settings.stabilizerMode,
         [this, strength](int i) {
             m_settings.stabilizerMode = i;
+            notifyOptions();
             strength->setEnabled(i != 0);
         },
         nullptr, w));

@@ -209,8 +209,22 @@ void SelectTool::onDrawingChanged(Uid, const QString &)
 
 void SelectTool::onUndoIndexChanged()
 {
-    if (m_floating && !m_committing)
-        dropFloating();
+    if (!m_floating || m_committing)
+        return;
+    // Undo/redo is running: committing now would push a command from inside
+    // the stack's indexChanged and wipe the redo history. The undo has already
+    // replaced the drawing, so just forget the floating pixels.
+    m_floating = false;
+    m_edit.abandon();
+    m_floatImage = QImage();
+    m_hasRegion = false;
+    m_region = QPainterPath();
+    m_gizmo.clear();
+    m_pivotCustom = false;
+    if (m_mode == Mode::Transform)
+        m_mode = Mode::Idle;
+    emit optionsChanged();
+    requestRepaint();
 }
 
 void SelectTool::cancel()

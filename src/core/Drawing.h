@@ -62,7 +62,9 @@ struct BitmapCanvas {
     QPointF toPixel(const QPointF &local) const { return (local - origin) / scale; }
     QPointF toLocal(const QPointF &pixel) const { return pixel * scale + origin; }
     // Make sure the canvas covers `area` (drawing coordinates), growing it if needed.
-    void ensureCovers(const QRectF &area);
+    // Returns false (leaving the canvas unchanged) when growing would need an absurdly
+    // large image or the allocation fails; callers must then skip painting.
+    bool ensureCovers(const QRectF &area);
 };
 
 struct ArtContent {
