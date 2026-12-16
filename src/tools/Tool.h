@@ -81,6 +81,17 @@ public:
     // Canvas draws a circle of this diameter (stage units) at the pointer; 0 = none.
     virtual double brushCursorSize() const { return 0; }
 
+    // Brush-like tools expose their size (stage pixels) and opacity (0..1)
+    // for the tool sliders next to the canvas, quick resize and shortcuts.
+    // Setters emit optionsChanged() so every view of the options updates.
+    virtual bool hasBrushSize() const { return false; }
+    virtual double brushSize() const { return 0; }
+    virtual void setBrushSize(double) {}
+    virtual double brushSizeMaximum() const { return 500; }
+    virtual bool hasBrushOpacity() const { return false; }
+    virtual double brushOpacity() const { return 1; }
+    virtual void setBrushOpacity(double) {}
+
     virtual void activate() { }
     virtual void deactivate() { }
     virtual void press(const ToolEvent &) { }
