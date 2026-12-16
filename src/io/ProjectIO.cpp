@@ -317,7 +317,7 @@ namespace {
     LayerEffect effectFromJson(const QJsonObject &o)
     {
         LayerEffect e = LayerEffect::create(LayerEffect::Type(
-            std::clamp(o.value("type").toInt(), 0, int(LayerEffect::Type::Posterize))));
+            std::clamp(o.value("type").toInt(), 0, int(LayerEffect::Type::ColourOverride))));
         e.enabled = o.value("enabled").toBool(true);
         const QJsonObject params = o.value("params").toObject();
         for (auto it = params.begin(); it != params.end(); ++it) {

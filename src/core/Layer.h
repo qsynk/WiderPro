@@ -28,6 +28,9 @@ struct ParamSpec {
         Color,
         Bool,
         Choice, // QString value, one of `choices`
+        Curve, // QVariantList of [x, y] points in 0..1 (core/EffectParams.h), a ResponseCurve
+        Layer, // Another layer's uid as a string (picker in the effects UI); "" = none
+        ColorMap, // QVariantList of colour override pairs (core/EffectParams.h)
     };
     QString key;
     QString label;
@@ -110,6 +113,15 @@ struct LayerEffect {
         ColorGrade, // params: lift, gamma, gain (colours), saturation, temperature, tint
         Outline, // Line around the alpha edge. params: width, color
         Posterize, // params: levels
+        // Colour adjustments, blurs and scene-driven effects (appended: saved to files)
+        ToneCurve, // params: master, red, green, blue (curves)
+        Levels, // params: channel (0 RGB, 1 R, 2 G, 3 B), inBlack, inWhite, gamma, outBlack, outWhite
+        ColorBalance, // params: shadows/midtones/highlights x CR/MG/YB (-100..100), preserveLuminosity
+        RadialBlur, // Zoom blur. params: centerX, centerY (stage), amount (%), quality
+        SpinBlur, // params: centerX, centerY (stage), angle (degrees), quality
+        MatteTone, // Tone / highlight driven by a matte layer. params: matte (layer uid), mode
+                   // (0 tone, 1 highlight), color, opacity, softness
+        ColourOverride, // Remaps palette colours while drawing. params: pairs, tolerance
     };
     Type type = Type::Blur;
     bool enabled = true;
@@ -119,6 +131,9 @@ struct LayerEffect {
     static LayerEffect create(Type t); // With sensible default params
     static QVector<ParamSpec> paramSpecs(Type t);
     static QVector<Type> allTypes();
+    // Effects that act on a rendered image (everything but the two that need
+    // the scene or the drawing itself: MatteTone and ColourOverride).
+    static bool isImageEffect(Type t);
 };
 
 // Layer mask (Clip Studio / Photoshop style). `outsideVisible` is the mask's

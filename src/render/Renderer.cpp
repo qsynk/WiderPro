@@ -1,6 +1,8 @@
 #include "render/Renderer.h"
 
 #include "render/AlphaLock.h"
+#include "render/ColorOverride.h"
+#include "core/EffectParams.h"
 
 #include "geom/StrokeGeometry.h"
 #include "render/Effects.h"
@@ -170,6 +172,27 @@ namespace {
         return std::sqrt(std::abs(t.determinant()));
     }
 
+    // Bitmap with the colour override applied, remembered per thread: the
+    // source image and the map decide the key.
+    const QImage &overriddenBitmap(const QImage &src, const ColorOverrideMap &map)
+    {
+        thread_local QCache<quint64, QImage> cache(96 * 1024 * 1024);
+        size_t h = qHashMulti(size_t(src.cacheKey()), map.tolerance);
+        for (const ColorOverrideMap::BitmapPair &bp : map.bitmap)
+            h = qHashMulti(h, bp.from, bp.to.rgba());
+        const quint64 key = quint64(h);
+        if (QImage *hit = cache.object(key))
+            return *hit;
+        auto *img = new QImage(map.remapBitmap(src));
+        const int cost = int(std::min<qsizetype>(img->sizeInBytes(), 90 * 1024 * 1024));
+        cache.insert(key, img, cost);
+        if (QImage *stored = cache.object(key))
+            return *stored;
+        thread_local QImage fallback;
+        fallback = map.remapBitmap(src);
+        return fallback;
+    }
+
 } // namespace
 
 void Renderer::drawArt(
@@ -202,13 +225,35 @@ void Renderer::drawArt(
         }
     }
 
+    // The colour (or swatch) an art colour id is drawn with.
+    struct Resolved {
+        ColorId id;
+        std::optional<QColor> fixed;
+    };
+    auto resolveColor = [&style](ColorId id) {
+        Resolved r { id, std::nullopt };
+        if (style.colorOverride) {
+            const auto it = style.colorOverride->byId.constFind(id);
+            if (it != style.colorOverride->byId.cend()) {
+                if (it->toId)
+                    r.id = it->toId;
+                else
+                    r.fixed = it->color;
+            }
+        }
+        return r;
+    };
+
     p.save();
     p.setPen(Qt::NoPen);
 
     if (!style.outlineOnly && !art.bitmap.isNull() && !outside(art.bitmap.bounds())) {
         p.setOpacity(p.opacity() * style.opacity);
+        const QImage &bitmapImage = style.colorOverride && style.colorOverride->remapsBitmaps()
+            ? overriddenBitmap(art.bitmap.image, *style.colorOverride)
+            : art.bitmap.image;
         if (style.tint) {
-            QImage tinted = art.bitmap.image;
+            QImage tinted = bitmapImage;
             QPainter tp(&tinted);
             tp.setCompositionMode(QPainter::CompositionMode_SourceIn);
             tp.fillRect(tinted.rect(), *style.tint);
@@ -216,7 +261,7 @@ void Renderer::drawArt(
             p.drawImage(art.bitmap.bounds(), tinted);
         } else {
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            p.drawImage(art.bitmap.bounds(), art.bitmap.image);
+            p.drawImage(art.bitmap.bounds(), bitmapImage);
         }
         p.setOpacity(p.opacity() / std::max(style.opacity, 0.001));
     }
@@ -232,7 +277,8 @@ void Renderer::drawArt(
             if (style.tint)
                 p.setBrush(withAlpha(*style.tint, style.opacity));
             else {
-                QBrush b = palettes.brushOf(fill.color, path.boundingRect());
+                const Resolved rc = resolveColor(fill.color);
+                QBrush b = rc.fixed ? QBrush(*rc.fixed) : palettes.brushOf(rc.id, path.boundingRect());
                 if (style.opacity < 1.0) {
                     if (b.style() == Qt::SolidPattern)
                         b.setColor(withAlpha(b.color(), style.opacity));
@@ -267,9 +313,10 @@ void Renderer::drawArt(
         const QPainterPath &outline = cachedOutline(s);
         if (outside(outline.controlPointRect())) // Exact box, cached per outline
             continue;
-        QColor c = style.tint ? *style.tint : palettes.colorOf(s.color);
-        if (!style.tint) {
-            if (const Swatch *sw = palettes.resolve(s.color);
+        const Resolved rc = resolveColor(s.color);
+        QColor c = style.tint ? *style.tint : (rc.fixed ? *rc.fixed : palettes.colorOf(rc.id));
+        if (!style.tint && !rc.fixed) {
+            if (const Swatch *sw = palettes.resolve(rc.id);
                 sw && sw->type != Swatch::Type::Solid) {
                 QBrush b = sw->brush(outline.boundingRect());
                 p.setOpacity(p.opacity() * style.opacity * s.opacity);
@@ -339,10 +386,13 @@ namespace {
             && (device->devType() == QInternal::Image || device->devType() == QInternal::Widget);
     }
 
+    // Effects that need an offscreen image. Colour Override does not: it
+    // changes the colours the layer is drawn with.
     bool hasEnabledEffects(const Layer &l)
     {
-        return std::any_of(
-            l.effects.begin(), l.effects.end(), [](const LayerEffect &e) { return e.enabled; });
+        return std::any_of(l.effects.begin(), l.effects.end(), [](const LayerEffect &e) {
+            return e.enabled && e.type != LayerEffect::Type::ColourOverride;
+        });
     }
 
 } // namespace
@@ -409,7 +459,8 @@ QImage Renderer::renderIsolated(
     QPainter &p, const Scene &scene, const Layer &layer, int frame, const Options &options)
 {
     QPaintDevice *device = p.device();
-    if (!layer.visible || skippedInOutput(layer, options) || !canComposite(device))
+    if (!(layer.visible || options.ignoreVisibility)
+        || (skippedInOutput(layer, options) && !options.ignoreVisibility) || !canComposite(device))
         return {};
     const QTransform stageToDevice = p.transform();
     const qreal dpr = device->devicePixelRatioF();
@@ -427,9 +478,7 @@ QImage Renderer::renderIsolated(
         }
         if (options.applyEffects) {
             const double ppu = std::sqrt(std::abs(stageToDevice.determinant())) * dpr;
-            for (const LayerEffect &e : layer.effects)
-                if (e.enabled)
-                    applyEffect(img, e, ppu, frame);
+            applyLayerEffects(img, layer, scene, frame, options, stageToDevice, p.renderHints(), ppu);
         }
     } else if (layer.type == LayerType::Generator) {
         if (options.filter && !options.filter(layer))
@@ -444,9 +493,7 @@ QImage Renderer::renderIsolated(
         }
         if (options.applyEffects) {
             const double ppu = std::sqrt(std::abs(stageToDevice.determinant())) * dpr;
-            for (const LayerEffect &e : layer.effects)
-                if (e.enabled)
-                    applyEffect(img, e, ppu, frame);
+            applyLayerEffects(img, layer, scene, frame, options, stageToDevice, p.renderHints(), ppu);
         }
     } else if (layer.type == LayerType::Drawing) {
         if (options.filter && !options.filter(layer))
@@ -462,15 +509,19 @@ QImage Renderer::renderIsolated(
             lp.setTransform(layerToDevice);
             DrawingStyle style;
             style.showInvisible = options.showInvisible;
+            ColorOverrideMap overrides;
+            if (options.applyEffects) {
+                overrides = ColorOverrideMap::of(layer, scene.palettes);
+                if (!overrides.isEmpty())
+                    style.colorOverride = &overrides;
+            }
             const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
             drawCel(lp, layer, *drawing, scene.palettes, style, options.output,
                 options.includeRoughs, isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
         }
         if (options.applyEffects) {
             const double ppu = transformScale(layerToDevice) * dpr;
-            for (const LayerEffect &e : layer.effects)
-                if (e.enabled)
-                    applyEffect(img, e, ppu, frame);
+            applyLayerEffects(img, layer, scene, frame, options, stageToDevice, p.renderHints(), ppu);
         }
     } else {
         return {}; // Adjustment layers draw nothing themselves
@@ -479,6 +530,53 @@ QImage Renderer::renderIsolated(
         applyMask(img, *layer.mask,
             (layer.mask->linked ? layer.worldTransform(frame) : QTransform()) * stageToDevice);
     return img;
+}
+
+void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene &scene, int frame,
+    const Options &options, const QTransform &stageToDevice, QPainter::RenderHints hints,
+    double ppu)
+{
+    const qreal dpr = image.devicePixelRatio();
+    const QTransform stageToPixel = stageToDevice * QTransform::fromScale(dpr, dpr);
+    // Matte layers being rendered right now: a matte that reads itself (directly
+    // or through another matte) is skipped instead of recursing.
+    thread_local std::vector<Uid> active;
+    for (const LayerEffect &e : owner.effects) {
+        if (!e.enabled)
+            continue;
+        if (e.type == LayerEffect::Type::MatteTone) {
+            const Uid matteUid = matteLayerOf(e);
+            const Layer *matte = matteUid ? scene.findLayer(matteUid) : nullptr;
+            if (!matte || matte == &owner
+                || std::find(active.begin(), active.end(), matteUid) != active.end()
+                || active.size() >= 4)
+                continue;
+            // The matte is drawn for this purpose even when hidden or a draft;
+            // nothing else of the view (filter, light table) applies to it.
+            Options mo = options;
+            mo.filter = {};
+            mo.focusLayer = 0;
+            mo.otherLayersOpacity = 1.0;
+            mo.ignoreVisibility = true;
+            mo.drawBackground = false;
+            QImage probe(image.size(), QImage::Format_ARGB32_Premultiplied);
+            probe.setDevicePixelRatio(dpr);
+            QImage matteImg;
+            active.push_back(owner.uid);
+            {
+                QPainter mp(&probe);
+                mp.setRenderHints(hints);
+                mp.setTransform(stageToDevice);
+                matteImg = renderIsolated(mp, scene, *matte, frame, mo);
+            }
+            active.pop_back();
+            if (matteImg.isNull())
+                continue;
+            applyMatteTone(image, matteImg, e, ppu, matte->worldOpacity(frame));
+            continue;
+        }
+        applyEffect(image, e, ppu, frame, &stageToPixel);
+    }
 }
 
 void Renderer::drawClipGroup(QPainter &p, const Scene &scene, const Layer &parent, size_t baseIndex,
@@ -518,9 +616,7 @@ void Renderer::drawClipGroup(QPainter &p, const Scene &scene, const Layer &paren
             if (!options.applyEffects || !hasEnabledEffects(*c))
                 continue;
             const QImage before = group;
-            for (const LayerEffect &e : c->effects)
-                if (e.enabled)
-                    applyEffect(group, e, ppu, frame);
+            applyLayerEffects(group, *c, scene, frame, options, p.transform(), p.renderHints(), ppu);
             if (own < 0.999) {
                 QImage mixed = before;
                 QPainter mp(&mixed);
@@ -585,9 +681,7 @@ void Renderer::drawChildren(QPainter &p, const Scene &scene, const Layer &parent
         QImage &acc = *accumulator;
         const QImage before = acc;
         const double ppu = std::sqrt(std::abs(t.determinant())) * acc.devicePixelRatio();
-        for (const LayerEffect &e : child.effects)
-            if (e.enabled)
-                applyEffect(acc, e, ppu, frame);
+        applyLayerEffects(acc, child, scene, frame, options, t, hints, ppu);
         const double amount = child.worldOpacity(frame) * opacityFactor;
         if (amount < 0.999) {
             QImage mixed = before;
@@ -705,6 +799,12 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     if (!needsOffscreen || !canComposite(p.device())) {
         DrawingStyle style;
         style.showInvisible = options.showInvisible;
+        ColorOverrideMap overrides;
+        if (options.applyEffects) {
+            overrides = ColorOverrideMap::of(layer, scene.palettes);
+            if (!overrides.isEmpty())
+                style.colorOverride = &overrides;
+        }
         const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
         p.save();
         p.setTransform(layer.worldTransform(frame) * p.transform());
@@ -854,7 +954,8 @@ namespace {
         case LayerType::Drawing:
             if (options.filter && !options.filter(layer))
                 return true;
-            if (options.applyEffects && hasEnabledEffects(layer))
+            // Effects (a matte one reads another layer too) need offscreen images.
+            if (options.applyEffects && (hasEnabledEffects(layer) || layerReadsOtherLayers(layer)))
                 return false;
             return layer.blend == BlendMode::Normal;
         default:
@@ -1072,9 +1173,10 @@ void Renderer::boxBlur(QImage &image, int radius)
     fx::boxBlur(image, radius, radius, 3);
 }
 
-void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu, int frame)
+void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu, int frame,
+    const QTransform *stageToPixel)
 {
-    if (applyExtendedEffect(image, effect, ppu, frame))
+    if (applyExtendedEffect(image, effect, ppu, frame, stageToPixel))
         return;
     const auto num = [&](const char *key, double def) {
         return effect.params.value(QLatin1String(key), def).toDouble();

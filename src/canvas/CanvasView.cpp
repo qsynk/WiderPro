@@ -1,4 +1,5 @@
 #include "canvas/CanvasView.h"
+#include "core/EffectParams.h"
 
 #include "app/Preferences.h"
 #include "app/pen/PenEventMapping.h"
@@ -327,6 +328,11 @@ bool CanvasView::canSplitAround(const Layer *layer) const
     // together, so they cannot be split apart.
     if (layer->clipToBelow || layer->isClipBase())
         return false;
+    // A layer with a matte effect reads another layer: editing the matte (or
+    // any layer) while another is current would leave the cached halves of
+    // the split showing the old matte. Never split while such effects exist.
+    if (m_doc->scene().root && treeReadsOtherLayers(*m_doc->scene().root))
+        return false;
     for (const Layer *p = layer->parent; p; p = p->parent)
         if (p->blend != BlendMode::Normal || p->hasActiveMask() || p->clipToBelow
             || p->isClipBase()
@@ -559,7 +565,8 @@ void CanvasView::renderScene()
     // the split (see canSplitAround).
     if (m_split && !m_dirty && !viewChangedSinceLastRender && current
         && m_splitLayer == current->uid && m_below.size() == px
-        && current->blend == BlendMode::Normal && !m_doc->onionSkin().allLayers) {
+        && current->blend == BlendMode::Normal && !m_doc->onionSkin().allLayers
+        && !treeReadsOtherLayers(*scene.root)) {
         ensure(m_current);
         m_current.fill(Qt::transparent);
         QPainter p;

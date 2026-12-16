@@ -1,6 +1,7 @@
 #include "canvas/LayerRunCache.h"
 
 #include "core/Document.h"
+#include "core/EffectParams.h"
 #include "render/Effects.h"
 
 #include <QPainter>
@@ -43,6 +44,10 @@ namespace {
                 return false;
         if (!leaf.visible)
             return true; // Draws nothing
+        // A matte effect makes the look depend on another layer, whose
+        // changes do not touch this layer's generation: always drawn live.
+        if (layerReadsOtherLayers(leaf))
+            return false;
         // The layer's own effects apply to its own pixels before it is
         // composited, so a run holding it still equals drawing it directly,
         // as long as no effect changes with the frame.

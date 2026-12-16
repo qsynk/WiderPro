@@ -1,5 +1,6 @@
 #include "render/Effects.h"
 
+#include "core/EffectParams.h"
 #include "render/fx/FxUtil.h"
 
 #include <QCoreApplication>
@@ -484,6 +485,261 @@ namespace {
         });
     }
 
+
+    // ---- Colour adjustments ---------------------------------------------------
+
+    // Calls f(r, g, b) on the straight (unpremultiplied) colour of every
+    // non-transparent pixel and stores the result premultiplied again.
+    template <class F> void mapStraight(QImage &img, F f)
+    {
+        parallelRows(img.height(), [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                uint32_t *d = rowOf(img, y);
+                for (int x = 0; x < img.width(); ++x) {
+                    const uint32_t c = d[x];
+                    const int a = qAlpha(c);
+                    if (a == 0)
+                        continue;
+                    int r = qRed(c), g = qGreen(c), b = qBlue(c);
+                    if (a != 255) {
+                        r = std::min(255, (r * 255 + a / 2) / a);
+                        g = std::min(255, (g * 255 + a / 2) / a);
+                        b = std::min(255, (b * 255 + a / 2) / a);
+                    }
+                    f(r, g, b);
+                    d[x] = a == 255 ? qRgba(r, g, b, 255)
+                                    : qRgba(mul255(r, a), mul255(g, a), mul255(b, a), a);
+                }
+            }
+        });
+    }
+
+    void toneCurve(QImage &img, const Params &p)
+    {
+        const ResponseCurve master = curveFromVariant(p.e.params.value(QStringLiteral("master")));
+        const ResponseCurve chans[3] = { curveFromVariant(p.e.params.value(QStringLiteral("red"))),
+            curveFromVariant(p.e.params.value(QStringLiteral("green"))),
+            curveFromVariant(p.e.params.value(QStringLiteral("blue"))) };
+        if (master.isLinear() && chans[0].isLinear() && chans[1].isLinear() && chans[2].isLinear())
+            return;
+        // Channel curve first, then the master curve.
+        uint8_t lut[3][256];
+        for (int c = 0; c < 3; ++c)
+            for (int i = 0; i < 256; ++i)
+                lut[c][i] = uint8_t(std::clamp(
+                    int(std::lround(master.map(chans[c].map(i / 255.0)) * 255.0)), 0, 255));
+        mapStraight(img, [&](int &r, int &g, int &b) {
+            r = lut[0][r];
+            g = lut[1][g];
+            b = lut[2][b];
+        });
+    }
+
+    void levels(QImage &img, const Params &p)
+    {
+        const int channel = std::clamp(int(std::lround(p.num("channel", 0))), 0, 3);
+        const double inB = std::clamp(p.num("inBlack", 0), 0.0, 254.0);
+        const double inW = std::clamp(p.num("inWhite", 255), inB + 1.0, 255.0);
+        const double gamma = std::clamp(p.num("gamma", 1.0), 0.1, 10.0);
+        const double outB = std::clamp(p.num("outBlack", 0), 0.0, 255.0);
+        const double outW = std::clamp(p.num("outWhite", 255), 0.0, 255.0);
+        uint8_t lut[256];
+        for (int i = 0; i < 256; ++i) {
+            const double v = std::clamp((i - inB) / (inW - inB), 0.0, 1.0);
+            const double o = outB + std::pow(v, 1.0 / gamma) * (outW - outB);
+            lut[i] = uint8_t(std::clamp(int(std::lround(o)), 0, 255));
+        }
+        mapStraight(img, [&](int &r, int &g, int &b) {
+            if (channel == 0 || channel == 1)
+                r = lut[r];
+            if (channel == 0 || channel == 2)
+                g = lut[g];
+            if (channel == 0 || channel == 3)
+                b = lut[b];
+        });
+    }
+
+    // Weights of the shadow, midtone and highlight ranges at channel value v
+    // (0..1), each reaching 0.7 at its peak.
+    struct ToneWeights {
+        double shadows, midtones, highlights;
+    };
+    inline ToneWeights toneWeights(double v)
+    {
+        constexpr double a = 0.25, b = 1.0 / 3.0, scale = 0.7;
+        const double s = std::clamp((v - b) / -a + 0.5, 0.0, 1.0) * scale;
+        const double m = std::clamp((v - b) / a + 0.5, 0.0, 1.0)
+            * std::clamp((v + b - 1.0) / -a + 0.5, 0.0, 1.0) * scale;
+        const double h = std::clamp((v + b - 1.0) / a + 0.5, 0.0, 1.0) * scale;
+        return { s, m, h };
+    }
+
+    inline double hslLightness(double r, double g, double b)
+    {
+        return (std::max({ r, g, b }) + std::min({ r, g, b })) * 0.5;
+    }
+
+    // Sets the HSL lightness of (r, g, b) to `l` keeping hue and saturation.
+    void setLightness(double &r, double &g, double &b, double l)
+    {
+        const double mx = std::max({ r, g, b }), mn = std::min({ r, g, b });
+        const double d = mx - mn;
+        double h = 0, s = 0;
+        const double l0 = (mx + mn) * 0.5;
+        if (d > 1e-9) {
+            s = l0 > 0.5 ? d / (2.0 - mx - mn) : d / (mx + mn);
+            if (mx == r)
+                h = (g - b) / d + (g < b ? 6.0 : 0.0);
+            else if (mx == g)
+                h = (b - r) / d + 2.0;
+            else
+                h = (r - g) / d + 4.0;
+            h /= 6.0;
+        }
+        if (s <= 0.0) {
+            r = g = b = l;
+            return;
+        }
+        const double q = l < 0.5 ? l * (1.0 + s) : l + s - l * s;
+        const double pp = 2.0 * l - q;
+        auto chan = [&](double t) {
+            t = std::fmod(t + 1.0, 1.0);
+            if (t < 1.0 / 6.0)
+                return pp + (q - pp) * 6.0 * t;
+            if (t < 0.5)
+                return q;
+            if (t < 2.0 / 3.0)
+                return pp + (q - pp) * (2.0 / 3.0 - t) * 6.0;
+            return pp;
+        };
+        r = chan(h + 1.0 / 3.0);
+        g = chan(h);
+        b = chan(h - 1.0 / 3.0);
+    }
+
+    void colorBalance(QImage &img, const Params &p)
+    {
+        // [range][channel]: cyan-red, magenta-green, yellow-blue
+        static const char *const keys[3][3] = { { "shadowsCR", "shadowsMG", "shadowsYB" },
+            { "midtonesCR", "midtonesMG", "midtonesYB" },
+            { "highlightsCR", "highlightsMG", "highlightsYB" } };
+        double amount[3][3];
+        bool any = false;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c) {
+                amount[r][c] = std::clamp(p.num(keys[r][c], 0.0), -100.0, 100.0) / 100.0;
+                any = any || amount[r][c] != 0.0;
+            }
+        if (!any)
+            return;
+        const bool preserve = p.flag("preserveLuminosity", true);
+        // Offset added to a channel value, per channel and input value.
+        float add[3][256];
+        for (int c = 0; c < 3; ++c)
+            for (int i = 0; i < 256; ++i) {
+                const ToneWeights w = toneWeights(i / 255.0);
+                add[c][i] = float(amount[0][c] * w.shadows + amount[1][c] * w.midtones
+                    + amount[2][c] * w.highlights);
+            }
+        mapStraight(img, [&](int &ri, int &gi, int &bi) {
+            double r = ri / 255.0, g = gi / 255.0, b = bi / 255.0;
+            const double l0 = hslLightness(r, g, b);
+            r = std::clamp(r + add[0][ri], 0.0, 1.0);
+            g = std::clamp(g + add[1][gi], 0.0, 1.0);
+            b = std::clamp(b + add[2][bi], 0.0, 1.0);
+            if (preserve)
+                setLightness(r, g, b, l0);
+            ri = clamp255(int(std::lround(r * 255.0)));
+            gi = clamp255(int(std::lround(g * 255.0)));
+            bi = clamp255(int(std::lround(b * 255.0)));
+        });
+    }
+
+    // ---- Radial and spin blur ---------------------------------------------------
+
+    // Bilinear sample of a premultiplied image at continuous pixel coordinates
+    // (pixel centres at +0.5); outside the image is transparent. Adds
+    // weight * (a, r, g, b) to acc.
+    inline void accumulateBilinear(const QImage &src, int w, int h, float px, float py, float acc[4])
+    {
+        const float fx = px - 0.5f, fy = py - 0.5f;
+        const float flx = std::floor(fx), fly = std::floor(fy);
+        const int x0 = int(flx), y0 = int(fly);
+        const float tx = fx - flx, ty = fy - fly;
+        const float wgt[4] = { (1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty };
+        for (int k = 0; k < 4; ++k) {
+            const int x = x0 + (k & 1), y = y0 + (k >> 1);
+            if (x < 0 || y < 0 || x >= w || y >= h)
+                continue;
+            const uint32_t c = rowOf(src, y)[x];
+            acc[0] += wgt[k] * qAlpha(c);
+            acc[1] += wgt[k] * qRed(c);
+            acc[2] += wgt[k] * qGreen(c);
+            acc[3] += wgt[k] * qBlue(c);
+        }
+    }
+
+    // Most samples per pixel, by quality (draft, good, best).
+    constexpr int kBlurSamples[3] = { 8, 20, 48 };
+
+    // Shared by radial (zoom) and spin blur: each output pixel averages samples
+    // taken along a ray through the centre (radial) or an arc around it (spin).
+    void centreBlur(QImage &img, const Params &p, double ppu, const QTransform *s2p, bool spin)
+    {
+        const int w = img.width(), h = img.height();
+        const QPointF stageCentre(p.num("centerX", 0), p.num("centerY", 0));
+        const QPointF c = s2p ? s2p->map(stageCentre)
+                              : QPointF(w * 0.5, h * 0.5) + stageCentre * ppu;
+        const int quality = std::clamp(int(std::lround(p.num("quality", 1))), 0, 2);
+        // Extent: zoom fraction of the distance, or the arc angle in radians.
+        const double extent = spin ? qDegreesToRadians(std::clamp(p.num("angle", 20), 0.0, 180.0))
+                                   : std::clamp(p.num("amount", 20), 0.0, 100.0) / 100.0;
+        if (extent <= 0.0 || w == 0 || h == 0)
+            return;
+        double maxR = 0;
+        for (const QPointF &corner : { QPointF(0, 0), QPointF(w, 0), QPointF(0, h), QPointF(w, h) })
+            maxR = std::max(maxR, std::hypot(corner.x() - c.x(), corner.y() - c.y()));
+        // Pixels the farthest sample moves; no point taking more samples than that.
+        const double travel = extent * maxR;
+        if (travel < 0.5)
+            return;
+        const int n = std::clamp(int(std::ceil(travel)), 2, kBlurSamples[quality]);
+        const size_t count = size_t(n);
+        std::vector<float> cs(count), sn(count), sc(count);
+        for (int i = 0; i < n; ++i) {
+            const double t = double(i) / (n - 1) - 0.5;
+            sc[size_t(i)] = float(1.0 + extent * t); // Radial scale
+            cs[size_t(i)] = float(std::cos(extent * t)); // Spin rotation
+            sn[size_t(i)] = float(std::sin(extent * t));
+        }
+        const QImage src = img.copy();
+        const float cx = float(c.x()), cy = float(c.y());
+        const float inv = 1.0f / float(n);
+        parallelRows(h, [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                uint32_t *d = rowOf(img, y);
+                for (int x = 0; x < w; ++x) {
+                    const float vx = x + 0.5f - cx, vy = y + 0.5f - cy;
+                    float acc[4] = { 0, 0, 0, 0 };
+                    for (int i = 0; i < n; ++i) {
+                        float qx, qy;
+                        if (spin) {
+                            qx = cx + vx * cs[size_t(i)] - vy * sn[size_t(i)];
+                            qy = cy + vx * sn[size_t(i)] + vy * cs[size_t(i)];
+                        } else {
+                            qx = cx + vx * sc[size_t(i)];
+                            qy = cy + vy * sc[size_t(i)];
+                        }
+                        accumulateBilinear(src, w, h, qx, qy, acc);
+                    }
+                    const int a = std::clamp(int(acc[0] * inv + 0.5f), 0, 255);
+                    d[x] = qRgba(std::min(a, int(acc[1] * inv + 0.5f)),
+                        std::min(a, int(acc[2] * inv + 0.5f)), std::min(a, int(acc[3] * inv + 0.5f)), a);
+                }
+            }
+        });
+    }
+
     // Felzenszwalb squared Euclidean distance transform, one dimension.
     void edt1d(const float *f, float *d, int n, int *v, float *z)
     {
@@ -632,6 +888,13 @@ bool effectChangesOverTime(const LayerEffect &effect)
     case T::ColorGrade:
     case T::Outline:
     case T::Posterize:
+    case T::ToneCurve:
+    case T::Levels:
+    case T::ColorBalance:
+    case T::RadialBlur:
+    case T::SpinBlur:
+    case T::MatteTone: // Depends on another layer, which the caches handle (layerReadsOtherLayers)
+    case T::ColourOverride:
         return false;
     case T::FilmGrain:
         return effect.params.value(QStringLiteral("animated"), true).toBool();
@@ -639,7 +902,8 @@ bool effectChangesOverTime(const LayerEffect &effect)
     return true;
 }
 
-bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame)
+bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame,
+    const QTransform *stageToPixel)
 {
     using T = LayerEffect::Type;
     switch (effect.type) {
@@ -653,7 +917,15 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
     case T::ColorGrade:
     case T::Outline:
     case T::Posterize:
+    case T::ToneCurve:
+    case T::Levels:
+    case T::ColorBalance:
+    case T::RadialBlur:
+    case T::SpinBlur:
         break;
+    case T::MatteTone:
+    case T::ColourOverride:
+        return true; // Not image filters: the renderer applies them (needs scene / drawing)
     default:
         return false;
     }
@@ -694,10 +966,73 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
     case T::Posterize:
         posterize(image, p);
         break;
+    case T::ToneCurve:
+        toneCurve(image, p);
+        break;
+    case T::Levels:
+        levels(image, p);
+        break;
+    case T::ColorBalance:
+        colorBalance(image, p);
+        break;
+    case T::RadialBlur:
+        centreBlur(image, p, ppu, stageToPixel, false);
+        break;
+    case T::SpinBlur:
+        centreBlur(image, p, ppu, stageToPixel, true);
+        break;
     default:
         break;
     }
     return true;
+}
+
+void applyMatteTone(QImage &image, const QImage &matteIn, const LayerEffect &effect,
+    double pixelsPerUnit, double matteOpacity)
+{
+    if (image.isNull() || matteIn.size() != image.size())
+        return;
+    ensurePremultiplied(image);
+    image.detach();
+    const Params p { effect };
+    const double ppu = pixelsPerUnit > 0 ? pixelsPerUnit : 1.0;
+    QImage matte = matteIn;
+    ensurePremultiplied(matte);
+    matte.detach();
+    const double softness = std::clamp(p.num("softness", 0), 0.0, 400.0) * ppu;
+    if (!blurIsNoop(softness))
+        blur(matte, softness);
+    const QColor col = p.col("color", QColor(90, 100, 160));
+    const bool highlight = choiceParam(effect.params, QStringLiteral("mode"),
+                               { QStringLiteral("tone"), QStringLiteral("highlight") }, 0)
+        == 1;
+    const double strength = std::clamp(p.num("opacity", 1.0), 0.0, 1.0) * col.alphaF()
+        * std::clamp(matteOpacity, 0.0, 1.0);
+    if (strength <= 0.0)
+        return;
+    const int cr = col.red(), cg = col.green(), cb = col.blue();
+    parallelRows(image.height(), [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            uint32_t *d = rowOf(image, y);
+            const uint32_t *m = rowOf(matte, y);
+            for (int x = 0; x < image.width(); ++x) {
+                const int ma = qAlpha(m[x]);
+                const uint32_t c = d[x];
+                const int a = qAlpha(c);
+                if (ma == 0 || a == 0)
+                    continue;
+                const double k = ma / 255.0 * strength;
+                // Premultiplied channels: tone scales them by the shadow colour,
+                // highlight screens the colour in (over the pixel's own alpha).
+                auto mix = [&](int pc, int tone) {
+                    const double t = tone / 255.0;
+                    const double v = highlight ? pc + k * t * (a - pc) : pc * (1.0 - k + k * t);
+                    return std::clamp(int(std::lround(v)), 0, a);
+                };
+                d[x] = qRgba(mix(qRed(c), cr), mix(qGreen(c), cg), mix(qBlue(c), cb), a);
+            }
+        }
+    });
 }
 
 } // namespace wp
