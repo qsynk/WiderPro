@@ -96,6 +96,7 @@ void PlaybackController::stop()
         return;
     m_timer.stop();
     m_playing = false;
+    emit layerFrameOverride(0, -1);
     emit playingChanged(false);
 }
 
@@ -119,7 +120,15 @@ void PlaybackController::tick()
         }
         frame = a + (frame - a) % std::max(1, span);
     }
-    m_doc->setCurrentFrame(filteredFrame(frame));
+    // Only the current layer flips by the filter; the playhead (camera, other
+    // layers, audio) follows the real frame.
+    const Layer *cur = m_doc->currentLayer();
+    const int shown = filteredFrame(frame);
+    if (cur && shown != frame)
+        emit layerFrameOverride(cur->uid, shown);
+    else
+        emit layerFrameOverride(0, -1);
+    m_doc->setCurrentFrame(frame);
 }
 
 void PlaybackController::nextFrame()

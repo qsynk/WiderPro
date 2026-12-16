@@ -237,6 +237,113 @@ private slots:
         QCOMPARE(pb.filteredFrame(2), 2);
     }
 
+    Layer *addCells(Document &doc, const QString &name, const QVector<std::pair<int, QString>> &runs)
+    {
+        Layer *b = doc.addLayer(LayerType::Drawing, name);
+        for (const auto &r : runs) {
+            Drawing d;
+            d.name = r.second;
+            doc.setDrawing(b->uid, d, QStringLiteral("d"));
+            doc.exposeDrawing(b->uid, r.first, r.first, r.second);
+        }
+        return b;
+    }
+
+    void rippleShrinkAllLayersKeepsOtherExposures()
+    {
+        Document doc;
+        Layer *a = setup(doc, { "1", "1", "1", "2" });
+        Layer *b = addCells(doc, "B", { { 0, "x" }, { 2, "y" }, { 3, "y" } });
+        doc.undoStack()->clear();
+        const Uid ua = a->uid, ub = b->uid;
+        // Shorten A's first cel from frames 0..2 to 0..0: B has a blank at 1 and "y" at 2.
+        QVERIFY(doc.rippleCel(ua, 0, 0, true));
+        QCOMPARE(doc.undoStack()->count(), 1);
+        QCOMPARE(cellsOf(doc.scene().findLayer(ua), 4), (QStringList { "1", "2", "", "" }));
+        // The blank is dropped, both "y" cells survive.
+        QCOMPARE(cellsOf(doc.scene().findLayer(ub), 4), (QStringList { "x", "y", "y", "" }));
+        doc.undoStack()->undo();
+        QCOMPARE(cellsOf(doc.scene().findLayer(ub), 4), (QStringList { "x", "", "y", "y" }));
+    }
+
+    void rippleLengthenAllLayersDoesNotSplitHold()
+    {
+        Document doc;
+        Layer *a = setup(doc, { "1", "2" });
+        Layer *b = addCells(doc, "B", { { 0, "y" }, { 1, "y" }, { 2, "y" } });
+        const Uid ua = a->uid, ub = b->uid;
+        QVERIFY(doc.rippleCel(ua, 0, 1, true));
+        QCOMPARE(cellsOf(doc.scene().findLayer(ua), 4), (QStringList { "1", "1", "2", "" }));
+        QCOMPARE(cellsOf(doc.scene().findLayer(ub), 4), (QStringList { "y", "y", "y", "y" }));
+    }
+
+    void flipStopsOnFrameLayerAndDocumentChange()
+    {
+        Document doc;
+        Layer *l = setup(doc, { "1", "2", "3", "4" });
+        doc.addLayer(LayerType::Drawing, QStringLiteral("Other"));
+        doc.setCurrentLayer(l->uid);
+        doc.setCurrentFrame(1);
+        CanvasView canvas(&doc);
+        canvas.resize(400, 300);
+        FlipSettings s;
+        s.before = 1;
+        s.after = 1;
+        QVERIFY(canvas.startFlip(s));
+        doc.setCurrentFrame(2);
+        QVERIFY(!canvas.isFlipping());
+        QVERIFY(canvas.startFlip(s));
+        for (Layer *o : doc.scene().drawingLayers())
+            if (o != l) {
+                doc.setCurrentLayer(o->uid);
+                break;
+            }
+        QVERIFY(!canvas.isFlipping());
+        doc.setCurrentLayer(l->uid);
+        QVERIFY(canvas.startFlip(s));
+        doc.resetScene(std::make_unique<Scene>());
+        QVERIFY(!canvas.isFlipping());
+    }
+
+    void filteredPlaybackKeepsPlayheadAndFlipsOnlyTheLayer()
+    {
+        Document doc;
+        PlaybackController pb(&doc);
+        Layer *l = setup(doc, { "1", "2", "3", "4", "5", "6" });
+        doc.setDrawingMark(l->uid, "1", DrawingMark::Key);
+        doc.setCurrentFrame(0);
+        pb.setMarkFilter(MarkFilter::Keys);
+        QSignalSpy spy(&pb, &PlaybackController::layerFrameOverride);
+        pb.play();
+        QTRY_VERIFY_WITH_TIMEOUT(doc.currentFrame() >= 2, 5000);
+        pb.stop();
+        // The playhead advanced for everything else; only the layer holds key 1.
+        QVERIFY(doc.currentFrame() >= 2);
+        bool sawOverride = false;
+        for (const auto &args : spy)
+            if (args.at(0).value<Uid>() == l->uid && args.at(1).toInt() == 0)
+                sawOverride = true;
+        QVERIFY(sawOverride);
+        QCOMPARE(spy.last().at(0).value<Uid>(), Uid(0)); // Cleared on stop
+        QCOMPARE(spy.last().at(1).toInt(), -1);
+
+        // The canvas draws that layer at the override frame, the rest unchanged.
+        Drawing d = *l->findDrawing("1");
+        d.layer(ArtLayer::Line).strokes.push_back(
+            lineStroke(doc.currentColor(), QPointF(-200, 0), QPointF(200, 0)));
+        doc.setDrawing(l->uid, d, QStringLiteral("stroke"));
+        CanvasView canvas(&doc);
+        canvas.resize(300, 200);
+        doc.setCurrentFrame(3);
+        const QImage plain = canvas.renderDirect();
+        canvas.setFrameOverride(l->uid, 0);
+        const QImage overridden = canvas.renderDirect();
+        QVERIFY(overridden != plain);
+        QCOMPARE(doc.currentFrame(), 3);
+        canvas.setFrameOverride(0, -1);
+        QCOMPARE(canvas.renderDirect(), plain);
+    }
+
     // ---- G115: retake marks -------------------------------------------------------
     void retakeKeepsMarkAndRoundTrips()
     {

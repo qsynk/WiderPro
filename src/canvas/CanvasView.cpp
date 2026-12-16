@@ -404,7 +404,21 @@ Renderer::Options CanvasView::renderOptions() const
         base.focusLayer = m_doc->currentLayerUid();
         base.focusArtLayer = m_doc->currentArtLayer();
     }
+    base.frameOverrideLayer = m_overrideLayer;
+    base.frameOverride = m_overrideFrame;
     return base;
+}
+
+void CanvasView::setFrameOverride(Uid layer, int frame)
+{
+    if (layer == m_overrideLayer && frame == m_overrideFrame)
+        return;
+    const bool wasActive = m_overrideLayer != 0;
+    m_overrideLayer = frame >= 0 ? layer : 0;
+    m_overrideFrame = frame >= 0 ? frame : -1;
+    if (wasActive && m_overrideLayer == 0)
+        invalidate();
+    update();
 }
 
 std::function<bool(const Layer &)> CanvasView::soloFilter() const
@@ -765,6 +779,16 @@ void CanvasView::paintGrid(QPainter &p)
 
 void CanvasView::paintEvent(QPaintEvent *)
 {
+    const bool overridden = m_overrideLayer != 0;
+    if (overridden) {
+        const QImage shown = renderDirect();
+        QPainter op(this);
+        op.drawImage(QPointF(0, 0), shown);
+        op.setRenderHint(QPainter::Antialiasing, true);
+        paintCameraFrame(op);
+        paintGrid(op);
+        return;
+    }
     // While the view moves, show the cached images moved along with it
     // (instant on any scene) and render properly once it rests.
     const bool preview = m_viewMoved && !m_dirty && !m_dirtyCurrent && !m_current.isNull();

@@ -45,6 +45,10 @@ public:
         bool ignoreVisibility = false;
         // Optional filter: return false to skip a drawing layer.
         std::function<bool(const Layer &)> filter;
+        // Show this drawing layer at another frame than the one being drawn
+        // (filtered playback flips one layer; -1 = off). Serial path only.
+        Uid frameOverrideLayer = 0;
+        int frameOverride = -1;
     };
 
     // Draws one art layer / drawing in its local coordinates (the painter is

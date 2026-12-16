@@ -80,6 +80,9 @@ public:
     bool startFlip(const FlipSettings &settings);
     bool startRoll(MarkFilter filter = MarkFilter::All);
     void stopFlip();
+    // Filtered playback: draws `layer` at `frame` while the rest of the scene
+    // stays at the current frame (uncached render). uid 0 / frame -1 clears.
+    void setFrameOverride(Uid layer, int frame);
     bool isFlipping() const { return m_flip.active; }
     bool isRolling() const { return m_flip.active && m_flip.roll; }
     // Frame of the drawing shown by the flip (first frame of its run), -1 none.
@@ -171,6 +174,8 @@ private:
     bool m_frameChanged = false; // The pending render is for a new frame
     void clearFrameCache();
     void storeFrame(int frame);
+    Uid m_overrideLayer = 0;
+    int m_overrideFrame = -1;
     LayerRunCache m_runCache; // Runs of layers that are the same on every frame
     bool m_dirty = true; // Re-render all three
     bool m_dirtyCurrent = false; // Re-render the current layer only

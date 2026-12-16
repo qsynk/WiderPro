@@ -744,10 +744,19 @@ bool Document::rippleCel(Uid layerUid, int frame, int newEnd, bool allLayers)
             if (o == l || !o->isDrawingLayer() || o->isEffectivelyLocked())
                 continue;
             QVector<QString> exp = o->exposure;
-            if (newEnd > end)
-                exp.insert(std::min(end + 1, int(exp.size())), newEnd - end, QString());
-            else
-                exp.remove(newEnd + 1, std::min(end - newEnd, int(exp.size()) - newEnd - 1));
+            if (newEnd > end) {
+                const int at = std::min(end + 1, int(exp.size()));
+                // Do not split a hold that spans the insertion point: extend it.
+                QString fill;
+                if (at > 0 && at < exp.size() && !exp[at].isEmpty() && exp[at] == exp[at - 1])
+                    fill = exp[at];
+                exp.insert(at, newEnd - end, fill);
+            } else {
+                // Drop only blank cells from the vacated range; never delete exposures.
+                for (int i = std::min(end, int(exp.size()) - 1); i > newEnd; --i)
+                    if (exp[i].isEmpty())
+                        exp.remove(i);
+            }
             if (exp != o->exposure)
                 changes.push_back({ o->uid, exp });
         }

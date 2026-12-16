@@ -112,6 +112,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     m_playback = new PlaybackController(m_doc, this);
     setupCanvas();
+    connect(m_playback, &PlaybackController::layerFrameOverride, m_canvas,
+        &CanvasView::setFrameOverride);
     m_tools = new ToolManager(m_doc, m_canvas, this);
     m_canvas->setToolManager(m_tools);
     m_toolSliders->setToolManager(m_tools);

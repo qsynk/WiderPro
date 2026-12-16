@@ -104,7 +104,8 @@ bool registerAll()
             QT_TRANSLATE_NOOP("wp::Commands", "Jump to Key 8"),
             QT_TRANSLATE_NOOP("wp::Commands", "Jump to Key 9") };
         static const char *const shortcuts[]
-            = { "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9" };
+            = { "Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4", "Ctrl+Alt+5", "Ctrl+Alt+6",
+                  "Ctrl+Alt+7", "Ctrl+Alt+8", "Ctrl+Alt+9" };
         wp::CommandRegistry::add({ QStringLiteral("anim.jumpKey%1").arg(n), texts[n - 1],
             QStringLiteral("Animation/Keys"), 400 + n, wp::ShortcutSpec(shortcuts[n - 1]),
             [n](const AppContext &c) {
@@ -127,7 +128,7 @@ bool registerAll()
             },
             hasDrawingLayer, [](const AppContext &c) { return c.canvas->isFlipping() && !c.canvas->isRolling(); } },
         { "anim.roll", QT_TRANSLATE_NOOP("wp::Commands", "Roll Drawings"), "Animation", 210,
-            "Ctrl+Alt+R",
+            "Ctrl+Alt+Shift+R",
             [](const AppContext &c) {
                 if (c.canvas->isFlipping())
                     c.canvas->stopFlip();

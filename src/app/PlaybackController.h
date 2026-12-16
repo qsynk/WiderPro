@@ -46,6 +46,9 @@ public slots:
 signals:
     void playingChanged(bool playing);
     void settingsChanged();
+    // The drawing layer `layer` shows its drawing of `frame` instead of the
+    // playhead's while playing under a mark filter; (0, -1) clears it.
+    void layerFrameOverride(Uid layer, int frame);
 
 private:
     void tick();
