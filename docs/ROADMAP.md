@@ -63,6 +63,8 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 
 ## Next (in order)
 
+0. Clip Studio parity and studio workflow (206 items, see the phase below):
+   High priority first, then Medium, then Low.
 1. Audio tracks, waveform, scrubbing and lip-sync (feeds the timesheet's
    dialogue and mouth-shape columns; Clip Studio's "Audio scrubbing").
    Material library panel (textures, image materials, brush tips) and
@@ -71,6 +73,246 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 3. GPU rendering backend (Qt RHI) — see `docs/PERF-PLAN.md` step 6.
 4. Rigging: deformers, IK, constraints (Chapter 6); vector morphing.
 5. 3D staging and models with Blender's core; storyboard.
+
+## Phase: Clip Studio parity and studio workflow (206 items)
+
+From the research doc "Clip Studio Paint EX vs WiderPro" (16 Dec 2026): 87 features
+from Clip Studio Paint EX, 25 more from a second pass, 69 from other apps (Harmony,
+TVPaint, OpenToonz, Krita, Procreate, Grease Pencil, Moho and others) and 25 from
+artist forums. Each item was re-checked against the code on 16 Dec 2026 (one pass
+reading the source, a second pass trying to refute every "exists" claim).
+
+Build order: High, then Medium, then Low, each with tests. Ids (G1–G206) follow
+the research doc and are used in commit messages.
+
+Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already there.
+
+| Priority | Items | ⬜ | 🔶 | ✅ |
+|---|---|---|---|---|
+| High | 47 | 25 | 22 | 0 |
+| Medium | 98 | 57 | 38 | 3 |
+| Low | 61 | 30 | 29 | 2 |
+
+### High priority (47)
+
+| Id | Feature | From | Now | Notes |
+|---|---|---|---|---|
+| G1 | Layer masks (paint, invert, link, mask from selection) | CSP | ⬜ | Start from the Layer class and the renderer compositing loop. |
+| G2 | Clip to layer below | CSP | ⬜ | Start from the renderer's sibling compositing loop and the PSD clipping flag. |
+| G3 | Lock transparent pixels | CSP | ⬜ | Start from the layer lock flag and the brush coverage step. |
+| G4 | Reference layer (other tools read its lines) | CSP | 🔶 | Paint fill uses the drawing's own line and colour art; no reference-layer option. |
+| G11 | Magic wand (auto select) with refer to other layers, close gap and tolerance | CSP | ⬜ | Start from the paint bucket flood-fill mask, which already has tolerance. |
+| G12 | Selection mask: add, subtract, intersect, grow, shrink, feather, invert, save as selection layer | CSP | 🔶 | Add and toggle selection of art items; no grow, feather or invert. |
+| G14 | Mesh transformation | CSP | ⬜ | Start from the perspective quad warp and the transform pipeline. |
+| G19 | Anti-overflow (stroke stays inside the lines of a reference layer) | CSP | ⬜ | Start from the fill boundary mask and the dab coverage step. |
+| G20 | Vector magnet and post correction (stroke ends snap to nearby lines) | CSP | 🔶 | Endpoints snap to open stroke ends within 8 px; no snapping to nearby lines. |
+| G30 | Adjust line width by brushing over lines | CSP | ⬜ | Start from the stroke-edit brush pattern and the vector stroke width. |
+| G36 | Fill with refer to other layers and area scaling (fill spreads under anti-aliased lines) | CSP | 🔶 | Fill uses the current drawing's line and colour art; no refer-to-other-layers or area scaling. |
+| G37 | Remove dust, fill leftover and fill narrow areas | CSP | ⬜ | Start from the region tracing and the unpaint and effect pass patterns. |
+| G38 | Convert brightness to opacity | CSP | ⬜ | Start from the existing luminance helper and the per-pixel colour adjustment pass. |
+| G39 | Tone curve, Levels and Colour balance adjustments | CSP | 🔶 | Brightness, colour grade and posterise exist; no Levels, tone curve or colour balance. |
+| G54 | Radial and spin blur | CSP | ⬜ | Start from the directional motion blur and its angle and distance parameters. |
+| G67 | Video import as a reference or rotoscope track (Create new from movie) | CSP | ⬜ | Start from the still-image import path and the existing ffmpeg setting. |
+| G68 | Export cels per layer as numbered files (A0001.png) and PaintMan output | CSP | 🔶 | Numbered per-frame sequences exist; no per-layer cel numbering or PaintMan output. |
+| G82 | Clip Studio .clip import | CSP | ⬜ | Start from the PSD layered import and its single undo step. |
+| G83 | TGA sequence export | CSP | ⬜ | Start from the export writers and the export format list. |
+| G88 | Merge down, merge selected, merge visible and flatten | CSP | ⬜ | Start from the document macro and undo hooks and the compositing path. |
+| G89 | Selection from layer (Ctrl-click a thumbnail; add, subtract or intersect) | CSP | ⬜ | Start from the layer thumbnail hit test and the marquee selection region. |
+| G113 | Flipping and rolling preview: flip a range at a set speed, roll previous, current and next drawings, scrub by dragging, never moving the playhead | Harmony, CSP, Pencil2D | 🔶 | Range playback and scrubbing exist; no roll preview or playhead-free flip. |
+| G114 | Flip only keys, breakdowns or in-betweens, with keys for the non-drawing hand | Harmony | 🔶 | Onion filter shows all, keys, or keys and breakdowns; no in-between or hand filters. |
+| G115 | Retake marks on drawings (retake key, breakdown, in-between) | Harmony | 🔶 | Key, breakdown and in-between marks exist; no retake mark. |
+| G116 | Stepped evaluation of keyframes on 2s, 3s or N frames | Callipeg | 🔶 | Keyframes interpolate as constant holds; no stepped 2s, 3s or N frame values. |
+| G117 | Speedfill: colour by squiggles that fill enclosed zones and carry to other frames | TVPaint | 🔶 | Enclosed-zone fill exists and applies to all drawings; no squiggle colouring. |
+| G118 | Tone and highlight effect driven by a matte drawing (soft or hard shadow, bokashi) | Harmony | 🔶 | Generic layer effects exist; no matte drawing drives shadows or bokashi. |
+| G119 | Colour override effect (swap colours or palette per element without editing cels) | Harmony | 🔶 | Layer-wide tint and colour adjustments exist; no per-element colour override. |
+| G120 | Peg-hole autocentering on scanned paper | OpenToonz | ⬜ | Start from the scanned image import, plus a new hole-finding step. |
+| G121 | Raster line clean-up for scans (line processing, despeckle, sharpness, paper removal) | OpenToonz | ⬜ | Start from the image import entry point and bitmap erase operations. |
+| G122 | Colour line separation from scans (red, blue, green pencil lines kept as colour-trace lines) | OpenToonz | 🔶 | Colour-trace sub-layers and red, blue and green trace swatches exist; no scan separation. |
+| G123 | Paint check views: gap, fill, ink, paint, transparency and black-background checks | OpenToonz | ⬜ | Start from the view options and a render mode in the canvas view. |
+| G124 | Colour model viewer docked beside the canvas, linked to the palette | OpenToonz | 🔶 | Colour panel and the Reference view's eyedropper; no model sheet linked to palette styles. |
+| G125 | Fill, paint and erase across a range of cels in one action | OpenToonz | 🔶 | Fill applies to all exposed drawings; no cell-range fill or erase. |
+| G126 | Xsheet cell operations: reverse, random, autoexpose, roll up/down, each 2/3/4, reset step, fill-handle drag | OpenToonz | 🔶 | Extend, step, on1s-on4s and cycles exist; no reverse, random, autoexpose or roll. |
+| G127 | Auto-colour generated in-betweens from the keys' fills | CACANi | ⬜ | Start from the in-between chart ticks and the bitmap fill boundaries. |
+| G128 | Version compare: overlay or side by side of two takes | Kitsu, Photoshop | ⬜ | Start from the reference panel's image tabs and an image blend mode. |
+| G159 | Wrap-around (seamless tiling) canvas | Krita | ⬜ | Start from the renderer's composite and the canvas paint path. |
+| G160 | Shortcut presets that copy CSP, SAI, Harmony, TVPaint and Photoshop | Krita 5.2, forums | 🔶 | Custom shortcut editing and import/export exist; no CSP, SAI or other keymap presets. |
+| G182 | Correction layers for the animation director and episode director, each with author, colour and date, switchable | Japanese studio interview | ⬜ | Start from the Notes layer kind and add author, colour and date fields. |
+| G183 | Studio spec checker: validate a cut against a studio preset before hand-off | ITmedia on anime studios | ⬜ | Start from the scene presets, scene settings dialog and cut info. |
+| G184 | Review package: line test, timesheet and notes in one bundle with approve or retake per cut | ITmedia on anime studios | ⬜ | Start from the package manifest writer and the timesheet PDF. |
+| G185 | Episode and cut manager: many cuts in one project, render the episode in one step | r/ClipStudio, Callipeg | ⬜ | Start from the package format, which could hold several scenes. |
+| G186 | Apply an effect, adjustment or transform to a selected frame range at once | Clip Studio ASK, Krita bug 373305 | 🔶 | Cycle and ease commands apply to a cell range; no effect or transform. |
+| G187 | Ripple timeline: drag a cel's edge and later cels shift; switch off automatic exposure filling | Clip Studio ASK, Harmony and OpenToonz forums | 🔶 | Ripple exposure edits exist; no drag-to-ripple cel edge. |
+| G188 | Long export in the background, in chunks, resumable, never crashing the editor | r/ClipStudio | 🔶 | Export runs on the UI thread; no background, chunking or resume. |
+| G189 | Fills stay interactive on complex frames; heavy fills run in the background | Toon Boom forum, Procreate Dreams review | 🔶 | Fills have a time budget and resolution cap but run on the UI thread. |
+
+### Medium priority (98)
+
+| Id | Feature | From | Now | Notes |
+|---|---|---|---|---|
+| G5 | Draft layer flag | CSP | 🔶 | Render-wide rough-skip option only; no per-layer draft flag. |
+| G6 | About 15 more blend modes: Linear burn, Subtract, Divide, Glow dodge, Add (glow), Vivid, Linear and Pin light, Hard mix, Hue, Saturation, Colour, Brightness, Darker and Lighter colour | CSP | 🔶 | 13 blend modes exist; about 15 more are missing, including the non-separable HSL modes. |
+| G7 | File object layer (links an external PSD or image and reloads it) | CSP | ⬜ | Start from the image and PSD import code, plus project save and load. |
+| G13 | Quick mask, selection pen and erase selection | CSP | ⬜ | Start from the pixel selection mask and the erase operations. |
+| G15 | Liquify (push, pinch, expand, twirl) | CSP | ⬜ | Start from the brush dab and smudge engine for displacement. |
+| G16 | Puppet warp | CSP | ⬜ | Start from the contour editor's control points and transform path. |
+| G21 | Colour mixing ink: blend, running colour, smear, amount and density of paint, perceptual mixing | CSP | 🔶 | Smudge picks colour from the canvas and carries it; no paint reservoir or density. |
+| G22 | Gradient tool on bitmap or selection (linear, circle, freeform, dithering) | CSP | ⬜ | Start from the generator gradient maths and the colour swatch gradient. |
+| G23 | Smart Shape (hold to straighten a stroke into a line, curve or ellipse) | CSP | 🔶 | Shift-drag straight lines and line, rectangle and ellipse shapes exist; no shape recognition. |
+| G24 | Clip Studio .sut and .sutg brush import | CSP | ⬜ | Start from the Adobe ABR brush importer, using the same tip and sample decoding. |
+| G31 | Redraw vector line and redraw line width | CSP | ⬜ | Start from the smooth editor brush and the snapshot redraw pattern. |
+| G32 | Simplify vector line | CSP | 🔶 | Simplify exists only inside the smooth brush; no selection-based Simplify command. |
+| G33 | Connect vector lines | CSP | 🔶 | Close gap and connect-ends exist; merging two selected existing strokes does not. |
+| G34 | Change brush, size or colour of existing vector lines | CSP | 🔶 | Repaint recolours the stroke under the cursor; no per-stroke brush or width edit. |
+| G40 | Gradient map, Binarization and Reverse gradient (invert) adjustments | CSP | ⬜ | Start from the posterise lookup table and the effect defaults. |
+| G41 | Colour wheel ring (HSV and HLS) | CSP | 🔶 | Only an HSV square and hue strip exist; no hue ring or HLS model. |
+| G42 | Colour history | CSP | ⬜ | Start from the colour editor's colour-change hook and the palette panel. |
+| G48 | Figure ruler (ellipse, circle, rectangle) | CSP | ⬜ | Start from the guide type list and its paint and handle code. |
+| G49 | Curve ruler and ruler pen | CSP | ⬜ | Start from the guide type list, handle dragging and constrain code. |
+| G50 | Special rulers: radial line, radial curve, concentric circle, parallel curve, multiple curve | CSP | 🔶 | Only the perspective fan of radial lines exists; no radial, circle or curve rulers. |
+| G55 | Lens (depth) blur | CSP | ⬜ | Start from the generic box blur and the blur case in the renderer. |
+| G56 | Distortions: wave, ripple, twirl, pinch, polar coordinates, fish-eye | CSP | ⬜ | Start from the per-pixel loop in the effects code. |
+| G57 | Smart Smoothing upscaling | CSP | ⬜ | Start from the image import resampling and the scale hooks in the renderer. |
+| G58 | Extract lines and Convert to lines and tones from photos | CSP | ⬜ | Start from the colour-trace conversion and the photo import code. |
+| G61 | Editable text layers (text stays text after commit) | CSP | 🔶 | Text is laid out as a path on commit and the string is discarded. |
+| G62 | Vertical text, ruby and tate-chu-yoko | CSP | ⬜ | Start from the text layout code and add a writing-direction setting. |
+| G69 | OpenToonz scene export | CSP | ⬜ | Start from the OpenToonz scene and level parser, mirrored for writing. |
+| G73 | History palette (list of steps, click to jump back) | CSP | 🔶 | Undo stack with step names is wired to the top bar; no history list. |
+| G74 | Auto Actions (record and replay commands without code) | CSP | ⬜ | Start from the command registry's run closures and macro grouping. |
+| G75 | iPad and Android versions with cloud sync | CSP | ⬜ | Start from the project package format as the sync unit. |
+| G84 | SVG export of vector art | CSP | ⬜ | Start from the vector stroke and fill model and the export writers. |
+| G90 | Merge visible to new layer (keeps the sources) | CSP | ⬜ | Start from the renderer's compositing and the document layer insert. |
+| G91 | Transfer to lower layer | CSP | ⬜ | Start from the move-layer and undo pattern, copying art content between layers. |
+| G92 | Select the layer above or below by shortcut | CSP | 🔶 | Up/Down steps through layers only while the timeline has focus; no global shortcut. |
+| G93 | Rasterize vector art in place | CSP | 🔶 | Art-mode flag exists; vector strokes are not rasterised in place. |
+| G94 | Pass-through blend mode for groups | CSP | 🔶 | Group blend modes exist, but groups always composite in isolation; no pass-through. |
+| G95 | Select colour gamut (every pixel of a picked colour, across layers) | CSP | ⬜ | Start from the flood-fill mask and per-channel colour matching. |
+| G96 | Outline selection (stroke inside, on or outside the edge) | CSP | ⬜ | Start from the selection path boolean operations and a path stroker. |
+| G97 | Convert to drawing colour (recolour every bitmap line of a layer) | CSP | 🔶 | Region recolour exists, but there is no layer-wide convert of bitmap lines. |
+| G98 | Change image resolution (resample all art) | CSP | ⬜ | Start from the scene settings undo capture and per-stroke point scaling. |
+| G99 | Change canvas size with an anchor point, and crop to selection | CSP | ⬜ | Start from the scene size dialog and the scene settings undo pattern. |
+| G100 | Monochrome layer expression and aliased pen (no anti-aliasing) | CSP, SAI | 🔶 | Aliased pen exists for brushes; no monochrome layer expression. |
+| G101 | Fix the current cel while browsing other cels | CSP | ⬜ | Start from the current frame state and the canvas drawing lookup. |
+| G102 | Per-cel light table (pin chosen layers, files or frames as references for one drawing) | CSP | 🔶 | Global light table exists, opacity only; no per-cel pinned references. |
+| G103 | Time stretch a range of cels, and change total frames or fps with retiming | CSP, OpenToonz | 🔶 | Total frames and fps can be changed, and per-cel exposure steps exist; no stretching. |
+| G104 | Several timelines in one file | CSP | ⬜ | Start from the document's single scene, which would become a list. |
+| G105 | Camera path display with field guides on every frame | CSP | 🔶 | Per-layer motion path exists; no camera path or grids on every frame. |
+| G106 | Erase on all layers at once | CSP | 🔶 | Eraser works on the current drawing's art layers only, not all drawings. |
+| G129 | Onion skin that shows the neighbouring cut's last and first frames | TVPaint 12.1 | ⬜ | Start from the onion skin drawing code, once there is a multi-cut model. |
+| G130 | Onion skin that ignores peg and camera moves | Callipeg | 🔶 | Onion skins follow peg and camera moves; no option to ignore them. |
+| G131 | Drawing in an empty frame extends the previous exposure | Callipeg | 🔶 | Manual hold exists; no auto-extend when drawing in an empty frame. |
+| G132 | Split every exposure at its middle, ready for in-betweens | TVPaint | ⬜ | Start from the exposure setter and the in-between chart model. |
+| G133 | Split a held frame into two drawings | Procreate Dreams | ⬜ | Start from the duplicate-drawing command and the exposure macro grouping. |
+| G134 | Layer picker (click art on the canvas to select its layer) | TVPaint | ⬜ | Start from the canvas press handler and layer hit testing. |
+| G135 | Texture that follows a colour zone as it moves | TVPaint | ⬜ | Start from the paper texture effect and the brush texture image. |
+| G136 | Light shading from volume and an animated light source | Harmony | ⬜ | Start from the per-pixel effects pass and a new volume or light input. |
+| G137 | Pencil-line texture that moves during holds | Harmony | 🔶 | Static brush and paper grain exist; nothing animates across holds. |
+| G138 | Optimize palettes and drawings (remove unused, merge identical) | Harmony 25 | ⬜ | Start from the palette model and a scan over drawings. |
+| G139 | Clean-up check view, presets and batch clean-up queue | OpenToonz | 🔶 | Sub-layer presets exist; no clean-up check view or batch queue. |
+| G140 | Scan straight into timesheet cells (TWAIN, feeder, crop box) | OpenToonz, RETAS | ⬜ | Start from the image import path and the timesheet cell model. |
+| G141 | Pick a fill colour from an onion-skinned drawing | OpenToonz | ⬜ | Start from the eyedropper and the onion skin state. |
+| G142 | Match lines (merge a correction line pass into a cel) | OpenToonz | ⬜ | Start from the drawing commit path and the vector stroke model. |
+| G143 | Autopaint lines (a colour line takes its area's colour) | OpenToonz | ⬜ | Start from the fill area sampling and the stroke colour model. |
+| G144 | Visible in view but not rendered, per layer, and per-layer colour filter | OpenToonz | 🔶 | Rough and Notes sub-layers are visible but not output; no per-layer colour filter. |
+| G145 | Camera capture line test (webcam or DSLR into cells) | OpenToonz, Tahoma2D | ⬜ | Start from the image import path and timesheet cell model. |
+| G146 | Scrub frames by dragging in the canvas, cell preview tooltips | Tahoma2D | 🔶 | Timeline ruler scrub exists; no canvas drag-to-scrub or cell previews. |
+| G147 | Open Cel Animation (OCA) import and export | Callipeg, Krita, Tahoma2D | ⬜ | Start from the XDTS exchange writer as a template for a new module. |
+| G148 | Time offset per layer (fixed frame, ping-pong, reverse) without editing exposures | Blender Grease Pencil | 🔶 | Ping-pong and cycles exist but rewrite exposures; no per-layer time offset. |
+| G149 | Stroke modifiers: build (draw-on), noise (line boil), thickness, dash | Blender Grease Pencil | 🔶 | Taper and per-dab build-up exist; no draw-on build, noise or dash modifiers. |
+| G150 | Fill gap closing with visible helper lines, and fill outside | Blender Grease Pencil | 🔶 | Close gap and snap to stroke ends exist; no visible helper lines or fill-outside. |
+| G151 | Smart line boil on held drawings | Moho Pro 14 | ⬜ | Start from the per-frame render pass keyed on hold length. |
+| G152 | Liquid shapes (live blending of soft shapes) | Moho Pro 14 | ⬜ | Start from the shape tool model and the renderer, with a new blend. |
+| G153 | Performance recording (drag live, recorded as keys) | Procreate Dreams, Moho | ⬜ | Start from the layer transform keying and the transform tool sampling loop. |
+| G154 | Link to production trackers (publish previews and status to Kitsu or ShotGrid) | Kitsu | ⬜ | Start from the export writers for previews, plus a new network module. |
+| G161 | Greyscale value-check view on a second view | Krita | ⬜ | Start from the view options flags and the luma helper for greyscale. |
+| G162 | Incremental save (one key saves _001, _002) | Krita | ⬜ | Start from the Save As path logic and a one-key increment command. |
+| G163 | Save guide sets to a file and reuse them in other cuts | Krita | ✅ | Guide sets export to a JSON file and import into any cut. |
+| G164 | Guides limited to an area of the canvas | Krita | ⬜ | Start from the guide struct and its export, plus a clip rectangle. |
+| G165 | Colorize mask (flats from colour scribbles on rough bitmap lines) | Krita | ⬜ | Start from bitmap fill and line painting, with the flood-fill region finder. |
+| G166 | Filter mask (an effect painted onto part of a layer, still editable) | Krita | ⬜ | Start from the layer effect model and the effects pass, adding a mask image. |
+| G167 | Colour harmony modes and gamut masks on the wheel | Procreate, Krita | ⬜ | Start from the colour editor and the colour widgets, adding harmony guides. |
+| G168 | Fill options: stop at darkest pixels, fill all similar colours, set the threshold by dragging | Krita 5.2, Procreate | 🔶 | Bitmap fill has a tolerance slider and contiguous fill; no stop-at-darkest or fill-similar option. |
+| G169 | Brush rendering modes (glaze to heavy blending) and secondary-colour dynamics | Procreate | 🔶 | Flow, opacity, mixing and hue jitter exist; no glaze or heavy-blend modes. |
+| G170 | Touch gestures: two-finger undo, three-finger redo and similar | Procreate | 🔶 | Native pinch, rotate and smart zoom exist; no two- or three-finger commands. |
+| G171 | Canvas-only full-screen toggle | Procreate | 🔶 | Panels can be shown or hidden one by one; no full-screen or canvas-only mode. |
+| G172 | Content-aware fill | Photoshop | ⬜ | Start from the bitmap fill and its flood-fill mask as the hole region. |
+| G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Frame dropping and a frame cache exist; no cache bar or preview mode. |
+| G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | 🔶 | Per-drawing undo exists, but history is session-only; no restore of one cel's earlier state. |
+| G192 | Save integrity check and missing-file warning | OpenToonz group | 🔶 | CRC checks, dedup and atomic saves exist; no missing-asset warning on open. |
+| G193 | Adobe Animate .fla/.xfl import | Cartoon Brew | ⬜ | Start from the OpenToonz importer pattern and the zip reader. |
+| G194 | Cycle onion skin (first frame shows the last, for loops) | Krita bug 458862 | ⬜ | Start from the onion skin loop and its frame bounds. |
+| G195 | Onion skin by drawing count, not frame offset | OpenToonz group | ✅ | Onion skin can count drawings rather than frames, with a toggle. |
+| G196 | Setting: drawing on a held exposure edits that drawing, never makes a new one | OpenToonz group | ✅ | Drawing on a held cell edits its drawing; empty cells get new drawings. |
+| G197 | Selection survives view tools and tool switches; outline visible on dark art | OpenToonz group | 🔶 | Selection outline uses the accent colour only; no dark-aware contrast on dark art. |
+| G198 | Render-cost profiler per layer and effect | Toon Boom forum | ⬜ | Start from the band render hook and the layer run cache. |
+| G199 | Guided lessons for genga, douga and shiage inside the app | Procreate Dreams review, TVPaint forum | ⬜ | Start from the help dialog, adding a lesson page. |
+| G200 | Role workspaces (douga, shiage) showing only that role's tools | ITmedia, Toon Boom forum | 🔶 | Page workspaces save layout per page; no role-based tool filtering. |
+| G201 | Clear no-generative-AI, local-data policy | Cartoon Brew | ⬜ | Start from the help dialog or a new policy section in preferences. |
+
+### Low priority (61)
+
+| Id | Feature | From | Now | Notes |
+|---|---|---|---|---|
+| G8 | Layer comps | CSP | ⬜ | Start from the scene model and layer state for snapshots. |
+| G9 | Live blend-mode preview on hover | CSP | ⬜ | Start from the layer blend combo, using its highlight signal for preview. |
+| G10 | Delete empty or hidden layers in one go | CSP | ⬜ | Start from the layer delete command and the exposure and drawings data. |
+| G17 | Snap to objects and control points, Align/Distribute | CSP | 🔶 | Grid snap, stroke-end snap and guide toggle exist; no object snapping, Align or Distribute. |
+| G18 | Magnetic lasso and Selection Launcher | CSP | ⬜ | Start from the lasso path and add edge attraction against pixel gradients. |
+| G25 | Spraying controls (particle size, density, deviation, direction) | CSP | 🔶 | Spray preset exists with scatter, spacing and angle jitter; no separate spray controls. |
+| G26 | Watercolour edge | CSP | 🔶 | Watercolour presets with wet mottle texture exist; no edge-darkening effect. |
+| G27 | Decoration ribbon and pattern brushes | CSP | 🔶 | Image-tip decoration presets and imported ABR images exist; no continuous ribbon mode. |
+| G28 | Copy stamp (clone) blender | CSP | ⬜ | Start from the canvas colour sampling used by brush mixing. |
+| G29 | Brush Size palette with preset size buttons | CSP | ✅ | Brush size palette with preset sizes pops up from the size label. |
+| G35 | Pinch vector line | CSP | ⬜ | Start from the smooth brush's radius and falloff pattern. |
+| G43 | Intermediate colour, Approximate colour and Colour mixing palettes | CSP | ⬜ | Start from the palette tint code and the swatch model. |
+| G44 | CMYK and Lab sliders, ICC embed, CMYK preview | CSP | ⬜ | Start from the colour editor's field layout and the export writers. |
+| G45 | Color Match | CSP | ⬜ | Start from the palette operations and the dropper's colour sampling. |
+| G46 | Shading Assist | CSP | ⬜ | Start from the colour trace sub-layer and region detection. |
+| G47 | Average-colour and screen eyedropper | CSP | 🔶 | Single-colour dropper samples one pixel or stroke; no area average or screen pick. |
+| G51 | Rotational symmetry with any number of lines | CSP | ⬜ | Start from the existing mirror transforms and the guide origin and angle. |
+| G52 | Ruler snap angle and scale divisions (equal, golden ratio) | CSP | 🔶 | Rulers snap to guide direction; no fixed angle steps or golden-ratio division. |
+| G53 | Ruler linked to a layer | CSP | 🔶 | Rulers are document-level; no layer binding field exists. |
+| G59 | Sharpen and unsharp mask | CSP | ⬜ | Start from the box blur as the blur half of an unsharp mask. |
+| G60 | Noise, mosaic, crystallize, pencil drawing, retro film | CSP | 🔶 | Film grain, paper texture, posterise and noise exist; no mosaic or pencil effect. |
+| G63 | Frame borders and balloons | CSP | ⬜ | Start from the rectangle and ellipse shape geometry. |
+| G64 | Screentones and tone layers | CSP | ⬜ | Start from the generator types and the pattern-fill path. |
+| G65 | Multi-page story, Page Manager, webtoon, EPUB and print export | CSP | 🔶 | Exposure-sheet PDF, PSD and XDTS export exist; no multi-page, webtoon or EPUB. |
+| G66 | Speed and focus line tools as editable strokes | CSP | 🔶 | Speed lines exist as a procedural generator, not editable strokes; no focus lines. |
+| G70 | Animated WebP and APNG export | CSP | ⬜ | Start from the GIF encoder's frame loop and the export format list. |
+| G71 | Exposure sheet as CSV | CSP | ⬜ | Start from the timesheet cell model and the exposure-sheet PDF layout walk. |
+| G72 | Timelapse recording | CSP | ⬜ | Start from the canvas repaint hook and the PNG sequence writer. |
+| G76 | Quick Access palette | CSP | 🔶 | Searchable command palette and radial menu exist; no curated favourites grid. |
+| G77 | Per-tool modifier key settings | CSP | ⬜ | Start from the canvas pointer handler and the preferences storage. |
+| G78 | Information palette with work time | CSP | ⬜ | Start from the panel registration pattern and a persisted per-document timer. |
+| G79 | Item Bank and Sub View image list | CSP | 🔶 | Thumbnail browser exists for layer templates only; no image bank or Sub View. |
+| G80 | Companion mode (phone as remote) | CSP | ⬜ | Start from the document signals as the state source to mirror. |
+| G81 | Material asset store and sharing | CSP | 🔶 | Layer-template library exists; no material or image asset store or sharing. |
+| G85 | WebP and BMP export | CSP | ⬜ | Start from the export format list; Qt's image writer can save both. |
+| G86 | PDF and ibisPaint import | CSP | ⬜ | Start from raster import into layers, with the timesheet PDF writer as reference. |
+| G87 | Export presets and watermark | CSP | ⬜ | Start from the export dialog settings struct and the scene preset pattern. |
+| G107 | Delete outside selection | CSP | 🔶 | Keep-inside cut works on one art layer only; no document-wide delete outside selection. |
+| G108 | Rotate or flip the whole document permanently | CSP | 🔶 | Flip and rotate commands exist for selections only; no whole-document transform. |
+| G109 | Move canvas to line up with light-table references | CSP | ⬜ | Start from the stage-to-view mapping and the view options. |
+| G110 | Split timeline view | CSP | ⬜ | Start from the timeline panel, with a second view on the same document. |
+| G111 | Timeline labels over a frame range, with camera-instruction presets | CSP | 🔶 | Range notes exist in the timesheet only; the timeline has no range labels. |
+| G112 | Eyedropper source modes, skip draft or locked layers, loupe | CSP | 🔶 | Eyedropper samples current or all layers and skips hidden layers; no loupe. |
+| G155 | Move all drawings to one layer, or each to its own layer | TVPaint | ⬜ | Start from the layer drawings map and the add-layer and duplicate patterns. |
+| G156 | Lock cut length and markers | Harmony 25 | 🔶 | Cut slate fields exist; the dialog shows duration only, with no cut length lock. |
+| G157 | Bounce and elastic interpolation presets | Moho Pro 14 | 🔶 | Four ease presets exist; no bounce or elastic curves. |
+| G158 | TVPaint JSON export | OpenToonz | 🔶 | Generic XDTS JSON writer exists; no TVPaint-specific output. |
+| G173 | Real wet-paint physics (flow, drying, drips) and paper height | Rebelle 7 | 🔶 | Paper grain texture masks brush strokes; no wet flow, drying or paper height. |
+| G174 | Extra brush engines (sketch, grid, filter brush), dynamic brush, multibrush | Krita | ⬜ | Start from the tip-based brush preset and dab generation code. |
+| G175 | Grain modes and metallic brush materials | Procreate | 🔶 | Grain has strength, scale and invert; no grain modes or metal materials. |
+| G176 | Colour to alpha (any colour becomes transparent) | Krita, SAI | ⬜ | Start from the layer effect list and the effects pass. |
+| G177 | Transform mask (editable transform on a bitmap layer) | Krita | 🔶 | Layers have keyframed transforms; no transform mask keeping editable pixels. |
+| G178 | Text on a path or in a shape, OpenType features | Krita 5.2 | 🔶 | Plain multi-line text with alignment and spacing; no text-on-path or OpenType. |
+| G179 | Layer list shows opacity and blend inline; favourite blend modes | Krita | 🔶 | Layer panel shows blend and opacity in a footer; not inline on each row. |
+| G180 | Pen hover gestures and precise slider drag | Procreate | 🔶 | Pen hover tracks the cursor and brush preview; no hover gestures. |
+| G181 | AI disturbance on export (protects posted art from AI training) | ibisPaint X | ⬜ | Start from the export writers as a post-process step before writing. |
+| G202 | Lag-free brush cursors and a choice of cursor shapes | OpenToonz group, Blender devtalk | 🔶 | Brush cursor exists; no user-selectable cursor shapes. |
+| G203 | Loop switch separate from the playback range | Krita bug 458862 | ✅ | Loop is a separate flag from the playback range and has a toggle. |
+| G204 | Remember UI state per workspace (splitters, last colour, last frame) | Toon Boom forum | 🔶 | Page layouts persist per workspace; last colour and last frame are not saved. |
+| G205 | Number fields: arrow-key steps, Shift for ×10, Tab between fields | Toon Boom forum | 🔶 | Spin boxes have decimal steps and Tab, but no Shift-by-ten step. |
+| G206 | Loop a selected cel range with one key | Procreate Dreams review | ⬜ | Start from the playback range setter and the effective cell selection. |
 
 ## Chapter 2 — Workspace and views
 
