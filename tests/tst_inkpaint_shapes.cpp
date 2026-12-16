@@ -238,6 +238,7 @@ private slots:
         PaintToolPaint paint;
         ctx(paint);
         click(paint, 10, 10);
+        QVERIFY(fillops::AsyncQueue::instance().waitIdle()); // Fills run on a worker
         QCOMPARE(fills(), 1);
     }
 
@@ -406,6 +407,7 @@ private slots:
         paint.move(ev(450, -150));
         paint.move(ev(450, 150));
         paint.release(ev(-150, 150));
+        QVERIFY(fillops::AsyncQueue::instance().waitIdle());
         QCOMPARE(fills(), 2);
         QVERIFY(art(ArtLayer::Colour).fills[0].path.contains(QPointF(0, 0)));
         QVERIFY(art(ArtLayer::Colour).fills[1].path.contains(QPointF(300, 0)));
@@ -422,6 +424,7 @@ private slots:
         repaint.move(ev(450, -150));
         repaint.move(ev(450, 150));
         repaint.release(ev(-150, 150));
+        QVERIFY(fillops::AsyncQueue::instance().waitIdle());
         QCOMPARE(art(ArtLayer::Colour).fills[0].color, red);
         QCOMPARE(art(ArtLayer::Colour).fills[1].color, red);
         PaintToolUnpaint unpaint;
@@ -430,6 +433,7 @@ private slots:
         unpaint.move(ev(450, -150));
         unpaint.move(ev(450, 150));
         unpaint.release(ev(-150, 150));
+        QVERIFY(fillops::AsyncQueue::instance().waitIdle());
         QCOMPARE(fills(), 0);
     }
 

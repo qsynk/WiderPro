@@ -35,6 +35,12 @@ SelectionMask::Op opFromModifiers(Qt::KeyboardModifiers mods);
 // transparent image, one pixel per stage unit, covering `area` (integer
 // corner). Returns the image; its top-left is `area.topLeft()` floored.
 QImage renderRefer(const Document &doc, Refer refer, const QRectF &area);
+// The same for any scene (a snapshot can be rendered on a worker thread).
+// `current` is the editing layer of that scene (Refer::Editing).
+QImage renderReferScene(
+    const Scene &scene, int frame, const Layer *current, Refer refer, const QRectF &area);
+// The integer pixel grid of a work area: its top-left stage corner.
+QPoint areaOrigin(const QRectF &area);
 
 // Pure part of the wand: the region connected to `seed` (image pixel) whose
 // colour is within the tolerance, with gaps closed, area scaled and edges

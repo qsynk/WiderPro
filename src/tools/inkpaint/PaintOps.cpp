@@ -2,9 +2,10 @@
 
 #include "geom/FillAlgorithm.h"
 #include "geom/StrokeGeometry.h"
+#include "tools/inkpaint/FillOps.h"
 
 #include <QCoreApplication>
-#include <QElapsedTimer>
+#include <QPainterPathStroker>
 #include <QPainter>
 
 #include <algorithm>
@@ -32,7 +33,33 @@ bool hasAnyBoundary(const QVector<QPainterPath> &s, const QVector<QPolygonF> &t)
     return !s.isEmpty() || !t.isEmpty();
 }
 
+void gatherBoundaries(const Drawing &d, Uid subLayer, const Params &params,
+    QVector<QPainterPath> &shapes, QVector<QPolygonF> &thin)
+{
+    if (params.ownBoundaries)
+        collectBoundaries(d, shapes, thin, subLayer);
+    if (params.extraShapes)
+        shapes += *params.extraShapes;
+    if (params.extraThin)
+        thin += *params.extraThin;
+}
+
 } // namespace
+
+QPainterPath scaleRegionPath(const QPainterPath &path, double amount)
+{
+    if (std::abs(amount) < 1e-6 || path.isEmpty())
+        return path;
+    QPainterPathStroker stroker;
+    stroker.setWidth(std::abs(amount) * 2.0);
+    stroker.setJoinStyle(Qt::RoundJoin);
+    QPainterPath base = path;
+    base.setFillRule(Qt::OddEvenFill);
+    const QPainterPath ring = stroker.createStroke(base);
+    QPainterPath out = amount > 0 ? base.united(ring) : base.subtracted(ring);
+    out.setFillRule(Qt::OddEvenFill);
+    return out;
+}
 
 ArtLayer fillTargetLayer(ArtLayer current)
 {
@@ -132,7 +159,7 @@ Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, con
     }
     QVector<QPainterPath> shapes;
     QVector<QPolygonF> thin;
-    collectBoundaries(d, shapes, thin, subLayer);
+    gatherBoundaries(d, subLayer, params, shapes, thin);
     if (!hasAnyBoundary(shapes, thin)) {
         r.error = tr("There is no line art to paint inside.");
         return r;
@@ -145,7 +172,7 @@ Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, con
     }
     FillRegion f;
     f.uid = newUid();
-    f.path = fr.path;
+    f.path = scaleRegionPath(fr.path, params.areaScale);
     f.color = params.color;
     target.fills.push_back(f);
     ++r.created;
@@ -153,7 +180,7 @@ Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, con
 }
 
 Result paintLasso(Drawing &d, ArtLayer current, const PaletteList &palettes,
-    const QPolygonF &lasso, const Params &params, int timeBudgetMs, Uid subLayer)
+    const QPolygonF &lasso, const Params &params, Uid subLayer)
 {
     Result r;
     if (lasso.size() < 3) {
@@ -187,13 +214,11 @@ Result paintLasso(Drawing &d, ArtLayer current, const PaletteList &palettes,
     if (params.mode == PaintMode::Paint || params.mode == PaintMode::PaintUnpainted) {
         QVector<QPainterPath> shapes;
         QVector<QPolygonF> thin;
-        collectBoundaries(d, shapes, thin, subLayer);
+        gatherBoundaries(d, subLayer, params, shapes, thin);
         if (hasAnyBoundary(shapes, thin)) {
             const QRectF box = lassoPath.boundingRect();
             const int cells = 24;
             const double step = std::max(std::max(box.width(), box.height()) / cells, 1.0);
-            QElapsedTimer timer;
-            timer.start();
             QVector<QPainterPath> done;
             for (double y = box.top() + step / 2; y < box.bottom(); y += step) {
                 for (double x = box.left() + step / 2; x < box.right(); x += step) {
@@ -208,8 +233,8 @@ Result paintLasso(Drawing &d, ArtLayer current, const PaletteList &palettes,
                         }
                     if (skip)
                         continue;
-                    if (timer.elapsed() > timeBudgetMs) {
-                        r.error = tr("Stopped early: the selection is too complex.");
+                    if (params.cancel && params.cancel->load()) {
+                        r.error = tr("The fill was cancelled.");
                         return r;
                     }
                     const geom::FillResult fr = geom::computeFillRegion(
@@ -218,7 +243,7 @@ Result paintLasso(Drawing &d, ArtLayer current, const PaletteList &palettes,
                         continue;
                     FillRegion f;
                     f.uid = newUid();
-                    f.path = fr.path;
+                    f.path = scaleRegionPath(fr.path, params.areaScale);
                     f.color = params.color;
                     target.fills.push_back(f);
                     done.push_back(fr.path);
@@ -296,16 +321,33 @@ Result bitmapFill(
     const QColor c = palettes.colorOf(params.color);
     const QRgb premul = qPremultiply(c.rgba());
     if (transparentSeed) {
-        // Fill the region and one pixel beyond so it tucks under the lines.
+        // The region, the narrow gaps it skipped, and one pixel beyond (plus
+        // the area scaling) so it tucks under the lines.
+        QImage region = mask;
+        if (params.narrowPx > 0)
+            region = fillops::narrowFillMask(bm.image, region, params.narrowPx);
+        QImage grown = region;
+        for (int y = 0; y < h; ++y) {
+            const uchar *m = region.constScanLine(y);
+            uchar *g = grown.scanLine(y);
+            const QRgb *line = reinterpret_cast<const QRgb *>(bm.image.constScanLine(y));
+            for (int x = 0; x < w; ++x) {
+                if (m[x] || qAlpha(line[x]) >= 255)
+                    continue;
+                const bool near = (x > 0 && m[x - 1]) || (x + 1 < w && m[x + 1])
+                    || (y > 0 && region.constScanLine(y - 1)[x])
+                    || (y + 1 < h && region.constScanLine(y + 1)[x]);
+                if (near)
+                    g[x] = 255;
+            }
+        }
+        if (params.bitmapAreaScale != 0)
+            grown = fillops::scaleMask(grown, params.bitmapAreaScale);
         for (int y = 0; y < h; ++y) {
             QRgb *line = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+            const uchar *g = grown.constScanLine(y);
             for (int x = 0; x < w; ++x) {
-                bool on = selected(x, y);
-                if (!on && qAlpha(line[x]) < 255) {
-                    on = (x > 0 && selected(x - 1, y)) || (x + 1 < w && selected(x + 1, y))
-                        || (y > 0 && selected(x, y - 1)) || (y + 1 < h && selected(x, y + 1));
-                }
-                if (!on)
+                if (!g[x])
                     continue;
                 // Colour goes under whatever is already there.
                 const int a = qAlpha(line[x]);

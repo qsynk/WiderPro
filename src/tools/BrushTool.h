@@ -22,6 +22,8 @@ class BrushTool : public Tool {
 public:
     struct Settings {
         bool drawBehind = false; // New vector strokes go under existing art
+        bool stayInside = false; // Bitmap: do not paint outside the closed area under the stroke start
+        int stayInsideRefer = 0; // stayinside::Refer: reference layers / all other visible layers
     };
 
     BrushTool();

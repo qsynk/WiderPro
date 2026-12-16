@@ -40,6 +40,11 @@ QSize sizeOf(const QRectF &area)
 
 } // namespace
 
+QPoint areaOrigin(const QRectF &area)
+{
+    return originOf(area);
+}
+
 QRectF workArea(const Scene &scene)
 {
     return scene.cameraRect().adjusted(-kWorkMargin, -kWorkMargin, kWorkMargin, kWorkMargin);
@@ -57,14 +62,14 @@ SelectionMask::Op opFromModifiers(Qt::KeyboardModifiers mods)
     return SelectionMask::Op::Replace;
 }
 
-QImage renderRefer(const Document &doc, Refer refer, const QRectF &area)
+QImage renderReferScene(
+    const Scene &scene, int frame, const Layer *current, Refer refer, const QRectF &area)
 {
     const QSize size = sizeOf(area);
     if (size.isEmpty() || qint64(size.width()) * size.height() > 100'000'000)
         return {};
     QImage img(size, QImage::Format_ARGB32_Premultiplied);
     img.fill(Qt::transparent);
-    const Layer *current = doc.currentLayer();
     Renderer::Options o;
     o.drawBackground = false;
     switch (refer) {
@@ -83,8 +88,13 @@ QImage renderRefer(const Document &doc, Refer refer, const QRectF &area)
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.translate(-originOf(area));
-    Renderer::drawStage(p, doc.scene(), doc.currentFrame(), o);
+    Renderer::drawStage(p, scene, frame, o);
     return img;
+}
+
+QImage renderRefer(const Document &doc, Refer refer, const QRectF &area)
+{
+    return renderReferScene(doc.scene(), doc.currentFrame(), doc.currentLayer(), refer, area);
 }
 
 SelectionMask wandFromImage(

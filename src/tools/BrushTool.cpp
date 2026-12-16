@@ -8,8 +8,10 @@
 #include "geom/BrushVectorStroke.h"
 #include "geom/StrokeGeometry.h"
 #include "guides/GuideMath.h"
+#include "tools/StayInside.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
+#include "tools/drawing/BarSupport.h"
 #include "widgets/OptionsForm.h"
 
 #include <QAction>
@@ -219,10 +221,16 @@ void BrushTool::press(const ToolEvent &e)
         m_raster = std::make_unique<RasterBrushStroke>(
             preset, color, 1.0 / std::max(1e-6, m_edit.stageScale()));
         m_raster->setLockAlpha(m_edit.locksAlpha());
-        if (auto clip = m_edit.selectionClip()) {
-            m_raster->setClip(std::move(clip));
+        auto clip = m_edit.selectionClip();
+        if (clip)
             m_edit.setSelectionClippedLive(true);
+        if (m_settings.stayInside && !m_edit.isMaskEdit()) {
+            const stayinside::Region region = stayinside::regionAt(*document(),
+                stayinside::Refer(std::clamp(m_settings.stayInsideRefer, 0, 1)), m_strokeStartStage);
+            clip = stayinside::coverage(region, m_edit.localToStage(), std::move(clip));
         }
+        if (clip)
+            m_raster->setClip(std::move(clip));
         PenSample s = sampleFor(first);
         s.pos = m_edit.toLocal(first.pos);
         m_raster->begin(m_edit.art().bitmap, s);
@@ -425,6 +433,18 @@ QWidget *BrushTool::createOptionsWidget(QWidget *parent)
     f->addCheck(
         tr("Draw behind"), m_settings.drawBehind, [this](bool v) { m_settings.drawBehind = v; },
         tr("New strokes go under the existing art of the layer."));
+    f->addCheck(
+        tr("Stay inside lines"), m_settings.stayInside,
+        [this](bool v) {
+            m_settings.stayInside = v;
+            notifyOptions();
+        },
+        tr("Bitmap art: paint only inside the closed area under the start of the stroke."));
+    f->addCombo(tr("Lines from"), { tr("Reference layers"), tr("Other visible layers") },
+        m_settings.stayInsideRefer, [this](int i) {
+            m_settings.stayInsideRefer = i;
+            notifyOptions();
+        });
     f->addStretch();
     return f;
 }
@@ -502,6 +522,19 @@ QWidget *BrushTool::createOptionsBar(QWidget *parent)
     h->addWidget(strength);
 
     h->addWidget(makeBarSeparator(w));
+    h->addWidget(bar::toggle(w, QStringLiteral("actions/check"), tr("Stay inside lines (anti-overflow)"),
+        m_settings.stayInside, [this](bool on) {
+            m_settings.stayInside = on;
+            notifyOptions();
+        }));
+    h->addWidget(makeBarCombo(tr("Lines from"), { tr("Reference"), tr("Other layers") },
+        m_settings.stayInsideRefer,
+        [this](int i) {
+            m_settings.stayInsideRefer = i;
+            notifyOptions();
+        },
+        nullptr, w));
+    h->addWidget(makeBarSeparator(w));
     auto *edit = new QToolButton(w);
     edit->setText(tr("Brush Settings..."));
     edit->setToolTip(tr("Open the brush editor for this preset"));
@@ -513,11 +546,16 @@ QWidget *BrushTool::createOptionsBar(QWidget *parent)
 void BrushTool::saveSettings(QSettings &s) const
 {
     s.setValue("drawBehind", m_settings.drawBehind);
+    s.setValue("stayInside", m_settings.stayInside);
+    s.setValue("stayInsideRefer", m_settings.stayInsideRefer);
 }
 
 void BrushTool::loadSettings(QSettings &s)
 {
     m_settings.drawBehind = s.value("drawBehind", m_settings.drawBehind).toBool();
+    m_settings.stayInside = s.value("stayInside", m_settings.stayInside).toBool();
+    m_settings.stayInsideRefer
+        = std::clamp(s.value("stayInsideRefer", m_settings.stayInsideRefer).toInt(), 0, 1);
 }
 
 } // namespace wp

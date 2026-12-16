@@ -10,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QLineF>
 #include <QPainter>
+#include <QPointer>
 #include <QSet>
 
 #include <algorithm>
@@ -24,7 +25,19 @@ WP_REGISTER_TOOL(PaintToolUnpaint)
 
 namespace {
 constexpr double kLassoStartPx = 5.0; // Movement before a click becomes a lasso
+
+QStringList referNames()
+{
+    return { QObject::tr("Editing layer"), QObject::tr("All visible layers"),
+        QObject::tr("Reference layers") };
 }
+
+QStringList applyNames()
+{
+    return { QObject::tr("Current drawing"), QObject::tr("Cell selection range"),
+        QObject::tr("All drawings of the layer") };
+}
+} // namespace
 
 double PaintSettings::gapPixels() const
 {
@@ -52,6 +65,9 @@ PaintTool::PaintTool(Mode mode, QObject *parent)
     : Tool(parent)
     , m_mode(mode)
 {
+    m_notify.setSingleShot(true);
+    m_notify.setInterval(300);
+    connect(&m_notify, &QTimer::timeout, this, &Tool::optionsChanged);
 }
 
 QString PaintTool::id() const
@@ -135,176 +151,148 @@ double PaintTool::viewScale() const
     return canvas() ? std::max(1e-6, canvas()->viewScale()) : 1.0;
 }
 
-paintops::Params PaintTool::params(double stageScale) const
+fillops::FillSettings PaintTool::fillSettings() const
 {
-    paintops::Params p;
-    p.mode = m_mode;
-    p.color = document() ? document()->currentColor() : 0;
-    // View pixels -> stage units -> drawing units.
-    p.gapClose = settings().gapPixels() / viewScale() / std::max(1e-6, stageScale);
-    p.tolerance = settings().tolerance;
-    return p;
+    const PaintSettings &st = settings();
+    fillops::FillSettings f;
+    f.mode = m_mode;
+    f.color = document() ? document()->currentColor() : 0;
+    f.gapStage = st.gapPixels() / viewScale(); // View pixels -> stage units
+    f.tolerance = st.tolerance;
+    f.refer = fillops::Refer(std::clamp(st.referTo, 0, 2));
+    f.areaScale = st.areaScale;
+    f.narrow = st.narrow;
+    f.recolourTolStage = 1.5 / viewScale();
+    f.recolourStrokes = m_mode == Mode::Paint || m_mode == Mode::Repaint;
+    return f;
 }
 
-bool PaintTool::apply(const Op &op, const QString &text)
+void PaintTool::changed()
+{
+    m_notify.start();
+}
+
+fillops::AsyncQueue::Work PaintTool::prepareWork(const Op &op, std::shared_ptr<bool> ok)
 {
     Document *doc = document();
     if (!doc)
-        return false;
+        return {};
+    if (doc->editingMask()) {
+        showMessage(tr("The paint tools do not work on a layer mask."));
+        return {};
+    }
     QString why;
-    if (!doc->canEditCurrentLayer(&why)) {
-        showMessage(why);
-        return false;
+    const fillops::FillSettings fs = fillSettings();
+    const bool refer = fs.refer != fillops::Refer::Editing;
+    // A zone can be filled on an empty cell when the lines come from other layers.
+    const QVector<fillops::TargetInfo> targets
+        = fillops::rangeTargets(*doc, settings().effectiveApplyTo(), refer, &why);
+    if (targets.isEmpty()) {
+        showMessage(why.isEmpty() ? tr("There is no drawing in this cell.") : why);
+        return {};
     }
     Layer *layer = doc->currentLayer();
-    const int frame = doc->currentFrame();
-    const Drawing *cur = layer->drawingAt(frame);
-    if (!cur) {
-        showMessage(tr("There is no drawing in this cell."));
-        return false;
-    }
-    const QTransform world = layer->worldTransform(frame);
-    bool invertible = false;
-    const QTransform toLocal = world.inverted(&invertible);
-    if (!invertible) {
-        showMessage(tr("The layer is collapsed to nothing at this frame."));
-        return false;
-    }
-    const double stageScale = std::sqrt(std::abs(world.determinant()));
-    const ArtLayer artLayer = doc->currentArtLayer();
-    const Uid subLayer = doc->currentSubLayer();
-    const SubLayerDef *subDef = layer->subLayer(subLayer);
-    if (subDef && (!subDef->visible || subDef->locked)) {
+    if (const SubLayerDef *subDef = layer->subLayer(doc->currentSubLayer());
+        subDef && (!subDef->visible || subDef->locked)) {
         showMessage(subDef->visible ? tr("The sub-layer \"%1\" is locked.").arg(subDef->name)
                                     : tr("The sub-layer \"%1\" is hidden.").arg(subDef->name));
-        return false;
+        return {};
     }
-    const ArtMode mode = subDef ? subDef->mode : layer->artMode[size_t(int(artLayer))];
-
-    QStringList names;
-    if (settings().allDrawings) {
-        for (const QString &n : layer->exposure)
-            if (!n.isEmpty() && !names.contains(n) && layer->findDrawing(n))
-                names << n;
-    }
-    if (names.isEmpty())
-        names << cur->name;
-
-    QVector<Drawing> changed;
-    paintops::Result total;
-    QString firstError;
-    for (const QString &n : std::as_const(names)) {
-        Drawing d = *layer->findDrawing(n);
-        const paintops::Result r = op(d, artLayer, mode, toLocal, stageScale);
-        total.created += r.created;
-        total.recoloured += r.recoloured;
-        total.removed += r.removed;
-        total.protectedSkipped += r.protectedSkipped;
-        if (firstError.isEmpty())
-            firstError = r.error;
-        if (r.changes() > 0)
-            changed.push_back(d);
-    }
-    if (changed.isEmpty()) {
-        showMessage(firstError.isEmpty() ? tr("Nothing to change here.") : firstError);
-        return false;
-    }
-    if (changed.size() > 1)
-        doc->beginMacro(text);
-    for (const Drawing &d : std::as_const(changed))
-        doc->setDrawing(layer->uid, d, text);
-    if (changed.size() > 1)
-        doc->endMacro();
-
-    QString msg;
-    if (total.created)
-        msg = tr("Painted %n area(s)", nullptr, total.created);
-    else if (total.recoloured)
-        msg = tr("Repainted %n area(s)", nullptr, total.recoloured);
-    else
-        msg = tr("Removed %n area(s)", nullptr, total.removed);
-    if (total.protectedSkipped)
-        msg += tr(" (%n protected skipped)", nullptr, total.protectedSkipped);
-    showMessage(msg, 1500);
-    return true;
+    const QString text = name();
+    std::shared_ptr<fillops::PreparedFill> job
+        = fillops::prepareFill(*doc, targets, fs.refer, text);
+    QPointer<Document> docPtr(doc);
+    QPointer<PaintTool> self(this);
+    return [job, op, docPtr, self, ok]() -> fillops::AsyncQueue::Apply {
+        auto outcome = std::make_shared<fillops::FillOutcome>(fillops::runPrepared(*job, op));
+        return [job, outcome, docPtr, self, ok]() {
+            if (!docPtr)
+                return;
+            QString why;
+            const bool done = fillops::commitFill(*docPtr, *job, *outcome, &why);
+            if (ok)
+                *ok = done;
+            if (!self)
+                return;
+            if (!done) {
+                self->showMessage(why);
+                return;
+            }
+            const paintops::Result &total = outcome->total;
+            QString msg;
+            if (total.created)
+                msg = tr("Painted %n area(s)", nullptr, total.created);
+            else if (total.recoloured)
+                msg = tr("Repainted %n area(s)", nullptr, total.recoloured);
+            else
+                msg = tr("Removed %n area(s)", nullptr, total.removed);
+            if (total.protectedSkipped)
+                msg += tr(" (%n protected skipped)", nullptr, total.protectedSkipped);
+            self->showMessage(msg, 1500);
+        };
+    };
 }
 
-ArtContent &PaintTool::targetArt(Drawing &d, ArtLayer art) const
+bool PaintTool::run(const Op &op, bool async)
 {
-    if (const Uid sub = document()->currentSubLayer())
-        return d.subArt[sub];
-    return d.layer(art);
+    auto ok = std::make_shared<bool>(false);
+    if (!async) {
+        const fillops::AsyncQueue::Work work = prepareWork(op, ok);
+        if (!work)
+            return false;
+        const fillops::AsyncQueue::Apply apply = work();
+        if (apply)
+            apply();
+        return *ok;
+    }
+    QPointer<PaintTool> self(this);
+    const bool queued = fillops::AsyncQueue::instance().submit(
+        [self, op]() -> fillops::AsyncQueue::Work {
+            return self ? self->prepareWork(op, nullptr) : fillops::AsyncQueue::Work();
+        });
+    if (!queued)
+        showMessage(tr("Too many fills are waiting; wait a moment."));
+    return queued;
 }
 
 bool PaintTool::applyAt(const QPointF &stage)
 {
-    const bool strokeMode = m_mode == Mode::Paint || m_mode == Mode::Repaint;
-    return apply(
-        [&](Drawing &d, ArtLayer art, ArtMode artMode, const QTransform &toLocal,
-            double stageScale) -> paintops::Result {
-            const QPointF local = toLocal.map(stage);
-            const paintops::Params p = params(stageScale);
-            paintops::Result r;
-            if (artMode == ArtMode::Bitmap)
-                return paintops::bitmapFill(
-                    targetArt(d, art), local, p, document()->scene().palettes);
-            if (strokeMode) {
-                // Clicking straight on a line recolours it.
-                const double tol = 1.5 / viewScale() / std::max(1e-6, stageScale);
-                bool prot = false;
-                if (paintops::recolourStrokeAt(
-                        targetArt(d, art), document()->scene().palettes, local, tol, p.color,
-                        &prot)) {
-                    if (prot) {
-                        ++r.protectedSkipped;
-                        r.error = tr("The colour of this line is protected.");
-                    } else {
-                        ++r.recoloured;
-                    }
-                    return r;
-                }
-            }
-            return paintops::paintPoint(
-                d, art, document()->scene().palettes, local, p, document()->currentSubLayer());
+    const fillops::FillSettings fs = fillSettings();
+    return run(
+        [stage, fs](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
+            return fillops::fillAt(d, t, c, stage, fs);
         },
-        name());
+        false);
+}
+
+bool PaintTool::applyAtAsync(const QPointF &stage)
+{
+    const fillops::FillSettings fs = fillSettings();
+    return run(
+        [stage, fs](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
+            return fillops::fillAt(d, t, c, stage, fs);
+        },
+        true);
 }
 
 bool PaintTool::applyLasso(const QVector<QPointF> &stagePoints)
 {
-    return apply(
-        [&](Drawing &d, ArtLayer art, ArtMode artMode, const QTransform &toLocal,
-            double stageScale) -> paintops::Result {
-            QPolygonF lasso;
-            for (const QPointF &p : stagePoints)
-                lasso << toLocal.map(p);
-            const paintops::Params p = params(stageScale);
-            if (artMode == ArtMode::Bitmap) {
-                // Flood-fill from a grid of seeds across the lasso.
-                paintops::Result total;
-                const QRectF box = lasso.boundingRect();
-                const double step = std::max(std::max(box.width(), box.height()) / 16.0, 2.0);
-                QPainterPath lp;
-                lp.addPolygon(lasso);
-                lp.closeSubpath();
-                for (double y = box.top() + step / 2; y < box.bottom(); y += step)
-                    for (double x = box.left() + step / 2; x < box.right(); x += step) {
-                        if (!lp.contains(QPointF(x, y)))
-                            continue;
-                        const paintops::Result r = paintops::bitmapFill(
-                            targetArt(d, art), QPointF(x, y), p, document()->scene().palettes);
-                        total.created += r.created;
-                        total.recoloured += r.recoloured;
-                        total.removed += r.removed;
-                        if (total.error.isEmpty())
-                            total.error = r.error;
-                    }
-                return total;
-            }
-            return paintops::paintLasso(
-                d, art, document()->scene().palettes, lasso, p, 4000, document()->currentSubLayer());
+    const fillops::FillSettings fs = fillSettings();
+    return run(
+        [stagePoints, fs](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
+            return fillops::fillLasso(d, t, c, stagePoints, fs);
         },
-        name());
+        false);
+}
+
+bool PaintTool::applyLassoAsync(const QVector<QPointF> &stagePoints)
+{
+    const fillops::FillSettings fs = fillSettings();
+    return run(
+        [stagePoints, fs](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
+            return fillops::fillLasso(d, t, c, stagePoints, fs);
+        },
+        true);
 }
 
 void PaintTool::press(const ToolEvent &e)
@@ -343,14 +331,15 @@ void PaintTool::release(const ToolEvent &e)
     if (isLasso) {
         if (lasso.last() != e.stagePos)
             lasso.push_back(e.stagePos);
-        applyLasso(lasso);
+        applyLassoAsync(lasso);
     } else {
-        applyAt(m_pressStage);
+        applyAtAsync(m_pressStage);
     }
 }
 
 void PaintTool::cancel()
 {
+    fillops::AsyncQueue::instance().cancelAll();
     if (m_active) {
         m_active = false;
         m_lasso.clear();
@@ -406,9 +395,35 @@ QWidget *PaintTool::createOptionsBar(QWidget *parent)
         },
         nullptr, w));
     h->addWidget(custom);
-    h->addWidget(bar::toggle(w, QStringLiteral("linepaint/all-drawings"),
-        tr("Apply to all exposed drawings"), s.allDrawings,
-        [](bool v) { settings().allDrawings = v; }));
+    h->addWidget(makeBarSeparator(w));
+    h->addWidget(makeBarCombo(tr("Refer to"), referNames(), s.referTo,
+        [this](int i) {
+            settings().referTo = std::clamp(i, 0, 2);
+            changed();
+        },
+        nullptr, w));
+    auto *area = new BarSlider(tr("Area"), -10, 10, s.areaScale, 0, tr(" px"), 1.0, w);
+    area->setToolTip(tr("Area scaling: grow (+) or shrink (-) the fill under the lines"));
+    connect(area, &BarSlider::valueChanged, this, [this](double v) {
+        settings().areaScale = int(v);
+        changed();
+    });
+    h->addWidget(area);
+    auto *narrow = new BarSlider(tr("Narrow"), 0, 20, s.narrow, 0, tr(" px"), 1.0, w);
+    narrow->setToolTip(tr("Also fill gaps narrower than this (bitmap)"));
+    connect(narrow, &BarSlider::valueChanged, this, [this](double v) {
+        settings().narrow = int(v);
+        changed();
+    });
+    h->addWidget(narrow);
+    h->addWidget(makeBarCombo(tr("Apply to"), applyNames(),
+        s.allDrawings ? 2 : s.applyTo,
+        [this](int i) {
+            settings().applyTo = std::clamp(i, 0, 2);
+            settings().allDrawings = i == 2;
+            changed();
+        },
+        nullptr, w));
     return w;
 }
 
@@ -428,9 +443,29 @@ QWidget *PaintTool::createOptionsWidget(QWidget *parent)
         tr("Custom"), 1, 60, s.customGap, 0, [&s](double v) { s.customGap = v; }, tr(" px"));
     custom->setEnabled(s.gapIndex == 4);
     f->addSection(tr("Options"));
-    f->addCheck(
-        tr("Apply to all exposed drawings"), s.allDrawings, [&s](bool v) { s.allDrawings = v; },
-        tr("Paint the same point in every drawing of the layer."));
+    f->addCombo(tr("Refer to"), referNames(), s.referTo, [this](int i) {
+        settings().referTo = std::clamp(i, 0, 2);
+        changed();
+    });
+    f->addSlider(
+        tr("Area scaling"), -10, 10, s.areaScale, 0,
+        [this](double v) {
+            settings().areaScale = int(v);
+            changed();
+        },
+        tr(" px"));
+    f->addSlider(
+        tr("Fill narrow areas"), 0, 20, s.narrow, 0,
+        [this](double v) {
+            settings().narrow = int(v);
+            changed();
+        },
+        tr(" px"));
+    f->addCombo(tr("Apply to"), applyNames(), s.allDrawings ? 2 : s.applyTo, [this](int i) {
+        settings().applyTo = std::clamp(i, 0, 2);
+        settings().allDrawings = i == 2;
+        changed();
+    });
     auto *prot = f->addCheck(tr("Respect protected colours"), true, [](bool) { });
     prot->setChecked(true);
     prot->setEnabled(false);
@@ -448,6 +483,10 @@ void PaintTool::saveSettings(QSettings &s) const
     s.setValue("customGap", p.customGap);
     s.setValue("allDrawings", p.allDrawings);
     s.setValue("tolerance", p.tolerance);
+    s.setValue("referTo", p.referTo);
+    s.setValue("areaScale", p.areaScale);
+    s.setValue("narrow", p.narrow);
+    s.setValue("applyTo", p.applyTo);
 }
 
 void PaintTool::loadSettings(QSettings &s)
@@ -457,6 +496,12 @@ void PaintTool::loadSettings(QSettings &s)
     p.customGap = s.value("customGap", p.customGap).toDouble();
     p.allDrawings = s.value("allDrawings", p.allDrawings).toBool();
     p.tolerance = std::clamp(s.value("tolerance", p.tolerance).toInt(), 0, 255);
+    p.referTo = std::clamp(s.value("referTo", p.referTo).toInt(), 0, 2);
+    p.areaScale = std::clamp(s.value("areaScale", p.areaScale).toInt(), -10, 10);
+    p.narrow = std::clamp(s.value("narrow", p.narrow).toInt(), 0, 20);
+    p.applyTo = std::clamp(s.value("applyTo", p.applyTo).toInt(), 0, 2);
+    if (p.allDrawings)
+        p.applyTo = 2;
 }
 
 } // namespace wp
