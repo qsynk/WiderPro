@@ -1,10 +1,7 @@
 // Drawing > Increase / Decrease Tool Size.
 
 #include "app/CommandRegistry.h"
-#include "tools/BrushTool.h"
 #include "tools/ToolManager.h"
-#include "tools/drawing/EraserTool.h"
-#include "tools/drawing/PencilTool.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,14 +23,9 @@ void changeToolSize(const AppContext &ctx, int direction)
     Tool *tool = ctx.tools->currentTool();
     if (!tool)
         return;
-    if (auto *b = qobject_cast<BrushTool *>(tool))
-        b->settings().maxSize = stepSize(b->settings().maxSize, direction);
-    else if (auto *p = qobject_cast<PencilTool *>(tool))
-        p->settings().size = stepSize(p->settings().size, direction);
-    else if (auto *e = qobject_cast<EraserTool *>(tool))
-        e->settings().size = stepSize(e->settings().size, direction);
-    else
+    if (!tool->hasBrushSize())
         return;
+    tool->setBrushSize(stepSize(tool->brushSize(), direction));
     emit tool->optionsChanged();
     tool->requestRepaint();
 }

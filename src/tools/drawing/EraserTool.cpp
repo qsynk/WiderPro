@@ -3,6 +3,7 @@
 #include "app/Theme.h"
 #include "app/shell/BarWidgets.h"
 #include "canvas/CanvasView.h"
+#include "core/BrushLibrary.h"
 #include "geom/StrokeGeometry.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
@@ -11,6 +12,7 @@
 
 #include <QHBoxLayout>
 #include <QLineF>
+#include <QMenu>
 #include <QPen>
 #include <QPolygonF>
 #include <QToolButton>
@@ -47,6 +49,50 @@ QPainterPath capsule(const QPointF &a, const QPointF &b, double radius)
 }
 
 } // namespace
+
+EraserTool::EraserTool()
+{
+    connect(BrushLibrary::instance(), &BrushLibrary::currentPresetChanged, this,
+        [this](const QString &tool, const QString &) {
+            if (tool == QLatin1String("eraser")) {
+                syncFromPreset();
+                emit optionsChanged();
+            }
+        });
+}
+
+EraserTool::~EraserTool() = default;
+
+void EraserTool::setBrushSize(double size)
+{
+    m_settings.size = std::clamp(size, 0.5, brushSizeMaximum());
+    emit optionsChanged();
+    requestRepaint();
+}
+
+BrushPreset EraserTool::eraserPreset() const
+{
+    BrushLibrary *lib = BrushLibrary::instance();
+    const BrushPreset *p
+        = lib->preset(lib->currentPresetId(QStringLiteral("eraser"), QString::fromLatin1(brushgroup::Eraser)));
+    BrushPreset out = p ? *p : BrushPreset::defaultPen();
+    out.blend = BrushBlend::Erase;
+    out.size = m_settings.size;
+    if (!m_settings.pressureSize) {
+        out.sizeDynamic = BrushDynamic();
+        out.opacityDynamic = BrushDynamic();
+    }
+    return out;
+}
+
+// Choosing an eraser preset takes over its size, as a sub-tool does in other apps.
+void EraserTool::syncFromPreset()
+{
+    BrushLibrary *lib = BrushLibrary::instance();
+    if (const BrushPreset *p = lib->preset(lib->currentPresetId(
+            QStringLiteral("eraser"), QString::fromLatin1(brushgroup::Eraser))))
+        m_settings.size = std::clamp(p->size, 0.5, 500.0);
+}
 
 QVariantMap EraserTool::toVariant() const
 {
@@ -229,7 +275,9 @@ void EraserTool::press(const ToolEvent &e)
     m_dirty = false;
     m_dabCarry = 0;
     m_touchTimer.start();
-    processPoint(e.stagePos, m_settings.pressureSize ? e.pressure : 1.0f);
+    m_rasters.clear();
+    m_strokePreset = eraserPreset();
+    processPoint(e.stagePos, e.pressure, &e);
 }
 
 void EraserTool::move(const ToolEvent &e)
@@ -241,7 +289,7 @@ void EraserTool::move(const ToolEvent &e)
         requestRepaint();
         return;
     }
-    processPoint(e.stagePos, m_settings.pressureSize ? e.pressure : 1.0f);
+    processPoint(e.stagePos, e.pressure, &e);
 }
 
 void EraserTool::release(const ToolEvent &)
@@ -256,6 +304,7 @@ void EraserTool::release(const ToolEvent &)
         requestRepaint();
         return;
     }
+    endRasters();
     if (m_changed)
         m_edit.commit(tr("Erase"));
     else
@@ -264,19 +313,63 @@ void EraserTool::release(const ToolEvent &)
     requestRepaint();
 }
 
+void EraserTool::endRasters()
+{
+    for (auto &r : m_rasters)
+        if (r) {
+            r->end();
+            r->takeChangedRect();
+        }
+    m_rasters.clear();
+}
+
+bool EraserTool::rasterErase(
+    int index, ArtContent &art, const QPointF &local, float pressure, const ToolEvent *e)
+{
+    if (art.bitmap.isNull())
+        return false;
+    if (int(m_rasters.size()) <= index)
+        m_rasters.resize(index + 1);
+    PenSample s;
+    s.pos = local;
+    s.pressure = std::clamp(double(pressure), 0.0, 1.0);
+    s.tiltX = e ? e->tiltX : m_tiltX;
+    s.tiltY = e ? e->tiltY : m_tiltY;
+    s.rotation = e ? e->rotation : m_rotation;
+    s.timeMs = e ? e->timestampMs : m_timeMs;
+    auto &stroke = m_rasters[index];
+    if (!stroke) {
+        stroke = std::make_unique<RasterBrushStroke>(
+            m_strokePreset, Qt::black, 1.0 / std::max(1e-6, m_edit.stageScale()));
+        stroke->begin(art.bitmap, s);
+    } else {
+        stroke->add(s);
+    }
+    return !stroke->takeChangedRect().isEmpty();
+}
+
 void EraserTool::cancel()
 {
     if (!m_active)
         return;
     m_active = false;
+    m_rasters.clear();
     m_lasso.clear();
     m_edit.cancel();
     m_hasLast = false;
     requestRepaint();
 }
 
-void EraserTool::processPoint(const QPointF &stagePos, float pressure)
+void EraserTool::processPoint(const QPointF &stagePos, float pressure, const ToolEvent *e)
 {
+    if (e) {
+        m_tiltX = e->tiltX;
+        m_tiltY = e->tiltY;
+        m_rotation = e->rotation;
+        m_timeMs = e->timestampMs;
+    }
+    if (!m_settings.pressureSize)
+        pressure = 1.0f;
     const double scale = std::max(1e-6, m_edit.stageScale());
     const double p = std::clamp(double(pressure), 0.0, 1.0);
     const double factor
@@ -304,10 +397,14 @@ void EraserTool::processPoint(const QPointF &stagePos, float pressure)
     }
 
     bool changed = false;
-    for (ArtLayer a : m_targets) {
+    const bool useEngine = m_settings.eraseOnly == eraseops::Filter::All;
+    for (int ti = 0; ti < m_targets.size(); ++ti) {
+        const ArtLayer a = m_targets.at(ti);
         ArtContent &art = targetArt(a);
         const bool bitmap = targetIsBitmap(a);
-        if (bitmap) {
+        if (bitmap && useEngine) {
+            changed |= rasterErase(ti, art, local, pressure, e);
+        } else if (bitmap) {
             const eraseops::Filter filter = currentFilter();
             for (const QPointF &d : dabs)
                 changed |= eraseops::eraseBitmapDab(
@@ -364,6 +461,25 @@ QWidget *EraserTool::createOptionsWidget(QWidget *parent)
     });
     f->addFullWidthWidget(bar);
 
+    {
+        // Bitmap eraser presets (soft, hard, textured...).
+        BrushLibrary *lib = BrushLibrary::instance();
+        const QString cur = lib->currentPresetId(
+            QStringLiteral("eraser"), QString::fromLatin1(brushgroup::Eraser));
+        QStringList names, ids;
+        int index = 0;
+        for (const BrushPreset *p : lib->presets(QString::fromLatin1(brushgroup::Eraser))) {
+            if (p->id == cur)
+                index = int(names.size());
+            names << p->name;
+            ids << p->id;
+        }
+        if (!names.isEmpty())
+            f->addCombo(tr("Eraser brush"), names, index, [ids](int i) {
+                if (i >= 0 && i < ids.size())
+                    BrushLibrary::instance()->setCurrentPresetId(QStringLiteral("eraser"), ids.at(i));
+            });
+    }
     f->addSection(tr("Tip"));
     f->addSlider(
         tr("Size"), 0.5, 300, m_settings.size, 1,
@@ -408,6 +524,32 @@ QWidget *EraserTool::createOptionsBar(QWidget *parent)
     auto *h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(10);
+    {
+        BrushLibrary *lib = BrushLibrary::instance();
+        const QString cur = lib->currentPresetId(
+            QStringLiteral("eraser"), QString::fromLatin1(brushgroup::Eraser));
+        auto *presetButton = new QToolButton(w);
+        presetButton->setToolTip(tr("Eraser brush (bitmap art)"));
+        presetButton->setPopupMode(QToolButton::InstantPopup);
+        presetButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        presetButton->setMinimumWidth(100);
+        auto *menu = new QMenu(presetButton);
+        for (const BrushPreset *p : lib->presets(QString::fromLatin1(brushgroup::Eraser))) {
+            QAction *a = menu->addAction(p->name);
+            a->setCheckable(true);
+            a->setChecked(p->id == cur);
+            if (p->id == cur)
+                presetButton->setText(p->name);
+            const QString id = p->id;
+            connect(a, &QAction::triggered, this, [id]() {
+                BrushLibrary::instance()->setCurrentPresetId(QStringLiteral("eraser"), id);
+            });
+        }
+        presetButton->setMenu(menu);
+        if (presetButton->text().isEmpty())
+            presetButton->setText(tr("Eraser"));
+        h->addWidget(presetButton);
+    }
     auto *size = new BarSlider(tr("Size"), 0.5, 300, m_settings.size, 1, tr(" px"), 2.0, w);
     connect(size, &BarSlider::valueChanged, this, [this](double v) {
         m_settings.size = v;

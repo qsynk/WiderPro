@@ -25,6 +25,13 @@ namespace wp {
 
 WP_REGISTER_TOOL(PencilTool)
 
+void PencilTool::setBrushSize(double size)
+{
+    m_settings.size = std::clamp(size, 0.5, brushSizeMaximum());
+    emit optionsChanged();
+    requestRepaint();
+}
+
 Qt::PenCapStyle PencilTool::capFromIndex(int i)
 {
     switch (i) {
