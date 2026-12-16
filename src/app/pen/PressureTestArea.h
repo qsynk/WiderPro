@@ -1,0 +1,51 @@
+#pragma once
+
+#include "core/BrushPreset.h"
+
+#include <QVector>
+#include <QWidget>
+
+namespace wp {
+
+// Draw with the pen to try the pressure curve: the stroke width follows the
+// mapped pressure. Reports the raw pressures of finished tablet strokes (for
+// "Adjust by drawing") and the live pen pressure (hover and drawing).
+class PressureTestArea : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit PressureTestArea(QWidget *parent = nullptr);
+    void setCurve(const ResponseCurve &curve);
+    void clear();
+    int strokeCount() const { return int(m_strokes.size()); }
+    QSize sizeHint() const override { return { 260, 140 }; }
+
+signals:
+    // Raw pressures of one finished stroke (tablet only, untrimmed).
+    void strokeFinished(const QVector<double> &rawPressures);
+    // Raw pressure while the pen is over the area (0 hovering); -1 when it left.
+    void livePressure(double raw);
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void tabletEvent(QTabletEvent *e) override;
+    void leaveEvent(QEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *) override { clear(); }
+
+private:
+    struct Dab {
+        QPointF pos;
+        double pressure;
+    };
+    void addPoint(const QPointF &p, double rawPressure, bool newStroke);
+    void endStroke();
+    ResponseCurve m_curve;
+    QVector<QVector<Dab>> m_strokes;
+    bool m_drawing = false;
+    bool m_tablet = false;
+};
+
+} // namespace wp

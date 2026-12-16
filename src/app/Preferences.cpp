@@ -1,12 +1,19 @@
 #include "app/Preferences.h"
 
+#include "app/pen/PressureCalibration.h"
+
 #include <QDir>
+#include <QJsonDocument>
 #include <QFileInfo>
 #include <QStandardPaths>
 
 #include <cmath>
 
 namespace wp {
+
+namespace {
+const QString kPressureKey = QStringLiteral("pen/pressureCurve");
+}
 
 Preferences *Preferences::instance()
 {
@@ -18,6 +25,7 @@ Preferences::Preferences()
     : m_settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("qsynk"),
           QStringLiteral("WiderPro"))
 {
+    migrateLegacyPressure();
 }
 
 void Preferences::set(const QString &key, const QVariant &value)
@@ -25,7 +33,7 @@ void Preferences::set(const QString &key, const QVariant &value)
     if (m_settings.value(key) == value)
         return;
     m_settings.setValue(key, value);
-    if (key.startsWith(QLatin1String("pen/pressureC")))
+    if (key == kPressureKey || key.startsWith(QLatin1String("pen/pressureC")))
         m_pressureCached = false;
     emit changed(key);
 }
@@ -70,52 +78,51 @@ void Preferences::setUiScale(double scale)
     set("appearance/uiScale", scale);
 }
 
-QPointF Preferences::pressureControl1() const
+bool Preferences::migrateLegacyPressure()
 {
-    cachePressure();
-    return m_c1;
-}
-
-QPointF Preferences::pressureControl2() const
-{
-    cachePressure();
-    return m_c2;
+    const bool hasOld = m_settings.contains("pen/pressureC1") || m_settings.contains("pen/pressureC2");
+    if (!hasOld)
+        return false;
+    if (!m_settings.contains(kPressureKey)) {
+        const QPointF c1 = m_settings.value("pen/pressureC1", QPointF(0.33, 0.33)).toPointF();
+        const QPointF c2 = m_settings.value("pen/pressureC2", QPointF(0.66, 0.66)).toPointF();
+        const ResponseCurve curve = pressureCurveFromBezier(c1, c2);
+        m_settings.setValue(kPressureKey,
+            QString::fromUtf8(QJsonDocument(curve.toJson()).toJson(QJsonDocument::Compact)));
+    }
+    m_settings.remove("pen/pressureC1");
+    m_settings.remove("pen/pressureC2");
+    m_pressureCached = false;
+    return true;
 }
 
 void Preferences::cachePressure() const
 {
     if (m_pressureCached)
         return;
-    m_c1 = m_settings.value("pen/pressureC1", QPointF(0.33, 0.33)).toPointF();
-    m_c2 = m_settings.value("pen/pressureC2", QPointF(0.66, 0.66)).toPointF();
+    const QByteArray json = m_settings.value(kPressureKey).toString().toUtf8();
+    m_pressure = ResponseCurve::fromJson(QJsonDocument::fromJson(json).array());
     m_pressureCached = true;
 }
 
-void Preferences::setPressureCurve(const QPointF &c1, const QPointF &c2)
+ResponseCurve Preferences::pressureCurve() const
 {
-    set("pen/pressureC1", c1);
-    set("pen/pressureC2", c2);
+    cachePressure();
+    return m_pressure;
+}
+
+void Preferences::setPressureCurve(const ResponseCurve &curve)
+{
+    set(kPressureKey,
+        QString::fromUtf8(QJsonDocument(curve.toJson()).toJson(QJsonDocument::Compact)));
 }
 
 double Preferences::mapPressure(double raw) const
 {
-    raw = std::clamp(raw, 0.0, 1.0);
+    if (!std::isfinite(raw))
+        raw = 0.0;
     cachePressure();
-    const QPointF c1 = m_c1, c2 = m_c2;
-    // Solve x(t) = raw on the Bezier (x is monotonic for control x in [0,1]).
-    auto bez = [](double p1, double p2, double t) {
-        const double u = 1 - t;
-        return 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t;
-    };
-    double lo = 0, hi = 1, t = raw;
-    for (int i = 0; i < 30; ++i) {
-        const double x = bez(c1.x(), c2.x(), t);
-        if (std::abs(x - raw) < 1e-4)
-            break;
-        (x < raw ? lo : hi) = t;
-        t = (lo + hi) / 2;
-    }
-    return std::clamp(bez(c1.y(), c2.y(), t), 0.0, 1.0);
+    return std::clamp(m_pressure.map(std::clamp(raw, 0.0, 1.0)), 0.0, 1.0);
 }
 
 bool Preferences::useWintab() const

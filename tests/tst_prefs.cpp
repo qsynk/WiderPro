@@ -4,7 +4,7 @@
 #include "app/dialogs/HelpDialog.h"
 #include "app/dialogs/SceneSettingsDialog.h"
 #include "app/prefs/PreferencesDialog.h"
-#include "app/prefs/PressureCurveWidget.h"
+#include "app/pen/PressureCalibration.h"
 #include "core/Document.h"
 #include "tools/Tool.h"
 #include "tools/ToolRegistry.h"
@@ -91,8 +91,9 @@ private slots:
 
     void pressureCurveMonotonic()
     {
-        for (int preset = 0; preset < PressureCurve::presetNames().size(); ++preset) {
-            const PressureCurve c = PressureCurve::preset(preset);
+        QCOMPARE(pressurePresetNames().size(), kPressurePresetCount);
+        for (int preset = 0; preset < kPressurePresetCount; ++preset) {
+            const ResponseCurve c = pressurePresetCurve(PressurePreset(preset));
             double prev = -1;
             for (int i = 0; i <= 100; ++i) {
                 const double v = c.map(i / 100.0);
@@ -102,10 +103,13 @@ private slots:
             }
             QVERIFY(qAbs(c.map(0)) < 1e-3);
             QVERIFY(qAbs(c.map(1) - 1) < 1e-3);
+            QCOMPARE(pressurePresetIndex(c), preset);
         }
         // Soft maps mid pressure higher than Firm.
-        QVERIFY(PressureCurve::preset(0).map(0.5) > PressureCurve::preset(2).map(0.5));
-        QVERIFY(qAbs(PressureCurve::preset(1).map(0.5) - 0.5) < 0.02);
+        QVERIFY(pressurePresetCurve(PressurePreset::Soft).map(0.5)
+            > pressurePresetCurve(PressurePreset::Firm).map(0.5));
+        QVERIFY(qAbs(pressurePresetCurve(PressurePreset::Linear).map(0.5) - 0.5) < 0.02);
+        QCOMPARE(pressurePresetIndex(ResponseCurve({ { 0, 0 }, { 0.5, 0.9 }, { 1, 1 } })), -1);
     }
 
     void shortcutEditingPersistsAndConflicts()

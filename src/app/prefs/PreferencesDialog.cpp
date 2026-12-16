@@ -4,7 +4,9 @@
 #include "app/CommandRegistry.h"
 #include "app/Preferences.h"
 #include "app/Theme.h"
-#include "app/prefs/PressureCurveWidget.h"
+#include "app/pen/PenPressureDialog.h"
+#include "app/pen/PressureCalibration.h"
+#include "widgets/ResponseCurveEditor.h"
 #include "widgets/OptionsForm.h"
 
 #include <QCoreApplication>
@@ -196,7 +198,7 @@ void PreferencesDialog::resetPage(Page page)
         p->setLibraryFolder({});
         break;
     case PenTablet:
-        p->setPressureCurve(QPointF(0.33, 0.33), QPointF(0.66, 0.66));
+        p->setPressureCurve(ResponseCurve::linear());
         p->setStabilizer(1, 0.3);
         p->setUseWintab(false);
         break;
@@ -292,45 +294,39 @@ QWidget *PreferencesDialog::buildPen()
     f->addSection(tr("Pressure curve"));
     v->addWidget(f);
 
-    auto *curveW = new PressureCurveWidget(host);
-    PressureCurve pc;
-    pc.c1 = p->pressureControl1();
-    pc.c2 = p->pressureControl2();
-    curveW->setCurve(pc);
-    auto *test = new PressureTestArea(host);
-    test->setCurve(pc);
-    test->setMinimumHeight(140);
-
-    auto *left = new QVBoxLayout;
-    left->addWidget(curveW);
-    auto *presets = new QHBoxLayout;
-    const QStringList names = PressureCurve::presetNames();
-    for (int i = 0; i < names.size(); ++i) {
-        auto *b = new QPushButton(names[i], host);
-        presets->addWidget(b);
-        connect(b, &QPushButton::clicked, host, [=]() {
-            const PressureCurve c = PressureCurve::preset(i);
-            curveW->setCurve(c);
-            test->setCurve(c);
-            Preferences::instance()->setPressureCurve(c.c1, c.c2);
-        });
-    }
-    left->addLayout(presets);
-    auto *right = new QVBoxLayout;
-    auto *hint = new QLabel(
-        tr("Test area: draw with your pen to try the curve. Double-click to clear."), host);
+    // A read-only preview of the curve; the dialog edits it.
+    auto *preview = new ResponseCurveEditor(host);
+    preview->setCurve(p->pressureCurve());
+    preview->setEnabled(false);
+    preview->setMinimumSize(180, 150);
+    preview->setMaximumWidth(260);
+    auto *curveName = new QLabel(host);
+    auto refresh = [preview, curveName]() {
+        const ResponseCurve c = Preferences::instance()->pressureCurve();
+        preview->setCurve(c);
+        curveName->setText(PreferencesDialog::tr("Current curve: %1").arg(pressureCurveName(c)));
+    };
+    refresh();
+    auto *open = new QPushButton(tr("Pen Pressure Settings..."), host);
+    connect(open, &QPushButton::clicked, host, [host, refresh]() {
+        PenPressureDialog::run(host->window());
+        refresh();
+    });
+    auto *hint = new QLabel(tr("Choose a preset, edit the curve, or let it adjust itself to "
+                               "how you draw. Brushes read pen pressure after this curve."),
+        host);
     hint->setWordWrap(true);
     hint->setProperty("dim", true);
-    right->addWidget(hint);
-    right->addWidget(test, 1);
+    auto *side = new QVBoxLayout;
+    side->addWidget(curveName);
+    side->addWidget(hint);
+    side->addWidget(open, 0, Qt::AlignLeft);
+    side->addStretch();
     auto *both = new QHBoxLayout;
-    both->addLayout(left);
-    both->addLayout(right, 1);
+    both->addWidget(preview);
+    both->addSpacing(8);
+    both->addLayout(side, 1);
     v->addLayout(both);
-    connect(curveW, &PressureCurveWidget::curveChanged, host, [test](const PressureCurve &c) {
-        test->setCurve(c);
-        Preferences::instance()->setPressureCurve(c.c1, c.c2);
-    });
 
     auto *f2 = new OptionsForm(host);
     f2->addSection(tr("Stabilizer"));
@@ -342,9 +338,12 @@ QWidget *PreferencesDialog::buildPen()
         Preferences::instance()->setStabilizer(Preferences::instance()->stabilizerMode(), a);
     });
 #ifdef Q_OS_WIN
-    f2->addSection(tr("Tablet driver"));
-    f2->addCheck(tr("Use Wintab instead of Windows Ink (restart required)"), p->useWintab(),
-        [](bool on) { Preferences::instance()->setUseWintab(on); });
+    f2->addSection(tr("Tablet input"));
+    f2->addCombo(tr("Tablet input: Windows Ink / Wintab (restart needed)"),
+        { tr("Windows Ink"), tr("Wintab") }, p->useWintab() ? 1 : 0,
+        [](int i) { Preferences::instance()->setUseWintab(i == 1); });
+    f2->addNote(tr("Use Wintab if your tablet driver gives no pressure through Windows Ink. "
+                   "The change takes effect after restarting WiderPro."));
 #endif
     v->addWidget(f2);
     v->addStretch();

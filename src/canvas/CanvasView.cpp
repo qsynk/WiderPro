@@ -1,6 +1,7 @@
 #include "canvas/CanvasView.h"
 
 #include "app/Preferences.h"
+#include "app/pen/PenEventMapping.h"
 #include "app/Theme.h"
 #include "core/Document.h"
 #include "guides/GuideMath.h"
@@ -852,6 +853,17 @@ ToolEvent CanvasView::makeEvent(const QPointF &viewPos, Qt::MouseButton button,
     return e;
 }
 
+namespace {
+// Mouse events carry the same pen fields as tablet events: no pressure
+// (full), no tilt, and the event's own timestamp.
+ToolEvent stamped(ToolEvent e, const QInputEvent *event)
+{
+    if (event->timestamp() != 0)
+        e.timestampMs = qint64(event->timestamp());
+    return e;
+}
+} // namespace
+
 void CanvasView::setHover(const QPointF &viewPos)
 {
     m_hoverView = viewPos;
@@ -895,7 +907,7 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     if (Tool *t = tool()) {
         m_toolPressed = true;
-        t->press(makeEvent(pos, event->button(), event->buttons(), event->modifiers()));
+        t->press(stamped(makeEvent(pos, event->button(), event->buttons(), event->modifiers()), event));
     }
 }
 
@@ -926,7 +938,8 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     }
     setHover(pos);
     if (Tool *t = tool()) {
-        const ToolEvent e = makeEvent(pos, Qt::NoButton, event->buttons(), event->modifiers());
+        const ToolEvent e = stamped(
+            makeEvent(pos, Qt::NoButton, event->buttons(), event->modifiers()), event);
         if (m_toolPressed)
             t->move(e);
         else
@@ -949,29 +962,25 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
     if (m_toolPressed) {
         m_toolPressed = false;
         if (Tool *t = tool())
-            t->release(makeEvent(
-                event->position(), event->button(), event->buttons(), event->modifiers()));
+            t->release(stamped(makeEvent(event->position(), event->button(), event->buttons(),
+                                   event->modifiers()),
+                event));
     }
 }
 
 void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (Tool *t = tool())
-        t->doubleClick(
-            makeEvent(event->position(), event->button(), event->buttons(), event->modifiers()));
+        t->doubleClick(stamped(
+            makeEvent(event->position(), event->button(), event->buttons(), event->modifiers()),
+            event));
 }
 
 void CanvasView::tabletEvent(QTabletEvent *event)
 {
     const QPointF pos = event->position();
     ToolEvent e = makeEvent(pos, event->button(), event->buttons(), event->modifiers());
-    e.isTablet = true;
-    e.rawPressure = float(event->pressure());
-    e.pressure = float(Preferences::instance()->mapPressure(event->pressure()));
-    e.tiltX = float(event->xTilt());
-    e.tiltY = float(event->yTilt());
-    e.rotation = float(event->rotation());
-    e.isEraserTip = event->pointerType() == QPointingDevice::PointerType::Eraser;
+    applyTabletToToolEvent(e, *event, Preferences::instance()->mapPressure(event->pressure()));
 
     switch (event->type()) {
     case QEvent::TabletPress:
