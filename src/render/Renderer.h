@@ -76,11 +76,13 @@ public:
     // thread pool, each with a painter clipped to its band; the bands split
     // the pixels exactly, so the result equals one call on the whole image.
     // `scene` at `frame` is what `paint` draws (used to skip, per band, what
-    // the band does not cover). `paint` must only read shared state and must
+    // the band does not cover); `drawnLayers`, if given, says which layers
+    // `paint` draws (the others are not measured). `paint` must only read shared state and must
     // not change the clip. Returns false (and paints nothing) when the image
     // cannot be banded.
     static bool renderInBands(QImage &image, const Scene &scene, int frame,
-        const std::function<void(QPainter &)> &paint);
+        const std::function<void(QPainter &)> &paint,
+        const std::function<bool(const Layer &)> &drawnLayers = {});
     // The pool parallel renders run on (threads never expire).
     static QThreadPool *renderThreadPool();
 

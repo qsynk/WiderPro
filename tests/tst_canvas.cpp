@@ -460,6 +460,14 @@ private slots:
         canvas.zoomIn();
         canvas.invalidate();
         (void)canvas.grab();
+        // Switching the current layer keeps the cached frames (the picture
+        // does not depend on it here); flipping frames must still be right.
+        doc.setCurrentLayer(layers[90]->uid);
+        (void)canvas.grab();
+        for (int f : { 1, 0, 2 }) {
+            doc.setCurrentFrame(f);
+            (void)canvas.grab();
+        }
         QCOMPARE(CanvasView::cacheMismatches(), before);
 
         // The verifier does catch a change that skipped the Document.

@@ -699,7 +699,8 @@ QThreadPool *Renderer::renderThreadPool()
 }
 
 bool Renderer::renderInBands(QImage &image, const Scene &scene, int frame,
-    const std::function<void(QPainter &)> &paint)
+    const std::function<void(QPainter &)> &paint,
+    const std::function<bool(const Layer &)> &drawnLayers)
 {
     if (image.isNull())
         return false;
@@ -739,7 +740,7 @@ bool Renderer::renderInBands(QImage &image, const Scene &scene, int frame,
     // what they do not cover before any per-path work.
     BoundsTable table;
     for (const Layer *layer : scene.layersInOrder()) {
-        if (!layer->isDrawingLayer())
+        if (!layer->isDrawingLayer() || (drawnLayers && !drawnLayers(*layer)))
             continue;
         const Drawing *d = layer->drawingAt(frame);
         if (!d)

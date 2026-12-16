@@ -53,7 +53,16 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     });
     connect(doc, &Document::currentLayerChanged, this, [this]() {
         cancelGesture();
-        invalidate();
+        // The picture depends on the current layer only with the light table,
+        // highlight mode or onion skins (of the current layer); otherwise the
+        // cached frames stay valid and only the split caches are redone.
+        const ViewOptions &view = m_doc->viewOptions();
+        if (view.lightTable || view.showCurrentArtLayerOnly || m_doc->onionSkin().enabled) {
+            invalidate();
+        } else {
+            m_dirty = true;
+            update();
+        }
     });
     connect(doc, &Document::viewOptionsChanged, this, dirty);
     connect(doc, &Document::onionSkinChanged, this, dirty);
@@ -532,11 +541,32 @@ void CanvasView::renderScene()
         }
         static const bool serialOnly = qEnvironmentVariableIntValue("WIDERPRO_SERIAL_RENDER") != 0;
         if (allowBands && !serialOnly && Renderer::canRenderInBands(scene, opt)
-            && Renderer::renderInBands(img, scene, frame, paint))
+            && Renderer::renderInBands(img, scene, frame, paint, opt.filter))
             return;
         QPainter p(&img);
         paint(p);
     };
+
+    // Only the current layer changed (drawing on it): redraw just that layer,
+    // without walking the scene. Equivalent to drawing it through the tree,
+    // since a split view has no composited parent. A change scoped to the
+    // current layer can only have changed its own blend mode, which would end
+    // the split (see canSplitAround).
+    if (m_split && !m_dirty && !viewChangedSinceLastRender && current
+        && m_splitLayer == current->uid && m_below.size() == px
+        && current->blend == BlendMode::Normal && !m_doc->onionSkin().allLayers) {
+        ensure(m_current);
+        m_current.fill(Qt::transparent);
+        QPainter p;
+        begin(m_current, p);
+        Renderer::Options opt = base;
+        opt.filter = soloFilter;
+        Renderer::drawLayer(p, scene, *current, frame, opt);
+        drawOnion(p);
+        p.end();
+        m_dirtyCurrent = false;
+        return;
+    }
 
     // Leaf layers back to front, classified for the run cache.
     const QVector<LayerRunCache::Leaf> leaves = m_runCache.leaves(*m_doc);
