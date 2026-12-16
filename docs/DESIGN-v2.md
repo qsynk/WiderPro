@@ -14,7 +14,7 @@ compositing.
 | Krita | **Onion skin bars** you drag; pin layers to the timeline |
 | TVPaint | Light table with opacity curve; paper-like brush feel |
 | After Effects | **Adjustment layers**, precomp groups, null/peg rigs, satsuei effects, shy/solo layers, colour labels |
-| VS Code, Figma, Blender (F3) | **Command palette** (Ctrl+K) to run anything by name |
+| VS Code, Figma, Blender (F3) | **Command palette** (Ctrl+Shift+P; Ctrl+K is Motion Key) to run anything by name |
 | Krita pop-up palette, Blender pie menus | **Radial menu** for pen users (hold Tab) |
 | Spine, Animate | Local / Parent / World transform modes, bones, symbols |
 
@@ -22,7 +22,7 @@ compositing.
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────┐
-│ ≡ File Edit View … │ C.068 · A │ ↶ ↷ │  Draw  Animate  Timesheet  Paint  Composite  Export │ ⌘K │
+│ ≡ File Edit View … │ C.068 · A │ ↶ ↷ │  Draw  Animate  Timesheet  Paint  Composite  Export │ ⌘⇧P │
 ├───┬───────────────────────────────────────────────────────────┬───────────┤
 │   │ [tool options bar: size ▬▬●  opacity ▬●  stabilizer ▾ …]  │ Colour    │
 │ T │                                                           │ Swatches  │
@@ -72,7 +72,7 @@ compositing.
 
 ### A. Shell: pages, top bar, options bar, command palette, radial menu
 Page system with built-in presets and user-saved layouts; top bar widget in the
-menu bar corner; contextual tool options bar (tools expose `quickOptions()`);
+menu bar corner; contextual tool options bar (tools implement `createOptionsBar()`);
 command palette (fuzzy search over every action, tool, panel and page, with
 shortcut hints, recent first); radial menu (hold Tab: 8 slots of tools/brush
 presets, configurable); quick brush resize (Ctrl+Alt drag) and opacity
@@ -105,7 +105,7 @@ selected layer; camera-shake UI.
 ### E. Studio files and raw package
 PSD/PSB layered import and export, OpenToonz scene import, 16-bit PNG/TIFF and
 EXR sequences, layered PSD per frame, and a self-contained **`.wpkg` package**
-(project + every asset, lossless) with "Collect and package".
+(project + every asset, lossless) with File > Save as Package (.wpkg).
 
 ### F. Line and paint workflow
 Selective eraser (only the chosen colour), colour-trace lines (red/blue/green)

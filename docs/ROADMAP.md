@@ -128,7 +128,8 @@ kinematic output, IK, constraints, master controllers.
 ✅ Per-layer blend modes and effects, adjustment layers, precomp groups, and
 the v2 satsuei effects and generator layers. 🔶 16-bit and EXR export exist;
 ⏭ Phase 3: node-based compositing graph, matte/cutter nodes, 32-bit float
-pipeline, OCIO. ⏭ Phase 4: particles, 3D
+pipeline, OCIO. ⏭ Phase 4: simulated particle systems (v2 has procedural
+particle generator layers), 3D
 models, game engine export (Phase 1 already exports sprite sheets + JSON).
 
 ## Chapter 9 — Storyboarding

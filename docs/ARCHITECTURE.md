@@ -50,9 +50,10 @@ WP_REGISTER_PANEL({"timeline", QT_TRANSLATE_NOOP("wp::Panels", "Timeline"),
 ```
 
 Panels in the same `tabGroup` are tabbed together. Existing groups:
-`"right-top"` (Tool Properties, Layer Properties), `"right-bottom"` (Colour,
-Library, Reference, Onion Skin, Guides), `"bottom"` (Timeline, Xsheet, Function
-Curves, Drawing Substitutions).
+`"right-top"` (Tool Properties, Layers, Layer Properties, Effects, Camera),
+`"right-bottom"` (Colour, Library, Reference, Onion Skin, Guides), `"bottom"`
+(Timeline, Xsheet, Function Curves, Drawing Substitutions), `"left"`
+(Timesheet). Pages (`PageManager`) decide which are shown.
 
 **Menu command** – register in any `.cpp`:
 

@@ -1,9 +1,13 @@
 # WiderPro
 
-A cross-platform desktop application built with **C++20** and **Qt 6** (Qt Widgets).
+A professional 2D animation application for studio-quality Japanese anime production
+(layout → genga → douga → shiage → satsuei), traditional hand-drawn animation and
+compositing, built with **C++20** and **Qt 6** (Qt Widgets).
 
-> **Status:** project skeleton. The window, build system, tests and packaging for every
-> platform are in place; the app's features come next.
+> **Status:** private, in active development (v2 feature set). Highlights: vector and
+> bitmap drawing with pressure, cel sub-layers, timeline, X-sheet and Japanese timesheet,
+> satsuei effects and generators, PSD/PSB, OpenToonz, XDTS and OpenEXR interchange, and a
+> canvas that stays interactive on 1000+ layer cuts. See `docs/ROADMAP.md`.
 
 ## Supported platforms
 
@@ -32,15 +36,18 @@ Builds are not code-signed yet:
 - Qt 6.5 or newer (CI uses **6.8.3**). Install it with the
   [Qt Online Installer](https://www.qt.io/download-qt-installer-oss) or
   [aqtinstall](https://github.com/miurahr/aqtinstall), e.g.
-  `aqt install-qt linux desktop 6.8.3 linux_gcc_64 --archives qtbase icu`
+  `aqt install-qt linux desktop 6.8.3 linux_gcc_64 --archives qtbase qtsvg icu`
+  (Windows/macOS: `--archives qtbase qtsvg`)
 
 ### Build, test and run
 
 ```bash
 cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/Qt/6.8.3/<compiler>
-cmake --build build --config Release --parallel
+cmake --build build --config Release --parallel 4
 ctest --test-dir build -C Release --output-on-failure
 ```
+
+(Give `--parallel` a job count: with Makefiles a bare `--parallel` starts unlimited jobs.)
 
 The app is then at `build/src/WiderPro` (Linux), `build/src/WiderPro.app` (macOS) or
 `build/src/Release/WiderPro.exe` (Windows).
@@ -61,10 +68,16 @@ On Windows and macOS the install step copies Qt's libraries next to the app
 
 ```
 CMakeLists.txt            Top-level build (version number lives here)
-src/                      Application code
-  main.cpp                Entry point
-  MainWindow.{h,cpp}      Main window
+src/                      Application code (layout and rules: docs/ARCHITECTURE.md)
+  core/ geom/ guides/     Data model, geometry, drawing guides (no widgets)
+  render/                 Renderer, effects, generators
+  canvas/                 Camera view, render caches
+  tools/ panels/          Tools and dockable panels (self-registering)
+  io/                     Project files, import/export, studio formats
+  app/                    Main window, shell (pages, palette, radial menu), preferences
+  widgets/                Reusable widgets
 tests/                    Qt Test unit tests (run headless)
+docs/                     Architecture, design, roadmap, performance plan, research
 resources/
   icons/                  App icon (SVG source + PNG)
   windows/                .ico and version-info resource
@@ -76,6 +89,6 @@ scripts/package-linux.sh  Builds the AppImage
 
 ## Licensing note
 
-Qt is used under the **LGPL v3**: the app links to Qt dynamically, and the packages ship
-Qt's libraries as separate files, as the LGPL requires. Avoid adding GPL-only Qt modules
-unless the project's license allows it. A license for WiderPro itself has not been chosen yet.
+WiderPro is a private, personal project that is not distributed. GPL code (including
+Blender's core for the 3D work) may be used. Qt is linked dynamically and its libraries
+ship as separate files.
