@@ -46,7 +46,7 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
         return false;
     }
     Drawing *d = l->drawingAt(frame);
-    m_macroOpen = false;
+    m_createdCell = false;
     if (!d) {
         if (!createIfEmpty || !m_doc->viewOptions().autoCreateDrawing) {
             if (error)
@@ -54,15 +54,21 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
                     "wp::DrawingEdit", "There is no drawing in this cell.");
             return false;
         }
-        m_doc->beginMacro(QCoreApplication::translate("wp::DrawingEdit", "Draw"));
-        m_macroOpen = true;
-        const QString name = m_doc->createDrawing(l->uid, frame);
-        d = l->findDrawing(name);
-        if (!d) {
-            m_doc->endMacro();
-            m_macroOpen = false;
+        // Create the drawing without touching the undo stack: pushing anything now
+        // would clear the redo history even if the stroke is cancelled. The undoable
+        // "Draw" step is pushed on commit().
+        if (frame >= l->exposure.size())
             return false;
-        }
+        m_exposureBefore = l->exposure;
+        const QString name = l->nextDrawingName();
+        Drawing fresh;
+        fresh.name = name;
+        l->drawings[name] = fresh;
+        l->exposure[frame] = name;
+        m_createdCell = true;
+        m_createdFrame = frame;
+        m_doc->notifyExposureChanged(l->uid);
+        d = l->findDrawing(name);
     }
     m_layer = l->uid;
     m_name = d->name;
@@ -122,16 +128,42 @@ void DrawingEdit::touch()
         m_doc->notifyDrawingChanged(m_layer, m_name);
 }
 
+void DrawingEdit::removeCreatedCell()
+{
+    Layer *l = layer();
+    if (!l)
+        return;
+    l->drawings.erase(m_name);
+    if (m_createdFrame >= 0 && m_createdFrame < l->exposure.size()
+        && l->exposure[m_createdFrame] == m_name)
+        l->exposure[m_createdFrame] = m_exposureBefore.value(m_createdFrame);
+    m_doc->notifyExposureChanged(m_layer);
+}
+
 void DrawingEdit::commit(const QString &text)
 {
     if (!m_active)
         return;
     m_active = false;
-    m_doc->commitDrawing(m_layer, m_name, m_before, text);
-    if (m_macroOpen) {
+    if (m_createdCell) {
+        m_createdCell = false;
+        Layer *l = layer();
+        const Drawing *cur = l ? l->findDrawing(m_name) : nullptr;
+        if (!l || !cur)
+            return;
+        const Drawing after = *cur;
+        removeCreatedCell();
+        m_doc->beginMacro(QCoreApplication::translate("wp::DrawingEdit", "Draw"));
+        const QString name = m_doc->createDrawing(m_layer, m_createdFrame);
+        if (Layer *l2 = layer(); l2 && name == m_name) {
+            const std::optional<Drawing> empty = *l2->findDrawing(name);
+            l2->drawings[name] = after;
+            m_doc->commitDrawing(m_layer, m_name, empty, text);
+        }
         m_doc->endMacro();
-        m_macroOpen = false;
+        return;
     }
+    m_doc->commitDrawing(m_layer, m_name, m_before, text);
 }
 
 void DrawingEdit::abandon()
@@ -140,9 +172,9 @@ void DrawingEdit::abandon()
         return;
     m_active = false;
     m_before.reset();
-    if (m_macroOpen) {
-        m_doc->endMacro();
-        m_macroOpen = false;
+    if (m_createdCell) {
+        m_createdCell = false;
+        removeCreatedCell();
     }
 }
 
@@ -151,17 +183,11 @@ void DrawingEdit::cancel()
     if (!m_active)
         return;
     m_active = false;
-    if (Layer *l = layer(); l && m_before)
+    if (m_createdCell) {
+        m_createdCell = false;
+        removeCreatedCell();
+    } else if (Layer *l = layer(); l && m_before) {
         l->drawings[m_name] = *m_before;
-    if (m_macroOpen) {
-        m_doc->endMacro();
-        m_macroOpen = false;
-        m_doc->undoStack()->undo(); // Removes the drawing created for this edit
-        // The undone macro would stay on the stack as a redoable "Draw" step. Pushing an
-        // obsolete command drops it (Qt deletes obsolete commands right after clearing redo).
-        auto *dropRedo = new QUndoCommand;
-        dropRedo->setObsolete(true);
-        m_doc->undoStack()->push(dropRedo);
     }
     m_doc->notifyDrawingChanged(m_layer, m_name);
 }

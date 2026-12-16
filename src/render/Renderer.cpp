@@ -814,7 +814,7 @@ QImage Renderer::renderFrame(const Scene &scene, int frame, double scale, bool t
     return img;
 }
 
-QImage Renderer::renderThumbnail(const Drawing &drawing, const PaletteList &palettes,
+QImage Renderer::renderThumbnail(const Layer &layer, const Drawing &drawing, const PaletteList &palettes,
     const QSize &size, const QColor &background)
 {
     QImage img(size, QImage::Format_ARGB32_Premultiplied);
@@ -829,7 +829,7 @@ QImage Renderer::renderThumbnail(const Drawing &drawing, const PaletteList &pale
     p.translate(size.width() / 2.0, size.height() / 2.0);
     p.scale(s, s);
     p.translate(-b.center());
-    drawDrawing(p, drawing, palettes);
+    drawCel(p, layer, drawing, palettes, DrawingStyle {});
     return img;
 }
 

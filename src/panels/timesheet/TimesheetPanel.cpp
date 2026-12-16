@@ -5,6 +5,7 @@
 #include "app/ActionManager.h"
 #include "app/Theme.h"
 #include "core/Document.h"
+#include "widgets/KeyUtil.h"
 #include "panels/timesheet/TimesheetPaint.h"
 
 #include <QAction>
@@ -519,6 +520,8 @@ bool TimesheetView::event(QEvent *e)
         const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
         const int k = ke->key();
         const bool plain = (mods & ~Qt::ShiftModifier) == Qt::NoModifier;
+        if (!isPlainKey(ke))
+            return QAbstractScrollArea::event(e);
         if (k == Qt::Key_Delete || k == Qt::Key_Backspace || k == Qt::Key_Return
             || k == Qt::Key_Enter || k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_Left
             || k == Qt::Key_Right

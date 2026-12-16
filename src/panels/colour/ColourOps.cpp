@@ -331,7 +331,7 @@ int recolourDrawings(Document *doc, ColorId from, ColorId to, bool currentLayerO
         for (const auto &[name, drawing] : layer->drawings) {
             Drawing d = drawing;
             bool changed = false;
-            for (ArtContent &art : d.art) {
+            auto recolour = [&](ArtContent &art) {
                 for (VectorStroke &s : art.strokes)
                     if (s.color == from) {
                         s.color = to;
@@ -342,7 +342,11 @@ int recolourDrawings(Document *doc, ColorId from, ColorId to, bool currentLayerO
                         f.color = to;
                         changed = true;
                     }
-            }
+            };
+            for (ArtContent &art : d.art)
+                recolour(art);
+            for (auto &kv : d.subArt)
+                recolour(kv.second);
             if (changed)
                 changes.push_back({ layer->uid, d });
         }

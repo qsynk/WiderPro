@@ -54,9 +54,12 @@ public:
     void abandon();
 
 private:
+    void removeCreatedCell();
     Document *m_doc = nullptr;
     bool m_active = false;
-    bool m_macroOpen = false;
+    bool m_createdCell = false; // begin() created the drawing (not yet on the undo stack)
+    int m_createdFrame = -1;
+    QVector<QString> m_exposureBefore;
     Uid m_layer = 0;
     QString m_name;
     ArtLayer m_artLayer = ArtLayer::Line;

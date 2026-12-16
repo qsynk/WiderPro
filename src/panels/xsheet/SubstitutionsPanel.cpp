@@ -232,7 +232,7 @@ QPixmap DrawingSubstitutionsPanel::thumbnail(const QString &name)
         return {};
     const qreal dpr = devicePixelRatioF();
     const QSize px(int(m_size * dpr), int(m_size * dpr));
-    QImage img = Renderer::renderThumbnail(*d, m_doc->scene().palettes, px, Qt::white);
+    QImage img = Renderer::renderThumbnail(*l, *d, m_doc->scene().palettes, px, Qt::white);
     QPixmap pm = QPixmap::fromImage(img);
     pm.setDevicePixelRatio(dpr);
     ++m_renderCount;
