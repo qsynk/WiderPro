@@ -133,7 +133,8 @@ struct RasterBrushStroke::Impl {
     // Lock transparent pixels: the canvas as it was when the stroke began
     // (reference px = its pixels).
     bool lockAlpha = false;
-    QImage lockRef;
+    std::function<double(const QPointF &)> clip; // Selection coverage
+    QImage lockRef; // Also the reference for the selection clip
 
     TipImage tip;
     bool imageTip = false;
@@ -410,6 +411,11 @@ struct RasterBrushStroke::Impl {
         if (rect.isEmpty())
             return;
 
+        // With a selection clip only the pixels this dab changes are blended
+        // back (earlier, already clipped pixels in the rect must not be again).
+        QImage before;
+        if (clip)
+            before = canvas->image.copy(rect.translated(-shift));
         double areaScale = 1.0;
         buildMask(d, sizePx, center, rect, areaScale);
         if (d.textureStrength > 0 && !preset.texture.isNull())
@@ -428,7 +434,37 @@ struct RasterBrushStroke::Impl {
         }
         if (lockAlpha)
             restoreAlpha(canvas->image, rect.translated(-shift), lockRef, shift);
+        if (clip)
+            clipDab(rect.translated(-shift), before);
         changed |= refPxToLocal(rect);
+    }
+
+    // Blends the pixels of `r` (canvas px) back toward the stroke's start state.
+    void clipDab(const QRect &r, const QImage &beforeDab)
+    {
+        const QRect area = r.intersected(canvas->image.rect());
+        for (int y = area.top(); y <= area.bottom(); ++y) {
+            QRgb *row = reinterpret_cast<QRgb *>(canvas->image.scanLine(y));
+            const int ry = y + shift.y();
+            const QRgb *ref = (ry >= 0 && ry < lockRef.height())
+                ? reinterpret_cast<const QRgb *>(lockRef.constScanLine(ry))
+                : nullptr;
+            for (int x = area.left(); x <= area.right(); ++x) {
+                const int rx = x + shift.x();
+                const QRgb before = (ref && rx >= 0 && rx < lockRef.width()) ? ref[rx] : 0u;
+                const QRgb cur = row[x];
+                const QRgb prev = beforeDab.pixel(x - r.left(), y - r.top());
+                if (cur == before || cur == prev)
+                    continue;
+                const double cov = std::clamp(
+                    clip(canvas->toLocal(QPointF(x + 0.5, y + 0.5))), 0.0, 1.0);
+                if (cov >= 1.0)
+                    continue;
+                auto lerp = [cov](int a, int b) { return int(std::lround(a + (b - a) * cov)); };
+                row[x] = qRgba(lerp(qRed(before), qRed(cur)), lerp(qGreen(before), qGreen(cur)),
+                    lerp(qBlue(before), qBlue(cur)), lerp(qAlpha(before), qAlpha(cur)));
+            }
+        }
     }
 
     void doCoverage(const BrushDab &d, const QRect &rect, double areaScale, const QColor &dabColor)
@@ -691,10 +727,15 @@ void RasterBrushStroke::setLockAlpha(bool lock)
     d->lockAlpha = lock;
 }
 
+void RasterBrushStroke::setClip(std::function<double(const QPointF &)> coverage)
+{
+    d->clip = std::move(coverage);
+}
+
 void RasterBrushStroke::begin(BitmapCanvas &canvas, const PenSample &first)
 {
     d->canvas = &canvas;
-    d->lockRef = d->lockAlpha ? canvas.image : QImage();
+    d->lockRef = (d->lockAlpha || d->clip) ? canvas.image : QImage();
     d->active = true;
     d->last = first;
     d->distance = 0.0;

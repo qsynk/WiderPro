@@ -219,6 +219,10 @@ void BrushTool::press(const ToolEvent &e)
         m_raster = std::make_unique<RasterBrushStroke>(
             preset, color, 1.0 / std::max(1e-6, m_edit.stageScale()));
         m_raster->setLockAlpha(m_edit.locksAlpha());
+        if (auto clip = m_edit.selectionClip()) {
+            m_raster->setClip(std::move(clip));
+            m_edit.setSelectionClippedLive(true);
+        }
         PenSample s = sampleFor(first);
         s.pos = m_edit.toLocal(first.pos);
         m_raster->begin(m_edit.art().bitmap, s);

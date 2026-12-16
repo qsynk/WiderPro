@@ -57,7 +57,7 @@ namespace wp {
 namespace {
 
     const char *const kMenuOrder[] = { "File", "Edit", "View", "Drawing", "Animation", "Timeline",
-        "Layer", "Scene", "Window", "Help" };
+        "Layer", "Selection", "Scene", "Window", "Help" };
 
     QString menuTitle(const QString &name)
     {
@@ -70,6 +70,7 @@ namespace {
             { "Animation", QT_TRANSLATE_NOOP("wp::MainWindow", "Animation") },
             { "Timeline", QT_TRANSLATE_NOOP("wp::MainWindow", "Timeline") },
             { "Layer", QT_TRANSLATE_NOOP("wp::MainWindow", "Layer") },
+            { "Selection", QT_TRANSLATE_NOOP("wp::MainWindow", "Selection") },
             { "Scene", QT_TRANSLATE_NOOP("wp::MainWindow", "Scene") },
             { "Window", QT_TRANSLATE_NOOP("wp::MainWindow", "Window") },
             { "Help", QT_TRANSLATE_NOOP("wp::MainWindow", "Help") },

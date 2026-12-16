@@ -79,6 +79,8 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
     m_frame = 0;
     m_currentLayer = 0;
     m_cells = CellSelection();
+    const bool hadSelection = !m_selection.isEmpty();
+    m_selection = SelectionMask();
     ensureValidCurrentLayer();
     m_color = 0;
     if (!m_scene->palettes.palettes[0].swatches.isEmpty())
@@ -96,6 +98,8 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
     emit currentLayerChanged(m_currentLayer);
     emit currentColorChanged(m_color);
     emit sceneChanged();
+    if (hadSelection)
+        emit selectionChanged();
 }
 
 // ---------------------------------------------------------------------------
@@ -360,6 +364,24 @@ Drawing *Document::editableDrawing(QString *errorMessage)
     }
     const QString name = createDrawing(l->uid, m_frame);
     return l->findDrawing(name);
+}
+
+void Document::setSelection(const SelectionMask &mask, const QString &text)
+{
+    const SelectionMask after = mask.trimmed();
+    if (after.isEmpty() && m_selection.isEmpty())
+        return;
+    auto apply = [this](const SelectionMask &state) {
+        m_selection = state;
+        emit selectionChanged();
+    };
+    m_undo.push(new SnapshotCommand<SelectionMask>(
+        text.isEmpty() ? tr("Selection") : text, m_selection, after, apply));
+}
+
+void Document::clearSelection(const QString &text)
+{
+    setSelection(SelectionMask(), text.isEmpty() ? tr("Deselect") : text);
 }
 
 void Document::commitDrawing(

@@ -113,6 +113,17 @@ Signals to listen to (`Document`): `sceneChanged` (repaint), `layersChanged`
 `currentLayerChanged`, `currentArtLayerChanged`, `currentColorChanged`,
 `viewOptionsChanged`, `onionSkinChanged`, `cellSelectionChanged`.
 
+## Selection area
+
+`Document::selection()` is a raster `SelectionMask` (`core/Selection.h`, stage
+coordinates, Alpha8 + origin + scale), separate from the Select tool's lifted
+items. Change it only with `setSelection` / `clearSelection` (one undo step,
+`selectionChanged`); it is not saved in project files. Bitmap edits are
+clipped to it: `RasterBrushStroke::setClip` live (soft edges blend), and
+`DrawingEdit::commit` as a net for every other bitmap tool (skipped when a tool
+clipped live: `setSelectionClippedLive`). Operations (wand, from layer, invert,
+grow, mask from selection) live in `tools/SelectionOps.h`.
+
 ## Colours, palettes, art layers
 
 Art never stores RGB: strokes and fills hold a `ColorId`; the colour comes from

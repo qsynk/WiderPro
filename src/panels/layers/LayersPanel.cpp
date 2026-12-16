@@ -5,6 +5,7 @@
 #include "app/Theme.h"
 #include "panels/layers/LayerTreeModel.h"
 #include "panels/layers/SubLayersWidget.h"
+#include "tools/SelectionOps.h"
 #include "widgets/OptionsForm.h"
 
 #include <QAction>
@@ -102,6 +103,17 @@ QRect LayerDelegate::nameRect(const QRect &row, const Layer *layer, int viewport
         left += LayerTreeModel::kThumbWidth + 6;
     const int right = toggleRect(Visible, row, viewportWidth).left() - 6;
     return QRect(left, row.top(), std::max(20, right - left), row.height());
+}
+
+QRect LayerDelegate::pickRect(const QRect &row, const Layer *layer)
+{
+    const int cy = row.center().y();
+    const QRect icon(row.left() + 2, cy - 10, 20, 20);
+    if (!layer || !layer->isDrawingLayer())
+        return icon;
+    const QRect thumb(icon.right() + 7, cy - LayerTreeModel::kThumbHeight / 2,
+        LayerTreeModel::kThumbWidth, LayerTreeModel::kThumbHeight);
+    return icon.united(thumb);
 }
 
 QSize LayerDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const
@@ -311,6 +323,17 @@ void LayerTreeView::drawBranches(
 
 void LayerTreeView::mousePressEvent(QMouseEvent *e)
 {
+    if (e->button() == Qt::LeftButton && e->modifiers().testFlag(Qt::ControlModifier)) {
+        const QModelIndex idx = indexAt(e->position().toPoint());
+        if (const auto *m = qobject_cast<const LayerTreeModel *>(model()))
+            if (const Layer *l = m->layerAt(idx))
+                if (LayerDelegate::pickRect(visualRect(idx), l).contains(e->position().toPoint())) {
+                    emit selectionFromLayerRequested(
+                        l->uid, e->modifiers() & ~Qt::KeyboardModifiers(Qt::ControlModifier));
+                    e->accept();
+                    return;
+                }
+    }
     if (e->button() == Qt::LeftButton) {
         const QModelIndex idx = indexAt(e->position().toPoint());
         const int t = toggleAt(idx, e->position().toPoint());
@@ -421,6 +444,11 @@ LayersPanel::LayersPanel(const AppContext &ctx, QWidget *parent)
             break;
         }
     });
+    connect(m_view, &LayerTreeView::selectionFromLayerRequested, this,
+        [this](Uid uid, Qt::KeyboardModifiers mods) {
+            if (m_doc)
+                selops::selectFromLayer(*m_doc, uid, selops::opFromModifiers(mods));
+        });
     connect(m_view, &LayerTreeView::deleteRequested, this, &LayersPanel::deleteCurrent);
     connect(m_view, &QWidget::customContextMenuRequested, this, &LayersPanel::showContextMenu);
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this,

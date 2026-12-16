@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Scene.h"
+#include "core/Selection.h"
 #include "core/ViewOptions.h"
 
 #include <QHash>
@@ -92,6 +93,14 @@ public:
 
     Layer *layer(Uid uid) const; // Includes the root
     Layer *rootLayer() const { return m_scene->root.get(); }
+
+    // --- Selection area (raster, stage coordinates; not saved in project files) ----
+    // Bitmap edits change pixels only inside it (see DrawingEdit). Changes are
+    // undoable steps and emit selectionChanged().
+    const SelectionMask &selection() const { return m_selection; }
+    bool hasSelection() const { return !m_selection.isEmpty(); }
+    void setSelection(const SelectionMask &mask, const QString &text);
+    void clearSelection(const QString &text = {});
 
     // --- Drawings ------------------------------------------------------------
     // Drawing exposed at the current frame on the current layer (may be null).
@@ -214,6 +223,7 @@ signals:
     void viewOptionsChanged();
     void onionSkinChanged();
     void cellSelectionChanged();
+    void selectionChanged();
 
 private:
     void bump();
@@ -237,6 +247,7 @@ private:
     ViewOptions m_view;
     OnionSkinSettings m_onion;
     CellSelection m_cells;
+    SelectionMask m_selection;
 };
 
 } // namespace wp
