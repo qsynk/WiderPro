@@ -357,60 +357,87 @@ QPainterPath SelectionMask::outline() const
     QPainterPath path;
     if (alpha.isNull())
         return path;
-    if (outsideSelected) { // Same edges as the finite complement
-        SelectionMask inside;
-        inside.alpha = QImage(alpha.size(), QImage::Format_Alpha8);
-        for (int y = 0; y < alpha.height(); ++y)
-            for (int x = 0; x < alpha.width(); ++x)
-                inside.alpha.scanLine(y)[x] = alpha.constScanLine(y)[x] >= 128 ? 0 : 255;
-        inside.origin = origin;
-        inside.scale = scale;
-        return inside.outline();
-    }
-    // Horizontal runs of selected pixels (alpha >= 128); runs that repeat on
-    // the next row are merged into one tall rectangle, then the rectangles
-    // are united into the exact pixel-edge outline.
-    struct Run {
-        int x0, x1, y0;
+    const int w = alpha.width(), h = alpha.height();
+    const bool outer = outsideSelected;
+    // Pixels on the selected side of the edge. For a mask whose outside is
+    // selected the edge is the same as that of the finite complement.
+    auto on = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= w || y >= h)
+            return false;
+        return (alpha.constScanLine(y)[x] >= 128) != outer;
     };
-    std::vector<Run> open;
-    auto addRun = [&](const Run &r, int yEnd) {
-        path.addRect(QRectF(origin + QPointF(r.x0, r.y0) * scale,
-            QSizeF(r.x1 - r.x0, yEnd - r.y0) * scale));
+    // Directed pixel edges with the selected pixel on the right (y down),
+    // chained into closed loops: O(boundary), no polygon clipping.
+    struct Edge {
+        qint64 from, to;
     };
-    for (int y = 0; y <= alpha.height(); ++y) {
-        std::vector<std::pair<int, int>> runs;
-        if (y < alpha.height()) {
-            const uchar *row = alpha.constScanLine(y);
-            int start = -1;
-            for (int x = 0; x <= alpha.width(); ++x) {
-                const bool on = x < alpha.width() && row[x] >= 128;
-                if (on && start < 0)
-                    start = x;
-                else if (!on && start >= 0) {
-                    runs.emplace_back(start, x);
-                    start = -1;
-                }
-            }
+    const qint64 stride = qint64(w) + 1;
+    auto vtx = [stride](int x, int y) { return qint64(y) * stride + x; };
+    std::vector<Edge> edges;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            if (!on(x, y))
+                continue;
+            if (!on(x, y - 1))
+                edges.push_back({ vtx(x, y), vtx(x + 1, y) });
+            if (!on(x + 1, y))
+                edges.push_back({ vtx(x + 1, y), vtx(x + 1, y + 1) });
+            if (!on(x, y + 1))
+                edges.push_back({ vtx(x + 1, y + 1), vtx(x, y + 1) });
+            if (!on(x - 1, y))
+                edges.push_back({ vtx(x, y + 1), vtx(x, y) });
         }
-        std::vector<Run> next;
-        for (const auto &[x0, x1] : runs) {
-            const auto it = std::find_if(
-                open.begin(), open.end(), [&](const Run &r) { return r.x0 == x0 && r.x1 == x1; });
-            if (it != open.end()) {
-                next.push_back(*it);
-                it->x0 = it->x1 = -1; // Carried over
-            } else {
-                next.push_back({ x0, x1, y });
-            }
-        }
-        for (const Run &r : open)
-            if (r.x0 >= 0)
-                addRun(r, y);
-        open = std::move(next);
+    if (edges.empty()) {
+        // Nothing is unselected inside the image of an outside-selected mask
+        // (Select All): show the image border so the selection is visible.
+        if (outer)
+            path.addRect(QRectF(origin, QSizeF(w, h) * scale));
+        return path;
     }
-    path.setFillRule(Qt::WindingFill);
-    return path.simplified();
+    std::sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) { return a.from < b.from; });
+    std::vector<char> used(edges.size(), 0);
+    auto firstFrom = [&](qint64 v) {
+        return size_t(std::lower_bound(edges.begin(), edges.end(), v,
+                          [](const Edge &e, qint64 val) { return e.from < val; })
+            - edges.begin());
+    };
+    auto point = [&](qint64 v) {
+        return origin + QPointF(double(v % stride), double(v / stride)) * scale;
+    };
+    for (size_t i = 0; i < edges.size(); ++i) {
+        if (used[i])
+            continue;
+        std::vector<qint64> loop;
+        size_t cur = i;
+        while (!used[cur]) {
+            used[cur] = 1;
+            loop.push_back(edges[cur].from);
+            const qint64 at = edges[cur].to;
+            size_t next = firstFrom(at);
+            while (next < edges.size() && edges[next].from == at && used[next])
+                ++next;
+            if (next >= edges.size() || edges[next].from != at)
+                break;
+            cur = next;
+        }
+        // Drop vertices in the middle of a straight run.
+        const size_t n = loop.size();
+        std::vector<QPointF> pts;
+        for (size_t k = 0; k < n; ++k) {
+            const qint64 a = loop[(k + n - 1) % n], b = loop[k], c = loop[(k + 1) % n];
+            if (b - a == c - b) // Same step on the grid: collinear
+                continue;
+            pts.push_back(point(b));
+        }
+        if (pts.size() < 3)
+            continue;
+        path.moveTo(pts[0]);
+        for (size_t k = 1; k < pts.size(); ++k)
+            path.lineTo(pts[k]);
+        path.closeSubpath();
+    }
+    path.setFillRule(Qt::OddEvenFill);
+    return path;
 }
 
 SelectionMask SelectionMask::fromPath(const QPainterPath &stagePath, bool antialias, double pixelSize)
@@ -481,7 +508,7 @@ SelectionMask SelectionMask::combine(const SelectionMask &other, Op op) const
     const int x1 = int(std::ceil((area.right() - origin.x()) / scale - eps));
     const int y1 = int(std::ceil((area.bottom() - origin.y()) / scale - eps));
     const int w = x1 - x0, h = y1 - y0;
-    if (w <= 0 || h <= 0)
+    if (w <= 0 || h <= 0 || qint64(w) * h > 400'000'000)
         return {};
     auto blend = [op](int a, int b) {
         switch (op) {
@@ -497,6 +524,8 @@ SelectionMask SelectionMask::combine(const SelectionMask &other, Op op) const
         return 0;
     };
     QImage out = blankAlpha(w, h);
+    if (out.isNull())
+        return {}; // Out of memory: leave no selection rather than crash
     for (int y = 0; y < h; ++y) {
         uchar *o = out.scanLine(y);
         const int my = y + y0;
@@ -510,10 +539,64 @@ SelectionMask SelectionMask::combine(const SelectionMask &other, Op op) const
     return crop(out, origin + QPointF(x0, y0) * scale, scale, outside);
 }
 
+namespace {
+
+// The finite complement of a mask with the outside selected: its inverse
+// image, with nothing selected beyond it.
+SelectionMask outsideComplement(const SelectionMask &m)
+{
+    SelectionMask c;
+    c.alpha = QImage(m.alpha.size(), QImage::Format_Alpha8);
+    for (int y = 0; y < m.alpha.height(); ++y) {
+        const uchar *s = m.alpha.constScanLine(y);
+        uchar *d = c.alpha.scanLine(y);
+        for (int x = 0; x < m.alpha.width(); ++x)
+            d[x] = uchar(255 - s[x]);
+    }
+    c.origin = m.origin;
+    c.scale = m.scale;
+    return c.trimmed();
+}
+
+// Back to "everything outside is selected": the complement of `c` over c's
+// own rectangle (the whole plane when `c` is empty).
+SelectionMask outsideFromComplement(const SelectionMask &c, const SelectionMask &like)
+{
+    if (c.isEmpty()) {
+        SelectionMask all;
+        all.alpha = QImage(1, 1, QImage::Format_Alpha8);
+        all.alpha.fill(255);
+        all.origin = like.origin;
+        all.scale = like.scale;
+        all.outsideSelected = true;
+        return all;
+    }
+    SelectionMask m;
+    m.alpha = QImage(c.alpha.size(), QImage::Format_Alpha8);
+    for (int y = 0; y < c.alpha.height(); ++y) {
+        const uchar *s = c.alpha.constScanLine(y);
+        uchar *d = m.alpha.scanLine(y);
+        for (int x = 0; x < c.alpha.width(); ++x)
+            d[x] = uchar(255 - s[x]);
+    }
+    m.origin = c.origin;
+    m.scale = c.scale;
+    m.outsideSelected = true;
+    return m;
+}
+
+} // namespace
+
 SelectionMask SelectionMask::grown(int px, bool square) const
 {
     if (isEmpty() || px <= 0)
         return trimmed();
+    if (outsideSelected) { // Growing the selection shrinks its complement
+        const SelectionMask comp = outsideComplement(*this);
+        if (!comp.isEmpty())
+            return outsideFromComplement(comp.shrunk(px), *this);
+        // Select All (nothing unselected inside the image): grows within the image
+    }
     const QImage big = morph(padded(alpha, px), px, true, square);
     return crop(big, origin - QPointF(px, px) * scale, scale);
 }
@@ -522,6 +605,12 @@ SelectionMask SelectionMask::shrunk(int px) const
 {
     if (isEmpty() || px <= 0)
         return trimmed();
+    if (outsideSelected) {
+        const SelectionMask comp = outsideComplement(*this);
+        if (!comp.isEmpty())
+            return outsideFromComplement(comp.grown(px), *this);
+        // Select All: shrinks in from the edge of the image (the camera)
+    }
     const QImage small = morph(padded(alpha, px), px, false);
     return crop(cropped(small, QRect(px, px, alpha.width(), alpha.height())), origin, scale);
 }
@@ -530,6 +619,11 @@ SelectionMask SelectionMask::feathered(double radius) const
 {
     if (isEmpty() || radius <= 0)
         return trimmed();
+    if (outsideSelected) {
+        const SelectionMask comp = outsideComplement(*this);
+        if (!comp.isEmpty())
+            return outsideFromComplement(comp.feathered(radius), *this);
+    }
     const int R = int(std::ceil(radius));
     const double sigma = std::max(0.25, radius / 2.0);
     if (R > 24) // The direct kernel costs 2R+1 taps per pixel and axis
@@ -592,6 +686,8 @@ SelectionMask invertedImpl(const SelectionMask &m, const QRectF &area, bool plan
     if (w <= 0 || h <= 0 || qint64(w) * h > 400'000'000)
         return {};
     QImage out = blankAlpha(w, h);
+    if (out.isNull())
+        return {};
     for (int y = 0; y < h; ++y) {
         uchar *d = out.scanLine(y);
         for (int x = 0; x < w; ++x) {

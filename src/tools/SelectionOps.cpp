@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace wp::selops {
 
@@ -143,14 +144,39 @@ SelectionMask wandFromImage(
         }
         barrier.setPixel(seed, 0xffffffffu);
         const QImage inner = geom::floodFillMask(barrier, seed, 0);
-        const SelectionMask back
-            = SelectionMask::fromImage(grayToAlpha(inner), QPointF(0, 0)).grown(r, true);
+        // Growing back into the matching pixels: a disc (like the barrier)
+        // everywhere, plus the corners a square reaches, but only where they
+        // are connected to the disc result without crossing a line pixel. A
+        // square alone reaches r*sqrt(2) across a closed 45-degree line and
+        // would leak to its other side.
+        const SelectionMask innerMask = SelectionMask::fromImage(grayToAlpha(inner), QPointF(0, 0));
+        const SelectionMask disc = innerMask.grown(r);
+        const SelectionMask square = innerMask.grown(r, true);
+        const int W = src.width(), H = src.height();
         region = QImage(src.size(), QImage::Format_Grayscale8);
-        for (int y = 0; y < src.height(); ++y) {
-            uchar *d = region.scanLine(y);
-            for (int x = 0; x < src.width(); ++x) {
-                const bool isLine = lines.constScanLine(y)[x] != 0;
-                d[x] = (!isLine && pixelOf(back, x, y) >= 128) ? 255 : 0;
+        region.fill(0);
+        std::vector<int> stack;
+        auto candidate = [&](int x, int y) {
+            return lines.constScanLine(y)[x] == 0 && pixelOf(square, x, y) >= 128
+                && region.constScanLine(y)[x] == 0;
+        };
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                if (lines.constScanLine(y)[x] == 0 && pixelOf(disc, x, y) >= 128) {
+                    region.scanLine(y)[x] = 255;
+                    stack.push_back(y * W + x);
+                }
+        while (!stack.empty()) {
+            const int at = stack.back();
+            stack.pop_back();
+            const int x = at % W, y = at / W;
+            const int nx[4] = { x - 1, x + 1, x, x };
+            const int ny[4] = { y, y, y - 1, y + 1 };
+            for (int k = 0; k < 4; ++k) {
+                if (nx[k] < 0 || ny[k] < 0 || nx[k] >= W || ny[k] >= H || !candidate(nx[k], ny[k]))
+                    continue;
+                region.scanLine(ny[k])[nx[k]] = 255;
+                stack.push_back(ny[k] * W + nx[k]);
             }
         }
     }
@@ -286,6 +312,8 @@ bool maskFromSelection(Document &doc)
         return false;
     BitmapCanvas &b = m.art.bitmap;
     b.image = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
+    if (b.image.isNull())
+        return false; // Out of memory: the layer is left untouched
     b.origin = QPointF(x0, y0);
     b.scale = 1.0;
     const SelectionMask &sel = doc.selection();

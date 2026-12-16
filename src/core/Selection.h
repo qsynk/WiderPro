@@ -30,7 +30,7 @@ struct SelectionMask {
     double scale = 1.0;
     // Everything outside `alpha`'s rectangle is selected (Select All and
     // Invert Selection cover the whole stage, not only the camera). Grow,
-    // Shrink and Feather work on the finite image and drop the flag.
+    // Shrink and Feather keep the flag (they act on the complement).
     bool outsideSelected = false;
 
     bool isEmpty() const { return alpha.isNull(); }

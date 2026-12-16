@@ -25,7 +25,20 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     if (!m_doc)
         return false;
     QString why;
-    if (!m_doc->canEditCurrentLayer(&why)) {
+    // A mask belongs to any layer type (group, peg, adjustment...): only art
+    // editing requires a drawing layer.
+    const Layer *cur = m_doc->currentLayer();
+    bool ok = false;
+    if (m_doc->editingMask() && cur && !cur->isDrawingLayer()) {
+        ok = !cur->isEffectivelyLocked() && cur->isEffectivelyVisible();
+        if (!ok)
+            why = cur->isEffectivelyLocked()
+                ? QCoreApplication::translate("wp::DrawingEdit", "The current layer is locked.")
+                : QCoreApplication::translate("wp::DrawingEdit", "The current layer is hidden.");
+    } else {
+        ok = m_doc->canEditCurrentLayer(&why);
+    }
+    if (!ok) {
         if (error)
             *error = why;
         return false;
@@ -147,29 +160,38 @@ bool DrawingEdit::locksAlpha() const
 void DrawingEdit::enforceAlphaLock()
 {
     // Safety net for every bitmap tool (fills, shapes, text...): the brush
-    // engine already keeps alpha live while painting.
-    if (!locksAlpha() || !m_before)
+    // engine already keeps alpha live while painting. Lock Transparent Pixels
+    // is a layer property, so every bitmap of the drawing is checked: a tool
+    // may touch several art layers (eraser on all art layers) or a sub-layer.
+    Layer *l = layer();
+    Drawing *d = drawing();
+    if (m_maskMode || !l || !l->lockAlpha || !m_before || !d)
         return;
-    BitmapCanvas &now = art().bitmap;
-    if (now.isNull())
-        return;
-    const ArtContent *was = nullptr;
-    if (m_subLayer) {
-        const auto it = m_before->subArt.find(m_subLayer);
-        if (it != m_before->subArt.end())
-            was = &it->second;
-    } else {
-        was = &m_before->art[size_t(int(m_artLayer))];
+    auto enforce = [](BitmapCanvas &now, const ArtContent *was) {
+        if (now.isNull())
+            return;
+        if (!was || was->bitmap.isNull()) {
+            now.image.fill(Qt::transparent); // Nothing was there, so nothing may appear
+            return;
+        }
+        if (std::abs(was->bitmap.scale - now.scale) > 1e-9)
+            return;
+        const QPointF off = (now.origin - was->bitmap.origin) / now.scale;
+        const QPoint offset(int(std::lround(off.x())), int(std::lround(off.y())));
+        restoreAlpha(now.image, now.image.rect(), was->bitmap.image, offset);
+    };
+    for (int a = 0; a < kArtLayerCount; ++a) {
+        if (l->artMode[size_t(a)] != ArtMode::Bitmap)
+            continue;
+        enforce(d->art[size_t(a)].bitmap, &m_before->art[size_t(a)]);
     }
-    if (!was || was->bitmap.isNull()) {
-        now.image.fill(Qt::transparent); // Nothing was there, so nothing may appear
-        return;
+    for (auto &[uid, art] : d->subArt) {
+        const SubLayerDef *def = l->subLayer(uid);
+        if (def && def->mode != ArtMode::Bitmap)
+            continue;
+        const auto it = m_before->subArt.find(uid);
+        enforce(art.bitmap, it != m_before->subArt.end() ? &it->second : nullptr);
     }
-    if (std::abs(was->bitmap.scale - now.scale) > 1e-9)
-        return;
-    const QPointF d = (now.origin - was->bitmap.origin) / now.scale;
-    const QPoint offset(int(std::lround(d.x())), int(std::lround(d.y())));
-    restoreAlpha(now.image, now.image.rect(), was->bitmap.image, offset);
 }
 
 namespace {

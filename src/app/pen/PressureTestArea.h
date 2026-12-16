@@ -2,6 +2,8 @@
 
 #include "core/BrushPreset.h"
 
+#include <QElapsedTimer>
+#include <QPointF>
 #include <QVector>
 #include <QWidget>
 
@@ -46,6 +48,8 @@ private:
     QVector<QVector<Dab>> m_strokes;
     bool m_drawing = false;
     bool m_tablet = false;
+    QElapsedTimer m_pressClock; // Since the last tablet press (double-click detection)
+    QPointF m_lastPress;
 };
 
 } // namespace wp

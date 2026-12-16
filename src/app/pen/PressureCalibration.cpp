@@ -125,9 +125,15 @@ QVector<double> pressureHistogram(const QVector<double> &samples, int bins)
 
 double pressurePercentile(QVector<double> samples, double p)
 {
+    // NaN would make the sort's comparison inconsistent (undefined behaviour).
+    samples.erase(std::remove_if(samples.begin(), samples.end(),
+                      [](double v) { return !std::isfinite(v); }),
+        samples.end());
     if (samples.isEmpty())
         return 0.0;
     std::sort(samples.begin(), samples.end());
+    if (!std::isfinite(p))
+        p = 0.5;
     p = std::clamp(p, 0.0, 1.0);
     const double pos = p * (samples.size() - 1);
     const int lo = int(std::floor(pos));
@@ -179,6 +185,8 @@ ResponseCurve blendResponseCurves(
         xs.push_back(p.x());
     for (const QPointF &p : fitted.points())
         xs.push_back(p.x());
+    xs.erase(std::remove_if(xs.begin(), xs.end(), [](double v) { return !std::isfinite(v); }),
+        xs.end());
     std::sort(xs.begin(), xs.end());
     xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
     QVector<QPointF> pts;

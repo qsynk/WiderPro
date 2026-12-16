@@ -132,9 +132,11 @@ Uid createTemplateLayer(Document *doc)
     Scene &scene = doc->scene();
     const Uid keepLayer = doc->currentLayerUid();
     const Uid keepSub = doc->currentSubLayer();
-    const ColorId blue = noteart::ensureColour(doc, noteart::NoteColour::Layout);
 
     doc->beginMacro(QCoreApplication::translate("wp::Layout", "Create Layout Template"));
+    // Inside the macro: on the first run it adds the colour to the palette,
+    // which must undo together with the template.
+    const ColorId blue = noteart::ensureColour(doc, noteart::NoteColour::Layout);
     Layer *layer = nullptr;
     for (Layer *l : scene.drawingLayers())
         if (l->name == templateLayerName()) {

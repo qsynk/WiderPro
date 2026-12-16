@@ -59,6 +59,14 @@ EraserTool::EraserTool()
                 emit optionsChanged();
             }
         });
+    // Editing the current eraser brush in the brush editor takes effect too.
+    connect(BrushLibrary::instance(), &BrushLibrary::presetChanged, this, [this](const QString &id) {
+        BrushLibrary *lib = BrushLibrary::instance();
+        if (id == lib->currentPresetId(QStringLiteral("eraser"), QString::fromLatin1(brushgroup::Eraser))) {
+            syncFromPreset();
+            emit optionsChanged();
+        }
+    });
 }
 
 EraserTool::~EraserTool() = default;
@@ -78,9 +86,15 @@ BrushPreset EraserTool::eraserPreset() const
     BrushPreset out = p ? *p : BrushPreset::defaultPen();
     out.blend = BrushBlend::Erase;
     out.size = m_settings.size;
+    out.tip.hardness = m_settings.hardness;
     if (!m_settings.pressureSize) {
         out.sizeDynamic = BrushDynamic();
         out.opacityDynamic = BrushDynamic();
+    } else {
+        // The built-in eraser brushes have no size dynamics of their own: the
+        // tool's pressure option and minimum size drive the engine.
+        out.sizeDynamic.input = PenInput::Pressure;
+        out.sizeDynamic.minimum = std::clamp(m_settings.minSizeRatio, 0.0, 1.0);
     }
     return out;
 }
@@ -91,7 +105,10 @@ void EraserTool::syncFromPreset()
     BrushLibrary *lib = BrushLibrary::instance();
     if (const BrushPreset *p = lib->preset(lib->currentPresetId(
             QStringLiteral("eraser"), QString::fromLatin1(brushgroup::Eraser))))
+    {
         m_settings.size = std::clamp(p->size, 0.5, 500.0);
+        m_settings.hardness = std::clamp(p->tip.hardness, 0.0, 1.0);
+    }
 }
 
 QVariantMap EraserTool::toVariant() const
@@ -469,7 +486,10 @@ bool EraserTool::rasterErase(
             preset.blend = BrushBlend::Normal;
         stroke = std::make_unique<RasterBrushStroke>(
             preset, paintsMask ? QColor(Qt::white) : QColor(Qt::black), 1.0 / std::max(1e-6, m_edit.stageScale()));
-        stroke->setLockAlpha(m_edit.locksAlpha());
+        // Lock Transparent Pixels is per layer: with "all art layers" the target
+        // may be a bitmap although the current art layer is vector.
+        stroke->setLockAlpha(
+            !m_edit.isMaskEdit() && m_edit.layer() && m_edit.layer()->lockAlpha);
         if (auto clip = m_edit.selectionClip()) {
             stroke->setClip(std::move(clip));
             m_edit.setSelectionClippedLive(true);
@@ -522,7 +542,9 @@ void EraserTool::processPoint(const QPointF &stagePos, float pressure, const Too
     } else {
         const QLineF seg(from, local);
         const double len = seg.length();
-        double t = step - m_dabCarry;
+        // A step that shrank below the carried distance puts the next dab at
+        // the segment start, never behind it.
+        double t = std::max(0.0, step - m_dabCarry);
         while (t <= len) {
             dabs.push_back(seg.pointAt(t / std::max(len, 1e-9)));
             t += step;

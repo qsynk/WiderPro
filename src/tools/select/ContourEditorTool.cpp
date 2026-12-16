@@ -57,10 +57,19 @@ namespace {
                 if (i + 2 < n) {
                     const QPainterPath::Element c2 = path.elementAt(i + 1);
                     const QPainterPath::Element end = path.elementAt(i + 2);
-                    if (out.elementCount() == 0)
-                        out.moveTo(e.x, e.y);
-                    else
+                    const bool dropEnd = remove.count(i + 2) > 0;
+                    const bool dropControl = remove.count(i) > 0 || remove.count(i + 1) > 0;
+                    if (dropEnd) {
+                        // The curve's end point goes: so does the segment
+                        // (the neighbours join, as when a line point goes).
+                    } else if (pendingMove || out.elementCount() == 0) {
+                        out.moveTo(end.x, end.y);
+                        pendingMove = false;
+                    } else if (dropControl) {
+                        out.lineTo(end.x, end.y); // Without a handle the curve is straight
+                    } else {
                         out.cubicTo(QPointF(e.x, e.y), QPointF(c2.x, c2.y), QPointF(end.x, end.y));
+                    }
                     i += 2;
                 }
                 break;
@@ -86,10 +95,25 @@ bool ContourEditorTool::isVisibleStroke(const VectorStroke &s) const
 void ContourEditorTool::activate()
 {
     clearPointSelection();
+    // Point references are indices into one drawing: another frame, layer or
+    // art layer would make them point at unrelated points.
+    if (document() && m_contextLinks.isEmpty()) {
+        Document *d = document();
+        auto clear = [this]() { clearPointSelection(); };
+        m_contextLinks << connect(d, &Document::currentFrameChanged, this, clear)
+                       << connect(d, &Document::currentLayerChanged, this, clear)
+                       << connect(d, &Document::currentArtLayerChanged, this, clear)
+                       << connect(d, &Document::currentSubLayerChanged, this, clear)
+                       << connect(d, &Document::editingMaskChanged, this, clear)
+                       << connect(d, &Document::documentReset, this, clear);
+    }
 }
 
 void ContourEditorTool::deactivate()
 {
+    for (const QMetaObject::Connection &c : std::as_const(m_contextLinks))
+        disconnect(c);
+    m_contextLinks.clear();
     cancel();
     clearPointSelection();
 }
@@ -372,6 +396,7 @@ bool ContourEditorTool::deleteSelectedPoints()
     }
     ArtContent &art = edit.art();
     QSet<Uid> removeStrokes;
+    bool changed = false;
     for (VectorStroke &s : art.strokes) {
         std::set<int> del;
         for (const PointRef &ref : m_points)
@@ -379,6 +404,7 @@ bool ContourEditorTool::deleteSelectedPoints()
                 del.insert(ref.second);
         if (del.empty())
             continue;
+        changed = true;
         QVector<StrokePoint> keep;
         for (int i = 0; i < s.points.size(); ++i)
             if (!del.count(i))
@@ -396,8 +422,16 @@ bool ContourEditorTool::deleteSelectedPoints()
         for (const PointRef &ref : m_points)
             if (ref.first == f.uid)
                 del.insert(ref.second);
-        if (!del.empty())
+        if (!del.empty()) {
+            changed = true;
             f.path = removeFillElements(f.path, del);
+        }
+    }
+    if (!changed) { // Stale references: nothing to delete, no undo step
+        edit.cancel();
+        m_points.clear();
+        requestRepaint();
+        return false;
     }
     sel::removeItems(art, removeStrokes);
     // Drop fills whose outline has collapsed.
