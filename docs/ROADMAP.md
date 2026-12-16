@@ -92,17 +92,18 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
-| High | 47 | 25 | 22 | 0 |
-| Medium | 98 | 57 | 38 | 3 |
+| High | 47 | 19 | 18 | 10 |
+| Medium | 98 | 57 | 37 | 4 |
 | Low | 61 | 30 | 29 | 2 |
+| All | 206 | 106 | 84 | 16 |
 
 ### High priority (47)
 
 | Id | Feature | From | Now | Notes |
 |---|---|---|---|---|
-| G1 | Layer masks (paint, invert, link, mask from selection) | CSP | ⬜ | Start from the Layer class and the renderer compositing loop. |
-| G2 | Clip to layer below | CSP | ⬜ | Start from the renderer's sibling compositing loop and the PSD clipping flag. |
-| G3 | Lock transparent pixels | CSP | ⬜ | Start from the layer lock flag and the brush coverage step. |
+| G1 | Layer masks (paint, invert, link, mask from selection) | CSP | ✅ | Reveal-all / hide-all masks painted with brush and eraser, enable, link, invert, delete, Convert Selection to Layer Mask (Layer > Mask menu; Layers-panel mask thumbnail still to come). |
+| G2 | Clip to layer below | CSP | ✅ | Ctrl+Alt+G; base opacity and blend apply to the group, clipped adjustment layers change only their base (Layers-panel indicator still to come). |
+| G3 | Lock transparent pixels | CSP | ✅ | Live in the brush and eraser, enforced for every bitmap edit on commit (Layer menu; Layers-panel button still to come). |
 | G4 | Reference layer (other tools read its lines) | CSP | 🔶 | The magic wand can refer to reference layers; paint fill still uses the drawing's own line and colour art. |
 | G11 | Magic wand (auto select) with refer to other layers, close gap and tolerance | CSP | ✅ | Magic Wand tool (`tools/select/MagicWandTool`, `tools/SelectionOps`): refer to editing / all visible / reference layers, tolerance, close gap, area scaling, anti-alias, Shift / Alt / Shift+Alt modifiers. |
 | G12 | Selection mask: add, subtract, intersect, grow, shrink, feather, invert, save as selection layer | CSP | 🔶 | Persistent raster selection (`core/Selection`, `Document::selection`) with the Selection menu, marching ants and bitmap edits clipped to it; no save as selection layer yet. |
@@ -152,7 +153,7 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 
 | Id | Feature | From | Now | Notes |
 |---|---|---|---|---|
-| G5 | Draft layer flag | CSP | 🔶 | Render-wide rough-skip option only; no per-layer draft flag. |
+| G5 | Draft layer flag | CSP | ✅ | Per-layer draft flag: shown while working, left out of exports; the wand ignores draft layers. |
 | G6 | About 15 more blend modes: Linear burn, Subtract, Divide, Glow dodge, Add (glow), Vivid, Linear and Pin light, Hard mix, Hue, Saturation, Colour, Brightness, Darker and Lighter colour | CSP | 🔶 | 13 blend modes exist; about 15 more are missing, including the non-separable HSL modes. |
 | G7 | File object layer (links an external PSD or image and reloads it) | CSP | ⬜ | Start from the image and PSD import code, plus project save and load. |
 | G13 | Quick mask, selection pen and erase selection | CSP | ⬜ | Start from the pixel selection mask and the erase operations. |
