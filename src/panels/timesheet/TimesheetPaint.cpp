@@ -35,9 +35,14 @@ void paintCelCell(QPainter &p, const Layer &layer, int frame, const QRect &cell,
                 else if (d->mark == DrawingMark::InBetween)
                     c = colors.inbetween;
             }
+            QString shown = name;
+            if (const Drawing *d = layer.findDrawing(name); d && d->retake) {
+                c = QColor(210, 40, 60); // Retake
+                shown += QStringLiteral(" R");
+            }
             p.setPen(c);
             p.drawText(nameRect.adjusted(6, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                p.fontMetrics().elidedText(name, Qt::ElideRight, nameRect.width() - 8));
+                p.fontMetrics().elidedText(shown, Qt::ElideRight, nameRect.width() - 8));
         } else {
             p.setPen(QPen(dimmed ? colors.dim : colors.hold, 1));
             const int x = nameRect.left() + nameW / 2;

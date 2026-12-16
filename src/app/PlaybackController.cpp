@@ -1,6 +1,7 @@
 #include "app/PlaybackController.h"
 
 #include "core/Document.h"
+#include "core/FlipSequence.h"
 
 #include <cmath>
 
@@ -58,6 +59,22 @@ void PlaybackController::setSpeed(double speed)
     emit settingsChanged();
 }
 
+void PlaybackController::setMarkFilter(MarkFilter filter)
+{
+    if (filter == m_markFilter)
+        return;
+    m_markFilter = filter;
+    emit settingsChanged();
+}
+
+int PlaybackController::filteredFrame(int frame) const
+{
+    if (m_markFilter == MarkFilter::All)
+        return frame;
+    const Layer *l = m_doc->currentLayer();
+    return l ? filteredPlaybackFrame(*l, frame, first(), m_markFilter) : frame;
+}
+
 void PlaybackController::play()
 {
     if (m_playing)
@@ -102,7 +119,7 @@ void PlaybackController::tick()
         }
         frame = a + (frame - a) % std::max(1, span);
     }
-    m_doc->setCurrentFrame(frame);
+    m_doc->setCurrentFrame(filteredFrame(frame));
 }
 
 void PlaybackController::nextFrame()

@@ -844,17 +844,7 @@ void Renderer::drawOnionSkins(
         return;
     const QString currentName = layer.drawingNameAt(frame);
 
-    auto passesFilter = [&](const Drawing *d) {
-        switch (s.markFilter) {
-        case OnionSkinSettings::MarkFilter::All:
-            return true;
-        case OnionSkinSettings::MarkFilter::Keys:
-            return d->mark == DrawingMark::Key;
-        case OnionSkinSettings::MarkFilter::KeysAndBreakdowns:
-            return d->mark == DrawingMark::Key || d->mark == DrawingMark::Breakdown;
-        }
-        return true;
-    };
+    auto passesFilter = [&](const Drawing *d) { return drawingPassesMarkFilter(*d, s.markFilter); };
 
     struct Skin {
         int frame;

@@ -209,6 +209,8 @@ namespace {
     QJsonObject animatedToJson(const AnimatedValue &v)
     {
         QJsonObject o { { "base", v.baseValue() } };
+        if (v.step() > 1)
+            o["step"] = v.step();
         if (v.isAnimated()) {
             QJsonArray keys;
             for (const Keyframe &k : v.keys()) {
@@ -228,6 +230,7 @@ namespace {
     AnimatedValue animatedFromJson(const QJsonObject &o, double defaultBase)
     {
         AnimatedValue v(o.value("base").toDouble(defaultBase));
+        v.setStep(o.value("step").toInt(1));
         for (const QJsonValue &kv : o.value("keys").toArray()) {
             const QJsonObject ko = kv.toObject();
             Keyframe k;
@@ -360,6 +363,10 @@ QJsonObject drawingToJson(const Drawing &d)
     }
     if (d.mark != DrawingMark::None)
         o["mark"] = int(d.mark);
+    if (d.retake) {
+        o["retake"] = true;
+        o["retakeRound"] = d.retakeRound;
+    }
     if (!d.pivot.isNull())
         o["pivot"] = pointToJson(d.pivot);
     return o;
@@ -370,6 +377,8 @@ Drawing drawingFromJson(const QJsonObject &o)
     Drawing d;
     d.name = o.value("name").toString();
     d.mark = DrawingMark(std::clamp(o.value("mark").toInt(0), 0, 3));
+    d.retake = o.value("retake").toBool(false);
+    d.retakeRound = d.retake ? std::max(1, o.value("retakeRound").toInt(1)) : 0;
     if (o.contains("pivot"))
         d.pivot = pointFromJson(o.value("pivot"));
     const QJsonArray art = o.value("art").toArray();

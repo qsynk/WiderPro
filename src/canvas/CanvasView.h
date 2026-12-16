@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas/LayerRunCache.h"
+#include "core/FlipSequence.h"
 #include "render/Renderer.h"
 #include "tools/Tool.h"
 
@@ -70,11 +71,31 @@ public:
     // Everything the canvas shows under the overlays, rendered in one serial
     // pass without any cache (onion skins left out).
     QImage renderDirect() const;
+    // Flip / roll preview (G113): shows the current layer's drawings as
+    // paper over the stage while the playhead, the current frame and the
+    // Document stay untouched. Painted as an overlay, so no render cache is
+    // involved. Leaving flip mode restores the normal view.
+    // Flip plays the drawings at settings.fps; roll shows the previous,
+    // current and next drawing in turn (setRollOffset, or drag to scrub).
+    bool startFlip(const FlipSettings &settings);
+    bool startRoll(MarkFilter filter = MarkFilter::All);
+    void stopFlip();
+    bool isFlipping() const { return m_flip.active; }
+    bool isRolling() const { return m_flip.active && m_flip.roll; }
+    // Frame of the drawing shown by the flip (first frame of its run), -1 none.
+    int flipShownFrame() const;
+    // Shows the drawing at `index` of the flip's list (wraps or clamps per settings).
+    void flipSetIndex(int index);
+    void flipAdvance(int delta); // What the flip timer does on each tick
+    void setRollOffset(int offset); // -1 previous, 0 current, +1 next
+    int flipCount() const { return int(m_flip.frames.size()); }
+    int flipIndex() const { return m_flip.index; }
     static constexpr qsizetype kFrameCacheBytes = qsizetype(1024) * 1024 * 1024;
 
 signals:
     void viewChanged();
     void hoverPositionChanged(const QPointF &stagePos);
+    void flipChanged(bool active);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -161,6 +182,21 @@ private:
     QPainterPath m_antsStage;
     QPainterPath m_antsView;
     QTransform m_antsXf;
+
+    struct FlipState {
+        bool active = false;
+        bool roll = false;
+        Uid layer = 0;
+        FlipSettings settings;
+        QVector<int> frames; // First frame of each drawing shown, in order
+        int index = 0;
+        int direction = 1; // Ping-pong
+        bool scrubbing = false;
+        double scrubStartX = 0;
+        int scrubStartIndex = 0;
+    } m_flip;
+    QTimer m_flipTimer;
+    void paintFlip(QPainter &p);
 
     // Input state
     bool m_toolPressed = false;

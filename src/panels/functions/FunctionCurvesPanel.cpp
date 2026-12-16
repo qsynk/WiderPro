@@ -579,6 +579,11 @@ protected:
         ease->addAction(m_panel->m_actEaseOut);
         ease->addAction(m_panel->m_actEaseInOut);
         ease->addAction(m_panel->m_actEaseLinear);
+        QMenu *stepMenu = menu.addMenu(tr("Step"));
+        for (int n : { 1, 2, 3, 4 }) {
+            QAction *a = stepMenu->addAction(n == 1 ? tr("Smooth (no step)") : tr("On %1s").arg(n));
+            connect(a, &QAction::triggered, this, [this, n]() { m_panel->setStep(n); });
+        }
         menu.addAction(m_panel->m_actAuto);
         menu.addAction(m_panel->m_actFlatten);
         menu.addSeparator();
@@ -1414,6 +1419,26 @@ void FunctionCurvesPanel::setInterpolation(Interpolation interp)
                 chan(t, k.channel).setInterpolation(k.frame, interp);
         },
         {});
+}
+
+void FunctionCurvesPanel::setStep(int step)
+{
+    QVector<int> ids;
+    for (const KeyId &k : m_selection)
+        if (!ids.contains(k.channel))
+            ids << k.channel;
+    if (ids.isEmpty())
+        for (int id : visibleChannels())
+            ids << id;
+    if (ids.isEmpty() || !canEdit(ids.first()))
+        return;
+    edit(ids.first(), tr("Set Key Step"),
+        [&](LayerTransform &t) {
+            for (int id : ids)
+                chan(t, id).setStep(step);
+        },
+        {});
+    updateActions();
 }
 
 void FunctionCurvesPanel::setAutoTangents()

@@ -44,6 +44,12 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     setAttribute(Qt::WA_AcceptTouchEvents, false);
     setMinimumSize(200, 150);
 
+    m_flipTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_flipTimer, &QTimer::timeout, this, [this]() { flipAdvance(1); });
+    connect(doc, &Document::currentFrameChanged, this, [this]() { stopFlip(); });
+    connect(doc, &Document::currentLayerChanged, this, [this]() { stopFlip(); });
+    connect(doc, &Document::documentReset, this, [this]() { stopFlip(); });
+
     auto dirty = [this]() { invalidate(); };
     connect(doc, &Document::sceneChanged, this, &CanvasView::onSceneChanged);
     connect(doc, &Document::currentFrameChanged, this, [this]() {
@@ -815,6 +821,8 @@ void CanvasView::paintEvent(QPaintEvent *)
             p.restore();
     }
     p.setRenderHint(QPainter::Antialiasing, true);
+    if (m_flip.active)
+        paintFlip(p);
     paintCameraFrame(p);
     paintGrid(p);
 
@@ -839,6 +847,152 @@ void CanvasView::paintEvent(QPaintEvent *)
             p.drawEllipse(m_hoverView, r - 0.5, r - 0.5);
         }
     }
+}
+
+bool CanvasView::startFlip(const FlipSettings &settings)
+{
+    stopFlip();
+    const Layer *l = m_doc->currentLayer();
+    if (!l || !l->isDrawingLayer())
+        return false;
+    const QVector<int> frames = flipFrames(*l, m_doc->currentFrame(), settings);
+    if (frames.isEmpty())
+        return false;
+    m_flip = FlipState();
+    m_flip.active = true;
+    m_flip.layer = l->uid;
+    m_flip.settings = settings;
+    m_flip.frames = frames;
+    const int cur = rollFrame(*l, m_doc->currentFrame(), 0, MarkFilter::All);
+    m_flip.index = std::max(0, int(frames.indexOf(cur)));
+    m_flipTimer.start(std::max(1, int(1000.0 / std::max(0.5, settings.fps))));
+    emit flipChanged(true);
+    update();
+    return true;
+}
+
+bool CanvasView::startRoll(MarkFilter filter)
+{
+    stopFlip();
+    const Layer *l = m_doc->currentLayer();
+    if (!l || !l->isDrawingLayer())
+        return false;
+    const int f = m_doc->currentFrame();
+    m_flip = FlipState();
+    m_flip.active = true;
+    m_flip.roll = true;
+    m_flip.layer = l->uid;
+    m_flip.settings.filter = filter;
+    // The list is [previous, current, next] when they exist.
+    for (int off : { -1, 0, 1 }) {
+        const int fr = rollFrame(*l, f, off, off == 0 ? MarkFilter::All : filter);
+        if (fr >= 0)
+            m_flip.frames.push_back(fr);
+    }
+    if (m_flip.frames.isEmpty()) {
+        m_flip.active = false;
+        return false;
+    }
+    m_flip.index = std::max(0, int(m_flip.frames.indexOf(rollFrame(*l, f, 0, MarkFilter::All))));
+    emit flipChanged(true);
+    update();
+    return true;
+}
+
+void CanvasView::stopFlip()
+{
+    if (!m_flip.active)
+        return;
+    m_flipTimer.stop();
+    m_flip = FlipState();
+    emit flipChanged(false);
+    update();
+}
+
+int CanvasView::flipShownFrame() const
+{
+    if (!m_flip.active || m_flip.index < 0 || m_flip.index >= m_flip.frames.size())
+        return -1;
+    return m_flip.frames[m_flip.index];
+}
+
+void CanvasView::flipSetIndex(int index)
+{
+    if (!m_flip.active || m_flip.frames.isEmpty())
+        return;
+    m_flip.index = std::clamp(index, 0, int(m_flip.frames.size()) - 1);
+    update();
+}
+
+void CanvasView::flipAdvance(int delta)
+{
+    if (!m_flip.active || m_flip.frames.isEmpty())
+        return;
+    const int n = int(m_flip.frames.size());
+    int i = m_flip.index + delta * m_flip.direction;
+    if (i >= n || i < 0) {
+        if (m_flip.settings.pingPong && n > 1) {
+            m_flip.direction = -m_flip.direction;
+            i = std::clamp(m_flip.index + delta * m_flip.direction, 0, n - 1);
+        } else if (m_flip.settings.loop || m_flip.roll) {
+            i = ((i % n) + n) % n;
+        } else {
+            stopFlip();
+            return;
+        }
+    }
+    m_flip.index = i;
+    update();
+}
+
+void CanvasView::setRollOffset(int offset)
+{
+    if (!m_flip.active)
+        return;
+    const Layer *l = m_doc->scene().findLayer(m_flip.layer);
+    if (!l)
+        return;
+    const int fr = rollFrame(*l, m_doc->currentFrame(), std::clamp(offset, -1, 1),
+        offset == 0 ? MarkFilter::All : m_flip.settings.filter);
+    const int idx = int(m_flip.frames.indexOf(fr));
+    if (idx >= 0) {
+        m_flip.index = idx;
+        update();
+    }
+}
+
+void CanvasView::paintFlip(QPainter &p)
+{
+    const int shown = flipShownFrame();
+    const Layer *l = m_doc->scene().findLayer(m_flip.layer);
+    if (shown < 0 || !l)
+        return;
+    const Drawing *d = l->drawingAt(shown);
+    const Scene &scene = m_doc->scene();
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setTransform(stageToView());
+    // Paper: the camera area, opaque, hides the rest of the scene.
+    const QPolygonF cam = scene.cameraMatrixAt(m_doc->currentFrame()).map(QPolygonF(scene.cameraRect()));
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(252, 252, 248));
+    p.drawPolygon(cam);
+    if (d) {
+        p.setTransform(l->worldTransform(m_doc->currentFrame()) * stageToView());
+        Renderer::drawCel(p, *l, *d, scene.palettes, DrawingStyle {}, false, true);
+    }
+    p.restore();
+    p.save();
+    p.setPen(QColor(40, 40, 40));
+    p.setBrush(QColor(255, 255, 255, 220));
+    const QString label = QStringLiteral("%1  %2/%3")
+                              .arg(m_flip.roll ? tr("Roll") : tr("Flip"))
+                              .arg(m_flip.index + 1)
+                              .arg(m_flip.frames.size());
+    const QRect box(10, 10, p.fontMetrics().horizontalAdvance(label) + 14, 22);
+    p.drawRoundedRect(box, 4, 4);
+    p.drawText(box, Qt::AlignCenter, label + (d ? QStringLiteral("  ") + d->name : QString()));
+    p.restore();
 }
 
 void CanvasView::paintSelection(QPainter &p)
@@ -945,6 +1099,13 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return; // Tablet already handled it
     const QPointF pos = event->position();
     setHover(pos);
+    if (m_flip.active) {
+        // Hold and drag to scrub through the flip's drawings; tools do not draw.
+        m_flip.scrubbing = true;
+        m_flip.scrubStartX = pos.x();
+        m_flip.scrubStartIndex = m_flip.index;
+        return;
+    }
     if (startNavigation(pos, event->button(), event->modifiers()))
         return;
     if (Tool *t = tool()) {
@@ -958,6 +1119,10 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     if (event->source() != Qt::MouseEventNotSynthesized && m_tabletDown)
         return;
     const QPointF pos = event->position();
+    if (m_flip.active && m_flip.scrubbing) {
+        flipSetIndex(m_flip.scrubStartIndex + int(std::floor((pos.x() - m_flip.scrubStartX) / 24.0)));
+        return;
+    }
     switch (m_nav) {
     case Nav::Pan:
         m_pan = m_navPanStart + (pos - m_navStart);
@@ -994,6 +1159,10 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->source() != Qt::MouseEventNotSynthesized && m_tabletDown)
         return;
+    if (m_flip.scrubbing) {
+        m_flip.scrubbing = false;
+        return;
+    }
     if (m_nav != Nav::None) {
         m_nav = Nav::None;
         updateCursor();
@@ -1021,6 +1190,21 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 void CanvasView::tabletEvent(QTabletEvent *event)
 {
     const QPointF pos = event->position();
+    if (m_flip.active) {
+        // A pen drag scrubs the flip like the mouse does.
+        event->accept();
+        if (event->type() == QEvent::TabletPress) {
+            m_flip.scrubbing = true;
+            m_flip.scrubStartX = pos.x();
+            m_flip.scrubStartIndex = m_flip.index;
+        } else if (event->type() == QEvent::TabletMove && m_flip.scrubbing) {
+            flipSetIndex(m_flip.scrubStartIndex
+                + int(std::floor((pos.x() - m_flip.scrubStartX) / 24.0)));
+        } else if (event->type() == QEvent::TabletRelease) {
+            m_flip.scrubbing = false;
+        }
+        return;
+    }
     ToolEvent e = makeEvent(pos, event->button(), event->buttons(), event->modifiers());
     applyTabletToToolEvent(e, *event, Preferences::instance()->mapPressure(event->pressure()));
 
@@ -1118,6 +1302,12 @@ bool CanvasView::event(QEvent *event)
         // Let the tool claim keys (Return, Escape, Delete...) it is using.
         auto *ke = static_cast<QKeyEvent *>(event);
         Tool *t = tool();
+        if (m_flip.active
+            && (ke->key() == Qt::Key_Escape || ke->key() == Qt::Key_Left || ke->key() == Qt::Key_Right
+                || (m_flip.roll && ke->key() >= Qt::Key_1 && ke->key() <= Qt::Key_3))) {
+            event->accept();
+            return true;
+        }
         if ((t && t->wantsKey(ke)) || (m_toolPressed && ke->key() == Qt::Key_Escape)) {
             event->accept();
             return true;
@@ -1128,6 +1318,20 @@ bool CanvasView::event(QEvent *event)
 
 void CanvasView::keyPressEvent(QKeyEvent *event)
 {
+    if (m_flip.active) {
+        if (event->key() == Qt::Key_Escape) {
+            stopFlip();
+            return;
+        }
+        if (m_flip.roll && event->key() >= Qt::Key_1 && event->key() <= Qt::Key_3) {
+            setRollOffset(event->key() - Qt::Key_2);
+            return;
+        }
+        if (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right) {
+            flipAdvance(event->key() == Qt::Key_Right ? 1 : -1);
+            return;
+        }
+    }
     if (Tool *t = tool(); t && t->keyPress(event))
         return;
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {

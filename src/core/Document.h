@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/CellOps.h"
 #include "core/Scene.h"
 #include "core/Selection.h"
 #include "core/ViewOptions.h"
@@ -121,6 +122,10 @@ public:
     void renameDrawing(Uid layer, const QString &from, const QString &to);
     void deleteDrawing(Uid layer, const QString &name); // Also clears its cells
     void setDrawingMark(Uid layer, const QString &name, DrawingMark mark);
+    // Retake mark (G115), independent of the K/B/I mark. round < 0 keeps the
+    // current round of a drawing that is already a retake (else 1); retake
+    // false clears the flag and the round.
+    void setDrawingRetake(Uid layer, const QString &name, bool retake, int round = -1);
 
     // --- Exposure (timing) ---------------------------------------------------
     void setExposure(Uid layer, const QVector<QString> &exposure, const QString &text);
@@ -135,6 +140,17 @@ public:
     void setExposureStep(Uid layer, int from, int to, int step);
     // Repeat cells [from, to] `times` more times after `to` (cycle).
     void createCycle(Uid layer, int from, int to, int times, bool pingPong);
+
+    // Cell operations on [from, to] of each (unlocked drawing) layer, one undo
+    // step for all (G126). False when nothing changed (no undo entry then).
+    bool applyCellOp(const QVector<Uid> &layers, int from, int to, CellOp op,
+        const CellOpParams &params = {});
+    // Fill handle: extend / shrink the pattern of cells [from, to] to `newTo`.
+    bool fillCellPattern(Uid layer, int from, int to, int newTo);
+    // Ripple edit of the hold at `frame`: move its last cell to `newEnd` and
+    // shift every later cell of the layer (and of every other drawing layer
+    // with allLayers). The scene grows when cells would be pushed past its end.
+    bool rippleCel(Uid layer, int frame, int newEnd, bool allLayers = false);
 
     // --- Layers ---------------------------------------------------------------
     // Adds above the current layer (same parent) when parent == 0 and index < 0.

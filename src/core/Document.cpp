@@ -419,6 +419,8 @@ void Document::setDrawing(Uid layerUid, const Drawing &drawing, const QString &t
     commitDrawing(layerUid, drawing.name, before, text);
 }
 
+static int lastUsedFrame(const QVector<QString> &exp);
+
 QString Document::createDrawing(Uid layerUid, int frame, bool duplicateExposed)
 {
     Layer *l = m_scene->findLayer(layerUid);
@@ -432,6 +434,16 @@ QString Document::createDrawing(Uid layerUid, int frame, bool duplicateExposed)
     }
     d.name = name;
     beginMacro(duplicateExposed ? tr("Duplicate Drawing") : tr("New Drawing"));
+    if (!m_view.overwriteCells && !l->exposure[frame].isEmpty()) {
+        // Insert the new cell instead of overwriting the one that is there.
+        QVector<QString> exp = l->exposure;
+        exp.insert(frame, QString());
+        const int used = lastUsedFrame(exp) + 1;
+        if (used > m_scene->frameCount)
+            setSceneSettings(m_scene->width, m_scene->height, m_scene->fps, used,
+                m_scene->backgroundColor);
+        setExposure(layerUid, exp, tr("Insert Cell"));
+    }
     setDrawing(layerUid, d, tr("New Drawing"));
     exposeDrawing(layerUid, frame, frame, name);
     endMacro();
@@ -484,6 +496,21 @@ void Document::setDrawingMark(Uid layerUid, const QString &name, DrawingMark mar
     const std::optional<Drawing> before = *d;
     d->mark = mark;
     commitDrawing(layerUid, name, before, tr("Mark Drawing"));
+}
+
+void Document::setDrawingRetake(Uid layerUid, const QString &name, bool retake, int round)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    Drawing *d = l ? l->findDrawing(name) : nullptr;
+    if (!d)
+        return;
+    const int newRound = retake ? std::max(1, round < 0 ? (d->retake ? d->retakeRound : 1) : round) : 0;
+    if (d->retake == retake && d->retakeRound == newRound)
+        return;
+    const std::optional<Drawing> before = *d;
+    d->retake = retake;
+    d->retakeRound = newRound;
+    commitDrawing(layerUid, name, before, retake ? tr("Mark Retake") : tr("Clear Retake"));
 }
 
 // ---------------------------------------------------------------------------
@@ -647,6 +674,100 @@ void Document::createCycle(Uid layerUid, int from, int to, int times, bool pingP
         }
     }
     setExposure(layerUid, exp, tr("Create Cycle"));
+}
+
+// Pushes new exposures for several layers as one undo step (no entry when
+// none changed). Grows the scene first when a layer needs more frames.
+static int lastUsedFrame(const QVector<QString> &exp)
+{
+    for (int i = int(exp.size()) - 1; i >= 0; --i)
+        if (!exp[i].isEmpty())
+            return i;
+    return -1;
+}
+
+bool Document::applyCellOp(
+    const QVector<Uid> &layers, int from, int to, CellOp op, const CellOpParams &params)
+{
+    QVector<std::pair<Uid, QVector<QString>>> changes;
+    for (Uid uid : layers) {
+        const Layer *l = m_scene->findLayer(uid);
+        if (!l || !l->isDrawingLayer() || l->isEffectivelyLocked())
+            continue;
+        QVector<QString> next = wp::applyCellOp(l->exposure, from, to, op, params);
+        if (next != l->exposure)
+            changes.push_back({ uid, next });
+    }
+    if (changes.isEmpty())
+        return false;
+    static const char *const names[] = { QT_TR_NOOP("Reverse Cells"), QT_TR_NOOP("Random Cells"),
+        QT_TR_NOOP("Autoexpose"), QT_TR_NOOP("Roll Up"), QT_TR_NOOP("Roll Down"),
+        QT_TR_NOOP("Each"), QT_TR_NOOP("Reset Step") };
+    const QString text = tr(names[int(op)]);
+    if (changes.size() > 1)
+        beginMacro(text);
+    for (const auto &c : changes)
+        setExposure(c.first, c.second, text);
+    if (changes.size() > 1)
+        endMacro();
+    return true;
+}
+
+bool Document::fillCellPattern(Uid layerUid, int from, int to, int newTo)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || !l->isDrawingLayer() || l->isEffectivelyLocked())
+        return false;
+    const QVector<QString> next = wp::fillCellPattern(l->exposure, from, to, newTo,
+        [l](const QString &name) { return l->findDrawing(name) != nullptr; });
+    if (next == l->exposure)
+        return false;
+    setExposure(layerUid, next, tr("Fill Cells"));
+    return true;
+}
+
+bool Document::rippleCel(Uid layerUid, int frame, int newEnd, bool allLayers)
+{
+    Layer *l = m_scene->findLayer(layerUid);
+    if (!l || !l->isDrawingLayer() || l->isEffectivelyLocked() || frame < 0
+        || frame >= l->exposure.size() || l->exposure[frame].isEmpty())
+        return false;
+    const int start = l->exposureStart(frame);
+    const int end = start + l->exposureLength(frame) - 1;
+    newEnd = std::max(newEnd, start);
+    if (newEnd == end)
+        return false;
+    QVector<std::pair<Uid, QVector<QString>>> changes;
+    changes.push_back({ layerUid, wp::rippleHold(l->exposure, frame, newEnd) });
+    if (allLayers) {
+        for (Layer *o : m_scene->layersInOrder()) {
+            if (o == l || !o->isDrawingLayer() || o->isEffectivelyLocked())
+                continue;
+            QVector<QString> exp = o->exposure;
+            if (newEnd > end)
+                exp.insert(std::min(end + 1, int(exp.size())), newEnd - end, QString());
+            else
+                exp.remove(newEnd + 1, std::min(end - newEnd, int(exp.size()) - newEnd - 1));
+            if (exp != o->exposure)
+                changes.push_back({ o->uid, exp });
+        }
+    }
+    int needed = 0;
+    for (const auto &c : changes)
+        needed = std::max(needed, lastUsedFrame(c.second) + 1);
+    const QString text = tr("Ripple Exposure");
+    const bool grow = needed > m_scene->frameCount;
+    const bool macro = grow || changes.size() > 1;
+    if (macro)
+        beginMacro(text);
+    if (grow)
+        setSceneSettings(m_scene->width, m_scene->height, m_scene->fps, needed,
+            m_scene->backgroundColor);
+    for (const auto &c : changes)
+        setExposure(c.first, c.second, text);
+    if (macro)
+        endMacro();
+    return true;
 }
 
 // ---------------------------------------------------------------------------

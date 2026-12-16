@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/Types.h"
+
 #include <QElapsedTimer>
 #include <QObject>
 #include <QTimer>
@@ -23,6 +25,12 @@ public:
     int rangeStart() const { return m_rangeStart; }
     int rangeEnd() const { return m_rangeEnd; }
     void setRange(int start, int end);
+    // Flip only drawings with these marks while playing (G114): frames whose
+    // drawing on the current layer does not pass hold the last one that does.
+    MarkFilter markFilter() const { return m_markFilter; }
+    void setMarkFilter(MarkFilter filter);
+    // The frame shown for `frame` under the mark filter (frame itself for All).
+    int filteredFrame(int frame) const;
     double speed() const { return m_speed; }
     void setSpeed(double speed); // 1.0 = scene fps
 
@@ -53,6 +61,7 @@ private:
     int m_rangeEnd = -1;
     int m_startFrame = 0;
     double m_speed = 1.0;
+    MarkFilter m_markFilter = MarkFilter::All;
 };
 
 } // namespace wp

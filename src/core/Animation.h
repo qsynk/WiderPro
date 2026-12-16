@@ -5,6 +5,8 @@
 #include <QString>
 #include <QTransform>
 
+#include <algorithm>
+
 namespace wp {
 
 enum class Interpolation {
@@ -56,6 +58,14 @@ public:
     void setInterpolation(int frame, Interpolation interp);
     void setDefaultInterpolation(Interpolation interp) { m_defaultInterp = interp; }
 
+    // Stepped evaluation (G116): the value at frame f is the value at the
+    // start of its step of N frames, f - (f - stepStart) % N. 1 = smooth.
+    // Steps count from the first key (or frame 0 when there is none).
+    int step() const { return m_step; }
+    void setStep(int step) { m_step = std::clamp(step, 1, 240); }
+    // The frame whose value stands in for `frame` under the current step.
+    double steppedFrame(double frame) const;
+
     double baseValue() const { return m_base; }
     void setBaseValue(double v) { m_base = v; }
 
@@ -68,6 +78,7 @@ private:
     double m_base = 0.0;
     QMap<int, Keyframe> m_keys;
     Interpolation m_defaultInterp = Interpolation::Smooth;
+    int m_step = 1;
 };
 
 enum class Channel : int {
@@ -113,6 +124,11 @@ struct LayerTransform {
     QList<int> keyFrames() const; // Union of all channel keys, sorted
 
     // Sets/creates keys on all transform channels at `frame` from their current values.
+    // Stepped evaluation of every channel (G116): 1 = smooth, 2 = on 2s, ...
+    // step() is the largest step of any channel (they match unless set per channel).
+    void setStep(int step);
+    int step() const;
+
     void keyAll(int frame);
     void removeKeysAt(int frame);
     void setInterpolationAt(int frame, Interpolation interp);

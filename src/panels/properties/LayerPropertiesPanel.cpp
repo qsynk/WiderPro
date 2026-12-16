@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QScrollArea>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -258,6 +259,16 @@ void LayerPropertiesPanel::build()
                 tr("Lock scale aspect"), m_lockAspect, [this](bool on) { m_lockAspect = on; });
         }
     }
+    m_step = new QSpinBox(tform);
+    m_step->setRange(1, 24);
+    m_step->setSuffix(tr(" frame(s)"));
+    m_step->setToolTip(tr("Stepped keys: hold each animated value for N frames "
+                          "(1 = smooth, 2 = on 2s, 3 = on 3s)"));
+    connect(m_step, &QSpinBox::valueChanged, this, [this](int n) {
+        if (!m_updating)
+            setKeyStep(n);
+    });
+    tform->addWidget(tr("Key step"), m_step);
     v->addWidget(tform);
 
     // --- Art layers ----------------------------------------------------------
@@ -319,6 +330,14 @@ void LayerPropertiesPanel::refresh()
         rebuildEffects();
 }
 
+void LayerPropertiesPanel::setKeyStep(int step)
+{
+    if (m_uid && layer() && layer()->transform.step() != step)
+        m_doc->modifyTransform(
+            m_uid, tr("Set Key Step"), [step](LayerTransform &t) { t.setStep(step); },
+            QStringLiteral("key-step"));
+}
+
 void LayerPropertiesPanel::refreshValues()
 {
     Layer *l = layer();
@@ -331,6 +350,7 @@ void LayerPropertiesPanel::refreshValues()
         m_spins[int(r.channel)]->setDisplay(
             a.valueAt(f) * r.displayScale, a.hasKey(f), a.isAnimated());
     }
+    m_step->setValue(l->transform.step());
     const AnimatedValue &op = l->transform.channel(Channel::Opacity);
     m_opacity->setValue(op.valueAt(f));
     {

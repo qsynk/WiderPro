@@ -210,7 +210,8 @@ OnionSkinPanel::OnionSkinPanel(const AppContext &ctx, QWidget *parent)
     });
     form->addWidget(tr("Per frame"), m_bars);
     m_filter = form->addCombo(tr("Marks"),
-        { tr("All drawings"), tr("Keys"), tr("Keys + Breakdowns") }, int(o.markFilter),
+        { tr("All drawings"), tr("Keys"), tr("Keys + Breakdowns"), tr("In-betweens"),
+            tr("Retakes"), tr("Breakdowns") }, int(o.markFilter),
         [this](int i) {
             if (!m_updating)
                 applyOnion([i](OnionSkinSettings &s) {
