@@ -70,6 +70,8 @@ QVariantMap PencilTool::toVariant() const
     m[QStringLiteral("lineBuilding")] = m_settings.lineBuilding;
     m[QStringLiteral("drawBehind")] = m_settings.drawBehind;
     m[QStringLiteral("traceLine")] = m_settings.traceLine;
+    m[QStringLiteral("stayInside")] = m_settings.stayInside;
+    m[QStringLiteral("stayInsideRefer")] = m_settings.stayInsideRefer;
     return m;
 }
 
@@ -90,6 +92,8 @@ void PencilTool::fromVariant(const QVariantMap &m)
     s.lineBuilding = m.value(QStringLiteral("lineBuilding"), s.lineBuilding).toBool();
     s.drawBehind = m.value(QStringLiteral("drawBehind"), s.drawBehind).toBool();
     s.traceLine = std::clamp(m.value(QStringLiteral("traceLine"), s.traceLine).toInt(), 0, 3);
+    s.stayInside = m.value(QStringLiteral("stayInside"), s.stayInside).toBool();
+    s.stayInsideRefer = std::clamp(m.value(QStringLiteral("stayInsideRefer"), s.stayInsideRefer).toInt(), 0, 1);
 }
 
 ColorId PencilTool::strokeColor() const
@@ -163,8 +167,13 @@ void PencilTool::press(const ToolEvent &e)
     m_stabilizer.setMode(Stabilizer::Mode(m_settings.stabilizerMode));
     m_stabilizer.setAmount(m_settings.stabilizerAmount);
     m_stabilizer.begin(first, canvas() ? 1.0 / canvas()->viewScale() : 1.0);
-    if (m_bitmap)
+    m_overflow = stayinside::Region();
+    if (m_bitmap) {
         m_snapshot = m_edit.art().bitmap;
+        if (m_settings.stayInside && !m_edit.isMaskEdit())
+            m_overflow = stayinside::regionAt(*document(),
+                stayinside::Refer(std::clamp(m_settings.stayInsideRefer, 0, 1)), first.pos);
+    }
     addPoints({ first });
 }
 
@@ -273,6 +282,44 @@ void PencilTool::drawBitmapSegment(const StrokePoint &a, const StrokePoint &b, b
         QPainterPath path(pa);
         path.lineTo(pb);
         p.drawPath(path);
+    }
+    p.end();
+    clipOverflow(QRectF(QPointF(std::min(la.x(), lb.x()) - pad, std::min(la.y(), lb.y()) - pad),
+        QPointF(std::max(la.x(), lb.x()) + pad, std::max(la.y(), lb.y()) + pad)));
+}
+
+// Anti-overflow: pixels outside the start region go back to what they were
+// when the stroke began.
+void PencilTool::clipOverflow(const QRectF &localRect)
+{
+    if (!m_overflow.restrict)
+        return;
+    BitmapCanvas &bm = m_edit.art().bitmap;
+    if (bm.isNull())
+        return;
+    const auto cov = stayinside::coverage(m_overflow, m_edit.localToStage());
+    const QRectF pr = QRectF(bm.toPixel(localRect.topLeft()), bm.toPixel(localRect.bottomRight())).normalized();
+    const int x0 = std::max(0, int(std::floor(pr.left())) - 1), x1 = std::min(bm.image.width() - 1, int(std::ceil(pr.right())) + 1);
+    const int y0 = std::max(0, int(std::floor(pr.top())) - 1), y1 = std::min(bm.image.height() - 1, int(std::ceil(pr.bottom())) + 1);
+    for (int y = y0; y <= y1; ++y) {
+        QRgb *row = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+        for (int x = x0; x <= x1; ++x) {
+            const QPointF local = bm.toLocal(QPointF(x + 0.5, y + 0.5));
+            const double c = std::clamp(cov(local), 0.0, 1.0);
+            if (c >= 1.0)
+                continue;
+            QRgb before = 0;
+            if (!m_snapshot.isNull()) {
+                const QPointF sp = m_snapshot.toPixel(local);
+                const int sx = int(std::floor(sp.x())), sy = int(std::floor(sp.y()));
+                if (sx >= 0 && sy >= 0 && sx < m_snapshot.image.width() && sy < m_snapshot.image.height())
+                    before = reinterpret_cast<const QRgb *>(m_snapshot.image.constScanLine(sy))[sx];
+            }
+            const QRgb cur = row[x];
+            auto lerp = [c](int a, int b) { return int(std::lround(a + (b - a) * c)); };
+            row[x] = qRgba(lerp(qRed(before), qRed(cur)), lerp(qGreen(before), qGreen(cur)),
+                lerp(qBlue(before), qBlue(cur)), lerp(qAlpha(before), qAlpha(cur)));
+        }
     }
 }
 
@@ -475,6 +522,12 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
     f->addCheck(
         tr("Draw behind"), m_settings.drawBehind, [this](bool v) { m_settings.drawBehind = v; notifyOptions(); },
         tr("New strokes go under the existing art of the layer."));
+    f->addCheck(
+        tr("Stay inside lines"), m_settings.stayInside,
+        [this](bool v) { m_settings.stayInside = v; notifyOptions(); },
+        tr("Bitmap art: paint only inside the closed area under the start of the stroke."));
+    f->addCombo(tr("Lines from"), { tr("Reference layers"), tr("Other visible layers") },
+        m_settings.stayInsideRefer, [this](int i) { m_settings.stayInsideRefer = i; notifyOptions(); });
     f->addStretch();
     return f;
 }
@@ -513,6 +566,18 @@ QWidget *PencilTool::createOptionsBar(QWidget *parent)
         },
         nullptr, w));
     h->addWidget(strength);
+    h->addWidget(makeBarSeparator(w));
+    {
+        auto *stay = makeBarButton(QStringLiteral("actions/check"),
+            tr("Stay inside lines (anti-overflow)"), true, w);
+        stay->setChecked(m_settings.stayInside);
+        connect(stay, &QToolButton::toggled, this,
+            [this](bool on) { m_settings.stayInside = on; notifyOptions(); });
+        h->addWidget(stay);
+        h->addWidget(makeBarCombo(tr("Lines from"), { tr("Reference"), tr("Other layers") },
+            m_settings.stayInsideRefer,
+            [this](int i) { m_settings.stayInsideRefer = i; notifyOptions(); }, nullptr, w));
+    }
     h->addWidget(makeBarSeparator(w));
     h->addWidget(makeBarCombo(
         tr("Trace"), { tr("Off"), tr("Red"), tr("Blue"), tr("Green") }, m_settings.traceLine,

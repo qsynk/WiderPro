@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tools/Tool.h"
+#include "tools/StayInside.h"
 #include "tools/ToolSupport.h"
 
 #include <QVariantMap>
@@ -26,6 +27,8 @@ public:
         double stabilizerAmount = 0.2;
         bool lineBuilding = true;
         bool drawBehind = false;
+        bool stayInside = false; // Bitmap: do not paint outside the closed area under the stroke start
+        int stayInsideRefer = 0; // stayinside::Refer
         int traceLine = 0; // 0 off, 1 red (highlight), 2 blue (shadow), 3 green (secondary)
     };
 
@@ -77,6 +80,7 @@ private:
     void addPoints(const QVector<StrokePoint> &stagePoints);
     void drawBitmapSegment(const StrokePoint &a, const StrokePoint &b, bool dotOnly);
     void redrawBitmap();
+    void clipOverflow(const QRectF &localRect);
     void finishVector();
     VectorStroke makeStroke(const QVector<StrokePoint> &localPoints) const;
     bool mergeWithExisting(ArtContent &art, VectorStroke &stroke);
@@ -88,6 +92,7 @@ private:
     QTimer *m_notifyTimer = nullptr;
     Stabilizer m_stabilizer;
     QVector<StrokePoint> m_stagePoints; // Freehand points (stage coordinates)
+    stayinside::Region m_overflow; // Anti-overflow region of the running bitmap stroke
     StrokePoint m_start;
     StrokePoint m_straightEnd;
     BitmapCanvas m_snapshot; // Bitmap before the stroke (for straight-line redraw)

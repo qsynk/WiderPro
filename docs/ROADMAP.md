@@ -103,16 +103,16 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G1 | Layer masks (paint, invert, link, mask from selection) | CSP | ⬜ | Start from the Layer class and the renderer compositing loop. |
 | G2 | Clip to layer below | CSP | ⬜ | Start from the renderer's sibling compositing loop and the PSD clipping flag. |
 | G3 | Lock transparent pixels | CSP | ⬜ | Start from the layer lock flag and the brush coverage step. |
-| G4 | Reference layer (other tools read its lines) | CSP | 🔶 | The magic wand can refer to reference layers; paint fill still uses the drawing's own line and colour art. |
+| G4 | Reference layer (other tools read its lines) | CSP | ✅ | The magic wand, paint fill, speedfill and anti-overflow read the editing layer, all visible layers or reference layers (`fillops::`, `selops::renderRefer`). Other tools (trace, gradient) do not refer yet. |
 | G11 | Magic wand (auto select) with refer to other layers, close gap and tolerance | CSP | ✅ | Magic Wand tool (`tools/select/MagicWandTool`, `tools/SelectionOps`): refer to editing / all visible / reference layers, tolerance, close gap, area scaling, anti-alias, Shift / Alt / Shift+Alt modifiers. |
 | G12 | Selection mask: add, subtract, intersect, grow, shrink, feather, invert, save as selection layer | CSP | 🔶 | Persistent raster selection (`core/Selection`, `Document::selection`) with the Selection menu, marching ants and bitmap edits clipped to it; no save as selection layer yet. |
 | G14 | Mesh transformation | CSP | ⬜ | Start from the perspective quad warp and the transform pipeline. |
-| G19 | Anti-overflow (stroke stays inside the lines of a reference layer) | CSP | ⬜ | Start from the fill boundary mask and the dab coverage step. |
+| G19 | Anti-overflow (stroke stays inside the lines of a reference layer) | CSP | ✅ | Brush and Pencil "Stay inside lines" (reference layers or other visible layers): region from `stayinside::regionAt` at stroke start, then clipped live (RasterBrushStroke clip / pencil restore). Bitmap art only; the region is found on the UI thread at press (one frame render). |
 | G20 | Vector magnet and post correction (stroke ends snap to nearby lines) | CSP | 🔶 | Endpoints snap to open stroke ends within 8 px; no snapping to nearby lines. |
 | G30 | Adjust line width by brushing over lines | CSP | ⬜ | Start from the stroke-edit brush pattern and the vector stroke width. |
-| G36 | Fill with refer to other layers and area scaling (fill spreads under anti-aliased lines) | CSP | 🔶 | Fill uses the current drawing's line and colour art; no refer-to-other-layers or area scaling. |
-| G37 | Remove dust, fill leftover and fill narrow areas | CSP | ⬜ | Start from the region tracing and the unpaint and effect pass patterns. |
-| G38 | Convert brightness to opacity | CSP | ⬜ | Start from the existing luminance helper and the per-pixel colour adjustment pass. |
+| G36 | Fill with refer to other layers and area scaling (fill spreads under anti-aliased lines) | CSP | ✅ | Paint tools: Refer to (editing / all visible / reference layers) for bitmap (render + wand region) and vector (strokes of those layers, also on an empty cell); Area scaling grows or shrinks bitmap and vector fills; Fill narrow areas option. |
+| G37 | Remove dust, fill leftover and fill narrow areas | CSP | ✅ | Drawing > Clean Up: Remove Dust (with live count), Fill Leftover; Fill Narrow Areas is a paint option. Bitmap art; selection clipped; current drawing or cell selection, one undo step. Vector art is not cleaned. |
+| G38 | Convert brightness to opacity | CSP | ✅ | Drawing > Clean Up > Convert Brightness to Opacity (threshold, keep colour or current colour; current drawing or cell range, one undo step). |
 | G39 | Tone curve, Levels and Colour balance adjustments | CSP | ✅ | Tone Curve, Levels and Colour Balance layer effects (curve ParamSpec edited with the response-curve editor); render/Effects.cpp, tests/tst_effects_csp.cpp. |
 | G54 | Radial and spin blur | CSP | ✅ | Radial Blur and Spin Blur layer effects (stage-space centre, capped samples). |
 | G67 | Video import as a reference or rotoscope track (Create new from movie) | CSP | ⬜ | Start from the still-image import path and the existing ffmpeg setting. |
@@ -125,7 +125,7 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G114 | Flip only keys, breakdowns or in-betweens, with keys for the non-drawing hand | Harmony | 🔶 | Onion filter shows all, keys, or keys and breakdowns; no in-between or hand filters. |
 | G115 | Retake marks on drawings (retake key, breakdown, in-between) | Harmony | 🔶 | Key, breakdown and in-between marks exist; no retake mark. |
 | G116 | Stepped evaluation of keyframes on 2s, 3s or N frames | Callipeg | 🔶 | Keyframes interpolate as constant holds; no stepped 2s, 3s or N frame values. |
-| G117 | Speedfill: colour by squiggles that fill enclosed zones and carry to other frames | TVPaint | 🔶 | Enclosed-zone fill exists and applies to all drawings; no squiggle colouring. |
+| G117 | Speedfill: colour by squiggles that fill enclosed zones and carry to other frames | TVPaint | ✅ | Speedfill tool: scribble fills every closed zone touched (vector and bitmap); carry to the next N drawings or the cell selection range. |
 | G118 | Tone and highlight effect driven by a matte drawing (soft or hard shadow, bokashi) | Harmony | ✅ | Matte Tone / Highlight effect: matte layer picker, softness, kept inside own alpha; layers reading a matte are never cached or split apart. |
 | G119 | Colour override effect (swap colours or palette per element without editing cels) | Harmony | ✅ | Colour Override effect: palette id remap applied while drawing (vector and exact/tolerant bitmap match), layer stays cacheable. |
 | G120 | Peg-hole autocentering on scanned paper | OpenToonz | ⬜ | Start from the scanned image import, plus a new hole-finding step. |
@@ -133,7 +133,7 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G122 | Colour line separation from scans (red, blue, green pencil lines kept as colour-trace lines) | OpenToonz | 🔶 | Colour-trace sub-layers and red, blue and green trace swatches exist; no scan separation. |
 | G123 | Paint check views: gap, fill, ink, paint, transparency and black-background checks | OpenToonz | ⬜ | Start from the view options and a render mode in the canvas view. |
 | G124 | Colour model viewer docked beside the canvas, linked to the palette | OpenToonz | 🔶 | Colour panel and the Reference view's eyedropper; no model sheet linked to palette styles. |
-| G125 | Fill, paint and erase across a range of cels in one action | OpenToonz | 🔶 | Fill applies to all exposed drawings; no cell-range fill or erase. |
+| G125 | Fill, paint and erase across a range of cels in one action | OpenToonz | ✅ | Paint tools and Eraser: Apply to current drawing / cell selection range / all drawings, one undo step. The eraser repeats its swept dabs and lasso on the other drawings (hard-edged dabs on bitmaps). |
 | G126 | Xsheet cell operations: reverse, random, autoexpose, roll up/down, each 2/3/4, reset step, fill-handle drag | OpenToonz | 🔶 | Extend, step, on1s-on4s and cycles exist; no reverse, random, autoexpose or roll. |
 | G127 | Auto-colour generated in-betweens from the keys' fills | CACANi | ⬜ | Start from the in-between chart ticks and the bitmap fill boundaries. |
 | G128 | Version compare: overlay or side by side of two takes | Kitsu, Photoshop | ⬜ | Start from the reference panel's image tabs and an image blend mode. |
@@ -146,7 +146,7 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G186 | Apply an effect, adjustment or transform to a selected frame range at once | Clip Studio ASK, Krita bug 373305 | ✅ | Timeline > Apply Filter to Cels... and Transform Cels... (one undo step over the distinct drawings of the cell selection). |
 | G187 | Ripple timeline: drag a cel's edge and later cels shift; switch off automatic exposure filling | Clip Studio ASK, Harmony and OpenToonz forums | 🔶 | Ripple exposure edits exist; no drag-to-ripple cel edge. |
 | G188 | Long export in the background, in chunks, resumable, never crashing the editor | r/ClipStudio | 🔶 | Export runs on the UI thread; no background, chunking or resume. |
-| G189 | Fills stay interactive on complex frames; heavy fills run in the background | Toon Boom forum, Procreate Dreams review | 🔶 | Fills have a time budget and resolution cap but run on the UI thread. |
+| G189 | Fills stay interactive on complex frames; heavy fills run in the background | Toon Boom forum, Procreate Dreams review | ✅ | Paint, Speedfill and clean-up commands run on a worker thread (`fillops::AsyncQueue`) and apply as one undo step; later clicks queue in order, Esc drops them, a fill is dropped if the document changed meanwhile. The "Stopped early" time budget is gone. |
 
 ### Medium priority (98)
 

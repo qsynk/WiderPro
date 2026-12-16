@@ -5,6 +5,9 @@
 #include <QPen>
 #include <QPolygonF>
 #include <QString>
+#include <QVector>
+
+#include <atomic>
 
 namespace wp::paintops {
 
@@ -21,6 +24,19 @@ struct Params {
     double gapClose = 0.0; // Drawing units
     int tolerance = 24; // Bitmap flood fill tolerance (0..255)
     int maxResolution = 2048;
+    // Area scaling: grows (+) or shrinks (-) a vector fill (drawing units) or a
+    // bitmap fill (bitmap pixels) so it tucks under, or stays off, the lines.
+    double areaScale = 0.0;
+    int bitmapAreaScale = 0;
+    // Bitmap: also fill transparent gaps narrower than this many pixels (0 = off).
+    int narrowPx = 0;
+    // Boundaries from other layers (drawing coordinates), added to or, with
+    // ownBoundaries off, used instead of the drawing's own Line and Colour strokes.
+    const QVector<QPainterPath> *extraShapes = nullptr;
+    const QVector<QPolygonF> *extraThin = nullptr;
+    bool ownBoundaries = true;
+    // Set from another thread to stop a long lasso early.
+    const std::atomic<bool> *cancel = nullptr;
 };
 
 struct Result {
@@ -47,7 +63,9 @@ Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, con
     const Params &params, Uid subLayer = 0);
 // Paints every closed zone found inside the lasso polygon (drawing coordinates).
 Result paintLasso(Drawing &d, ArtLayer current, const PaletteList &palettes,
-    const QPolygonF &lasso, const Params &params, int timeBudgetMs = 4000, Uid subLayer = 0);
+    const QPolygonF &lasso, const Params &params, Uid subLayer = 0);
+// Grows (+) or shrinks (-) a fill region by `amount` drawing units.
+QPainterPath scaleRegionPath(const QPainterPath &path, double amount);
 // Recolours the stroke under `local` (non-invisible, non-protected). True if a stroke was hit.
 bool recolourStrokeAt(ArtContent &art, const PaletteList &palettes, const QPointF &local,
     double tolerance, ColorId color, bool *protectedHit = nullptr);

@@ -105,6 +105,7 @@ QVariantMap EraserTool::toVariant() const
     m[QStringLiteral("eraseOnly")] = m_settings.eraseOnly;
     m[QStringLiteral("eraseMode")] = m_settings.eraseMode;
     m[QStringLiteral("tolerance")] = m_settings.tolerance;
+    m[QStringLiteral("applyTo")] = m_settings.applyTo;
     return m;
 }
 
@@ -120,6 +121,7 @@ void EraserTool::fromVariant(const QVariantMap &m)
     s.eraseOnly = std::clamp(m.value(QStringLiteral("eraseOnly"), s.eraseOnly).toInt(), 0, 3);
     s.eraseMode = std::clamp(m.value(QStringLiteral("eraseMode"), s.eraseMode).toInt(), 0, 2);
     s.tolerance = std::clamp(m.value(QStringLiteral("tolerance"), s.tolerance).toInt(), 0, 255);
+    s.applyTo = std::clamp(m.value(QStringLiteral("applyTo"), s.applyTo).toInt(), 0, 2);
 }
 
 eraseops::Filter EraserTool::currentFilter() const
@@ -150,6 +152,42 @@ bool EraserTool::targetIsBitmap(ArtLayer a) const
     if (onSubLayer() || m_edit.isMaskEdit())
         return m_edit.artMode() == ArtMode::Bitmap;
     return m_edit.layer() && m_edit.layer()->artMode[size_t(int(a))] == ArtMode::Bitmap;
+}
+
+void EraserTool::commitEdit(const QString &text, const RangeErase &erase)
+{
+    Document *doc = document();
+    const fillops::ApplyTo to = fillops::ApplyTo(std::clamp(m_settings.applyTo, 0, 2));
+    if (!doc || to == fillops::ApplyTo::Current || m_edit.isMaskEdit()) {
+        m_edit.commit(text);
+        return;
+    }
+    const Drawing *curDrawing = doc->currentDrawing();
+    const QString curName = curDrawing ? curDrawing->name : QString();
+    const Uid curLayer = doc->currentLayerUid();
+    QVector<fillops::TargetInfo> others;
+    for (const fillops::TargetInfo &t : fillops::rangeTargets(*doc, to, false))
+        if (!(t.layer == curLayer && t.name == curName))
+            others.push_back(t);
+    if (others.isEmpty()) {
+        m_edit.commit(text);
+        return;
+    }
+    // Everything on copies first, then the current drawing and the others in one step.
+    auto job = fillops::prepareFill(*doc, others, fillops::Refer::Editing, text);
+    const fillops::FillOutcome outcome = fillops::runPrepared(*job,
+        [erase](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
+            paintops::Result r;
+            if (erase(d, t, c))
+                r.removed = 1;
+            return r;
+        });
+    doc->beginMacro(text);
+    m_edit.commit(text);
+    job->undoIndex = doc->undoStack()->index();
+    QString why;
+    fillops::commitFill(*doc, *job, outcome, &why);
+    doc->endMacro();
 }
 
 bool EraserTool::eraseSegmentAt(const QPointF &stagePos)
@@ -184,10 +222,29 @@ bool EraserTool::eraseSegmentAt(const QPointF &stagePos)
             break; // One segment per click
         }
     }
-    if (changed)
-        m_edit.commit(tr("Erase Segment"));
-    else
+    if (changed) {
+        const double tolStage = 6.0 / viewScale;
+        const QPointF at = stagePos;
+        const bool allArt = m_settings.allArtLayers;
+        const bool showInv = showInvisible;
+        commitEdit(tr("Erase Segment"),
+            [filter, at, tolStage, allArt, showInv](Drawing &d, const fillops::TargetInfo &t,
+                const fillops::FillContext &c) {
+                const QPointF local = t.toLocal.map(at);
+                const double tol = tolStage / std::max(1e-6, t.stageScale);
+                for (int a = 0; a < kArtLayerCount; ++a) {
+                    if (!allArt && ArtLayer(a) != t.art)
+                        continue;
+                    if (t.artModes[size_t(a)] == ArtMode::Bitmap)
+                        continue;
+                    if (eraseops::eraseSegment(d.art[size_t(a)], local, tol, filter, c.palettes, showInv))
+                        return true;
+                }
+                return false;
+            });
+    } else {
         m_edit.cancel();
+    }
     requestRepaint();
     return changed;
 }
@@ -221,10 +278,34 @@ bool EraserTool::eraseLasso(const QVector<QPointF> &stagePoints)
         else
             changed |= eraseops::eraseVectorArea(art, area, filter, palettes, showInvisible);
     }
-    if (changed)
-        m_edit.commit(tr("Erase"));
-    else
+    if (changed) {
+        const QVector<QPointF> lasso = stagePoints;
+        const bool allArt = m_settings.allArtLayers;
+        const bool showInv = showInvisible;
+        commitEdit(tr("Erase"),
+            [filter, lasso, allArt, showInv](Drawing &d, const fillops::TargetInfo &t,
+                const fillops::FillContext &c) {
+                QPolygonF poly;
+                for (const QPointF &p : lasso)
+                    poly << t.toLocal.map(p);
+                QPainterPath area;
+                area.addPolygon(poly);
+                area.closeSubpath();
+                bool any = false;
+                for (int a = 0; a < kArtLayerCount; ++a) {
+                    if (!allArt && ArtLayer(a) != t.art)
+                        continue;
+                    ArtContent &art = d.art[size_t(a)];
+                    if (t.artModes[size_t(a)] == ArtMode::Bitmap)
+                        any |= eraseops::eraseBitmapArea(art.bitmap, area, filter);
+                    else
+                        any |= eraseops::eraseVectorArea(art, area, filter, c.palettes, showInv);
+                }
+                return any;
+            });
+    } else {
         m_edit.cancel();
+    }
     requestRepaint();
     return changed;
 }
@@ -274,6 +355,7 @@ void EraserTool::press(const ToolEvent &e)
     m_changed = false;
     m_dirty = false;
     m_dabCarry = 0;
+    m_sweeps.clear();
     m_touchTimer.start();
     m_rasters.clear();
     m_strokePreset = eraserPreset();
@@ -305,10 +387,40 @@ void EraserTool::release(const ToolEvent &)
         return;
     }
     endRasters();
-    if (m_changed)
-        m_edit.commit(tr("Erase"));
-    else
+    if (m_changed) {
+        const QVector<Sweep> sweeps = m_sweeps;
+        const eraseops::Filter filter = currentFilter();
+        const bool allArt = m_settings.allArtLayers;
+        const double hardness = m_settings.hardness;
+        const bool showInv = document()->viewOptions().showInvisibleStrokes;
+        commitEdit(tr("Erase"),
+            [sweeps, filter, allArt, hardness, showInv](Drawing &d, const fillops::TargetInfo &t,
+                const fillops::FillContext &c) {
+                bool any = false;
+                const double scale = std::max(1e-6, t.stageScale);
+                for (const Sweep &sw : sweeps) {
+                    const double radius = std::max(0.25, sw.radius / scale);
+                    const QPainterPath area
+                        = capsule(t.toLocal.map(sw.from), t.toLocal.map(sw.to), radius);
+                    for (int a = 0; a < kArtLayerCount; ++a) {
+                        if (!allArt && ArtLayer(a) != t.art)
+                            continue;
+                        ArtContent &art = d.art[size_t(a)];
+                        if (t.artModes[size_t(a)] == ArtMode::Bitmap) {
+                            for (const QPointF &dab : sw.dabs)
+                                any |= eraseops::eraseBitmapDab(
+                                    art.bitmap, t.toLocal.map(dab), radius, hardness, filter);
+                        } else {
+                            any |= eraseops::eraseVectorArea(art, area, filter, c.palettes, showInv);
+                        }
+                    }
+                }
+                return any;
+            });
+    } else {
         m_edit.cancel();
+    }
+    m_sweeps.clear();
     m_hasLast = false;
     requestRepaint();
 }
@@ -366,6 +478,7 @@ void EraserTool::cancel()
     m_active = false;
     m_rasters.clear();
     m_lasso.clear();
+    m_sweeps.clear();
     m_edit.cancel();
     m_hasLast = false;
     requestRepaint();
@@ -406,6 +519,14 @@ void EraserTool::processPoint(const QPointF &stagePos, float pressure, const Too
         }
         m_dabCarry = len - (t - step);
     }
+
+    Sweep sweep;
+    sweep.from = m_edit.localToStage().map(from);
+    sweep.to = m_edit.localToStage().map(local);
+    sweep.radius = radius * scale;
+    for (const QPointF &dab : std::as_const(dabs))
+        sweep.dabs.push_back(m_edit.localToStage().map(dab));
+    m_sweeps.push_back(sweep);
 
     bool changed = false;
     const bool useEngine = m_settings.eraseOnly == eraseops::Filter::All;
@@ -517,6 +638,9 @@ QWidget *EraserTool::createOptionsWidget(QWidget *parent)
     f->addNote(tr("Current colour: only strokes and fills of the selected colour (bitmap: pixels "
                   "close to it). Segment removes the part of a line between two crossings."));
     f->addSection(tr("Options"));
+    f->addCombo(tr("Apply to"),
+        { tr("Current drawing"), tr("Cell selection range"), tr("All drawings of the layer") },
+        m_settings.applyTo, [this](int i) { m_settings.applyTo = i; notifyOptions(); });
     f->addCheck(
         tr("Erase all art layers"), m_settings.allArtLayers,
         [this](bool v) { m_settings.allArtLayers = v; notifyOptions(); },
@@ -576,6 +700,9 @@ QWidget *EraserTool::createOptionsBar(QWidget *parent)
     h->addWidget(makeBarCombo(
         tr("Mode"), { tr("Normal"), tr("Lasso"), tr("Segment") }, m_settings.eraseMode,
         [this](int i) { m_settings.eraseMode = i; notifyOptions(); }, nullptr, w));
+    h->addWidget(makeBarCombo(tr("Apply to"),
+        { tr("Current drawing"), tr("Cell selection range"), tr("All drawings of the layer") },
+        m_settings.applyTo, [this](int i) { m_settings.applyTo = i; notifyOptions(); }, nullptr, w));
     auto *all = makeBarButton(
         QStringLiteral("linepaint/art-layers"), tr("Erase in all art layers"), true, w);
     all->setChecked(m_settings.allArtLayers);

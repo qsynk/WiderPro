@@ -3,6 +3,7 @@
 #include "tools/Tool.h"
 #include "tools/ToolSupport.h"
 #include "tools/drawing/EraseOps.h"
+#include "tools/inkpaint/FillOps.h"
 
 #include "render/brush/RasterBrushStroke.h"
 
@@ -32,6 +33,7 @@ public:
         int eraseOnly = 0; // eraseops::Filter::Only: All / Current colour / Lines / Areas
         int eraseMode = 0; // 0 Normal, 1 Lasso, 2 Segment
         int tolerance = 40; // Bitmap colour tolerance for "Current colour" (0..255)
+        int applyTo = 0; // fillops::ApplyTo: current drawing, cell selection range, all drawings
     };
     enum Mode {
         Normal = 0,
@@ -88,6 +90,19 @@ private:
         const ToolEvent *e);
     void endRasters();
     void beginTargets();
+    // Commits the edit of the current drawing and repeats it on the other
+    // drawings of the "Apply to" range (`erase` edits one of them) as one undo step.
+    using RangeErase
+        = std::function<bool(Drawing &, const fillops::TargetInfo &, const fillops::FillContext &)>;
+    void commitEdit(const QString &text, const RangeErase &erase);
+    // One swept segment of the running stroke in stage coordinates.
+    struct Sweep {
+        QPointF from, to;
+        double radius = 0; // Stage units
+        QVector<QPointF> dabs; // Stage positions of the bitmap dabs
+        bool filtered = false; // Bitmap dabs obey the selective filter (else all pixels)
+    };
+    QVector<Sweep> m_sweeps;
     // With a sub-layer selected (and "all art layers" off) the sub-layer's own
     // art/mode is the target, not the art layer it is anchored to.
     bool onSubLayer() const { return !m_settings.allArtLayers && m_edit.subLayer() != 0; }

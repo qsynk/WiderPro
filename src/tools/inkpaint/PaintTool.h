@@ -1,11 +1,14 @@
 #pragma once
 
 #include "tools/Tool.h"
+#include "tools/inkpaint/FillOps.h"
 #include "tools/inkpaint/PaintOps.h"
 
 #include <QPolygonF>
+#include <QTimer>
 
 #include <functional>
+#include <memory>
 
 namespace wp {
 
@@ -15,10 +18,18 @@ namespace wp {
 struct PaintSettings {
     int gapIndex = 1; // 0 None, 1 Small, 2 Medium, 3 Large, 4 Custom
     double customGap = 8.0; // View pixels
-    bool allDrawings = false;
+    bool allDrawings = false; // Same as applyTo == AllDrawings (kept for saved settings and scripts)
     int tolerance = 24;
+    int referTo = 0; // selops::Refer: 0 Editing layer, 1 All visible layers, 2 Reference layers
+    int areaScale = 0; // Px; grows (+) or shrinks (-) the fill under / away from the lines
+    int narrow = 0; // Also fill gaps narrower than this many px (bitmap); 0 = off
+    int applyTo = 0; // fillops::ApplyTo: current drawing, cell selection range, all drawings
 
     double gapPixels() const;
+    fillops::ApplyTo effectiveApplyTo() const
+    {
+        return allDrawings ? fillops::ApplyTo::AllDrawings : fillops::ApplyTo(applyTo);
+    }
 };
 
 // Paint, Paint Unpainted, Repaint and Unpaint: one implementation with a mode.
@@ -56,17 +67,25 @@ public:
 
     // Applies the tool at a point (drawing coordinates are derived from `stage`).
     // Public so tests and scripts can drive it without a canvas.
+    // Run on the calling thread and return whether anything changed.
     bool applyAt(const QPointF &stage);
     bool applyLasso(const QVector<QPointF> &stagePoints);
+    // The same on a worker thread: the call returns at once and the result is
+    // applied on the GUI thread as one undo step. A click while a fill runs
+    // waits its turn (see fillops::AsyncQueue). True when the fill was queued.
+    bool applyAtAsync(const QPointF &stage);
+    bool applyLassoAsync(const QVector<QPointF> &stagePoints);
+    static bool fillBusy() { return fillops::AsyncQueue::instance().busy(); }
 
 private:
-    paintops::Params params(double stageScale) const;
+    fillops::FillSettings fillSettings() const;
     double viewScale() const;
-    // op(drawing, current art layer, its mode, stage->local, stage units per drawing unit)
-    using Op = std::function<paintops::Result(
-        Drawing &, ArtLayer, ArtMode, const QTransform &, double)>;
-    bool apply(const Op &op, const QString &text);
-    ArtContent &targetArt(Drawing &d, ArtLayer art) const;
+    using Op = fillops::ItemOp;
+    // Builds the job on the GUI thread; the returned work runs anywhere.
+    fillops::AsyncQueue::Work prepareWork(const Op &op, std::shared_ptr<bool> ok);
+    bool run(const Op &op, bool async);
+    void changed();
+    QTimer m_notify;
 
     Mode m_mode;
     QVector<QPointF> m_lasso; // Stage points
