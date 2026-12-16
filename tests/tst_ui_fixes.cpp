@@ -81,9 +81,9 @@ private slots:
         QVERIFY(spy.count() >= 1);
 
         // The cached pressure curve follows changes.
-        p->setPressureCurve(QPointF(0.33, 0.33), QPointF(0.66, 0.66));
+        p->setPressureCurve(ResponseCurve::linear());
         const double linear = p->mapPressure(0.5);
-        p->setPressureCurve(QPointF(0.9, 0.0), QPointF(1.0, 0.1));
+        p->setPressureCurve(ResponseCurve({ { 0, 0 }, { 0.9, 0.05 }, { 1, 1 } }));
         QVERIFY(p->mapPressure(0.5) < linear - 0.1);
     }
 

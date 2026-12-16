@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/BrushPreset.h"
+
 #include <QColor>
 #include <QObject>
 #include <QPointF>
@@ -24,11 +26,15 @@ public:
     void setUiScale(double scale);
 
     // Pen & tablet
-    // Pressure curve: cubic Bezier from (0,0) to (1,1) through two control points.
-    QPointF pressureControl1() const;
-    QPointF pressureControl2() const;
-    void setPressureCurve(const QPointF &c1, const QPointF &c2);
-    double mapPressure(double raw) const;
+    // Global pressure curve (stored as JSON in "pen/pressureCurve"). Older
+    // versions stored a Bezier (pen/pressureC1/C2): migrated once, see
+    // migrateLegacyPressure().
+    ResponseCurve pressureCurve() const;
+    void setPressureCurve(const ResponseCurve &curve);
+    double mapPressure(double raw) const; // Raw pen pressure 0..1 through the curve
+    // Converts the old Bezier keys to the curve key (idempotent; the
+    // constructor calls it). Returns true when something was migrated.
+    bool migrateLegacyPressure();
     bool useWintab() const; // Windows only; takes effect after restart
     void setUseWintab(bool on);
     int stabilizerMode() const; // 0 none, 1 average, 2 pull string
@@ -74,7 +80,7 @@ private:
     void set(const QString &key, const QVariant &value);
     void cachePressure() const;
     QSettings m_settings;
-    mutable QPointF m_c1, m_c2; // cached pressure curve (mapPressure runs per tablet event)
+    mutable ResponseCurve m_pressure; // cached (mapPressure runs per tablet event)
     mutable bool m_pressureCached = false;
 };
 
