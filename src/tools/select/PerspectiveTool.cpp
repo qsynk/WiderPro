@@ -47,6 +47,7 @@ void PerspectiveTool::activate()
         connect(d, &Document::currentFrameChanged, this, &PerspectiveTool::refreshCage);
         connect(d, &Document::currentLayerChanged, this, &PerspectiveTool::refreshCage);
         connect(d, &Document::currentArtLayerChanged, this, &PerspectiveTool::refreshCage);
+        connect(d, &Document::currentSubLayerChanged, this, &PerspectiveTool::refreshCage);
         connect(d, &Document::documentReset, this, [this]() {
             m_dragging = false;
             m_quad.clear();
@@ -86,23 +87,23 @@ void PerspectiveTool::refreshCage()
     const ArtLayer cur = document()->currentArtLayer();
     if (const sel::ItemSet *s = selectedItems(); s && !s->isEmpty()) {
         m_items = *s;
-        m_items.prune(*d);
+        m_items.prune(document(), *d);
         if (!m_items.isEmpty())
             m_wholeLayer = false;
     }
     if (m_wholeLayer) {
-        if (l->artMode[size_t(int(cur))] != ArtMode::Vector) {
+        if (sel::currentArtMode(document()) != ArtMode::Vector) {
             requestRepaint();
             return;
         }
-        const ArtContent &art = d->layer(cur);
+        const ArtContent &art = sel::currentArt(document(), *d);
         for (const VectorStroke &st : art.strokes)
             if (st.isValid() && st.type != StrokeType::Invisible)
                 m_items.add(cur, st.uid);
         for (const FillRegion &f : art.fills)
             m_items.add(cur, f.uid);
     }
-    const QRectF r = sel::itemsBounds(*d, m_items);
+    const QRectF r = sel::itemsBounds(document(), *d, m_items);
     if (!r.isNull()) {
         const QTransform t = localToStage();
         m_quad << t.map(r.topLeft()) << t.map(r.topRight()) << t.map(r.bottomRight())
@@ -179,8 +180,16 @@ void PerspectiveTool::applyCage()
         return; // Degenerate quad: keep the last good state
     const QTransform localT = m_edit.localToStage() * stageT * m_edit.stageToLocal();
     *m_edit.drawing() = m_orig;
-    for (ArtLayer a : kAllLayers)
+    const bool onSub = document()->currentSubLayer() != 0;
+    for (ArtLayer a : kAllLayers) {
+        if (onSub) {
+            // The items live in the current art layer's slot and map to the sub-layer.
+            if (a == document()->currentArtLayer())
+                sel::transformItems(m_edit.art(), m_items.of(a), localT);
+            continue;
+        }
         sel::transformItems(m_edit.art(a), m_items.of(a), localT);
+    }
     m_moved = (m_quad != m_origQuad);
     m_edit.touch();
     requestRepaint();

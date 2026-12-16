@@ -36,8 +36,17 @@ QPointF CloseGapTool::snapStage(const QPointF &stage) const
     QPointF bestEnd, bestAny;
     double dEnd = radius, dAny = radius;
     bool foundEnd = false, foundAny = false;
-    for (ArtLayer a : { ArtLayer::Line, ArtLayer::Colour }) {
-        for (const VectorStroke &s : d->layer(a).strokes) {
+    // Line and Colour art as before, plus the selected sub-layer's own strokes
+    // (the gap stroke is written there).
+    QVector<const ArtContent *> sources;
+    sources << &d->layer(ArtLayer::Line) << &d->layer(ArtLayer::Colour);
+    if (const Uid sub = doc->currentSubLayer()) {
+        const auto it = d->subArt.find(sub);
+        if (it != d->subArt.end())
+            sources << &it->second;
+    }
+    for (const ArtContent *src : std::as_const(sources)) {
+        for (const VectorStroke &s : src->strokes) {
             const int n = int(s.points.size());
             for (int i = 0; i < n; ++i) {
                 const QPointF sp = toStage.map(s.points[i].pos);

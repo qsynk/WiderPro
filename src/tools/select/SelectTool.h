@@ -90,6 +90,7 @@ private:
     QTransform localToStage() const;
     bool currentIsBitmap() const;
     QVector<ArtLayer> candidateLayers() const;
+    ArtContent &editArt(DrawingEdit &edit, ArtLayer a) const;
     void refreshGizmo(bool resetPivot);
     void onContextChanged();
     void onDrawingChanged(Uid layer, const QString &name);

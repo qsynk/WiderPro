@@ -149,7 +149,9 @@ bool ShapeTool::commitShape(const ShapeGeometry &shape)
         f.uid = newUid();
         f.path = shapePath(local, true, shape.smooth);
         f.color = color;
-        edit.art(paintops::fillTargetLayer(edit.artLayer())).fills.push_back(f);
+        // The selected sub-layer receives its own fill; otherwise Line art fills go to Colour.
+        (edit.subLayer() ? edit.art() : edit.art(paintops::fillTargetLayer(edit.artLayer())))
+            .fills.push_back(f);
     }
     VectorStroke st;
     st.uid = newUid();

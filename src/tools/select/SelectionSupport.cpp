@@ -32,6 +32,38 @@ const ArtContent &currentArt(const Document *doc, const Drawing &d)
     return d.art[size_t(int(doc->currentArtLayer()))];
 }
 
+const ArtContent &slotArt(const Document *doc, const Drawing &d, ArtLayer a)
+{
+    static const ArtContent empty;
+    if (doc->currentSubLayer())
+        return a == doc->currentArtLayer() ? currentArt(doc, d) : empty;
+    return d.art[size_t(int(a))];
+}
+
+ArtMode currentArtMode(const Document *doc)
+{
+    const Layer *l = doc->currentLayer();
+    if (!l)
+        return ArtMode::Vector;
+    if (const SubLayerDef *def = l->subLayer(doc->currentSubLayer()))
+        return def->mode;
+    return l->artMode[size_t(int(doc->currentArtLayer()))];
+}
+
+QRectF itemsBounds(const Document *doc, const Drawing &drawing, const ItemSet &set)
+{
+    QRectF r;
+    bool any = false;
+    for (int i = 0; i < kArtLayerCount; ++i) {
+        const QRectF b = itemsBounds(slotArt(doc, drawing, ArtLayer(i)), set.ids[size_t(i)]);
+        if (b.isNull())
+            continue;
+        r = any ? r.united(b) : b;
+        any = true;
+    }
+    return r;
+}
+
 bool ItemSet::isEmpty() const
 {
     return std::all_of(ids.begin(), ids.end(), [](const QSet<Uid> &s) { return s.isEmpty(); });
@@ -63,6 +95,19 @@ void ItemSet::prune(const Drawing &drawing)
 {
     for (int i = 0; i < kArtLayerCount; ++i) {
         const ArtContent &a = drawing.art[size_t(i)];
+        QSet<Uid> alive;
+        for (const VectorStroke &s : a.strokes)
+            alive.insert(s.uid);
+        for (const FillRegion &f : a.fills)
+            alive.insert(f.uid);
+        ids[size_t(i)].intersect(alive);
+    }
+}
+
+void ItemSet::prune(const Document *doc, const Drawing &drawing)
+{
+    for (int i = 0; i < kArtLayerCount; ++i) {
+        const ArtContent &a = slotArt(doc, drawing, ArtLayer(i));
         QSet<Uid> alive;
         for (const VectorStroke &s : a.strokes)
             alive.insert(s.uid);

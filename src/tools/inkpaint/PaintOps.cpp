@@ -39,10 +39,18 @@ ArtLayer fillTargetLayer(ArtLayer current)
     return current == ArtLayer::Line ? ArtLayer::Colour : current;
 }
 
-void collectBoundaries(const Drawing &d, QVector<QPainterPath> &shapes, QVector<QPolygonF> &thin)
+void collectBoundaries(
+    const Drawing &d, QVector<QPainterPath> &shapes, QVector<QPolygonF> &thin, Uid subLayer)
 {
-    for (ArtLayer a : { ArtLayer::Line, ArtLayer::Colour }) {
-        for (const VectorStroke &s : d.layer(a).strokes) {
+    QVector<const ArtContent *> sources;
+    sources << &d.layer(ArtLayer::Line) << &d.layer(ArtLayer::Colour);
+    if (subLayer) {
+        const auto it = d.subArt.find(subLayer);
+        if (it != d.subArt.end())
+            sources << &it->second;
+    }
+    for (const ArtContent *src : std::as_const(sources)) {
+        for (const VectorStroke &s : src->strokes) {
             if (s.points.isEmpty())
                 continue;
             if (s.type == StrokeType::Invisible) {
@@ -78,10 +86,10 @@ bool recolourStrokeAt(ArtContent &art, const PaletteList &palettes, const QPoint
 }
 
 Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, const QPointF &local,
-    const Params &params)
+    const Params &params, Uid subLayer)
 {
     Result r;
-    ArtContent &target = d.layer(fillTargetLayer(current));
+    ArtContent &target = subLayer ? d.subArt[subLayer] : d.layer(fillTargetLayer(current));
     const int hit = topFillAt(target, local);
     if (hit >= 0) {
         FillRegion &f = target.fills[hit];
@@ -124,7 +132,7 @@ Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, con
     }
     QVector<QPainterPath> shapes;
     QVector<QPolygonF> thin;
-    collectBoundaries(d, shapes, thin);
+    collectBoundaries(d, shapes, thin, subLayer);
     if (!hasAnyBoundary(shapes, thin)) {
         r.error = tr("There is no line art to paint inside.");
         return r;
@@ -145,14 +153,14 @@ Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, con
 }
 
 Result paintLasso(Drawing &d, ArtLayer current, const PaletteList &palettes,
-    const QPolygonF &lasso, const Params &params, int timeBudgetMs)
+    const QPolygonF &lasso, const Params &params, int timeBudgetMs, Uid subLayer)
 {
     Result r;
     if (lasso.size() < 3) {
         r.error = tr("The lasso is too small.");
         return r;
     }
-    ArtContent &target = d.layer(fillTargetLayer(current));
+    ArtContent &target = subLayer ? d.subArt[subLayer] : d.layer(fillTargetLayer(current));
     QPainterPath lassoPath;
     lassoPath.addPolygon(lasso);
     lassoPath.closeSubpath();
@@ -179,7 +187,7 @@ Result paintLasso(Drawing &d, ArtLayer current, const PaletteList &palettes,
     if (params.mode == PaintMode::Paint || params.mode == PaintMode::PaintUnpainted) {
         QVector<QPainterPath> shapes;
         QVector<QPolygonF> thin;
-        collectBoundaries(d, shapes, thin);
+        collectBoundaries(d, shapes, thin, subLayer);
         if (hasAnyBoundary(shapes, thin)) {
             const QRectF box = lassoPath.boundingRect();
             const int cells = 24;

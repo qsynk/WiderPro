@@ -54,10 +54,21 @@ DropperTool::Sample DropperTool::sample(const QPointF &stage) const
         const QPointF local = inv.map(stage);
         const double stageScale = std::sqrt(std::abs(world.determinant()));
         const double tol = 1.5 / scale / std::max(1e-6, stageScale);
+        // The selected sub-layer of the current layer is looked at first.
+        QVector<const ArtContent *> sources;
+        if (const Uid sub = doc->currentSubLayer(); sub && l->uid == doc->currentLayerUid()) {
+            const SubLayerDef *def = l->subLayer(sub);
+            const auto it = d->subArt.find(sub);
+            if (def && def->mode == ArtMode::Vector && it != d->subArt.end())
+                sources << &it->second;
+        }
         for (ArtLayer a : { ArtLayer::Overlay, ArtLayer::Line, ArtLayer::Colour, ArtLayer::Underlay }) {
             if (l->artMode[size_t(int(a))] != ArtMode::Vector)
                 continue;
-            const ArtContent &art = d->layer(a);
+            sources << &d->layer(a);
+        }
+        for (const ArtContent *src : std::as_const(sources)) {
+            const ArtContent &art = *src;
             for (int i = int(art.strokes.size()) - 1; i >= 0; --i) {
                 const VectorStroke &s = art.strokes[i];
                 if (s.type == StrokeType::Invisible || !geom::hitStroke(s, local, tol))

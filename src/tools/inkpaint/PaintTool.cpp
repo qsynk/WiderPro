@@ -172,7 +172,14 @@ bool PaintTool::apply(const Op &op, const QString &text)
     }
     const double stageScale = std::sqrt(std::abs(world.determinant()));
     const ArtLayer artLayer = doc->currentArtLayer();
-    const ArtMode mode = layer->artMode[size_t(int(artLayer))];
+    const Uid subLayer = doc->currentSubLayer();
+    const SubLayerDef *subDef = layer->subLayer(subLayer);
+    if (subDef && (!subDef->visible || subDef->locked)) {
+        showMessage(subDef->visible ? tr("The sub-layer \"%1\" is locked.").arg(subDef->name)
+                                    : tr("The sub-layer \"%1\" is hidden.").arg(subDef->name));
+        return false;
+    }
+    const ArtMode mode = subDef ? subDef->mode : layer->artMode[size_t(int(artLayer))];
 
     QStringList names;
     if (settings().allDrawings) {
@@ -222,6 +229,13 @@ bool PaintTool::apply(const Op &op, const QString &text)
     return true;
 }
 
+ArtContent &PaintTool::targetArt(Drawing &d, ArtLayer art) const
+{
+    if (const Uid sub = document()->currentSubLayer())
+        return d.subArt[sub];
+    return d.layer(art);
+}
+
 bool PaintTool::applyAt(const QPointF &stage)
 {
     const bool strokeMode = m_mode == Mode::Paint || m_mode == Mode::Repaint;
@@ -233,13 +247,14 @@ bool PaintTool::applyAt(const QPointF &stage)
             paintops::Result r;
             if (artMode == ArtMode::Bitmap)
                 return paintops::bitmapFill(
-                    d.layer(art), local, p, document()->scene().palettes);
+                    targetArt(d, art), local, p, document()->scene().palettes);
             if (strokeMode) {
                 // Clicking straight on a line recolours it.
                 const double tol = 1.5 / viewScale() / std::max(1e-6, stageScale);
                 bool prot = false;
                 if (paintops::recolourStrokeAt(
-                        d.layer(art), document()->scene().palettes, local, tol, p.color, &prot)) {
+                        targetArt(d, art), document()->scene().palettes, local, tol, p.color,
+                        &prot)) {
                     if (prot) {
                         ++r.protectedSkipped;
                         r.error = tr("The colour of this line is protected.");
@@ -249,7 +264,8 @@ bool PaintTool::applyAt(const QPointF &stage)
                     return r;
                 }
             }
-            return paintops::paintPoint(d, art, document()->scene().palettes, local, p);
+            return paintops::paintPoint(
+                d, art, document()->scene().palettes, local, p, document()->currentSubLayer());
         },
         name());
 }
@@ -276,7 +292,7 @@ bool PaintTool::applyLasso(const QVector<QPointF> &stagePoints)
                         if (!lp.contains(QPointF(x, y)))
                             continue;
                         const paintops::Result r = paintops::bitmapFill(
-                            d.layer(art), QPointF(x, y), p, document()->scene().palettes);
+                            targetArt(d, art), QPointF(x, y), p, document()->scene().palettes);
                         total.created += r.created;
                         total.recoloured += r.recoloured;
                         total.removed += r.removed;
@@ -285,7 +301,8 @@ bool PaintTool::applyLasso(const QVector<QPointF> &stagePoints)
                     }
                 return total;
             }
-            return paintops::paintLasso(d, art, document()->scene().palettes, lasso, p);
+            return paintops::paintLasso(
+                d, art, document()->scene().palettes, lasso, p, 4000, document()->currentSubLayer());
         },
         name());
 }

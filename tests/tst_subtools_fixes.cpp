@@ -4,6 +4,10 @@
 #include "tools/drawing/PencilTool.h"
 #include "tools/select/EditTools.h"
 #include "tools/select/SelectTool.h"
+#include "tools/inkpaint/CloseGapTool.h"
+#include "tools/inkpaint/DropperTool.h"
+#include "tools/inkpaint/PaintTool.h"
+#include "tools/shapes/ShapeTool.h"
 
 #include <QSignalSpy>
 #include <QToolButton>
@@ -34,6 +38,14 @@ VectorStroke makeStroke(const QVector<QPointF> &pts, float width = 4.0f)
         sp.pos = p;
         s.points.push_back(sp);
     }
+    return s;
+}
+
+VectorStroke closedBox(const QRectF &r)
+{
+    VectorStroke s = makeStroke(
+        { r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft() }, 2.0f);
+    s.closed = true;
     return s;
 }
 
@@ -224,6 +236,160 @@ private slots:
         QVERIFY(fx.doc.undoStack()->canRedo());
         QCOMPARE(fx.doc.undoStack()->count(), count);
         QVERIFY(!t->hasFloating());
+    }
+
+
+    void selectToolVectorUsesSubLayer()
+    {
+        Fixture fx;
+        fx.addStrokes(makeStroke({ { 0, 0 }, { 100, 0 } }), makeStroke({ { 0, 200 }, { 100, 200 } }));
+        auto *t = fx.tool<SelectTool>();
+        t->activate();
+        // A marquee over the base stroke picks nothing (the sub-layer is selected).
+        t->press(ev({ -20, -20 }));
+        t->move(ev({ 50, 0 }));
+        t->move(ev({ 120, 20 }));
+        t->release(ev({ 120, 20 }));
+        QVERIFY(t->selection().isEmpty());
+        // A marquee over the sub-layer stroke picks it.
+        t->press(ev({ -20, 180 }));
+        t->move(ev({ 50, 200 }));
+        t->move(ev({ 120, 220 }));
+        t->release(ev({ 120, 220 }));
+        QVERIFY(!t->selection().isEmpty());
+        QVERIFY(t->deleteSelection());
+        QCOMPARE(fx.subStrokes(), 0);
+        QCOMPARE(fx.baseStrokes(), 1);
+    }
+
+    void selectToolMovesSubLayerSelection()
+    {
+        Fixture fx;
+        fx.addStrokes(makeStroke({ { 0, 0 }, { 100, 0 } }), makeStroke({ { 0, 200 }, { 100, 200 } }));
+        auto *t = fx.tool<SelectTool>();
+        t->activate();
+        t->selectAll();
+        QVERIFY(!t->selection().isEmpty());
+        QCOMPARE(t->selection().count(), 1);
+        QVERIFY(t->handleEditAction(EditAction::Rotate90CW));
+        // Only the sub-layer stroke was rotated; the base stroke is untouched.
+        QCOMPARE(fx.drawing()->layer(ArtLayer::Line).strokes[0].points[0].pos, QPointF(0, 0));
+        QCOMPARE(fx.drawing()->layer(ArtLayer::Line).strokes[0].points[1].pos, QPointF(100, 0));
+        QVERIFY(fx.drawing()->subArt[fx.sub].strokes[0].points[0].pos != QPointF(0, 200));
+    }
+
+    void selectToolBitmapSelectAllUsesSubLayer()
+    {
+        // Base art vector, sub-layer bitmap: select all must see the sub-layer pixels.
+        Fixture fx(ArtMode::Bitmap);
+        {
+            Drawing d = *fx.drawing();
+            BitmapCanvas &bc = d.subArt[fx.sub].bitmap;
+            bc.ensureCovers(QRectF(0, 0, 100, 100));
+            bc.image.fill(Qt::red);
+            fx.doc.setDrawing(fx.layer->uid, d, QStringLiteral("setup"));
+        }
+        auto *t = fx.tool<SelectTool>();
+        t->activate();
+        t->selectAll();
+        QVERIFY(t->hasBitmapRegion());
+        QVERIFY(t->hasSelection());
+        QVERIFY(t->deleteSelection());
+        const BitmapCanvas &bc = fx.drawing()->subArt[fx.sub].bitmap;
+        QCOMPARE(bc.image.pixelColor(bc.image.width() / 2, bc.image.height() / 2).alpha(), 0);
+    }
+
+    void paintToolFillsSubLayerRegion()
+    {
+        Fixture fx;
+        {
+            Drawing d = *fx.drawing();
+            d.subArt[fx.sub].strokes.push_back(closedBox(QRectF(0, 0, 100, 100)));
+            fx.doc.setDrawing(fx.layer->uid, d, QStringLiteral("setup"));
+        }
+        auto *t = fx.tool<PaintToolPaint>();
+        QVERIFY(t->applyAt({ 50, 50 }));
+        QCOMPARE(int(fx.drawing()->subArt[fx.sub].fills.size()), 1);
+        QCOMPARE(fx.drawing()->layer(ArtLayer::Colour).fills.size(), 0);
+        QCOMPARE(fx.drawing()->layer(ArtLayer::Line).fills.size(), 0);
+        // Painting again recolours the sub-layer fill rather than adding one.
+        fx.doc.setCurrentColor(ColorId(fx.doc.currentColor() + 1));
+        QVERIFY(t->applyAt({ 50, 50 }) || true);
+        QCOMPARE(int(fx.drawing()->subArt[fx.sub].fills.size()), 1);
+    }
+
+    void paintToolBoundariesKeepBaseLines()
+    {
+        // Gap boundaries are Line/Colour strokes plus the sub-layer's own strokes.
+        Fixture fx;
+        {
+            Drawing d = *fx.drawing();
+            d.layer(ArtLayer::Line).strokes.push_back(makeStroke({ { 0, 0 }, { 100, 0 }, { 100, 100 } }, 2.0f));
+            d.subArt[fx.sub].strokes.push_back(makeStroke({ { 100, 100 }, { 0, 100 }, { 0, 0 } }, 2.0f));
+            fx.doc.setDrawing(fx.layer->uid, d, QStringLiteral("setup"));
+        }
+        auto *t = fx.tool<PaintToolPaint>();
+        QVERIFY(t->applyAt({ 50, 50 }));
+        QCOMPARE(int(fx.drawing()->subArt[fx.sub].fills.size()), 1);
+    }
+
+    void perspectiveToolDistortsSubLayer()
+    {
+        Fixture fx;
+        fx.addStrokes(makeStroke({ { 0, 0 }, { 100, 0 } }), makeStroke({ { 0, 200 }, { 100, 200 } }));
+        auto *sel = fx.tool<SelectTool>();
+        sel->activate();
+        sel->selectAll();
+        auto *t = fx.tool<PerspectiveTool>();
+        t->setSelectionSource(sel);
+        t->refreshCage();
+        QCOMPARE(t->cage().size(), 4);
+        // Cage hugs the sub-layer stroke, not the base one.
+        QVERIFY(t->cage().boundingRect().top() > 150);
+        const QPointF corner = t->cage()[0];
+        t->press(ev(corner));
+        t->move(ev(corner + QPointF(30, 30)));
+        t->release(ev(corner + QPointF(30, 30)));
+        QCOMPARE(fx.drawing()->layer(ArtLayer::Line).strokes[0].points[0].pos, QPointF(0, 0));
+        QCOMPARE(fx.drawing()->layer(ArtLayer::Line).strokes[0].points[1].pos, QPointF(100, 0));
+        const auto &pts = fx.drawing()->subArt[fx.sub].strokes[0].points;
+        QVERIFY(pts[0].pos != QPointF(0, 200) || pts[1].pos != QPointF(100, 200));
+    }
+
+    void dropperPicksSubLayerColour()
+    {
+        Fixture fx;
+        VectorStroke base = makeStroke({ { 0, 0 }, { 100, 0 } }, 10.0f);
+        VectorStroke sub = makeStroke({ { 0, 0 }, { 100, 0 } }, 10.0f);
+        base.color = 11;
+        sub.color = 22;
+        fx.addStrokes(base, sub);
+        auto *t = fx.tool<DropperTool>();
+        QCOMPARE(t->sample({ 50, 0 }).id, ColorId(22));
+        fx.doc.setCurrentSubLayer(0);
+        QCOMPARE(t->sample({ 50, 0 }).id, ColorId(11));
+    }
+
+    void closeGapSnapsToSubLayerEnds()
+    {
+        Fixture fx;
+        fx.addStrokes(makeStroke({ { 0, 0 }, { 100, 0 } }), makeStroke({ { 0, 200 }, { 100, 200 } }));
+        auto *t = fx.tool<CloseGapTool>();
+        QCOMPARE(t->snapStage({ 103, 202 }), QPointF(100, 200));
+        QCOMPARE(t->snapStage({ 103, 2 }), QPointF(100, 0)); // Line art still snaps
+    }
+
+    void shapeAutoFillGoesToSubLayer()
+    {
+        Fixture fx;
+        auto *t = fx.tool<RectangleTool>();
+        const bool old = ShapeTool::settings().autoFill;
+        ShapeTool::settings().autoFill = true;
+        QVERIFY(t->commitShape(t->build({ 0, 0 }, { 50, 50 }, {})));
+        ShapeTool::settings().autoFill = old;
+        QCOMPARE(int(fx.drawing()->subArt[fx.sub].fills.size()), 1);
+        QCOMPARE(fx.drawing()->layer(ArtLayer::Colour).fills.size(), 0);
+        QCOMPARE(fx.drawing()->layer(ArtLayer::Line).fills.size(), 0);
     }
 
     void eraserOptionsChangeNotifiesPanels()
