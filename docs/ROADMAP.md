@@ -65,6 +65,9 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 
 0. Clip Studio parity and studio workflow (206 items, see the phase below):
    High priority first, then Medium, then Low.
+0b. MCP server, action recording and AI-ready dataset (phase below): WPL
+   action language, built-in MCP server, recorder and exact replay, dataset
+   format, opt-in consent. Model training comes later, outside the app.
 1. Audio tracks, waveform, scrubbing and lip-sync (feeds the timesheet's
    dialogue and mouth-shape columns; Clip Studio's "Audio scrubbing").
    Material library panel (textures, image materials, brush tips) and
@@ -313,6 +316,161 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G204 | Remember UI state per workspace (splitters, last colour, last frame) | Toon Boom forum | 🔶 | Page layouts persist per workspace; last colour and last frame are not saved. |
 | G205 | Number fields: arrow-key steps, Shift for ×10, Tab between fields | Toon Boom forum | 🔶 | Spin boxes have decimal steps and Tab, but no Shift-by-ten step. |
 | G206 | Loop a selected cel range with one key | Procreate Dreams review | ⬜ | Start from the playback range setter and the effective cell selection. |
+
+## Phase: MCP server, action recording and AI-ready dataset
+
+From the doc "WiderPro MCP, action recording and AI model plan" (16 Dec
+2026). Built after the Clip Studio parity phase. One action language
+serves three jobs: what an AI sends to draw, what the recorder writes while
+you draw, and what a future local model is trained on. Human and AI actions
+take the same path into `Document`, so AI strokes update the viewport live,
+one undo reverts an AI change, and any session replays stroke by stroke.
+New code goes in `src/agent/`, tests in `tests/tst_agent_*.cpp`.
+
+### WPL, the WiderPro line language
+
+- One operation per line: a short verb, then positional arguments.
+  Coordinates are integers on a 0–1000 grid over the camera frame (x right,
+  y down; a `grid 4000` header for detail work); pressure is one digit 0–9.
+- `S` stroke as absolute `x y p` points, `s` the same as deltas, `C` cubic
+  Bezier chain with pressure at each knot (cheapest for clean line art),
+  optional `t <ms>` drawing time after a stroke.
+- `run <command id>` runs any registered command; `set <path> <value>`
+  reaches any property through paths generated from layer properties,
+  brush presets and ParamSpecs; editing verbs `mv`, `xf`, `del`, `dup`
+  change existing strokes; `tool`, `br`, `sz`, `col`, `ly`, `fr`, `key`.
+- Target cost: about 15–35 tokens a stroke (about 2,000 as JSON points).
+
+### MCP server inside WiderPro (5 tools)
+
+| Tool | Input | Returns |
+|---|---|---|
+| `wp_do` | WPL script | One short line per op: ok, new ids, or an error with the line number |
+| `wp_get` | what to read (`scene`, `layer 12`, `brush`, `frame`, `strokes L12 A3`) | Compact text |
+| `wp_see` | region, size (512 px default), optional grid overlay | PNG image, plus the grid scale |
+| `wp_help` | topic (`verbs`, `brush`, `fx`, `cmds file.`) | Reference text generated from the registries |
+| `wp_log` | since step | The recent action log in WPL |
+
+- JSON-RPC on a `QLocalServer` in the app; a small `widerpro-mcp` stdio
+  helper that MCP clients launch, which connects to the running app or
+  starts WiderPro headless with `--mcp`. Target MCP 2025-11-25; keep state
+  in explicit handles (scene ids), not sessions, for the 2026-07-28 revision.
+- `wp_do` runs on the GUI thread and feeds strokes to the current tool as
+  synthetic `ToolEvent`s (pressure, tilt, timing included), the same path a
+  pen takes; each call is one undo macro. Errors return `isError: true`.
+- Off until turned on, a visible indicator while a client is connected,
+  and confirmation before anything that writes outside the project.
+
+### Recording everything done in the desktop UI
+
+| Tap | Where | Written |
+|---|---|---|
+| Pen and mouse on the canvas | where `CanvasView` builds the `ToolEvent` | Tool id; every sample with position, raw and mapped pressure, tilt, rotation, time; eraser tip; modifiers |
+| Menu commands, shortcuts, palette, radial menu | `ActionManager` / `CommandRegistry` ids | `run <id>` with the trigger source |
+| Panel edits and settings | `Document` methods and the undo stack; `BrushLibrary`; `Preferences` | `set <path> <value>` from before/after snapshot diffs; a JSON patch for `.wpbrush` changes |
+| View and editing state | frame, layer, colour, view options, onion skin, pan/zoom/rotate | `fr`, `cur`, `view` lines, throttled |
+
+- Log lines start with the ms since the previous line and who acted
+  (`u` you, `a` an AI client); stroke ids (`S#118`) link to full-rate raw
+  samples in `pen.bin`. Flushed every second (a crash loses at most a second).
+- Exact replay: raw pressure plus the recorded pressure-curve version,
+  per-stroke seeds for brush randomness, a project checkpoint at log start,
+  and a drawing hash after each step (replay stops at the first mismatch).
+- Snapshots: 512 px WebP after every stroke, full-resolution PNG at
+  checkpoints; any other step is rebuilt by replay.
+- Replay panel: re-feeds recorded events with original, compressed or fixed
+  timing; pen-cursor overlay; stroke-by-stroke drawing videos through the
+  FFmpeg export; synthetic human-like timing for AI strokes without timing.
+
+### Training dataset format (100–200 tutorial projects)
+
+```
+widerpro-dataset/
+  manifest.jsonl              one line per project: id, title, lesson, tags, hours, consent version
+  p0042-cube-2pt-perspective/
+    meta.json                 app and brush library versions, tablet, canvas size, fps, licence
+    start.wpro, end.wpro      project checkpoints (plus one every 10 minutes)
+    log.wpl                   every action with timing
+    pen.bin.zst               raw pen samples, linked by stroke id
+    snaps/000123.webp         canvas after step 123, 512 px
+    full/000123.png           full-resolution frames at checkpoints
+    notes.wpl                 notes on intent, anchored to steps
+    labels.json               phase of each step range, ratings, kept or undone
+```
+
+Also captured: a note hotkey (intent, the source of planning text), a phase
+dropdown (construction, rough, line art, flats, shadow, highlight, effects,
+timing), kept-versus-undone strokes, an end-of-project rating and optional
+A/B picks. Absolute paths, user and machine names are stripped; the dataset
+stays local and exporting it is a separate, explicit action. Plan the
+projects as a curriculum (lines and pressure, shapes, perspective, heads and
+figures, clean-up, flats, cel shadow, lighting effects, animation basics).
+
+### Consent (opt-in, off by default)
+
+First-run screen, separate from any licence text, with this wording:
+
+> **Help train drawing AI (optional)**
+> WiderPro can record how you draw (pen strokes, pressure, tool and menu
+> use, settings and canvas snapshots) and save it on this computer as
+> training data for AI drawing models. Nothing leaves your computer unless
+> you export or share it. Recording is off unless you turn it on. You can
+> pause it at any time, turn it off per project, and delete everything it
+> has recorded in Settings > Training data.
+> [Turn on recording] [Not now]
+
+The app works fully without it; a visible indicator while recording and a
+pause hotkey; a per-project toggle, a viewer and one-button delete in
+Settings > Training data; the consent version and date stored in each
+project's `meta.json`; ask for age before enabling (or adults only); any
+upload later is a separate consent with its own notice.
+
+### Model work (later, once the dataset exists)
+
+Fine-tune Qwen3.5-2B (drawing, about 1.2 GB at 4 bits) and Qwen3.5-4B
+(planner with thinking on 8–16 GB cards), Gemma 4 E2B/E4B as the
+alternative; vision input, tool calling with WPL inside `wp_do`, about
+1,100 action tokens and a point head; a separate critic trained on kept/undone
+strokes and A/B picks; large projects use project notes and search over
+the action log instead of a 10M-token context. This lives in a separate
+Python repo; the app only has to be ready for it (WPL, MCP, recorder,
+dataset export). Training data: own projects, consenting contributors,
+procedural exercises, CC BY data with attribution; no downloading of
+YouTube content.
+
+### Build order (each step with its tests, CI green)
+
+1. WPL core: parser, writer, grid mapping, `WplExecutor` (lines → ToolEvents,
+   `run` calls and Document edits in one undo macro). Tests: parse/write
+   round trip for every verb, line-numbered errors, fuzzing, a WPL stroke
+   matches the same stroke drawn through the tool pixel for pixel.
+2. Deterministic replay: per-stroke seeds, recorded pressure curve,
+   checkpoints, drawing hashes. Tests: record and replay match at every
+   step; changing the pressure curve later does not change replay; same
+   hashes on all 5 CI platforms.
+3. Recorder: the four taps, append-only log, `pen.bin.zst`, snapshots,
+   indicator and pause hotkey. Tests: synthetic tablet events with known
+   pressure and tilt appear unchanged; every command appears as `run <id>`;
+   a slider drag is one `set` line; a brush edit is one patch; a killed
+   session's log is still readable.
+4. Consent and data controls. Tests: with consent off nothing is written;
+   delete removes every file; no absolute path or user name in any export.
+5. Replay panel and video. Tests: frame count matches the timing mode; the
+   last video frame equals the final canvas render.
+6. MCP server: listener, `widerpro-mcp` helper, the 5 tools, live drawing,
+   indicator, confirmation. Tests: a scripted JSON-RPC client lists tools,
+   draws a stroke with pressure, reads it back, gets an image; an invalid
+   script returns `isError` with the line; one `wp_do` undoes in one step.
+7. Full coverage: `set` paths and `wp_help` generated from the registries.
+   Test: every command, tool and ParamSpec is reachable from WPL and
+   recorded back to the same line.
+8. Dataset tools: note hotkey, phase dropdown, rating, A/B picker, export
+   and a validator that replays every project.
+9. Model prototype (separate repo).
+
+Before any public release: the GPL question (the repo may use GPL code
+such as Blender's core) must be settled, and the training notice stays an
+opt-in choice.
 
 ## Chapter 2 — Workspace and views
 
