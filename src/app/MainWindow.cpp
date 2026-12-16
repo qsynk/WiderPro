@@ -5,6 +5,8 @@
 #include "app/PlaybackController.h"
 #include "app/Preferences.h"
 #include "app/Theme.h"
+#include "app/cspui/PanelStrip.h"
+#include "app/cspui/ToolSliders.h"
 #include "app/shell/CanvasInteraction.h"
 #include "app/shell/CommandPalette.h"
 #include "app/shell/CutInfoDialog.h"
@@ -45,6 +47,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QUndoStack>
+#include <QHBoxLayout>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -110,6 +113,7 @@ MainWindow::MainWindow(QWidget *parent)
     setupCanvas();
     m_tools = new ToolManager(m_doc, m_canvas, this);
     m_canvas->setToolManager(m_tools);
+    m_toolSliders->setToolManager(m_tools);
     m_tools->createActions(this);
     m_tools->loadSettings();
     if (!m_tools->currentTool() && !m_tools->tools().isEmpty())
@@ -175,6 +179,17 @@ MainWindow::MainWindow(QWidget *parent)
         const QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1440, 900);
         resize(std::min(1440, int(avail.width() * 0.92)), std::min(900, int(avail.height() * 0.9)));
     }
+    // Clip Studio style icon strips at the window edges (outside the docks).
+    m_rightStrip = new PanelStrip(
+        this, Qt::RightDockWidgetArea, &m_docks, &prefs->settings(), this);
+    addToolBar(Qt::RightToolBarArea, m_rightStrip);
+    m_leftStrip = new PanelStrip(this, Qt::LeftDockWidgetArea, &m_docks, &prefs->settings(), this);
+    if (m_leftStrip->hasPanels())
+        addToolBar(Qt::LeftToolBarArea, m_leftStrip);
+    else {
+        delete m_leftStrip;
+        m_leftStrip = nullptr;
+    }
     m_defaultState = saveState();
     const QByteArray geometry = prefs->value("window/geometry").toByteArray();
     if (!geometry.isEmpty())
@@ -184,6 +199,9 @@ MainWindow::MainWindow(QWidget *parent)
     m_topBar->setPages(m_pages->pages());
     connect(m_pages, &PageManager::pageChanged, m_topBar, &TopBar::setCurrentPage);
     m_pages->activate(PageManager::storedCurrentPage(prefs->settings()));
+    m_rightStrip->restoreCollapsed();
+    if (m_leftStrip)
+        m_leftStrip->restoreCollapsed();
     updateTitle();
     updateCutChip();
     m_canvas->setFocus();
@@ -221,7 +239,15 @@ void MainWindow::setupCanvas()
     v->setSpacing(0);
     m_canvas = new CanvasView(m_doc, central);
     m_canvasBar = new CanvasBar(m_doc, m_canvas, central);
-    v->addWidget(m_canvas, 1);
+    // Brush size / opacity sliders (bound to the tool manager once it exists)
+    // sit between the tool rail and the canvas.
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+    m_toolSliders = new ToolSliders(nullptr, central);
+    row->addWidget(m_toolSliders);
+    row->addWidget(m_canvas, 1);
+    v->addLayout(row, 1);
     // Clipped when narrow, so it never widens the canvas column.
     v->addWidget(new ClipBox(m_canvasBar, central));
     setCentralWidget(central);
