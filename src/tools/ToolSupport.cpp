@@ -29,6 +29,13 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     const int frame = m_doc->currentFrame();
     m_artLayer = m_doc->currentArtLayer();
     m_subLayer = m_doc->currentSubLayer();
+    if (const SubLayerDef *def = l->subLayer(m_subLayer); def && !def->visible) {
+        if (error)
+            *error = QCoreApplication::translate(
+                "wp::DrawingEdit", "The sub-layer \"%1\" is hidden.")
+                         .arg(def->name);
+        return false;
+    }
     if (const SubLayerDef *def = l->subLayer(m_subLayer); def && def->locked) {
         if (error)
             *error
@@ -119,6 +126,18 @@ void DrawingEdit::commit(const QString &text)
         return;
     m_active = false;
     m_doc->commitDrawing(m_layer, m_name, m_before, text);
+    if (m_macroOpen) {
+        m_doc->endMacro();
+        m_macroOpen = false;
+    }
+}
+
+void DrawingEdit::abandon()
+{
+    if (!m_active)
+        return;
+    m_active = false;
+    m_before.reset();
     if (m_macroOpen) {
         m_doc->endMacro();
         m_macroOpen = false;

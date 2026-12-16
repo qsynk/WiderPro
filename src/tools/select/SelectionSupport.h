@@ -61,6 +61,9 @@ ArtContent readClipboardArt();
 
 // Transform from the current layer's drawing coordinates to stage coordinates.
 QTransform currentLocalToStage(const Document *doc);
+// The art that edits go to: the current sub-layer's content when one is
+// selected, else the current art layer (matches DrawingEdit::art()).
+const ArtContent &currentArt(const Document *doc, const Drawing &d);
 // Drawing coordinates -> pixel coordinates of a bitmap canvas.
 QTransform localToPixel(const BitmapCanvas &bc);
 

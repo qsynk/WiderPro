@@ -120,6 +120,11 @@ void Document::setCurrentLayer(Uid uid)
     if (uid == m_currentLayer || !m_scene->findLayer(uid))
         return;
     m_currentLayer = uid;
+    // A sub-layer belongs to one layer: leave it behind when the layer changes.
+    if (m_subLayer != 0) {
+        m_subLayer = 0;
+        emit currentSubLayerChanged(0);
+    }
     emit currentLayerChanged(uid);
 }
 

@@ -8,6 +8,8 @@
 #include <QPainterPath>
 #include <QVariantMap>
 
+class QTimer;
+
 namespace wp {
 
 // Round eraser. Vector art: cuts strokes and fills (protected colours are
@@ -62,11 +64,20 @@ public:
     void fromVariant(const QVariantMap &m);
 
 private:
+    // Tells the other settings UI (options bar <-> Tool Properties panel) to
+    // re-read; debounced so a slider drag is not rebuilt under the cursor.
+    void notifyOptions();
     void processPoint(const QPointF &stagePos, float pressure);
     void beginTargets();
+    // With a sub-layer selected (and "all art layers" off) the sub-layer's own
+    // art/mode is the target, not the art layer it is anchored to.
+    bool onSubLayer() const { return !m_settings.allArtLayers && m_edit.subLayer() != 0; }
+    ArtContent &targetArt(ArtLayer a) const { return onSubLayer() ? m_edit.art() : m_edit.art(a); }
+    bool targetIsBitmap(ArtLayer a) const;
 
     Settings m_settings;
     DrawingEdit m_edit;
+    QTimer *m_notifyTimer = nullptr;
     QVector<ArtLayer> m_targets;
     QVector<QPointF> m_lasso; // Stage points of the running lasso
     QPointF m_lastLocal;

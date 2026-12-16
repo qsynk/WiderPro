@@ -117,7 +117,7 @@ ContourEditorTool::Hit ContourEditorTool::pointAt(const QPointF &viewPos) const
     if (!d)
         return best;
     const QTransform t = localToStage() * (canvas() ? canvas()->stageToView() : QTransform());
-    const ArtContent &art = d->layer(document()->currentArtLayer());
+    const ArtContent &art = sel::currentArt(document(), *d);
     double bestDist = kPointHitPx;
     for (const VectorStroke &s : art.strokes) {
         if (!isVisibleStroke(s) || !(m_active.contains(s.uid) || s.uid == m_hover))
@@ -159,7 +159,7 @@ Uid ContourEditorTool::strokeAt(const QPointF &stagePos, double stageTol, bool *
     const double scale = std::sqrt(std::abs(l2s.determinant()));
     const double tol = stageTol / std::max(1e-6, scale);
     const QPointF local = s2l.map(stagePos);
-    const ArtContent &art = d->layer(document()->currentArtLayer());
+    const ArtContent &art = sel::currentArt(document(), *d);
     for (int i = art.strokes.size() - 1; i >= 0; --i) {
         if (isVisibleStroke(art.strokes[i]) && geom::hitStroke(art.strokes[i], local, tol))
             return art.strokes[i].uid;
@@ -195,8 +195,11 @@ void ContourEditorTool::press(const ToolEvent &e)
         showMessage(why);
         return;
     }
-    if (document()->currentLayer()->artMode[size_t(int(document()->currentArtLayer()))]
-        != ArtMode::Vector) {
+    const Layer *curLayer = document()->currentLayer();
+    const SubLayerDef *curSub = curLayer->subLayer(document()->currentSubLayer());
+    const ArtMode curMode
+        = curSub ? curSub->mode : curLayer->artMode[size_t(int(document()->currentArtLayer()))];
+    if (curMode != ArtMode::Vector) {
         showMessage(tr("The Contour Editor works on vector art."));
         return;
     }
@@ -326,7 +329,7 @@ void ContourEditorTool::selectPointsInArea(const QPainterPath &stageArea, bool a
         m_active.clear();
     }
     const QPainterPath area = s2l.map(stageArea);
-    const ArtContent &art = d->layer(document()->currentArtLayer());
+    const ArtContent &art = sel::currentArt(document(), *d);
     for (const VectorStroke &s : art.strokes) {
         if (!isVisibleStroke(s))
             continue;
@@ -406,7 +409,7 @@ bool ContourEditorTool::deleteSelectedPoints()
     Drawing *d = document()->currentDrawing();
     if (d) {
         QSet<Uid> alive;
-        const ArtContent &a = d->layer(document()->currentArtLayer());
+        const ArtContent &a = sel::currentArt(document(), *d);
         for (const VectorStroke &s : a.strokes)
             alive.insert(s.uid);
         for (const FillRegion &f : a.fills)
@@ -522,7 +525,7 @@ void ContourEditorTool::paintOverlay(QPainter &p, const CanvasView &view)
         return;
     const ThemeColors &c = Theme::colors();
     const QTransform t = localToStage() * view.stageToView();
-    const ArtContent &art = d->layer(document()->currentArtLayer());
+    const ArtContent &art = sel::currentArt(document(), *d);
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     QPen thin(c.accent, 1.0);
