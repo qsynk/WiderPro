@@ -174,6 +174,20 @@ QString LayerEffect::typeName(Type t)
         return QCoreApplication::translate("wp", "Outline");
     case Type::Posterize:
         return QCoreApplication::translate("wp", "Posterize");
+    case Type::ToneCurve:
+        return QCoreApplication::translate("wp", "Tone Curve");
+    case Type::Levels:
+        return QCoreApplication::translate("wp", "Levels");
+    case Type::ColorBalance:
+        return QCoreApplication::translate("wp", "Colour Balance");
+    case Type::RadialBlur:
+        return QCoreApplication::translate("wp", "Radial Blur");
+    case Type::SpinBlur:
+        return QCoreApplication::translate("wp", "Spin Blur");
+    case Type::MatteTone:
+        return QCoreApplication::translate("wp", "Matte Tone / Highlight");
+    case Type::ColourOverride:
+        return QCoreApplication::translate("wp", "Colour Override");
     }
     return {};
 }
@@ -234,6 +248,35 @@ LayerEffect LayerEffect::create(Type t)
         break;
     case Type::Posterize:
         e.params = { { "levels", 6 } };
+        break;
+    case Type::ToneCurve: {
+        const QVariantList identity { QVariantList { 0.0, 0.0 }, QVariantList { 1.0, 1.0 } };
+        e.params = { { "master", identity }, { "red", identity }, { "green", identity },
+            { "blue", identity } };
+        break;
+    }
+    case Type::Levels:
+        e.params = { { "channel", 0 }, { "inBlack", 0.0 }, { "inWhite", 255.0 }, { "gamma", 1.0 },
+            { "outBlack", 0.0 }, { "outWhite", 255.0 } };
+        break;
+    case Type::ColorBalance:
+        e.params = { { "shadowsCR", 0.0 }, { "shadowsMG", 0.0 }, { "shadowsYB", 0.0 },
+            { "midtonesCR", 0.0 }, { "midtonesMG", 0.0 }, { "midtonesYB", 0.0 },
+            { "highlightsCR", 0.0 }, { "highlightsMG", 0.0 }, { "highlightsYB", 0.0 },
+            { "preserveLuminosity", true } };
+        break;
+    case Type::RadialBlur:
+        e.params = { { "centerX", 0.0 }, { "centerY", 0.0 }, { "amount", 20.0 }, { "quality", 1 } };
+        break;
+    case Type::SpinBlur:
+        e.params = { { "centerX", 0.0 }, { "centerY", 0.0 }, { "angle", 20.0 }, { "quality", 1 } };
+        break;
+    case Type::MatteTone:
+        e.params = { { "matte", QString() }, { "mode", 0 }, { "color", QColor(90, 100, 160) },
+            { "opacity", 1.0 }, { "softness", 0.0 } };
+        break;
+    case Type::ColourOverride:
+        e.params = { { "pairs", QVariantList() }, { "tolerance", 0.0 } };
         break;
     }
     return e;
@@ -525,6 +568,15 @@ namespace {
         return p;
     }
 
+    ParamSpec special(const char *key, const char *label, ParamSpec::Kind kind)
+    {
+        ParamSpec p;
+        p.key = QString::fromLatin1(key);
+        p.label = trp(label);
+        p.kind = kind;
+        return p;
+    }
+
     ParamSpec choice(const char *key, const char *label, const QStringList &choices)
     {
         ParamSpec p;
@@ -540,9 +592,14 @@ namespace {
 QVector<LayerEffect::Type> LayerEffect::allTypes()
 {
     QVector<Type> out;
-    for (int i = 0; i <= int(Type::Posterize); ++i)
+    for (int i = 0; i <= int(Type::ColourOverride); ++i)
         out << Type(i);
     return out;
+}
+
+bool LayerEffect::isImageEffect(Type t)
+{
+    return t != Type::MatteTone && t != Type::ColourOverride;
 }
 
 QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
@@ -590,6 +647,43 @@ QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
         return { num("width", "Width", 0, 60, 1), col("color", "Colour") };
     case Type::Posterize:
         return { num("levels", "Levels", 2, 32, 0) };
+    case Type::ToneCurve:
+        return { special("master", "Master", ParamSpec::Kind::Curve),
+            special("red", "Red", ParamSpec::Kind::Curve),
+            special("green", "Green", ParamSpec::Kind::Curve),
+            special("blue", "Blue", ParamSpec::Kind::Curve) };
+    case Type::Levels:
+        return { choice("channel", "Channel", { trp("RGB"), trp("Red"), trp("Green"), trp("Blue") }),
+            num("inBlack", "Input black", 0, 254, 0), num("inWhite", "Input white", 1, 255, 0),
+            num("gamma", "Gamma", 0.1, 10, 2), num("outBlack", "Output black", 0, 255, 0),
+            num("outWhite", "Output white", 0, 255, 0) };
+    case Type::ColorBalance:
+        return { num("shadowsCR", "Shadows cyan - red", -100, 100, 0),
+            num("shadowsMG", "Shadows magenta - green", -100, 100, 0),
+            num("shadowsYB", "Shadows yellow - blue", -100, 100, 0),
+            num("midtonesCR", "Midtones cyan - red", -100, 100, 0),
+            num("midtonesMG", "Midtones magenta - green", -100, 100, 0),
+            num("midtonesYB", "Midtones yellow - blue", -100, 100, 0),
+            num("highlightsCR", "Highlights cyan - red", -100, 100, 0),
+            num("highlightsMG", "Highlights magenta - green", -100, 100, 0),
+            num("highlightsYB", "Highlights yellow - blue", -100, 100, 0),
+            flag("preserveLuminosity", "Preserve luminosity") };
+    case Type::RadialBlur:
+        return { num("centerX", "Centre X", -4000, 4000, 0), num("centerY", "Centre Y", -4000, 4000, 0),
+            num("amount", "Amount (%)", 0, 100, 1),
+            choice("quality", "Quality", { trp("Draft"), trp("Good"), trp("Best") }) };
+    case Type::SpinBlur:
+        return { num("centerX", "Centre X", -4000, 4000, 0), num("centerY", "Centre Y", -4000, 4000, 0),
+            num("angle", "Angle", 0, 180, 1),
+            choice("quality", "Quality", { trp("Draft"), trp("Good"), trp("Best") }) };
+    case Type::MatteTone:
+        return { special("matte", "Matte layer", ParamSpec::Kind::Layer),
+            choice("mode", "Mode", { trp("Tone (darken)"), trp("Highlight (lighten)") }),
+            col("color", "Colour"), num("opacity", "Opacity", 0, 1, 2),
+            num("softness", "Softness", 0, 100, 1) };
+    case Type::ColourOverride:
+        return { special("pairs", "Colour pairs", ParamSpec::Kind::ColorMap),
+            num("tolerance", "Bitmap tolerance", 0, 64, 0) };
     }
     return {};
 }

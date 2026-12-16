@@ -113,8 +113,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G36 | Fill with refer to other layers and area scaling (fill spreads under anti-aliased lines) | CSP | 🔶 | Fill uses the current drawing's line and colour art; no refer-to-other-layers or area scaling. |
 | G37 | Remove dust, fill leftover and fill narrow areas | CSP | ⬜ | Start from the region tracing and the unpaint and effect pass patterns. |
 | G38 | Convert brightness to opacity | CSP | ⬜ | Start from the existing luminance helper and the per-pixel colour adjustment pass. |
-| G39 | Tone curve, Levels and Colour balance adjustments | CSP | 🔶 | Brightness, colour grade and posterise exist; no Levels, tone curve or colour balance. |
-| G54 | Radial and spin blur | CSP | ⬜ | Start from the directional motion blur and its angle and distance parameters. |
+| G39 | Tone curve, Levels and Colour balance adjustments | CSP | ✅ | Tone Curve, Levels and Colour Balance layer effects (curve ParamSpec edited with the response-curve editor); render/Effects.cpp, tests/tst_effects_csp.cpp. |
+| G54 | Radial and spin blur | CSP | ✅ | Radial Blur and Spin Blur layer effects (stage-space centre, capped samples). |
 | G67 | Video import as a reference or rotoscope track (Create new from movie) | CSP | ⬜ | Start from the still-image import path and the existing ffmpeg setting. |
 | G68 | Export cels per layer as numbered files (A0001.png) and PaintMan output | CSP | 🔶 | Numbered per-frame sequences exist; no per-layer cel numbering or PaintMan output. |
 | G82 | Clip Studio .clip import | CSP | ⬜ | Start from the PSD layered import and its single undo step. |
@@ -126,8 +126,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G115 | Retake marks on drawings (retake key, breakdown, in-between) | Harmony | 🔶 | Key, breakdown and in-between marks exist; no retake mark. |
 | G116 | Stepped evaluation of keyframes on 2s, 3s or N frames | Callipeg | 🔶 | Keyframes interpolate as constant holds; no stepped 2s, 3s or N frame values. |
 | G117 | Speedfill: colour by squiggles that fill enclosed zones and carry to other frames | TVPaint | 🔶 | Enclosed-zone fill exists and applies to all drawings; no squiggle colouring. |
-| G118 | Tone and highlight effect driven by a matte drawing (soft or hard shadow, bokashi) | Harmony | 🔶 | Generic layer effects exist; no matte drawing drives shadows or bokashi. |
-| G119 | Colour override effect (swap colours or palette per element without editing cels) | Harmony | 🔶 | Layer-wide tint and colour adjustments exist; no per-element colour override. |
+| G118 | Tone and highlight effect driven by a matte drawing (soft or hard shadow, bokashi) | Harmony | ✅ | Matte Tone / Highlight effect: matte layer picker, softness, kept inside own alpha; layers reading a matte are never cached or split apart. |
+| G119 | Colour override effect (swap colours or palette per element without editing cels) | Harmony | ✅ | Colour Override effect: palette id remap applied while drawing (vector and exact/tolerant bitmap match), layer stays cacheable. |
 | G120 | Peg-hole autocentering on scanned paper | OpenToonz | ⬜ | Start from the scanned image import, plus a new hole-finding step. |
 | G121 | Raster line clean-up for scans (line processing, despeckle, sharpness, paper removal) | OpenToonz | ⬜ | Start from the image import entry point and bitmap erase operations. |
 | G122 | Colour line separation from scans (red, blue, green pencil lines kept as colour-trace lines) | OpenToonz | 🔶 | Colour-trace sub-layers and red, blue and green trace swatches exist; no scan separation. |
@@ -143,7 +143,7 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G183 | Studio spec checker: validate a cut against a studio preset before hand-off | ITmedia on anime studios | ⬜ | Start from the scene presets, scene settings dialog and cut info. |
 | G184 | Review package: line test, timesheet and notes in one bundle with approve or retake per cut | ITmedia on anime studios | ⬜ | Start from the package manifest writer and the timesheet PDF. |
 | G185 | Episode and cut manager: many cuts in one project, render the episode in one step | r/ClipStudio, Callipeg | ⬜ | Start from the package format, which could hold several scenes. |
-| G186 | Apply an effect, adjustment or transform to a selected frame range at once | Clip Studio ASK, Krita bug 373305 | 🔶 | Cycle and ease commands apply to a cell range; no effect or transform. |
+| G186 | Apply an effect, adjustment or transform to a selected frame range at once | Clip Studio ASK, Krita bug 373305 | ✅ | Timeline > Apply Filter to Cels... and Transform Cels... (one undo step over the distinct drawings of the cell selection). |
 | G187 | Ripple timeline: drag a cel's edge and later cels shift; switch off automatic exposure filling | Clip Studio ASK, Harmony and OpenToonz forums | 🔶 | Ripple exposure edits exist; no drag-to-ripple cel edge. |
 | G188 | Long export in the background, in chunks, resumable, never crashing the editor | r/ClipStudio | 🔶 | Export runs on the UI thread; no background, chunking or resume. |
 | G189 | Fills stay interactive on complex frames; heavy fills run in the background | Toon Boom forum, Procreate Dreams review | 🔶 | Fills have a time budget and resolution cap but run on the UI thread. |

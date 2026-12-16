@@ -2,6 +2,7 @@
 #include "panels/properties/LayerPropertiesPanel.h"
 
 #include "app/Theme.h"
+#include "panels/effects/ParamEditors.h"
 #include "panels/properties/PropertyWidgets.h"
 #include "widgets/OptionsForm.h"
 
@@ -578,43 +579,8 @@ void LayerPropertiesPanel::setEffectParam(int index, const QString &key, const Q
 
 void LayerPropertiesPanel::addParamEditors(OptionsForm *form, int index, const LayerEffect &fx)
 {
-    auto slider = [&](const QString &label, const QString &key, double min, double max, int dec) {
-        form->addSlider(label, min, max, fx.params.value(key).toDouble(), dec,
-            [this, index, key](double v) { setEffectParam(index, key, v); });
-    };
-    auto color = [&](const QString &label, const QString &key) {
-        form->addColor(label, fx.params.value(key).value<QColor>(),
-            [this, index, key](const QColor &c) { setEffectParam(index, key, c); });
-    };
-    for (const ParamSpec &spec : LayerEffect::paramSpecs(fx.type)) {
-        switch (spec.kind) {
-        case ParamSpec::Kind::Number:
-            slider(spec.label, spec.key, spec.min, spec.max, spec.decimals);
-            break;
-        case ParamSpec::Kind::Color:
-            color(spec.label, spec.key);
-            break;
-        case ParamSpec::Kind::Bool: {
-            const QString key = spec.key;
-            form->addCheck(spec.label, fx.params.value(key).toBool(),
-                [this, index, key](bool v) { setEffectParam(index, key, v); });
-            break;
-        }
-        case ParamSpec::Kind::Choice: {
-            const QString key = spec.key;
-            const QVariant cur = fx.params.value(key);
-            int idx = cur.typeId() == QMetaType::QString ? int(spec.choices.indexOf(cur.toString()))
-                                                         : cur.toInt();
-            const QStringList choices = spec.choices;
-            const bool asIndex = cur.typeId() != QMetaType::QString;
-            form->addCombo(
-                spec.label, choices, std::max(0, idx), [this, index, key, choices, asIndex](int i) {
-                    setEffectParam(index, key, asIndex ? QVariant(i) : QVariant(choices.value(i)));
-                });
-            break;
-        }
-        }
-    }
+    addEffectParamEditors(form, LayerEffect::paramSpecs(fx.type), fx.params, m_doc.data(),
+        [this, index](const QString &key, const QVariant &v) { setEffectParam(index, key, v); });
 }
 
 void LayerPropertiesPanel::rebuildEffects()

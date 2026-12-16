@@ -2,6 +2,7 @@
 
 #include "app/Theme.h"
 #include "panels/effects/EffectPresets.h"
+#include "panels/effects/ParamEditors.h"
 #include "widgets/OptionsForm.h"
 
 #include <QApplication>
@@ -79,43 +80,6 @@ namespace {
         b->setToolTip(tip);
         b->setIcon(icon(iconName));
         return b;
-    }
-
-    // Builds editors for ParamSpecs; `set` receives (key, value).
-    void addParamEditors(OptionsForm *form, const QVector<ParamSpec> &specs,
-        const QVariantMap &values, const std::function<void(const QString &, const QVariant &)> &set)
-    {
-        for (const ParamSpec &spec : specs) {
-            const QString key = spec.key;
-            switch (spec.kind) {
-            case ParamSpec::Kind::Number:
-                form->addSlider(spec.label, spec.min, spec.max, values.value(key).toDouble(),
-                    spec.decimals, [set, key](double v) { set(key, v); });
-                break;
-            case ParamSpec::Kind::Color:
-                form->addColor(spec.label, values.value(key).value<QColor>(),
-                    [set, key](const QColor &c) { set(key, c); });
-                break;
-            case ParamSpec::Kind::Bool:
-                form->addCheck(spec.label, values.value(key).toBool(),
-                    [set, key](bool v) { set(key, v); });
-                break;
-            case ParamSpec::Kind::Choice: {
-                const QVariant cur = values.value(key);
-                const bool asIndex = cur.typeId() != QMetaType::QString;
-                const QStringList choices = spec.choices;
-                QStringList shown;
-                for (const QString &c : choices)
-                    shown << (c.isEmpty() ? c : c.left(1).toUpper() + c.mid(1));
-                const int idx = asIndex ? cur.toInt() : int(choices.indexOf(cur.toString()));
-                form->addCombo(spec.label, shown, std::max(0, idx),
-                    [set, key, choices, asIndex](int i) {
-                        set(key, asIndex ? QVariant(i) : QVariant(choices.value(i)));
-                    });
-                break;
-            }
-            }
-        }
     }
 
     QToolButton *menuButton(QWidget *parent, const QString &text, const QString &iconName, QMenu *menu)
@@ -549,7 +513,8 @@ void EffectsPanel::rebuildGenerator()
         });
         scheduleRebuild();
     });
-    addParamEditors(form, GeneratorSettings::paramSpecs(l->generator.type), l->generator.params,
+    addEffectParamEditors(form, GeneratorSettings::paramSpecs(l->generator.type), l->generator.params,
+        m_doc.data(),
         [this](const QString &key, const QVariant &val) {
             edit(
                 tr("Edit Generator"), [key, val](Layer &x) { x.generator.params[key] = val; },
@@ -629,7 +594,7 @@ void EffectsPanel::rebuildEffects()
         if (!collapsed[i]) {
             auto *pf = new OptionsForm(card);
             pf->layout()->setContentsMargins(0, 2, 0, 2);
-            addParamEditors(pf, LayerEffect::paramSpecs(fx.type), fx.params,
+            addEffectParamEditors(pf, LayerEffect::paramSpecs(fx.type), fx.params, m_doc.data(),
                 [this, i](const QString &key, const QVariant &val) { setEffectParam(i, key, val); });
             cv->addWidget(pf);
         }

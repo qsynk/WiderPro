@@ -13,6 +13,8 @@
 
 namespace wp {
 
+struct ColorOverrideMap;
+
 // How to draw one drawing (normal, onion skin, light table...).
 struct DrawingStyle {
     double opacity = 1.0;
@@ -20,6 +22,8 @@ struct DrawingStyle {
     bool outlineOnly = false; // Skip fills and bitmaps
     bool showInvisible = false; // Show invisible paint-boundary strokes
     std::array<bool, kArtLayerCount> artVisible { true, true, true, true };
+    // Remaps palette colours while drawing (Colour Override effect); not owned.
+    const ColorOverrideMap *colorOverride = nullptr;
 };
 
 class Renderer {
@@ -37,6 +41,8 @@ public:
         // unless includeRoughs is set.
         bool output = false;
         bool includeRoughs = false;
+        // Render the layer even when it is hidden (matte layers are usually hidden).
+        bool ignoreVisibility = false;
         // Optional filter: return false to skip a drawing layer.
         std::function<bool(const Layer &)> filter;
     };
@@ -98,8 +104,11 @@ public:
 
     // Applies a layer effect to an image (premultiplied ARGB, device pixels).
     // `pixelsPerUnit` converts effect sizes from scene units to pixels.
-    static void applyEffect(
-        QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame = 0);
+    // `stageToPixel` maps stage units to image pixels (blur centres); without
+    // it the stage origin is the image centre. MatteTone and ColourOverride
+    // need the scene and the drawing, so they are not applied here.
+    static void applyEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit,
+        int frame = 0, const QTransform *stageToPixel = nullptr);
     static void boxBlur(QImage &image, int radius);
 
     // `layer` drawn alone onto a transparent image the size of the painter's
@@ -109,6 +118,12 @@ public:
         QPainter &p, const Scene &scene, const Layer &layer, int frame, const Options &options);
 
 private:
+    // Runs the enabled effects of `owner` over `image` (its own rendering, or
+    // the picture an adjustment layer applies to). `stageToDevice` is the
+    // painter transform the image was rendered with.
+    static void applyLayerEffects(QImage &image, const Layer &owner, const Scene &scene, int frame,
+        const Options &options, const QTransform &stageToDevice, QPainter::RenderHints hints,
+        double pixelsPerUnit);
     // Draws a base layer and the layers clipped to it (Layer::clipToBelow).
     static void drawClipGroup(QPainter &p, const Scene &scene, const Layer &parent,
         size_t baseIndex, int frame, const Options &options, double opacityFactor);
