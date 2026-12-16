@@ -79,6 +79,8 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
         m_scene->palettes.palettes.push_back(Palette::createDefault());
     m_frame = 0;
     m_currentLayer = 0;
+    const bool hadEditMask = m_editMask;
+    m_editMask = false;
     m_cells = CellSelection();
     const bool hadSelection = !m_selection.isEmpty();
     m_selection = SelectionMask();
@@ -92,6 +94,8 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
     m_layerGenerations.clear();
     m_sceneGeneration = nextGeneration();
     emit documentReset();
+    if (hadEditMask)
+        emit editingMaskChanged(false);
     emit layersChanged();
     emit paletteChanged();
     emit sceneSettingsChanged();
@@ -154,10 +158,25 @@ void Document::setEditingMask(bool on)
     emit sceneChanged(); // The canvas shows the mask while it is edited
 }
 
+void Document::syncEditMask()
+{
+    const Layer *l = currentLayer();
+    if (m_editMask && !(l && l->mask)) {
+        m_editMask = false;
+        emit editingMaskChanged(false);
+    }
+}
+
 void Document::ensureValidCurrentLayer()
 {
-    if (m_scene->findLayer(m_currentLayer))
+    if (m_scene->findLayer(m_currentLayer)) {
+        syncEditMask();
         return;
+    }
+    if (m_editMask) {
+        m_editMask = false;
+        emit editingMaskChanged(false);
+    }
     const QVector<Layer *> layers = m_scene->layersInOrder();
     m_currentLayer = layers.isEmpty() ? 0 : layers.first()->uid;
     for (Layer *l : layers) {
@@ -171,11 +190,17 @@ void Document::ensureValidCurrentLayer()
 
 void Document::setCurrentArtLayer(ArtLayer layer)
 {
-    if (layer == m_artLayer)
+    // Choosing the art layer that is already current still leaves a sub-layer.
+    if (layer == m_artLayer && m_subLayer == 0)
         return;
+    const bool artChanged = layer != m_artLayer;
+    const bool hadSub = m_subLayer != 0;
     m_artLayer = layer;
     m_subLayer = 0;
-    emit currentArtLayerChanged(layer);
+    if (artChanged)
+        emit currentArtLayerChanged(layer);
+    if (hadSub)
+        emit currentSubLayerChanged(0);
     emit sceneChanged();
 }
 
@@ -284,6 +309,7 @@ void Document::notifyLayerChanged(Uid layer)
     m_changeScope = layer;
     bump();
     m_changeScope = 0;
+    syncEditMask(); // An undo/redo may have removed the mask being edited
     emit layerChanged(layer);
 }
 
@@ -342,7 +368,8 @@ bool Document::canEditCurrentLayer(QString *why) const
     };
     if (!l)
         return fail(tr("Select a layer first."));
-    if (!l->isDrawingLayer())
+    // A mask can be edited on any layer type (Group, Peg, Generator, Adjustment).
+    if (!l->isDrawingLayer() && !editingMask())
         return fail(tr("The current layer is not a drawing layer."));
     if (l->isEffectivelyLocked())
         return fail(tr("The current layer is locked."));
@@ -356,6 +383,11 @@ Drawing *Document::editableDrawing(QString *errorMessage)
     if (!canEditCurrentLayer(errorMessage))
         return nullptr;
     Layer *l = currentLayer();
+    if (!l->isDrawingLayer()) {
+        if (errorMessage)
+            *errorMessage = tr("The current layer is not a drawing layer.");
+        return nullptr;
+    }
     if (Drawing *d = l->drawingAt(m_frame))
         return d;
     if (!m_view.autoCreateDrawing) {
@@ -827,6 +859,14 @@ Layer *Document::insertLayer(
 {
     if (!layer(parentUid))
         parentUid = m_scene->root->uid;
+    // Children are stored front to back, so the layers clipped to a base sit just
+    // before it. A layer that is not itself clipped must not land between a base
+    // and its clipped layers (it would become their base): go above the group.
+    if (const Layer *parent = layer(parentUid); parent && index > 0 && !newLayer->clipToBelow) {
+        index = std::min(index, int(parent->children.size()));
+        while (index > 0 && parent->children[size_t(index - 1)]->clipToBelow)
+            --index;
+    }
     auto *cmd = new AddLayerCommand(this, std::move(newLayer), parentUid, index, text);
     m_undo.push(cmd);
     return cmd->layer();

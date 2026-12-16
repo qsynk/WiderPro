@@ -7,29 +7,39 @@
 
 namespace wp {
 
+void ColorOverrideMap::addEffect(const LayerEffect &e, const PaletteList &palettes)
+{
+    if (!e.enabled || e.type != LayerEffect::Type::ColourOverride)
+        return;
+    tolerance = std::max(
+        tolerance, std::clamp(int(e.params.value(QStringLiteral("tolerance")).toDouble()), 0, 64));
+    for (const ColorOverridePair &p : colorOverridesFromVariant(e.params.value(QStringLiteral("pairs")))) {
+        const Swatch *src = palettes.resolve(p.from);
+        // Later pairs and effects win for both vectors and bitmaps: drop what an
+        // earlier pair did for this source before adding the new mapping.
+        if (src && src->type == Swatch::Type::Solid)
+            bitmap.removeIf([&](const BitmapPair &b) { return b.from == src->color.rgb(); });
+        if (p.toId == p.from) {
+            byId.remove(p.from); // Mapped to itself: cancels an earlier mapping
+            continue;
+        }
+        Target t;
+        t.toId = p.toId;
+        t.color = p.toColor;
+        byId[p.from] = t;
+        // Bitmap pixels are matched by colour: only solid source swatches can.
+        if (!src || src->type != Swatch::Type::Solid)
+            continue;
+        QColor to = p.toId ? palettes.colorOf(p.toId) : p.toColor;
+        bitmap.push_back({ src->color.rgb(), to });
+    }
+}
+
 ColorOverrideMap ColorOverrideMap::of(const Layer &layer, const PaletteList &palettes)
 {
     ColorOverrideMap map;
-    for (const LayerEffect &e : layer.effects) {
-        if (!e.enabled || e.type != LayerEffect::Type::ColourOverride)
-            continue;
-        map.tolerance = std::max(
-            map.tolerance, std::clamp(int(e.params.value(QStringLiteral("tolerance")).toDouble()), 0, 64));
-        for (const ColorOverridePair &p : colorOverridesFromVariant(e.params.value(QStringLiteral("pairs")))) {
-            Target t;
-            t.toId = p.toId;
-            t.color = p.toColor;
-            if (p.toId == p.from)
-                continue;
-            map.byId[p.from] = t;
-            // Bitmap pixels are matched by colour: only solid source swatches can.
-            const Swatch *src = palettes.resolve(p.from);
-            if (!src || src->type != Swatch::Type::Solid)
-                continue;
-            QColor to = p.toId ? palettes.colorOf(p.toId) : p.toColor;
-            map.bitmap.push_back({ src->color.rgb(), to });
-        }
-    }
+    for (const LayerEffect &e : layer.effects)
+        map.addEffect(e, palettes);
     return map;
 }
 

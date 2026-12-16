@@ -263,6 +263,7 @@ private:
     ArtLayer m_artLayer = ArtLayer::Line;
     Uid m_subLayer = 0;
     bool m_editMask = false;
+    void syncEditMask(); // Leaves mask editing when the current layer has no mask
     ColorId m_color = 0;
     ViewOptions m_view;
     OnionSkinSettings m_onion;

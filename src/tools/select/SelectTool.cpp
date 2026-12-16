@@ -594,6 +594,12 @@ bool SelectTool::beginTransformDrag(BoxGizmo::Handle handle, const ToolEvent &e)
         m_mode = Mode::Idle;
         return false;
     }
+    if (!m_edit.drawing()) { // Mask editing has no drawing to transform
+        m_edit.cancel();
+        showMessage(tr("Masks cannot be transformed with this tool."));
+        m_mode = Mode::Idle;
+        return false;
+    }
     m_orig = *m_edit.drawing();
     return true;
 }

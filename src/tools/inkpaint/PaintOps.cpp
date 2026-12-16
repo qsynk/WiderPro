@@ -376,7 +376,7 @@ Result bitmapFill(
     return r;
 }
 
-void paintPathIntoBitmap(ArtContent &art, const QPainterPath &path, const QColor &color)
+void paintPathIntoBitmap(ArtContent &art, const QPainterPath &path, const QColor &color, bool erase)
 {
     BitmapCanvas &bm = art.bitmap;
     bm.ensureCovers(path.boundingRect().adjusted(-2, -2, 2, 2));
@@ -384,13 +384,15 @@ void paintPathIntoBitmap(ArtContent &art, const QPainterPath &path, const QColor
         return;
     QPainter p(&bm.image);
     p.setRenderHint(QPainter::Antialiasing, true);
+    if (erase)
+        p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
     p.scale(1.0 / bm.scale, 1.0 / bm.scale);
     p.translate(-bm.origin);
     p.fillPath(path, color);
 }
 
 void strokePathIntoBitmap(
-    ArtContent &art, const QPainterPath &path, const QPen &pen, const QColor &color, bool behind)
+    ArtContent &art, const QPainterPath &path, const QPen &pen, const QColor &color, bool behind, bool erase)
 {
     BitmapCanvas &bm = art.bitmap;
     const double w = std::max(1.0, pen.widthF());
@@ -399,7 +401,9 @@ void strokePathIntoBitmap(
         return;
     QPainter p(&bm.image);
     p.setRenderHint(QPainter::Antialiasing, true);
-    if (behind)
+    if (erase)
+        p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+    else if (behind)
         p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
     p.scale(1.0 / bm.scale, 1.0 / bm.scale);
     p.translate(-bm.origin);

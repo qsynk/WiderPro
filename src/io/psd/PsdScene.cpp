@@ -2,6 +2,7 @@
 
 #include "core/Document.h"
 #include "io/export/ExportWriters.h"
+#include "render/ColorOverride.h"
 #include "render/Renderer.h"
 
 #include <QCoreApplication>
@@ -445,6 +446,8 @@ int opacityByte(double o)
 void emitLayer(const Scene &scene, const Layer &layer, int frame, double scale,
     QVector<psd::PsdLayer> *out)
 {
+    if (layer.draft)
+        return; // Drafts are not part of the output (see Renderer skippedInOutput)
     if (layer.isContainer()) {
         psd::PsdLayer end;
         end.kind = psd::LayerKind::GroupEnd;
@@ -468,6 +471,7 @@ void emitLayer(const Scene &scene, const Layer &layer, int frame, double scale,
     l.visible = layer.visible;
     l.opacity = opacityByte(layer.transform.opacityAt(frame));
     l.blendKey = psdKeyFromBlendMode(layer.blend);
+    l.clipping = layer.clipToBelow;
     if (const Drawing *d = layer.drawingAt(frame)) {
         const QSize size(std::max(1, int(std::lround(scene.width * scale))),
             std::max(1, int(std::lround(scene.height * scale))));
@@ -477,8 +481,14 @@ void emitLayer(const Scene &scene, const Layer &layer, int frame, double scale,
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.setTransform(layer.worldTransform(frame) * scene.cameraToOutput(frame, scale));
-        Renderer::drawCel(p, layer, *d, scene.palettes, DrawingStyle(), true);
+        DrawingStyle style;
+        const ColorOverrideMap overrides = ColorOverrideMap::of(layer, scene.palettes);
+        if (!overrides.isEmpty())
+            style.colorOverride = &overrides;
+        Renderer::drawCel(p, layer, *d, scene.palettes, style, true);
         p.end();
+        // The file format here has no layer masks: bake the mask into the pixels.
+        Renderer::applyLayerMask(img, layer, frame, scene.cameraToOutput(frame, scale));
         QPoint tl;
         const QImage cropped = cropToAlpha(img.convertToFormat(QImage::Format_RGBA64), &tl);
         if (!cropped.isNull()) {

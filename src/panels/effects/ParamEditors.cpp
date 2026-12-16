@@ -183,12 +183,28 @@ void addEffectParamEditors(OptionsForm *form, const QVector<ParamSpec> &specs,
             break;
         case ParamSpec::Kind::Choice: {
             const QVariant cur = values.value(key);
-            const bool asIndex = cur.typeId() != QMetaType::QString;
             const QStringList choices = spec.choices;
+            // The choices are translated display strings: never store one (the
+            // renderer matches the untranslated keys). A string value that is not
+            // one of them (a legacy key such as "highlight") becomes an index as
+            // soon as it is edited.
+            int curIndex = -1;
+            bool exactKey = false; // Generators store their (untranslated) choice keys
+            if (cur.typeId() == QMetaType::QString) {
+                curIndex = int(choices.indexOf(cur.toString()));
+                exactKey = curIndex >= 0;
+                if (curIndex < 0)
+                    for (int i = 0; i < choices.size(); ++i)
+                        if (choices[i].startsWith(cur.toString(), Qt::CaseInsensitive)) {
+                            curIndex = i;
+                            break;
+                        }
+            }
+            const bool asIndex = !exactKey;
             QStringList shown;
             for (const QString &c : choices)
                 shown << (c.isEmpty() ? c : c.left(1).toUpper() + c.mid(1));
-            const int idx = asIndex ? cur.toInt() : int(choices.indexOf(cur.toString()));
+            const int idx = cur.typeId() != QMetaType::QString ? cur.toInt() : curIndex;
             form->addCombo(spec.label, shown, std::max(0, idx), [set, key, choices, asIndex](int i) {
                 set(key, asIndex ? QVariant(i) : QVariant(choices.value(i)));
             });

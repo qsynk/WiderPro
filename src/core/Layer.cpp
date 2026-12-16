@@ -1,8 +1,10 @@
 #include "core/Layer.h"
+#include "core/EffectParams.h"
 
 #include <cmath>
 
 #include <QCollator>
+#include <QHash>
 #include <QCoreApplication>
 
 namespace wp {
@@ -471,32 +473,61 @@ QList<int> Layer::drawingChangeFrames() const
     return frames;
 }
 
+namespace {
+
+std::unique_ptr<Layer> cloneTree(const Layer &src, bool newUids, QHash<Uid, Uid> &uidMap)
+{
+    auto c = std::make_unique<Layer>(src.type, src.name);
+    c->uid = newUids ? newUid() : src.uid;
+    uidMap.insert(src.uid, c->uid);
+    c->visible = src.visible;
+    c->locked = src.locked;
+    c->expanded = src.expanded;
+    c->shy = src.shy;
+    c->tagColor = src.tagColor;
+    c->blend = src.blend;
+    c->transform = src.transform;
+    c->effects = src.effects;
+    c->generator = src.generator;
+    c->artMode = src.artMode;
+    c->mask = src.mask;
+    c->clipToBelow = src.clipToBelow;
+    c->lockAlpha = src.lockAlpha;
+    c->reference = src.reference;
+    c->draft = src.draft;
+    c->drawings = src.drawings;
+    c->exposure = src.exposure;
+    c->subLayers = src.subLayers;
+    c->cellNotes = src.cellNotes;
+    c->charts = src.charts;
+    for (const auto &child : src.children)
+        c->addChild(cloneTree(*child, newUids, uidMap));
+    return c;
+}
+
+// A matte that points at a layer inside the copied subtree follows the copy.
+void remapMattes(Layer &l, const QHash<Uid, Uid> &uidMap)
+{
+    for (LayerEffect &e : l.effects) {
+        if (e.type != LayerEffect::Type::MatteTone)
+            continue;
+        const Uid old = layerRefFromString(e.params.value(QStringLiteral("matte")));
+        const auto it = uidMap.constFind(old);
+        if (old && it != uidMap.cend())
+            e.params[QStringLiteral("matte")] = layerRefToString(it.value());
+    }
+    for (const auto &child : l.children)
+        remapMattes(*child, uidMap);
+}
+
+} // namespace
+
 std::unique_ptr<Layer> Layer::clone(bool newUids) const
 {
-    auto c = std::make_unique<Layer>(type, name);
-    c->uid = newUids ? newUid() : uid;
-    c->visible = visible;
-    c->locked = locked;
-    c->expanded = expanded;
-    c->shy = shy;
-    c->tagColor = tagColor;
-    c->blend = blend;
-    c->transform = transform;
-    c->effects = effects;
-    c->generator = generator;
-    c->artMode = artMode;
-    c->mask = mask;
-    c->clipToBelow = clipToBelow;
-    c->lockAlpha = lockAlpha;
-    c->reference = reference;
-    c->draft = draft;
-    c->drawings = drawings;
-    c->exposure = exposure;
-    c->subLayers = subLayers;
-    c->cellNotes = cellNotes;
-    c->charts = charts;
-    for (const auto &child : children)
-        c->addChild(child->clone(newUids));
+    QHash<Uid, Uid> uidMap;
+    std::unique_ptr<Layer> c = cloneTree(*this, newUids, uidMap);
+    if (newUids)
+        remapMattes(*c, uidMap);
     return c;
 }
 
@@ -778,6 +809,23 @@ bool Layer::isClipBase() const
         return false;
     const int i = indexInParent();
     return i > 0 && parent->children[size_t(i - 1)]->clipToBelow;
+}
+
+bool Layer::soloIncludes(const Layer *l) const
+{
+    if (!l)
+        return false;
+    const Layer *base = clipToBelow ? clipBase() : (isClipBase() ? this : nullptr);
+    for (const Layer *a = l; a; a = a->parent) {
+        if (a == this)
+            return true;
+        if (!base)
+            continue;
+        const Layer *ab = a->clipToBelow ? a->clipBase() : (a->isClipBase() ? a : nullptr);
+        if (ab == base)
+            return true;
+    }
+    return false;
 }
 
 } // namespace wp

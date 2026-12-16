@@ -31,6 +31,9 @@ struct ColorOverrideMap {
     // override earlier ones), empty when there are none.
     static ColorOverrideMap of(const Layer &layer, const PaletteList &palettes);
 
+    // Adds one ColourOverride effect (ignored when disabled or another type).
+    void addEffect(const LayerEffect &e, const PaletteList &palettes);
+
     // Copy of `image` (premultiplied ARGB) with the bitmap pairs applied.
     QImage remapBitmap(const QImage &image) const;
     bool remapsBitmaps() const { return !bitmap.isEmpty(); }

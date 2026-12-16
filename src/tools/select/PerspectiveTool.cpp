@@ -156,6 +156,11 @@ void PerspectiveTool::press(const ToolEvent &e)
         showMessage(err);
         return;
     }
+    if (!m_edit.drawing()) { // Mask editing has no drawing to distort
+        m_edit.cancel();
+        showMessage(tr("Masks cannot be distorted with this tool."));
+        return;
+    }
     m_orig = *m_edit.drawing();
     m_origQuad = m_quad;
     m_corner = corner;

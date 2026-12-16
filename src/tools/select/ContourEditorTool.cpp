@@ -231,9 +231,13 @@ void ContourEditorTool::press(const ToolEvent &e)
             m_edit.setDocument(document());
             QString err;
             if (m_edit.begin(&err, false)) {
-                m_orig = *m_edit.drawing();
-                m_mode = Mode::Drag;
-                m_moved = false;
+                if (m_edit.drawing()) { // Mask editing has no drawing to drag points in
+                    m_orig = *m_edit.drawing();
+                    m_mode = Mode::Drag;
+                    m_moved = false;
+                } else {
+                    m_edit.cancel();
+                }
             }
         }
         requestRepaint();

@@ -85,7 +85,8 @@ bool TextTool::commitText(const QString &text, const QPointF &stagePos)
     }
     if (edit.artMode() == ArtMode::Bitmap) {
         paintops::paintPathIntoBitmap(
-            edit.art(), local, doc->scene().palettes.colorOf(doc->currentColor()));
+            edit.art(), local, doc->scene().palettes.colorOf(doc->currentColor()),
+            edit.maskInvertsPaint());
     } else {
         FillRegion f;
         f.uid = newUid();

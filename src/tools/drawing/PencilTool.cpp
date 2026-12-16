@@ -271,6 +271,8 @@ void PencilTool::drawBitmapSegment(const StrokePoint &a, const StrokePoint &b, b
     const double pw = std::max(1.0, width / art.bitmap.scale);
     QPainter p(&art.bitmap.image);
     p.setRenderHint(QPainter::Antialiasing, true);
+    if (m_edit.maskInvertsPaint()) // Reveal-all mask: the pencil removes the marks
+        p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
     const QPointF pa = art.bitmap.toPixel(la), pb = art.bitmap.toPixel(lb);
     if (dotOnly) {
         p.setPen(Qt::NoPen);

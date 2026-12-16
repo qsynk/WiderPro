@@ -80,6 +80,13 @@ public:
     // containers only. Effects, blend modes, adjustment layers and
     // generators composite through full-frame offscreens (and blurs need
     // neighbouring pixels), so they keep the serial path.
+    // Drops the per-thread caches (recoloured bitmaps) of every render thread, each
+    // one the next time it renders. Call when the scene is replaced.
+    static void clearThreadCaches();
+    // Multiplies `img` by the layer's mask (a no-op without an active mask).
+    // `stageToDevice` maps stage coordinates to the pixels of `img`.
+    static void applyLayerMask(QImage &img, const Layer &layer, int frame,
+        const QTransform &stageToDevice);
     static bool canRenderInBands(const Scene &scene, const Options &options);
 
     // Fills `image` by calling `paint` once per horizontal band on the render

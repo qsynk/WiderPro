@@ -130,12 +130,13 @@ private slots:
                 t.channel(Channel::ScaleX).setValue(0, 0.0, false);
                 t.channel(Channel::ScaleY).setValue(0, 0.0, false);
             });
+        // A zero-scale layer cannot map the pointer to drawing space: the edit is
+        // refused (audit v2 P1.25) and stageScale() stays positive regardless.
         DrawingEdit edit(&doc);
-        QVERIFY(edit.begin());
+        QVERIFY(!edit.begin());
         const double s = edit.stageScale();
         QVERIFY(s > 0);
         QVERIFY(std::isfinite(30.0 / s));
-        edit.cancel();
     }
 
     void noteTextSplitsLines()
