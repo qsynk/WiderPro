@@ -1,0 +1,189 @@
+#include "core/Document.h"
+#include "geom/FillAlgorithm.h"
+#include "geom/StrokeGeometry.h"
+#include "tools/ToolManager.h"
+#include "tools/ToolSupport.h"
+#include "tools/annotate/NoteArt.h"
+#include "tools/shapes/ShapeTool.h"
+
+#include <QApplication>
+#include <QKeyEvent>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QUndoStack>
+
+using namespace wp;
+
+namespace {
+
+VectorStroke mkStroke(const QVector<QPointF> &pts, bool closed, float width = 2.0f)
+{
+    VectorStroke s;
+    s.uid = newUid();
+    s.width = width;
+    s.closed = closed;
+    for (const QPointF &p : pts) {
+        StrokePoint sp;
+        sp.pos = p;
+        s.points.push_back(sp);
+    }
+    return s;
+}
+
+ToolEvent ev(double x, double y)
+{
+    ToolEvent e;
+    e.stagePos = QPointF(x, y);
+    e.viewPos = e.stagePos;
+    return e;
+}
+
+} // namespace
+
+class TestToolsFixes : public QObject {
+    Q_OBJECT
+private:
+    QTemporaryDir *m_dir = nullptr;
+
+private slots:
+    void initTestCase()
+    {
+        m_dir = new QTemporaryDir;
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_dir->path());
+    }
+    void cleanupTestCase() { delete m_dir; }
+
+    void clipStrokeKeepsUntouchedClosedStroke()
+    {
+        // Closed square far from the (overlapping-bounds) area: untouched.
+        const VectorStroke sq
+            = mkStroke({ { 0, 0 }, { 100, 0 }, { 100, 100 }, { 0, 100 } }, true);
+        QPainterPath area;
+        area.addRect(40, 40, 20, 20); // Inside the square, never touches the outline
+        const QVector<VectorStroke> out = geom::clipStroke(sq, area, false);
+        QCOMPARE(out.size(), 1);
+        QVERIFY(out[0].closed);
+        QCOMPARE(out[0].points.size(), 4);
+    }
+
+    void clipStrokeKeepsSinglePointStroke()
+    {
+        const VectorStroke dot = mkStroke({ { 5, 5 } }, false, 10.0f);
+        QPainterPath area;
+        area.addRect(0, 0, 8, 8);
+        area.addRect(20, 20, 8, 8);
+        // Dot is inside the first rect: erasing (keepInside=false) removes it.
+        QCOMPARE(geom::clipStroke(dot, area, false).size(), 0);
+        QCOMPARE(geom::clipStroke(dot, area, true).size(), 1);
+        QPainterPath away;
+        away.addRect(6, 6, 20, 20); // Bounds overlap the stroke bounds, dot at (5,5) outside
+        QCOMPARE(geom::clipStroke(dot, away, false).size(), 1);
+    }
+
+    void ensureCoversRefusesHugeGrowth()
+    {
+        BitmapCanvas bc;
+        QVERIFY(bc.ensureCovers(QRectF(0, 0, 10, 10)));
+        const QSize before = bc.image.size();
+        QVERIFY(!bc.isNull());
+        bc.ensureCovers(QRectF(0, 0, 1e6, 1e6)); // would be a terabyte
+        QCOMPARE(bc.image.size(), before);
+        QVERIFY(!bc.isNull());
+        BitmapCanvas empty;
+        QVERIFY(!empty.ensureCovers(QRectF(0, 0, 1e6, 1e6)));
+        QVERIFY(empty.isNull());
+    }
+
+    void fillRegionFarApartIsBounded()
+    {
+        QPainterPath a, b;
+        a.addRect(0, 0, 10, 10);
+        b.addRect(2e6, 2e6, 10, 10);
+        const geom::FillResult r
+            = geom::computeFillRegion({ a, b }, {}, QPointF(1e6, 1e6), 0, 2048);
+        QVERIFY(!r.ok || !r.path.isEmpty()); // returns, no multi-GB allocation
+    }
+
+    void cancelOnEmptyCellLeavesNoRedo()
+    {
+        Document doc;
+        QVERIFY(!doc.currentLayer()->drawingAt(doc.currentFrame()));
+        const int count = doc.undoStack()->count();
+        DrawingEdit edit(&doc);
+        QVERIFY(edit.begin());
+        edit.cancel();
+        QVERIFY(!doc.undoStack()->canRedo());
+        QCOMPARE(doc.undoStack()->count(), count);
+    }
+
+    void stageScaleNeverZero()
+    {
+        Document doc;
+        doc.modifyTransform(doc.currentLayer()->uid, QStringLiteral("t"),
+            [](LayerTransform &t) {
+                t.channel(Channel::ScaleX).setValue(0, 0.0, false);
+                t.channel(Channel::ScaleY).setValue(0, 0.0, false);
+            });
+        DrawingEdit edit(&doc);
+        QVERIFY(edit.begin());
+        const double s = edit.stageScale();
+        QVERIFY(s > 0);
+        QVERIFY(std::isfinite(30.0 / s));
+        edit.cancel();
+    }
+
+    void noteTextSplitsLines()
+    {
+        const FillRegion one = noteart::textFill({ 0, 50 }, QStringLiteral("ab"), 20, 1);
+        const FillRegion two = noteart::textFill({ 0, 50 }, QStringLiteral("ab\ncd"), 20, 1);
+        QVERIFY(two.path.boundingRect().height() > one.path.boundingRect().height() * 1.5);
+    }
+
+    void toolSwitchCommitsPolyline()
+    {
+        Document doc;
+        ToolManager tm(&doc, nullptr);
+        tm.setCurrentTool(QStringLiteral("polyline"));
+        auto *poly = tm.currentTool();
+        QCOMPARE(poly->id(), QStringLiteral("polyline"));
+        poly->press(ev(0, 0));
+        poly->release(ev(0, 0));
+        poly->press(ev(50, 0));
+        poly->release(ev(50, 0));
+        poly->press(ev(50, 50));
+        poly->release(ev(50, 50));
+        tm.setCurrentTool(QStringLiteral("brush"));
+        Drawing *d = doc.currentLayer()->drawingAt(doc.currentFrame());
+        QVERIFY(d);
+        QVERIFY(!d->layer(doc.currentArtLayer()).strokes.isEmpty());
+    }
+
+    void springLoadNotArmedByToolbarClick()
+    {
+        Document doc;
+        ToolManager tm(&doc, nullptr);
+        QWidget parent;
+        tm.createActions(&parent);
+        tm.setCurrentTool(QStringLiteral("brush"));
+        Tool *target = nullptr;
+        for (Tool *t : tm.tools())
+            if (t->id() != QLatin1String("brush") && tm.actionFor(t->id())
+                && !tm.actionFor(t->id())->shortcut().isEmpty()
+                && tm.actionFor(t->id())->shortcut().count() == 1) {
+                target = t;
+                break;
+            }
+        QVERIFY(target);
+        tm.actionFor(target->id())->trigger(); // mouse-style activation, no key press
+        QCOMPARE(tm.currentTool(), target);
+        QTest::qWait(400);
+        const int key = tm.actionFor(target->id())->shortcut()[0].key();
+        QKeyEvent rel(QEvent::KeyRelease, key, Qt::NoModifier);
+        QApplication::sendEvent(&parent, &rel);
+        QCOMPARE(tm.currentTool(), target);
+    }
+};
+
+QTEST_MAIN(TestToolsFixes)
+#include "tst_tools_fixes.moc"

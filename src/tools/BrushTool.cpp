@@ -137,6 +137,8 @@ void BrushTool::paintDab(const StrokePoint &local)
         0.5, maxSize * (m_settings.minSizeRatio + (1.0 - m_settings.minSizeRatio) * pressure));
     const double r = size / 2.0;
     art.bitmap.ensureCovers(QRectF(local.pos - QPointF(r + 2, r + 2), QSizeF(size + 4, size + 4)));
+    if (art.bitmap.isNull())
+        return;
 
     const ColorId colorId = document()->currentColor();
     QColor c = document()->scene().palettes.colorOf(colorId);

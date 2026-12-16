@@ -165,7 +165,10 @@ FillRegion textFill(const QPointF &pos, const QString &text, double pixelSize, C
     QFont font;
     font.setPixelSize(std::max(1, int(std::lround(pixelSize))));
     font.setBold(bold);
-    f.path.addText(pos, font, text);
+    const QFontMetricsF fm(font);
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (int i = 0; i < lines.size(); ++i)
+        f.path.addText(pos + QPointF(0, i * fm.lineSpacing()), font, lines[i]);
     return f;
 }
 

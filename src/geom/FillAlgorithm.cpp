@@ -256,11 +256,15 @@ FillResult computeFillRegion(const QVector<QPainterPath> &boundaries,
     bounds.adjust(-margin, -margin, margin, margin);
 
     const double maxDim = std::max(bounds.width(), bounds.height());
-    const double scale = std::clamp(double(maxResolution) / maxDim, 0.05, 4.0);
+    const double scale = std::clamp(double(maxResolution) / maxDim, 1e-6, 4.0);
     const int w = std::max(8, int(std::ceil(bounds.width() * scale)));
     const int h = std::max(8, int(std::ceil(bounds.height() * scale)));
 
     QImage img(w, h, QImage::Format_Grayscale8);
+    if (img.isNull()) {
+        result.error = tr("The area is too large to fill.");
+        return result;
+    }
     img.fill(0);
     QTransform toImg;
     toImg.scale(scale, scale);

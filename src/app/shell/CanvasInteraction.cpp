@@ -278,7 +278,10 @@ bool CanvasInteraction::handlePointer(QEvent *event, const QPointF &pos, Qt::Mou
     if (press) {
         if (button == Qt::LeftButton && m_drag == Drag::None && !m_radial->isOpen()) {
             const bool ctrlAlt = (mods & Qt::ControlModifier) && (mods & Qt::AltModifier);
-            if (ctrlAlt) {
+            // Only claim Ctrl+Alt+drag when the tool has a size/opacity to change; otherwise
+            // let CanvasView rotate the canvas.
+            Tool *cur = m_tools->currentTool();
+            if (ctrlAlt && (quickresize::sizeOf(cur) || quickresize::opacityOf(cur))) {
                 beginDrag((mods & Qt::ShiftModifier) ? Drag::Opacity : Drag::Size, pos);
                 return consume();
             }
