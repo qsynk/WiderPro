@@ -1,12 +1,13 @@
 #pragma once
 
+#include <QDockWidget>
 #include <QHash>
+#include <QMainWindow>
+#include <QPointer>
 #include <QStringList>
 #include <QToolBar>
 #include <Qt>
 
-class QDockWidget;
-class QMainWindow;
 class QSettings;
 class QToolButton;
 
@@ -23,6 +24,7 @@ class PanelStrip : public QToolBar {
 public:
     PanelStrip(QMainWindow *window, Qt::DockWidgetArea side,
         const QHash<QString, QDockWidget *> *docks, QSettings *settings, QWidget *parent = nullptr);
+    ~PanelStrip() override;
 
     Qt::DockWidgetArea side() const { return m_side; }
     QStringList panelIds() const { return m_ids; }
@@ -42,10 +44,14 @@ private:
     void refreshIcons();
     void save();
     bool dockShown(const QString &id) const;
+    QDockWidget *dock(const QString &id) const { return m_docks.value(id); }
 
-    QMainWindow *m_window;
+    // Weak pointers: the strip, the window and the docks are torn down in an
+    // order we do not control, and docks report visibility changes while the
+    // window closes. The dock hash passed in is copied, never kept.
+    QPointer<QMainWindow> m_window;
     Qt::DockWidgetArea m_side;
-    const QHash<QString, QDockWidget *> *m_docks;
+    QHash<QString, QPointer<QDockWidget>> m_docks;
     QSettings *m_settings;
     QStringList m_ids;
     QHash<QString, QToolButton *> m_buttons;

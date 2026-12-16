@@ -10,6 +10,8 @@
 #include <QSettings>
 #include <QToolButton>
 
+#include <utility>
+
 namespace wp {
 
 namespace {
@@ -39,9 +41,13 @@ PanelStrip::PanelStrip(QMainWindow *window, Qt::DockWidgetArea side,
     : QToolBar(parent ? parent : window)
     , m_window(window)
     , m_side(side)
-    , m_docks(docks)
     , m_settings(settings)
 {
+    if (docks)
+        for (auto it = docks->cbegin(); it != docks->cend(); ++it)
+            if (it.value())
+                m_docks.insert(it.key(), it.value());
+
     const bool right = side == Qt::RightDockWidgetArea;
     setObjectName(right ? QStringLiteral("panelStripRight") : QStringLiteral("panelStripLeft"));
     setWindowTitle(right ? tr("Right panels") : tr("Left panels"));
@@ -60,7 +66,7 @@ PanelStrip::PanelStrip(QMainWindow *window, Qt::DockWidgetArea side,
     addSeparator();
 
     for (const PanelInfo &info : PanelRegistry::panels()) {
-        if (info.area != side || !m_docks->contains(info.id))
+        if (info.area != side || !m_docks.contains(info.id))
             continue;
         m_ids << info.id;
         auto *b = new QToolButton(this);
@@ -72,8 +78,7 @@ PanelStrip::PanelStrip(QMainWindow *window, Qt::DockWidgetArea side,
         connect(b, &QToolButton::clicked, this, [this, id]() { togglePanel(id); });
         m_buttons.insert(id, b);
         addWidget(b);
-        QDockWidget *dock = m_docks->value(id);
-        connect(dock, &QDockWidget::visibilityChanged, this, [this](bool) { syncButtons(); });
+        connect(dock(id), &QDockWidget::visibilityChanged, this, [this](bool) { syncButtons(); });
     }
     refreshIcons();
     connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this,
@@ -81,10 +86,22 @@ PanelStrip::PanelStrip(QMainWindow *window, Qt::DockWidgetArea side,
     syncButtons();
 }
 
+PanelStrip::~PanelStrip()
+{
+    // Our buttons die in ~QWidget, before ~QObject drops the connections:
+    // ignore any dock visibility change that arrives in between.
+    m_busy = true;
+    for (const QPointer<QDockWidget> &d : std::as_const(m_docks))
+        if (d)
+            disconnect(d, nullptr, this, nullptr);
+}
+
 bool PanelStrip::dockShown(const QString &id) const
 {
-    QDockWidget *d = m_docks->value(id);
-    return d && d->isVisibleTo(m_window) && !d->isHidden();
+    QDockWidget *d = dock(id);
+    if (!d || d->isHidden())
+        return false;
+    return m_window ? d->isVisibleTo(m_window) : d->isVisible();
 }
 
 void PanelStrip::refreshIcons()
@@ -130,7 +147,7 @@ void PanelStrip::syncButtons()
 
 void PanelStrip::togglePanel(const QString &id)
 {
-    QDockWidget *d = m_docks->value(id);
+    QDockWidget *d = dock(id);
     if (!d)
         return;
     if (dockShown(id)) {
@@ -152,13 +169,13 @@ void PanelStrip::setCollapsed(bool collapsed)
         for (const QString &id : m_ids)
             if (dockShown(id)) {
                 m_stash << id;
-                m_docks->value(id)->hide();
+                dock(id)->hide();
             }
         m_collapsed = true;
     } else {
         m_collapsed = false;
         for (const QString &id : m_stash)
-            if (QDockWidget *d = m_docks->value(id)) {
+            if (QDockWidget *d = dock(id)) {
                 d->show();
                 d->raise();
             }
@@ -190,7 +207,7 @@ void PanelStrip::restoreCollapsed()
     const QStringList stash = m_settings->value(key + QStringLiteral("/stash")).toStringList();
     m_busy = true;
     for (const QString &id : m_ids)
-        if (QDockWidget *d = m_docks->value(id))
+        if (QDockWidget *d = dock(id))
             d->hide();
     m_busy = false;
     m_collapsed = true;
