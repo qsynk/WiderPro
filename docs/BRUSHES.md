@@ -5,6 +5,13 @@ brushes the artist can make, tweak, import and share. Clip Studio Paint's
 sub-tools are the reference for the workflow (groups of presets with stroke
 previews, a detail editor, pen pressure calibration).
 
+Status (December 2026): the engine, the 44 built-in brushes, `.abr`
+import, the Brush/Eraser tools on presets, the Brushes panel and Brush
+Settings editor, the tool sliders and Pen Pressure Settings are in.
+Remaining ideas: end taper on raster strokes (needs the stroke end),
+textured vector strokes, Clip Studio `.sut` import, a tip mask cache for
+very long strokes.
+
 ## Pieces
 
 | Piece | Where | What |

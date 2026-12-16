@@ -41,10 +41,32 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
   instant pan/zoom; see `docs/PERF-PLAN.md`.
 - **Icons**: every tool and action redrawn, each with an active state.
 
+## Delivered: brushes, pen pressure and Clip Studio-style UI (December 2026)
+
+- **Brush engine** (`docs/BRUSHES.md`): presets with round or image tips,
+  canvas-space paper grain, flow vs. opacity ceiling (per-stroke coverage),
+  scatter, colour jitter, smudge, blur, behind and erase; size, opacity,
+  flow, tip roundness and grain follow pen pressure, speed, tilt, barrel
+  rotation, stroke direction, random or fade through editable curves.
+  Vector art gets the same dynamics as variable-width strokes with tapers.
+- **44 built-in brushes** in 9 groups (pens, pencils/charcoal/chalk, ink &
+  markers, paint, watercolor, airbrush, blend, eraser, decoration), all
+  generated in code; `.wpbrush` presets; Photoshop `.abr` import.
+- **Pen pressure**: multi-point pressure curve, File > Pen Pressure
+  Settings with draw-to-calibrate, Windows Ink / Wintab choice; tilt,
+  rotation and timestamps reach the brushes.
+- **Clip Studio-style UI**: Brushes panel with live stroke previews next to
+  the tool rail, Brush Settings editor, vertical size/opacity sliders,
+  Navigator, collapsible panel strips.
+- **Audit**: an external audit and our review were verified with tests and
+  fixed across tools, file parsers, timesheet, effects and UI.
+
 ## Next (in order)
 
 1. Audio tracks, waveform, scrubbing and lip-sync (feeds the timesheet's
-   dialogue and mouth-shape columns).
+   dialogue and mouth-shape columns; Clip Studio's "Audio scrubbing").
+   Material library panel (textures, image materials, brush tips) and
+   textured vector brushes.
 2. Node compositing view on top of the satsuei effects (Chapter 7–8).
 3. GPU rendering backend (Qt RHI) — see `docs/PERF-PLAN.md` step 6.
 4. Rigging: deformers, IK, constraints (Chapter 6); vector morphing.
