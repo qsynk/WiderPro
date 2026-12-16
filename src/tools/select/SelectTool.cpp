@@ -60,7 +60,22 @@ bool SelectTool::currentIsBitmap() const
     Layer *l = document()->currentLayer();
     if (!l || !l->isDrawingLayer())
         return false;
-    return l->artMode[size_t(int(document()->currentArtLayer()))] == ArtMode::Bitmap;
+    return sel::currentArtMode(document()) == ArtMode::Bitmap;
+}
+
+ArtContent &SelectTool::editArt(DrawingEdit &edit, ArtLayer a) const
+{
+    // With a sub-layer selected the selection lives in the current art layer's
+    // slot and maps to the sub-layer content (edit.art()); other slots are unused.
+    if (document()->currentSubLayer()) {
+        static ArtContent unused;
+        if (a != document()->currentArtLayer()) {
+            unused = ArtContent();
+            return unused;
+        }
+        return edit.art();
+    }
+    return edit.art(a);
 }
 
 QVector<ArtLayer> SelectTool::candidateLayers() const
@@ -69,7 +84,10 @@ QVector<ArtLayer> SelectTool::candidateLayers() const
     Layer *l = document() ? document()->currentLayer() : nullptr;
     if (!l || !l->isDrawingLayer())
         return out;
-    if (m_settings.allArtLayers) {
+    if (document()->currentSubLayer()) {
+        if (sel::currentArtMode(document()) == ArtMode::Vector)
+            out.push_back(document()->currentArtLayer());
+    } else if (m_settings.allArtLayers) {
         for (ArtLayer a : kAllLayers)
             if (l->artMode[size_t(int(a))] == ArtMode::Vector)
                 out.push_back(a);
@@ -109,7 +127,7 @@ void SelectTool::refreshGizmo(bool resetPivot)
     } else {
         QRectF r;
         if (Drawing *d = document()->currentDrawing(); d && !m_sel.isEmpty())
-            r = sel::itemsBounds(*d, m_sel);
+            r = sel::itemsBounds(document(), *d, m_sel);
         if (r.isNull())
             m_gizmo.clear();
         else
@@ -144,6 +162,7 @@ void SelectTool::activate()
     connect(d, &Document::currentFrameChanged, this, &SelectTool::onContextChanged);
     connect(d, &Document::currentLayerChanged, this, &SelectTool::onContextChanged);
     connect(d, &Document::currentArtLayerChanged, this, &SelectTool::onContextChanged);
+    connect(d, &Document::currentSubLayerChanged, this, &SelectTool::onContextChanged);
     connect(d, &Document::documentReset, this, [this]() {
         m_mode = Mode::Idle;
         if (m_edit.isActive())
@@ -186,7 +205,7 @@ void SelectTool::onContextChanged()
     if (!m_settings.permanent) {
         m_sel.clear();
     } else if (Drawing *d = document() ? document()->currentDrawing() : nullptr) {
-        m_sel.prune(*d);
+        m_sel.prune(document(), *d);
     } else {
         m_sel.clear();
     }
@@ -200,7 +219,7 @@ void SelectTool::onDrawingChanged(Uid, const QString &)
         return;
     if (!currentIsBitmap()) {
         if (Drawing *d = document()->currentDrawing())
-            m_sel.prune(*d);
+            m_sel.prune(document(), *d);
         else
             m_sel.clear();
     }
@@ -466,7 +485,7 @@ void SelectTool::selectByPath(const QPainterPath &localArea, Qt::KeyboardModifie
     if (d) {
         const bool inv = document()->viewOptions().showInvisibleStrokes;
         for (ArtLayer a : candidateLayers()) {
-            const QSet<Uid> hit = sel::itemsInPath(d->layer(a), localArea, inv);
+            const QSet<Uid> hit = sel::itemsInPath(sel::slotArt(document(), *d, a), localArea, inv);
             for (Uid uid : hit) {
                 if (mods & Qt::ControlModifier)
                     m_sel.toggle(a, uid);
@@ -495,7 +514,7 @@ bool SelectTool::pickAndSelect(const ToolEvent &e)
     const QPointF local = toLocal.map(e.stagePos);
     const bool inv = document()->viewOptions().showInvisibleStrokes;
     for (ArtLayer a : candidateLayers()) {
-        const Uid uid = sel::pickAt(d->layer(a), local, tol, inv);
+        const Uid uid = sel::pickAt(sel::slotArt(document(), *d, a), local, tol, inv);
         if (!uid)
             continue;
         if (e.modifiers & Qt::ControlModifier) {
@@ -520,7 +539,7 @@ void SelectTool::selectAll()
         Drawing *d = document()->currentDrawing();
         if (!d)
             return;
-        const BitmapCanvas &bc = d->layer(document()->currentArtLayer()).bitmap;
+        const BitmapCanvas &bc = sel::currentArt(document(), *d).bitmap;
         if (bc.isNull())
             return;
         if (m_floating)
@@ -537,7 +556,7 @@ void SelectTool::selectAll()
     if (d) {
         const bool inv = document()->viewOptions().showInvisibleStrokes;
         for (ArtLayer a : candidateLayers()) {
-            const ArtContent &art = d->layer(a);
+            const ArtContent &art = sel::slotArt(document(), *d, a);
             for (const VectorStroke &s : art.strokes)
                 if (s.isValid() && (inv || s.type != StrokeType::Invisible))
                     m_sel.add(a, s.uid);
@@ -606,7 +625,7 @@ void SelectTool::applyDragDelta(const QTransform &stageDelta)
     const QTransform localD = m_edit.localToStage() * stageDelta * m_edit.stageToLocal();
     *m_edit.drawing() = m_orig;
     for (ArtLayer a : kAllLayers)
-        sel::transformItems(m_edit.art(a), m_sel.of(a), localD);
+        sel::transformItems(editArt(m_edit, a), m_sel.of(a), localD);
     m_edit.touch();
     requestRepaint();
 }
@@ -668,7 +687,7 @@ bool SelectTool::applyTransform(const QTransform &stageDelta, const QString &und
         const QSet<Uid> &ids = m_sel.of(a);
         if (ids.isEmpty())
             continue;
-        ArtContent &art = edit.art(a);
+        ArtContent &art = editArt(edit, a);
         for (const VectorStroke &s : art.strokes)
             touched += ids.contains(s.uid) ? 1 : 0;
         for (const FillRegion &f : art.fills)
@@ -764,7 +783,7 @@ bool SelectTool::deleteSelection()
         return true;
     }
     for (ArtLayer a : kAllLayers)
-        sel::removeItems(edit.art(a), m_sel.of(a));
+        sel::removeItems(editArt(edit, a), m_sel.of(a));
     edit.commit(tr("Delete"));
     m_sel.clear();
     m_pivotCustom = false;
@@ -790,7 +809,7 @@ bool SelectTool::copySelection()
     const QTransform toStage = localToStage();
     ArtContent out;
     for (ArtLayer a : candidateLayers()) {
-        const ArtContent items = sel::extractItems(d->layer(a), m_sel.of(a), toStage);
+        const ArtContent items = sel::extractItems(sel::slotArt(document(), *d, a), m_sel.of(a), toStage);
         out.fills += items.fills;
         out.strokes += items.strokes;
     }
@@ -798,7 +817,7 @@ bool SelectTool::copySelection()
     for (ArtLayer a : kAllLayers) {
         if (candidateLayers().contains(a) || m_sel.of(a).isEmpty())
             continue;
-        const ArtContent items = sel::extractItems(d->layer(a), m_sel.of(a), toStage);
+        const ArtContent items = sel::extractItems(sel::slotArt(document(), *d, a), m_sel.of(a), toStage);
         out.fills += items.fills;
         out.strokes += items.strokes;
     }
@@ -882,7 +901,7 @@ QImage SelectTool::regionImage(QRectF *localRect) const
     Drawing *d = document() ? document()->currentDrawing() : nullptr;
     if (!d || !m_hasRegion)
         return {};
-    const BitmapCanvas &bc = d->layer(document()->currentArtLayer()).bitmap;
+    const BitmapCanvas &bc = sel::currentArt(document(), *d).bitmap;
     if (bc.isNull())
         return {};
     const QTransform l2p = localToPixel(bc);
@@ -1083,7 +1102,7 @@ void SelectTool::paintOverlay(QPainter &p, const CanvasView &view)
             const QSet<Uid> &ids = m_sel.of(a);
             if (ids.isEmpty())
                 continue;
-            const ArtContent &art = d->layer(a);
+            const ArtContent &art = sel::slotArt(document(), *d, a);
             for (const VectorStroke &s : art.strokes) {
                 if (!ids.contains(s.uid))
                     continue;

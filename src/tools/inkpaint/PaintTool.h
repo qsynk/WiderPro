@@ -66,6 +66,7 @@ private:
     using Op = std::function<paintops::Result(
         Drawing &, ArtLayer, ArtMode, const QTransform &, double)>;
     bool apply(const Op &op, const QString &text);
+    ArtContent &targetArt(Drawing &d, ArtLayer art) const;
 
     Mode m_mode;
     QVector<QPointF> m_lasso; // Stage points

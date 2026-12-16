@@ -33,6 +33,8 @@ struct ItemSet {
     const QSet<Uid> &of(ArtLayer layer) const { return ids[size_t(int(layer))]; }
     // Drops uids that no longer exist in `drawing`.
     void prune(const Drawing &drawing);
+    // Same, but resolves slots through the selected sub-layer (see slotArt()).
+    void prune(const Document *doc, const Drawing &drawing);
 };
 
 // Region a stroke occupies (its outline; a thin band for invisible strokes).
@@ -64,6 +66,13 @@ QTransform currentLocalToStage(const Document *doc);
 // The art that edits go to: the current sub-layer's content when one is
 // selected, else the current art layer (matches DrawingEdit::art()).
 const ArtContent &currentArt(const Document *doc, const Drawing &d);
+// Content that selection slot `a` refers to. With a sub-layer selected the
+// selection lives in the slot of the current art layer and maps to the
+// sub-layer's content; every other slot is empty.
+const ArtContent &slotArt(const Document *doc, const Drawing &d, ArtLayer a);
+// Art mode of the content edits go to (sub-layer mode when one is selected).
+ArtMode currentArtMode(const Document *doc);
+QRectF itemsBounds(const Document *doc, const Drawing &drawing, const ItemSet &set);
 // Drawing coordinates -> pixel coordinates of a bitmap canvas.
 QTransform localToPixel(const BitmapCanvas &bc);
 
