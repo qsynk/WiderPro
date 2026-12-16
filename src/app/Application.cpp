@@ -105,6 +105,8 @@ int runApplication(int argc, char *argv[])
     const QStringList args = parser.positionalArguments();
     if (!args.isEmpty() && QFileInfo::exists(args.first()))
         window.openFile(args.first());
+    else
+        window.recoverUntitledAutosave();
 
     return app.exec();
 }

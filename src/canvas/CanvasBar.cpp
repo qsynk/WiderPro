@@ -99,12 +99,17 @@ CanvasBar::CanvasBar(Document *doc, CanvasView *canvas, QWidget *parent)
 
     m_zoom = new QComboBox(this);
     m_zoom->setEditable(true);
+    m_zoom->setInsertPolicy(QComboBox::NoInsert); // Typed values must not become list items
     m_zoom->setFixedWidth(80);
     m_zoom->setFixedHeight(26);
     for (int z : { 10, 25, 50, 75, 100, 150, 200, 400, 800 })
         m_zoom->addItem(QStringLiteral("%1%").arg(z), z / 100.0);
     connect(m_zoom, &QComboBox::activated, this,
-        [this](int i) { m_canvas->setZoom(m_zoom->itemData(i).toDouble()); });
+        [this](int i) {
+            const QVariant v = m_zoom->itemData(i);
+            if (v.isValid())
+                m_canvas->setZoom(v.toDouble());
+        });
     connect(m_zoom->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
         QString t = m_zoom->currentText();
         t.remove(QLatin1Char('%'));

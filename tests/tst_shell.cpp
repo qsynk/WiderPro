@@ -1,7 +1,11 @@
 // Universal shell: pages, command palette ranking, radial menu slots, cut
 // information, quick resize maths, scene presets and the brush options bar.
 
+#include "app/MainWindow.h"
 #include "app/shell/BarWidgets.h"
+#include "canvas/CanvasBar.h"
+#include "canvas/CanvasView.h"
+#include "io/ProjectIO.h"
 #include "app/shell/CanvasInteraction.h"
 #include "app/shell/CommandPalette.h"
 #include "app/shell/CutInfoDialog.h"
@@ -14,7 +18,12 @@
 #include "tools/BrushTool.h"
 #include "widgets/ClipBox.h"
 
+#include <QComboBox>
+#include <QLineEdit>
 #include <QDockWidget>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMainWindow>
@@ -403,6 +412,62 @@ private slots:
         QCOMPARE(chips.backgroundId(), b);
         QVERIFY(chips.swap());
         QCOMPARE(doc.currentColor(), b);
+    }
+
+    void zoomComboDoesNotInsertTypedValues()
+    {
+        Document doc;
+        CanvasView canvas(&doc);
+        CanvasBar bar(&doc, &canvas);
+        auto *combo = bar.findChild<QComboBox *>();
+        QVERIFY(combo);
+        const int count = combo->count();
+        combo->show();
+        combo->setFocus();
+        combo->lineEdit()->selectAll();
+        QTest::keyClicks(combo->lineEdit(), "137");
+        QTest::keyClick(combo->lineEdit(), Qt::Key_Return);
+        QCOMPARE(combo->count(), count);
+        QVERIFY(qAbs(canvas.zoom() - 1.37) < 1e-6);
+    }
+
+    void failedSaveAsKeepsPreviousPath()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MainWindow w;
+        const QString good = dir.filePath("a.wpro");
+        QVERIFY(w.saveAsPath(good));
+        QCOMPARE(w.document()->filePath(), good);
+        QTimer::singleShot(0, [] {
+            if (QWidget *m = QApplication::activeModalWidget())
+                m->close();
+        });
+        QTimer t;
+        t.setInterval(10);
+        QObject::connect(&t, &QTimer::timeout, [] {
+            if (QWidget *m = QApplication::activeModalWidget())
+                m->close();
+        });
+        t.start();
+        QVERIFY(!w.saveAsPath(dir.filePath("missing/dir/b.wpro")));
+        t.stop();
+        QCOMPARE(w.document()->filePath(), good);
+    }
+
+    void untitledAutosaveCanBeRecovered()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QDir().mkpath(QFileInfo(MainWindow::untitledAutosavePath()).absolutePath());
+        MainWindow w;
+        QVERIFY(io::saveScene(w.document()->scene(), MainWindow::untitledAutosavePath()));
+        QVERIFY(w.recoverUntitledAutosave(false));
+        QVERIFY(w.document()->filePath().isEmpty());
+        QVERIFY(w.document()->isModified());
+        QTemporaryDir dir;
+        QVERIFY(w.saveAsPath(dir.filePath("c.wpro")));
+        QVERIFY(!QFileInfo::exists(MainWindow::untitledAutosavePath()));
     }
 };
 

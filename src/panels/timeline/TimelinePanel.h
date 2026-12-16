@@ -113,6 +113,7 @@ private:
     QPointer<Document> m_doc;
     QPointer<PlaybackController> m_playback;
     QVector<Layer *> m_rows;
+    QHash<Uid, bool> m_shy; // Shy flags seen by the last rebuild (hide-shy only)
     bool m_hideShyApplied = false; // ViewOptions::hideShyLayers used by the last rebuild
     QHash<Uid, int> m_rowIndex;
     QScrollBar *m_vbar;

@@ -829,6 +829,7 @@ bool MainWindow::save()
     }
     m_doc->markSaved();
     QFile::remove(m_doc->filePath() + QStringLiteral(".autosave"));
+    QFile::remove(untitledAutosavePath());
     Preferences::instance()->addRecentFile(m_doc->filePath());
     WelcomeDialog::saveThumbnail(m_doc->scene(), m_doc->currentFrame(), m_doc->filePath());
     showStatus(tr("Saved %1").arg(QFileInfo(m_doc->filePath()).fileName()));
@@ -848,9 +849,49 @@ bool MainWindow::saveAs()
         return false;
     if (QFileInfo(path).suffix().isEmpty())
         path += QStringLiteral(".") + io::kProjectExtension;
+    return saveAsPath(path);
+}
+
+bool MainWindow::saveAsPath(const QString &path)
+{
+    const QString oldPath = m_doc->filePath();
     m_doc->setFilePath(path);
+    if (!save()) {
+        m_doc->setFilePath(oldPath);
+        return false;
+    }
     Preferences::instance()->setLastDirectory(QFileInfo(path).absolutePath());
-    return save();
+    return true;
+}
+
+QString MainWindow::untitledAutosavePath()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return QDir(dir).filePath(QStringLiteral("Untitled.%1.autosave").arg(io::kProjectExtension));
+}
+
+bool MainWindow::recoverUntitledAutosave(bool prompt)
+{
+    const QString backup = untitledAutosavePath();
+    if (!QFileInfo::exists(backup))
+        return false;
+    if (prompt
+        && QMessageBox::question(this, tr("Recover Autosave"),
+               tr("An autosaved copy of an unsaved scene was found. Open it?"))
+            != QMessageBox::Yes) {
+        QFile::remove(backup);
+        return false;
+    }
+    QString error;
+    std::unique_ptr<Scene> scene = io::loadScene(backup, &error);
+    if (!scene) {
+        QMessageBox::warning(this, tr("Open Scene"), tr("Could not open the autosave.\n%1").arg(error));
+        return false;
+    }
+    m_playback->stop();
+    m_doc->resetScene(std::move(scene));
+    m_doc->undoStack()->resetClean(); // Recovered content is unsaved
+    return true;
 }
 
 bool MainWindow::maybeSave()
@@ -871,12 +912,13 @@ void MainWindow::autosave()
         return;
     QString path = m_doc->filePath();
     if (path.isEmpty()) {
-        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        QDir().mkpath(dir);
-        path = QDir(dir).filePath(QStringLiteral("Untitled.%1").arg(io::kProjectExtension));
+        QDir().mkpath(QFileInfo(untitledAutosavePath()).absolutePath());
+        path = untitledAutosavePath();
+    } else {
+        path += QStringLiteral(".autosave");
     }
     QString error;
-    if (io::saveScene(m_doc->scene(), path + QStringLiteral(".autosave"), &error))
+    if (io::saveScene(m_doc->scene(), path, &error))
         showStatus(tr("Autosaved"), 1500);
 }
 
@@ -921,6 +963,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return;
     }
     m_playback->stop();
+    QFile::remove(untitledAutosavePath()); // Clean close: nothing left to recover
     m_tools->saveSettings();
     Preferences *prefs = Preferences::instance();
     prefs->setValue("window/geometry", saveGeometry());

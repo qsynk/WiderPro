@@ -51,6 +51,9 @@ public:
     void openDialog();
     bool save();
     bool saveAs();
+    bool saveAsPath(const QString &path); // Binds the document to path only if saving succeeds
+    static QString untitledAutosavePath();
+    bool recoverUntitledAutosave(bool prompt = true); // Offers the autosave of an unsaved scene
     bool maybeSave(); // Asks to save unsaved changes; false = cancelled
 
     // Pages and layout
@@ -85,7 +88,10 @@ private:
     void updateCutChip();
     void updateRecentMenu();
     void updateMenuStates(QMenu *menu);
+public:
     void autosave();
+
+private:
     QMenu *menuFor(const QString &path);
 
     Document *m_doc;

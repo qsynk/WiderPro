@@ -193,6 +193,18 @@ void Document::setLayerExpanded(Uid uid, bool expanded)
     }
 }
 
+void Document::setLayersExpanded(const QVector<Uid> &uids, bool expanded)
+{
+    bool changed = false;
+    for (Uid uid : uids)
+        if (Layer *l = m_scene->findLayer(uid); l && l->expanded != expanded) {
+            l->expanded = expanded;
+            changed = true;
+        }
+    if (changed)
+        emit layersChanged();
+}
+
 void Document::setCellSelection(const CellSelection &selection)
 {
     m_cells = selection;
