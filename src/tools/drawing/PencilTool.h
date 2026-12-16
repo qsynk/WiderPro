@@ -40,6 +40,11 @@ public:
     }
     double brushCursorSize() const override { return m_settings.size; }
 
+    bool hasBrushSize() const override { return true; }
+    double brushSize() const override { return m_settings.size; }
+    void setBrushSize(double size) override;
+    double brushSizeMaximum() const override { return 300; }
+
     void press(const ToolEvent &e) override;
     void move(const ToolEvent &e) override;
     void release(const ToolEvent &e) override;

@@ -1,31 +1,31 @@
 #pragma once
 
+#include "core/BrushPreset.h"
+#include "render/brush/RasterBrushStroke.h"
 #include "tools/Tool.h"
 #include "tools/ToolSupport.h"
 
+#include <QTimer>
+
+#include <memory>
+
 namespace wp {
 
-// Pressure-sensitive brush. On vector art layers it creates variable-width
-// Brush strokes (filled outlines that keep their palette colour id); on bitmap
-// art layers it paints soft round dabs into the pixel canvas.
-// Also the reference implementation for other drawing tools.
+// Brush on brush presets (BrushLibrary, group of the "brush" tool). Bitmap art
+// is painted by the raster brush engine (tips, textures, smudge, blur...);
+// vector art gets variable-width Brush strokes built from the same preset
+// dynamics. Size and opacity live in the preset, as in Clip Studio Paint:
+// changing them changes the preset (saved a moment later).
 class BrushTool : public Tool {
     Q_OBJECT
 
 public:
     struct Settings {
-        double maxSize = 8.0; // Stage units (pixels at 100%)
-        double minSizeRatio = 0.15; // Width at zero pressure, as a fraction of maxSize
-        bool pressureSize = true;
-        bool pressureOpacity = false; // Bitmap only
-        double opacity = 1.0;
-        double hardness = 0.8; // Bitmap only
-        double spacing = 0.15; // Bitmap dab spacing, fraction of size
-        double smoothing = 0.3; // Post-stroke smoothing 0..1
-        int stabilizerMode = 1; // Stabilizer::Mode
-        double stabilizerAmount = 0.25;
-        bool drawBehind = false; // New strokes go under existing art
+        bool drawBehind = false; // New vector strokes go under existing art
     };
+
+    BrushTool();
+    ~BrushTool() override;
 
     QString id() const override { return QStringLiteral("brush"); }
     QString name() const override { return tr("Brush"); }
@@ -34,11 +34,21 @@ public:
     QKeySequence defaultShortcut() const override { return QKeySequence(QStringLiteral("Alt+B")); }
     QString description() const override
     {
-        return tr(
-            "Pressure-sensitive brush. Vector strokes on vector art, soft paint on bitmap art.");
+        return tr("Pressure and tilt sensitive brush with presets. Vector strokes on vector art, "
+                  "textured paint on bitmap art.");
     }
-    double brushCursorSize() const override { return m_settings.maxSize; }
+    double brushCursorSize() const override { return preset().size; }
 
+    bool hasBrushSize() const override { return true; }
+    double brushSize() const override { return preset().size; }
+    void setBrushSize(double size) override;
+    double brushSizeMaximum() const override { return 300; }
+    bool hasBrushOpacity() const override { return true; }
+    double brushOpacity() const override { return preset().opacity; }
+    void setBrushOpacity(double opacity) override;
+
+    void activate() override;
+    void deactivate() override;
     void press(const ToolEvent &e) override;
     void move(const ToolEvent &e) override;
     void release(const ToolEvent &e) override;
@@ -51,19 +61,36 @@ public:
 
     Settings &settings() { return m_settings; }
 
+    // The preset being drawn with (including edits not yet saved).
+    const BrushPreset &preset() const;
+    // Changes the current preset's settings; saved to the library shortly.
+    void editPreset(const std::function<void(BrushPreset &)> &change);
+    // Writes pending preset edits to the library now.
+    void flushPreset();
+    // Opens the brush editor (command "brush.editSettings", if present).
+    void openBrushSettings();
+
 private:
+    void reloadPreset();
+    void notifyOptions(); // Debounced optionsChanged (for the tool's own sliders)
     void addPoints(const QVector<StrokePoint> &stagePoints);
-    void paintDab(const StrokePoint &local);
+    PenSample sampleFor(const StrokePoint &stage) const;
     void finishVector();
-    VectorStroke makeStroke(const QVector<StrokePoint> &localPoints) const;
+    BrushPreset activePreset() const; // Preset with the tool's overrides (draw behind)
 
     Settings m_settings;
+    mutable BrushPreset m_preset;
+    mutable bool m_loaded = false;
+    QTimer m_saveTimer;
+    QTimer m_notifyTimer;
     DrawingEdit m_edit;
     Stabilizer m_stabilizer;
-    QVector<StrokePoint> m_stagePoints; // Stroke in progress (stage coordinates)
+    std::unique_ptr<RasterBrushStroke> m_raster;
+    BrushPreset m_strokePreset; // Preset frozen for the running stroke
+    QVector<PenSample> m_stageSamples; // Vector stroke in progress (stage coordinates)
     QPointF m_strokeStartStage;
-    double m_dabDistance = 0;
-    QPointF m_lastDabLocal;
+    float m_rotation = 0;
+    qint64 m_timeMs = 0;
     bool m_bitmap = false;
     bool m_active = false;
 };

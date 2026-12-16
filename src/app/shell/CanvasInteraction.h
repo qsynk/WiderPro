@@ -8,6 +8,8 @@
 
 class QSettings;
 
+#include <optional>
+
 namespace wp {
 
 class CanvasView;
@@ -25,10 +27,13 @@ namespace quickresize {
     double dragSize(double startSize, double dx);
     // New opacity (0.01..1) after dragging `dx` pixels; 200 px cover the range.
     double dragOpacity(double startOpacity, double dx);
-    // Pointers into the settings of the tools that have a size / opacity
-    // (brush, pencil, eraser; opacity: brush). Null when the tool has none.
-    double *sizeOf(Tool *tool);
-    double *opacityOf(Tool *tool);
+    // Current size / opacity of a tool through its brush API (Tool::hasBrushSize,
+    // hasBrushOpacity); nullopt when the tool has none.
+    std::optional<double> sizeOf(Tool *tool);
+    std::optional<double> opacityOf(Tool *tool);
+    // Sets them (clamped by the tool).
+    void setSize(Tool *tool, double size);
+    void setOpacity(Tool *tool, double opacity);
 } // namespace quickresize
 
 // Canvas gestures implemented as an event filter on the CanvasView:

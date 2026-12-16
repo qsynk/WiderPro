@@ -3,10 +3,7 @@
 #include "app/Theme.h"
 #include "app/shell/RadialMenu.h"
 #include "canvas/CanvasView.h"
-#include "tools/BrushTool.h"
 #include "tools/ToolManager.h"
-#include "tools/drawing/EraserTool.h"
-#include "tools/drawing/PencilTool.h"
 
 #include <QCursor>
 #include <QEvent>
@@ -34,22 +31,30 @@ namespace quickresize {
         return std::clamp(startOpacity + dx / 200.0, 0.01, 1.0);
     }
 
-    double *sizeOf(Tool *tool)
+    std::optional<double> sizeOf(Tool *tool)
     {
-        if (auto *b = qobject_cast<BrushTool *>(tool))
-            return &b->settings().maxSize;
-        if (auto *p = qobject_cast<PencilTool *>(tool))
-            return &p->settings().size;
-        if (auto *e = qobject_cast<EraserTool *>(tool))
-            return &e->settings().size;
-        return nullptr;
+        if (tool && tool->hasBrushSize())
+            return tool->brushSize();
+        return std::nullopt;
     }
 
-    double *opacityOf(Tool *tool)
+    std::optional<double> opacityOf(Tool *tool)
     {
-        if (auto *b = qobject_cast<BrushTool *>(tool))
-            return &b->settings().opacity;
-        return nullptr;
+        if (tool && tool->hasBrushOpacity())
+            return tool->brushOpacity();
+        return std::nullopt;
+    }
+
+    void setSize(Tool *tool, double size)
+    {
+        if (tool && tool->hasBrushSize())
+            tool->setBrushSize(std::clamp(size, kMinSize, std::min(kMaxSize, tool->brushSizeMaximum())));
+    }
+
+    void setOpacity(Tool *tool, double opacity)
+    {
+        if (tool && tool->hasBrushOpacity())
+            tool->setBrushOpacity(std::clamp(opacity, 0.01, 1.0));
     }
 
 } // namespace quickresize
@@ -208,11 +213,9 @@ void CanvasInteraction::beginDrag(Drag kind, const QPointF &pos)
     m_dragStart = pos;
     m_dragTool = m_tools->currentTool();
     if (kind == Drag::Size) {
-        const double *v = quickresize::sizeOf(m_dragTool);
-        m_dragValue = v ? *v : 0;
+        m_dragValue = quickresize::sizeOf(m_dragTool).value_or(0);
     } else if (kind == Drag::Opacity) {
-        const double *v = quickresize::opacityOf(m_dragTool);
-        m_dragValue = v ? *v : 0;
+        m_dragValue = quickresize::opacityOf(m_dragTool).value_or(0);
     } else if (kind == Drag::Rotate) {
         m_dragValue = m_canvas->rotation();
         const QPointF c(m_canvas->width() / 2.0, m_canvas->height() / 2.0);
@@ -226,19 +229,21 @@ void CanvasInteraction::updateDrag(const QPointF &pos, Qt::KeyboardModifiers)
     const double dx = pos.x() - m_dragStart.x();
     switch (m_drag) {
     case Drag::Size:
-        if (double *v = quickresize::sizeOf(m_dragTool)) {
-            *v = quickresize::dragSize(m_dragValue, dx);
-            m_overlay->setFeedback(m_dragStart, *v * m_canvas->viewScale(),
-                tr("Size  %1 px").arg(*v, 0, 'f', *v < 10 ? 1 : 0), -1);
+        if (quickresize::sizeOf(m_dragTool)) {
+            quickresize::setSize(m_dragTool, quickresize::dragSize(m_dragValue, dx));
+            const double v = quickresize::sizeOf(m_dragTool).value_or(0);
+            m_overlay->setFeedback(m_dragStart, v * m_canvas->viewScale(),
+                tr("Size  %1 px").arg(v, 0, 'f', v < 10 ? 1 : 0), -1);
             m_dragTool->requestRepaint();
         }
         break;
     case Drag::Opacity:
-        if (double *v = quickresize::opacityOf(m_dragTool)) {
-            *v = quickresize::dragOpacity(m_dragValue, dx);
-            double *size = quickresize::sizeOf(m_dragTool);
-            m_overlay->setFeedback(m_dragStart, (size ? *size : 20.0) * m_canvas->viewScale(),
-                tr("Opacity  %1 %").arg(std::lround(*v * 100)), *v);
+        if (quickresize::opacityOf(m_dragTool)) {
+            quickresize::setOpacity(m_dragTool, quickresize::dragOpacity(m_dragValue, dx));
+            const double v = quickresize::opacityOf(m_dragTool).value_or(1);
+            const double size = quickresize::sizeOf(m_dragTool).value_or(20.0);
+            m_overlay->setFeedback(m_dragStart, size * m_canvas->viewScale(),
+                tr("Opacity  %1 %").arg(std::lround(v * 100)), v);
             m_dragTool->requestRepaint();
         }
         break;

@@ -1,25 +1,170 @@
 #include "tools/BrushTool.h"
 
-#include "app/Preferences.h"
+#include "app/ActionManager.h"
+#include "app/Theme.h"
 #include "app/shell/BarWidgets.h"
 #include "canvas/CanvasView.h"
+#include "core/BrushLibrary.h"
+#include "geom/BrushVectorStroke.h"
 #include "geom/StrokeGeometry.h"
 #include "guides/GuideMath.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
 #include "widgets/OptionsForm.h"
 
+#include <QAction>
 #include <QHBoxLayout>
-#include <QLineF>
+#include <QMenu>
 #include <QPainter>
-#include <QRadialGradient>
+#include <QPushButton>
 #include <QToolButton>
 
+#include <algorithm>
 #include <cmath>
 
 namespace wp {
 
 WP_REGISTER_TOOL(BrushTool)
+
+namespace {
+
+const QString kToolId = QStringLiteral("brush");
+const QString kFallbackGroup = QString::fromLatin1(brushgroup::Pen);
+
+bool needsBitmap(BrushBlend b)
+{
+    return b == BrushBlend::Smudge || b == BrushBlend::Blur || b == BrushBlend::Erase;
+}
+
+} // namespace
+
+BrushTool::BrushTool()
+{
+    m_saveTimer.setSingleShot(true);
+    m_saveTimer.setInterval(400);
+    connect(&m_saveTimer, &QTimer::timeout, this, &BrushTool::flushPreset);
+    m_notifyTimer.setSingleShot(true);
+    m_notifyTimer.setInterval(300);
+    connect(&m_notifyTimer, &QTimer::timeout, this, &Tool::optionsChanged);
+
+    BrushLibrary *lib = BrushLibrary::instance();
+    connect(lib, &BrushLibrary::currentPresetChanged, this, [this](const QString &tool, const QString &) {
+        if (tool == kToolId) {
+            reloadPreset();
+            emit optionsChanged();
+            requestRepaint();
+        }
+    });
+    connect(lib, &BrushLibrary::presetChanged, this, [this](const QString &id) {
+        if (m_loaded && id == m_preset.id && !m_saveTimer.isActive()) {
+            reloadPreset();
+            emit optionsChanged();
+            requestRepaint();
+        }
+    });
+    connect(lib, &BrushLibrary::presetsChanged, this, [this]() {
+        if (!m_saveTimer.isActive()) {
+            reloadPreset();
+            emit optionsChanged();
+        }
+    });
+}
+
+BrushTool::~BrushTool() = default;
+
+void BrushTool::reloadPreset()
+{
+    BrushLibrary *lib = BrushLibrary::instance();
+    const BrushPreset *p = lib->preset(lib->currentPresetId(kToolId, kFallbackGroup));
+    m_preset = p ? *p : BrushPreset::defaultPen();
+    m_loaded = true;
+}
+
+const BrushPreset &BrushTool::preset() const
+{
+    if (!m_loaded) {
+        BrushLibrary *lib = BrushLibrary::instance();
+        const BrushPreset *p = lib->preset(lib->currentPresetId(kToolId, kFallbackGroup));
+        m_preset = p ? *p : BrushPreset::defaultPen();
+        m_loaded = true;
+    }
+    return m_preset;
+}
+
+void BrushTool::editPreset(const std::function<void(BrushPreset &)> &change)
+{
+    preset(); // Make sure it is loaded
+    change(m_preset);
+    m_saveTimer.start();
+    requestRepaint();
+}
+
+void BrushTool::flushPreset()
+{
+    m_saveTimer.stop();
+    if (!m_loaded)
+        return;
+    BrushLibrary *lib = BrushLibrary::instance();
+    if (lib->preset(m_preset.id))
+        lib->updatePreset(m_preset);
+}
+
+void BrushTool::notifyOptions()
+{
+    m_notifyTimer.start();
+}
+
+void BrushTool::setBrushSize(double size)
+{
+    const double v = std::clamp(size, 0.5, brushSizeMaximum());
+    editPreset([v](BrushPreset &p) { p.size = v; });
+    emit optionsChanged();
+}
+
+void BrushTool::setBrushOpacity(double opacity)
+{
+    const double v = std::clamp(opacity, 0.01, 1.0);
+    editPreset([v](BrushPreset &p) { p.opacity = v; });
+    emit optionsChanged();
+}
+
+void BrushTool::openBrushSettings()
+{
+    if (QAction *a = ActionManager::instance()->action(QStringLiteral("brush.editSettings")))
+        a->trigger();
+    else
+        showMessage(tr("The brush editor is not available."));
+}
+
+void BrushTool::activate()
+{
+    reloadPreset();
+}
+
+void BrushTool::deactivate()
+{
+    flushPreset();
+}
+
+BrushPreset BrushTool::activePreset() const
+{
+    BrushPreset p = preset();
+    if (m_settings.drawBehind && p.blend == BrushBlend::Normal)
+        p.blend = BrushBlend::Behind;
+    return p;
+}
+
+PenSample BrushTool::sampleFor(const StrokePoint &stage) const
+{
+    PenSample s;
+    s.pos = stage.pos;
+    s.pressure = stage.pressure;
+    s.tiltX = stage.tiltX;
+    s.tiltY = stage.tiltY;
+    s.rotation = m_rotation;
+    s.timeMs = m_timeMs;
+    return s;
+}
 
 void BrushTool::press(const ToolEvent &e)
 {
@@ -31,6 +176,8 @@ void BrushTool::press(const ToolEvent &e)
         toolManager()->currentTool()->press(e);
         return;
     }
+    if (m_active)
+        cancel();
     m_edit.setDocument(document());
     QString error;
     if (!m_edit.begin(&error)) {
@@ -38,49 +185,79 @@ void BrushTool::press(const ToolEvent &e)
         return;
     }
     m_bitmap = m_edit.artMode() == ArtMode::Bitmap;
+    m_strokePreset = activePreset();
+    if (!m_bitmap && needsBitmap(m_strokePreset.blend)) {
+        m_edit.cancel();
+        showMessage(tr("\"%1\" works on bitmap art. Switch the layer to bitmap art or pick "
+                       "another brush.")
+                        .arg(m_strokePreset.name));
+        return;
+    }
     m_active = true;
-    m_stagePoints.clear();
+    m_stageSamples.clear();
     m_strokeStartStage = snapToGrid(*document(), e.stagePos);
+    m_rotation = e.rotation;
+    m_timeMs = e.timestampMs;
 
     StrokePoint first;
     first.pos = m_strokeStartStage;
-    first.pressure = m_settings.pressureSize ? e.pressure : 1.0f;
+    first.pressure = e.pressure;
     first.tiltX = e.tiltX;
     first.tiltY = e.tiltY;
-    m_stabilizer.setMode(Stabilizer::Mode(m_settings.stabilizerMode));
-    m_stabilizer.setAmount(m_settings.stabilizerAmount);
+    m_stabilizer.setMode(Stabilizer::Mode(m_strokePreset.stabilizerMode));
+    m_stabilizer.setAmount(m_strokePreset.stabilizerAmount);
     m_stabilizer.begin(first, canvas() ? 1.0 / canvas()->viewScale() : 1.0);
-    m_dabDistance = 0;
-    m_lastDabLocal = m_edit.toLocal(first.pos);
-    addPoints({ first });
+
+    if (m_bitmap) {
+        const QColor color = document()->scene().palettes.colorOf(document()->currentColor());
+        m_raster = std::make_unique<RasterBrushStroke>(
+            m_strokePreset, color, 1.0 / std::max(1e-6, m_edit.stageScale()));
+        PenSample s = sampleFor(first);
+        s.pos = m_edit.toLocal(first.pos);
+        m_raster->begin(m_edit.art().bitmap, s);
+        if (!m_raster->takeChangedRect().isEmpty())
+            m_edit.touch();
+    }
+    m_stageSamples.push_back(sampleFor(first));
+    requestRepaint();
 }
 
 void BrushTool::move(const ToolEvent &e)
 {
     if (!m_active)
         return;
+    m_rotation = e.rotation;
+    m_timeMs = e.timestampMs;
     StrokePoint p;
     p.pos = e.stagePos;
     if (document()->viewOptions().alignWithGuides)
         p.pos = guides::constrain(document()->scene().guides, m_strokeStartStage, p.pos);
-    p.pressure = m_settings.pressureSize ? e.pressure : 1.0f;
+    p.pressure = e.pressure;
     p.tiltX = e.tiltX;
     p.tiltY = e.tiltY;
     addPoints(m_stabilizer.add(p));
 }
 
-void BrushTool::release(const ToolEvent &)
+void BrushTool::release(const ToolEvent &e)
 {
     if (!m_active)
         return;
+    m_rotation = e.rotation;
+    if (e.timestampMs > 0)
+        m_timeMs = e.timestampMs;
     addPoints(m_stabilizer.finish());
     m_active = false;
     if (m_bitmap) {
+        if (m_raster) {
+            m_raster->end();
+            m_raster->takeChangedRect();
+            m_raster.reset();
+        }
         m_edit.commit(tr("Paint"));
     } else {
         finishVector();
     }
-    m_stagePoints.clear();
+    m_stageSamples.clear();
     requestRepaint();
 }
 
@@ -88,8 +265,9 @@ void BrushTool::cancel()
 {
     if (m_active) {
         m_active = false;
+        m_raster.reset();
         m_edit.cancel();
-        m_stagePoints.clear();
+        m_stageSamples.clear();
         requestRepaint();
     }
 }
@@ -99,98 +277,31 @@ void BrushTool::addPoints(const QVector<StrokePoint> &pts)
     if (pts.isEmpty())
         return;
     for (const StrokePoint &p : pts) {
-        m_stagePoints.push_back(p);
-        if (m_bitmap) {
-            StrokePoint local = p;
-            local.pos = m_edit.toLocal(p.pos);
-            // Dabs every `spacing` of the brush size along the path.
-            const double size = std::max(0.5, m_settings.maxSize / m_edit.stageScale());
-            const double step = std::max(0.3, size * m_settings.spacing);
-            QLineF seg(m_lastDabLocal, local.pos);
-            double remaining = seg.length();
-            if (m_stagePoints.size() == 1) {
-                paintDab(local);
-                continue;
-            }
-            double t = step - m_dabDistance;
-            while (t <= remaining) {
-                StrokePoint dab = local;
-                dab.pos = seg.pointAt(t / std::max(remaining, 1e-9));
-                paintDab(dab);
-                t += step;
-            }
-            m_dabDistance = remaining - (t - step);
-            m_lastDabLocal = local.pos;
+        PenSample s = sampleFor(p);
+        m_stageSamples.push_back(s);
+        if (m_bitmap && m_raster) {
+            s.pos = m_edit.toLocal(p.pos);
+            m_raster->add(s);
         }
     }
-    if (m_bitmap)
+    if (m_bitmap && m_raster && !m_raster->takeChangedRect().isEmpty())
         m_edit.touch();
     requestRepaint();
 }
 
-void BrushTool::paintDab(const StrokePoint &local)
-{
-    ArtContent &art = m_edit.art();
-    const double maxSize = m_settings.maxSize / m_edit.stageScale();
-    const double pressure = std::clamp(double(local.pressure), 0.0, 1.0);
-    const double size = std::max(
-        0.5, maxSize * (m_settings.minSizeRatio + (1.0 - m_settings.minSizeRatio) * pressure));
-    const double r = size / 2.0;
-    art.bitmap.ensureCovers(QRectF(local.pos - QPointF(r + 2, r + 2), QSizeF(size + 4, size + 4)));
-    if (art.bitmap.isNull())
-        return;
-
-    const ColorId colorId = document()->currentColor();
-    QColor c = document()->scene().palettes.colorOf(colorId);
-    double alpha = m_settings.opacity * (m_settings.pressureOpacity ? pressure : 1.0);
-    c.setAlphaF(float(std::clamp(c.alphaF() * alpha, 0.0, 1.0)));
-
-    QPainter p(&art.bitmap.image);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    const QPointF px = art.bitmap.toPixel(local.pos);
-    const double pr = r / art.bitmap.scale;
-    QRadialGradient g(px, std::max(0.5, pr));
-    QColor edge = c;
-    edge.setAlpha(0);
-    g.setColorAt(0.0, c);
-    g.setColorAt(std::clamp(m_settings.hardness, 0.0, 0.99), c);
-    g.setColorAt(1.0, edge);
-    p.setPen(Qt::NoPen);
-    p.setBrush(g);
-    p.drawEllipse(px, pr, pr);
-}
-
-VectorStroke BrushTool::makeStroke(const QVector<StrokePoint> &localPoints) const
-{
-    VectorStroke s;
-    s.uid = newUid();
-    s.type = StrokeType::Brush;
-    s.color = document()->currentColor();
-    const double scale = m_edit.isActive() ? m_edit.stageScale() : 1.0;
-    s.width = float(m_settings.maxSize / scale);
-    s.minWidth = float(m_settings.pressureSize ? s.width * m_settings.minSizeRatio : s.width);
-    s.opacity = float(m_settings.opacity);
-    s.points = localPoints;
-    return s;
-}
-
 void BrushTool::finishVector()
 {
-    if (m_stagePoints.isEmpty()) {
+    if (m_stageSamples.isEmpty()) {
         m_edit.cancel();
         return;
     }
-    QVector<StrokePoint> local;
-    local.reserve(m_stagePoints.size());
-    for (const StrokePoint &p : m_stagePoints) {
-        StrokePoint q = p;
-        q.pos = m_edit.toLocal(p.pos);
-        local.push_back(q);
-    }
-    local = geom::smoothPoints(local, m_settings.smoothing, 2);
-    local = geom::simplifyPoints(local, 0.15 / std::max(0.05, m_edit.stageScale()));
+    QVector<PenSample> local = m_stageSamples;
+    for (PenSample &s : local)
+        s.pos = m_edit.toLocal(s.pos);
+    VectorStroke stroke = geom::buildBrushVectorStroke(
+        m_strokePreset, local, document()->currentColor(), 1.0 / std::max(1e-6, m_edit.stageScale()));
 
-    QVector<VectorStroke> strokes { makeStroke(local) };
+    QVector<VectorStroke> strokes { stroke };
     // Symmetry guides: mirrored copies (mirror in stage space).
     for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides)) {
         const QTransform localMirror = m_edit.localToStage() * m * m_edit.stageToLocal();
@@ -199,7 +310,7 @@ void BrushTool::finishVector()
         strokes.push_back(copy);
     }
     ArtContent &art = m_edit.art();
-    if (m_settings.drawBehind)
+    if (m_settings.drawBehind || m_strokePreset.blend == BrushBlend::Behind)
         art.strokes = strokes + art.strokes;
     else
         art.strokes += strokes;
@@ -208,63 +319,97 @@ void BrushTool::finishVector()
 
 void BrushTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
-    if (!m_active || m_bitmap || m_stagePoints.isEmpty())
+    if (!m_active || m_bitmap || m_stageSamples.isEmpty())
         return;
-    // Live preview: build the stroke in stage space and draw it through the view.
-    VectorStroke s;
-    s.type = StrokeType::Brush;
-    s.width = float(m_settings.maxSize);
-    s.minWidth = float(m_settings.pressureSize ? m_settings.maxSize * m_settings.minSizeRatio
-                                               : m_settings.maxSize);
-    s.points = m_stagePoints;
+    // Live preview: the same builder as the final stroke, in stage space.
+    const VectorStroke s = geom::buildBrushVectorStroke(
+        m_strokePreset, m_stageSamples, document()->currentColor(), 1.0);
     QColor c = document()->scene().palettes.colorOf(document()->currentColor());
-    c.setAlphaF(float(c.alphaF() * m_settings.opacity));
+    c.setAlphaF(float(c.alphaF() * s.opacity));
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setPen(Qt::NoPen);
     p.setBrush(c);
     p.setTransform(view.stageToView(), true);
-    p.drawPath(geom::strokeOutline(s));
+    const QPainterPath outline = geom::strokeOutline(s);
+    p.drawPath(outline);
     for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides))
-        p.drawPath(m.map(geom::strokeOutline(s)));
+        p.drawPath(m.map(outline));
 }
 
 QWidget *BrushTool::createOptionsWidget(QWidget *parent)
 {
     auto *f = new OptionsForm(parent);
+    BrushLibrary *lib = BrushLibrary::instance();
+    const BrushPreset &cur = preset();
+
+    // Preset chooser (group of the current preset).
+    QStringList names;
+    QStringList ids;
+    int index = 0;
+    for (const BrushPreset *p : lib->presets(cur.group)) {
+        if (p->id == cur.id)
+            index = int(names.size());
+        names << p->name;
+        ids << p->id;
+    }
+    if (!names.isEmpty())
+        f->addCombo(tr("Brush"), names, index, [this, ids](int i) {
+            if (i >= 0 && i < ids.size()) {
+                flushPreset();
+                BrushLibrary::instance()->setCurrentPresetId(kToolId, ids.at(i));
+            }
+        });
+    auto *settingsButton = new QPushButton(tr("Brush Settings..."));
+    connect(settingsButton, &QPushButton::clicked, this, [this]() { openBrushSettings(); });
+    f->addFullWidthWidget(settingsButton);
+
     f->addSection(tr("Tip"));
     f->addSlider(
-        tr("Size"), 0.5, 300, m_settings.maxSize, 1,
+        tr("Size"), 0.5, brushSizeMaximum(), cur.size, 1,
         [this](double v) {
-            m_settings.maxSize = v;
-            requestRepaint();
+            editPreset([v](BrushPreset &p) { p.size = v; });
+            notifyOptions();
         },
         tr(" px"));
     f->addSlider(
-        tr("Min size"), 0, 100, m_settings.minSizeRatio * 100, 0,
-        [this](double v) { m_settings.minSizeRatio = v / 100.0; }, tr(" %"));
+        tr("Opacity"), 1, 100, cur.opacity * 100, 0,
+        [this](double v) {
+            editPreset([v](BrushPreset &p) { p.opacity = v / 100.0; });
+            notifyOptions();
+        },
+        tr(" %"));
+    f->addCheck(tr("Pen pressure controls size"), cur.sizeDynamic.input == PenInput::Pressure,
+        [this](bool on) {
+            editPreset([on](BrushPreset &p) {
+                p.sizeDynamic.input = on ? PenInput::Pressure : PenInput::None;
+            });
+            notifyOptions();
+        });
     f->addSlider(
-        tr("Opacity"), 1, 100, m_settings.opacity * 100, 0,
-        [this](double v) { m_settings.opacity = v / 100.0; }, tr(" %"));
-    f->addCheck(tr("Pressure controls size"), m_settings.pressureSize,
-        [this](bool v) { m_settings.pressureSize = v; });
-    f->addSection(tr("Bitmap"));
+        tr("Min size"), 0, 100, cur.sizeDynamic.minimum * 100, 0,
+        [this](double v) { editPreset([v](BrushPreset &p) { p.sizeDynamic.minimum = v / 100.0; }); },
+        tr(" %"));
     f->addSlider(
-        tr("Hardness"), 0, 100, m_settings.hardness * 100, 0,
-        [this](double v) { m_settings.hardness = v / 100.0; }, tr(" %"));
+        tr("Spacing"), 2, 100, cur.spacing * 100, 0,
+        [this](double v) { editPreset([v](BrushPreset &p) { p.spacing = v / 100.0; }); }, tr(" %"));
+    f->addSection(tr("Stroke"));
     f->addSlider(
-        tr("Spacing"), 2, 100, m_settings.spacing * 100, 0,
-        [this](double v) { m_settings.spacing = v / 100.0; }, tr(" %"));
-    f->addCheck(tr("Pressure controls opacity"), m_settings.pressureOpacity,
-        [this](bool v) { m_settings.pressureOpacity = v; });
+        tr("Start taper"), 0, 200, cur.taperStart, 0,
+        [this](double v) { editPreset([v](BrushPreset &p) { p.taperStart = v; }); }, tr(" px"));
+    f->addSlider(
+        tr("End taper"), 0, 200, cur.taperEnd, 0,
+        [this](double v) { editPreset([v](BrushPreset &p) { p.taperEnd = v; }); }, tr(" px"));
     f->addSection(tr("Smoothing"));
     f->addCombo(tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") },
-        m_settings.stabilizerMode, [this](int i) { m_settings.stabilizerMode = i; });
+        cur.stabilizerMode, [this](int i) { editPreset([i](BrushPreset &p) { p.stabilizerMode = i; }); });
     f->addSlider(
-        tr("Strength"), 0, 100, m_settings.stabilizerAmount * 100, 0,
-        [this](double v) { m_settings.stabilizerAmount = v / 100.0; }, tr(" %"));
+        tr("Strength"), 0, 100, cur.stabilizerAmount * 100, 0,
+        [this](double v) { editPreset([v](BrushPreset &p) { p.stabilizerAmount = v / 100.0; }); },
+        tr(" %"));
     f->addSlider(
-        tr("Smooth stroke"), 0, 100, m_settings.smoothing * 100, 0,
-        [this](double v) { m_settings.smoothing = v / 100.0; }, tr(" %"));
+        tr("Smooth stroke"), 0, 100, cur.smoothing * 100, 0,
+        [this](double v) { editPreset([v](BrushPreset &p) { p.smoothing = v / 100.0; }); },
+        tr(" %"));
     f->addSection(tr("Options"));
     f->addCheck(
         tr("Draw behind"), m_settings.drawBehind, [this](bool v) { m_settings.drawBehind = v; },
@@ -279,74 +424,88 @@ QWidget *BrushTool::createOptionsBar(QWidget *parent)
     auto *h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(10);
+    const BrushPreset &cur = preset();
 
-    auto *size = new BarSlider(tr("Size"), 0.5, 300, m_settings.maxSize, 1, tr(" px"), 2.0, w);
+    // Preset name with a dropdown of the group's presets.
+    auto *presetButton = new QToolButton(w);
+    presetButton->setObjectName(QStringLiteral("brushPresetButton"));
+    presetButton->setText(cur.name);
+    presetButton->setToolTip(tr("Brush preset"));
+    presetButton->setPopupMode(QToolButton::InstantPopup);
+    presetButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    presetButton->setMinimumWidth(110);
+    auto *menu = new QMenu(presetButton);
+    for (const BrushPreset *p : BrushLibrary::instance()->presets(cur.group)) {
+        QAction *a = menu->addAction(p->name);
+        a->setCheckable(true);
+        a->setChecked(p->id == cur.id);
+        const QString id = p->id;
+        connect(a, &QAction::triggered, this, [this, id]() {
+            flushPreset();
+            BrushLibrary::instance()->setCurrentPresetId(kToolId, id);
+        });
+    }
+    presetButton->setMenu(menu);
+    h->addWidget(presetButton);
+
+    auto *size = new BarSlider(tr("Size"), 0.5, brushSizeMaximum(), cur.size, 1, tr(" px"), 2.0, w);
     connect(size, &BarSlider::valueChanged, this, [this](double v) {
-        m_settings.maxSize = v;
-        requestRepaint();
+        editPreset([v](BrushPreset &p) { p.size = v; });
+        notifyOptions();
     });
     h->addWidget(size);
 
-    auto *opacity = new BarSlider(tr("Opacity"), 1, 100, m_settings.opacity * 100, 0, tr(" %"),
-        1.0, w);
-    connect(opacity, &BarSlider::valueChanged, this,
-        [this](double v) { m_settings.opacity = v / 100.0; });
+    auto *opacity = new BarSlider(tr("Opacity"), 1, 100, cur.opacity * 100, 0, tr(" %"), 1.0, w);
+    connect(opacity, &BarSlider::valueChanged, this, [this](double v) {
+        editPreset([v](BrushPreset &p) { p.opacity = v / 100.0; });
+        notifyOptions();
+    });
     h->addWidget(opacity);
 
-    auto *pressure = makeBarButton(QStringLiteral("shell/pressure"),
-        tr("Pen pressure controls size"), true, w);
-    pressure->setChecked(m_settings.pressureSize);
-    connect(pressure, &QToolButton::toggled, this,
-        [this](bool on) { m_settings.pressureSize = on; });
+    auto *pressure
+        = makeBarButton(QStringLiteral("shell/pressure"), tr("Pen pressure controls size"), true, w);
+    pressure->setChecked(cur.sizeDynamic.input == PenInput::Pressure);
+    connect(pressure, &QToolButton::toggled, this, [this](bool on) {
+        editPreset([on](BrushPreset &p) {
+            p.sizeDynamic.input = on ? PenInput::Pressure : PenInput::None;
+        });
+    });
     h->addWidget(pressure);
 
     h->addWidget(makeBarSeparator(w));
 
-    auto *strength = new BarSlider(tr("Strength"), 0, 100, m_settings.stabilizerAmount * 100, 0,
-        tr(" %"), 1.0, w);
-    strength->setEnabled(m_settings.stabilizerMode != 0);
-    connect(strength, &BarSlider::valueChanged, this,
-        [this](double v) { m_settings.stabilizerAmount = v / 100.0; });
+    auto *strength = new BarSlider(tr("Strength"), 0, 100, cur.stabilizerAmount * 100, 0, tr(" %"),
+        1.0, w);
+    strength->setEnabled(cur.stabilizerMode != 0);
+    connect(strength, &BarSlider::valueChanged, this, [this](double v) {
+        editPreset([v](BrushPreset &p) { p.stabilizerAmount = v / 100.0; });
+    });
     QWidget *mode = makeBarCombo(tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") },
-        m_settings.stabilizerMode,
+        cur.stabilizerMode,
         [this, strength](int i) {
-            m_settings.stabilizerMode = i;
+            editPreset([i](BrushPreset &p) { p.stabilizerMode = i; });
             strength->setEnabled(i != 0);
         },
         nullptr, w);
     h->addWidget(mode);
     h->addWidget(strength);
+
+    h->addWidget(makeBarSeparator(w));
+    auto *edit = new QToolButton(w);
+    edit->setText(tr("Brush Settings..."));
+    edit->setToolTip(tr("Open the brush editor for this preset"));
+    connect(edit, &QToolButton::clicked, this, [this]() { openBrushSettings(); });
+    h->addWidget(edit);
     return w;
 }
 
 void BrushTool::saveSettings(QSettings &s) const
 {
-    s.setValue("maxSize", m_settings.maxSize);
-    s.setValue("minSizeRatio", m_settings.minSizeRatio);
-    s.setValue("pressureSize", m_settings.pressureSize);
-    s.setValue("pressureOpacity", m_settings.pressureOpacity);
-    s.setValue("opacity", m_settings.opacity);
-    s.setValue("hardness", m_settings.hardness);
-    s.setValue("spacing", m_settings.spacing);
-    s.setValue("smoothing", m_settings.smoothing);
-    s.setValue("stabilizerMode", m_settings.stabilizerMode);
-    s.setValue("stabilizerAmount", m_settings.stabilizerAmount);
     s.setValue("drawBehind", m_settings.drawBehind);
 }
 
 void BrushTool::loadSettings(QSettings &s)
 {
-    m_settings.maxSize = s.value("maxSize", m_settings.maxSize).toDouble();
-    m_settings.minSizeRatio = s.value("minSizeRatio", m_settings.minSizeRatio).toDouble();
-    m_settings.pressureSize = s.value("pressureSize", m_settings.pressureSize).toBool();
-    m_settings.pressureOpacity = s.value("pressureOpacity", m_settings.pressureOpacity).toBool();
-    m_settings.opacity = s.value("opacity", m_settings.opacity).toDouble();
-    m_settings.hardness = s.value("hardness", m_settings.hardness).toDouble();
-    m_settings.spacing = s.value("spacing", m_settings.spacing).toDouble();
-    m_settings.smoothing = s.value("smoothing", m_settings.smoothing).toDouble();
-    m_settings.stabilizerMode = s.value("stabilizerMode", m_settings.stabilizerMode).toInt();
-    m_settings.stabilizerAmount
-        = s.value("stabilizerAmount", m_settings.stabilizerAmount).toDouble();
     m_settings.drawBehind = s.value("drawBehind", m_settings.drawBehind).toBool();
 }
 

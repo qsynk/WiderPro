@@ -14,6 +14,7 @@
 #include "app/shell/RailWidgets.h"
 #include "app/shell/ToolOptionsBar.h"
 #include "app/welcome/ScenePresets.h"
+#include "core/BrushLibrary.h"
 #include "core/Document.h"
 #include "tools/BrushTool.h"
 #include "widgets/ClipBox.h"
@@ -227,9 +228,17 @@ private slots:
         QCOMPARE(dragOpacity(0.5, 0), 0.5);
         QCOMPARE(dragOpacity(0.5, 100), 1.0);
         QCOMPARE(dragOpacity(0.5, -1000), 0.01);
+        QTemporaryDir brushDir;
+        BrushLibrary::instance()->setUserFolder(brushDir.path());
         BrushTool brush;
-        QVERIFY(sizeOf(&brush) == &brush.settings().maxSize);
-        QVERIFY(opacityOf(&brush) == &brush.settings().opacity);
+        QVERIFY(sizeOf(&brush).has_value());
+        QCOMPARE(*sizeOf(&brush), brush.brushSize());
+        QVERIFY(opacityOf(&brush).has_value());
+        setSize(&brush, 25);
+        QCOMPARE(brush.brushSize(), 25.0);
+        setOpacity(&brush, 0.5);
+        QCOMPARE(brush.brushOpacity(), 0.5);
+        brush.flushPreset();
     }
 
     // --- Pages ---------------------------------------------------------------
@@ -372,26 +381,25 @@ private slots:
     // --- Brush options bar -----------------------------------------------------
     void brushOptionsBarEditsSettings()
     {
+        QTemporaryDir brushDir;
+        BrushLibrary::instance()->setUserFolder(brushDir.path());
         BrushTool brush;
         std::unique_ptr<QWidget> bar(brush.createOptionsBar(nullptr));
         QVERIFY(bar);
         const auto sliders = bar->findChildren<BarSlider *>();
         QCOMPARE(sliders.size(), 3); // Size, opacity, stabilizer strength
         BarSlider *size = sliders.at(0);
-        QCOMPARE(size->value(), brush.settings().maxSize);
+        const double before = brush.brushSize();
+        QCOMPARE(size->value(), before);
         size->setValue(42);
-        QCOMPARE(size->value(), 42.0);
-        QCOMPARE(brush.settings().maxSize, 8.0); // setValue is silent
+        QCOMPARE(brush.brushSize(), before); // setValue is silent
         emit size->valueChanged(42);
-        QCOMPARE(brush.settings().maxSize, 42.0);
+        QCOMPARE(brush.brushSize(), 42.0);
         emit sliders.at(1)->valueChanged(50);
-        QCOMPARE(brush.settings().opacity, 0.5);
-        // The pressure toggle mirrors the setting.
-        const auto buttons = bar->findChildren<QToolButton *>();
-        QVERIFY(!buttons.isEmpty());
-        QCOMPARE(buttons.first()->isChecked(), brush.settings().pressureSize);
-        buttons.first()->setChecked(!brush.settings().pressureSize);
-        QCOMPARE(buttons.first()->isChecked(), brush.settings().pressureSize);
+        QCOMPARE(brush.brushOpacity(), 0.5);
+        brush.editPreset([&](BrushPreset &p) { p.size = before; p.opacity = 1.0; });
+        brush.flushPreset();
+        QVERIFY(bar->findChild<QToolButton *>(QStringLiteral("brushPresetButton")));
     }
 
     // --- Colour chips ------------------------------------------------------------
