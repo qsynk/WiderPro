@@ -117,11 +117,19 @@ SelectionMask wandFromImage(
             }
         }
         const SelectionMask thick = SelectionMask::fromImage(lines, QPointF(0, 0)).grown(r);
+        // `thick` and `back` are on the pixel grid of `src` (scale 1): read
+        // them by index, not through valueAt.
+        auto pixelOf = [](const SelectionMask &m, int x, int y) {
+            const int mx = x - int(m.origin.x()), my = y - int(m.origin.y());
+            if (m.alpha.isNull() || mx < 0 || my < 0 || mx >= m.alpha.width() || my >= m.alpha.height())
+                return 0;
+            return int(m.alpha.constScanLine(my)[mx]);
+        };
         QImage barrier(src.size(), QImage::Format_ARGB32_Premultiplied);
         for (int y = 0; y < src.height(); ++y) {
             QRgb *d = reinterpret_cast<QRgb *>(barrier.scanLine(y));
             for (int x = 0; x < src.width(); ++x)
-                d[x] = thick.valueAt(QPointF(x + 0.5, y + 0.5)) ? 0xff000000u : 0xffffffffu;
+                d[x] = pixelOf(thick, x, y) ? 0xff000000u : 0xffffffffu;
         }
         barrier.setPixel(seed, 0xffffffffu);
         const QImage inner = geom::floodFillMask(barrier, seed, 0);
@@ -132,7 +140,7 @@ SelectionMask wandFromImage(
             uchar *d = region.scanLine(y);
             for (int x = 0; x < src.width(); ++x) {
                 const bool isLine = lines.constScanLine(y)[x] != 0;
-                d[x] = (!isLine && back.valueAt(QPointF(x + 0.5, y + 0.5)) >= 128) ? 255 : 0;
+                d[x] = (!isLine && pixelOf(back, x, y) >= 128) ? 255 : 0;
             }
         }
     }
@@ -202,7 +210,8 @@ bool selectFromLayer(Document &doc, Uid layerUid, SelectionMask::Op op)
 
 bool selectAll(Document &doc)
 {
-    const SelectionMask all = SelectionMask().inverted(doc.scene().cameraRect());
+    // Everything on the stage, not only the camera: off-camera art stays editable.
+    const SelectionMask all = SelectionMask().invertedAll(doc.scene().cameraRect());
     if (all.isEmpty())
         return false;
     doc.setSelection(all, tr("Select All"));
@@ -212,7 +221,7 @@ bool selectAll(Document &doc)
 bool invertSelection(Document &doc)
 {
     const QRectF area = workArea(doc.scene()).united(doc.selection().bounds());
-    doc.setSelection(doc.selection().inverted(area), tr("Invert Selection"));
+    doc.setSelection(doc.selection().invertedAll(area), tr("Invert Selection"));
     return true;
 }
 
@@ -253,7 +262,14 @@ bool maskFromSelection(Document &doc)
     if (!toStage.isInvertible())
         toStage = QTransform();
     const QTransform toLocal = toStage.inverted();
-    const QRectF local = toLocal.mapRect(doc.selection().bounds());
+    const bool outside = doc.selection().outsideSelected;
+    // A selection that also covers everything beyond its image reveals the
+    // rest of the layer as well: a reveal-all mask whose marks hide.
+    QRectF selArea = doc.selection().bounds();
+    if (outside)
+        selArea = selArea.united(workArea(doc.scene()));
+    m.outsideVisible = outside;
+    const QRectF local = toLocal.mapRect(selArea);
     const int x0 = int(std::floor(local.left())), y0 = int(std::floor(local.top()));
     const int w = int(std::ceil(local.right())) - x0, h = int(std::ceil(local.bottom())) - y0;
     if (w <= 0 || h <= 0 || qint64(w) * h > 100'000'000)
@@ -266,7 +282,9 @@ bool maskFromSelection(Document &doc)
     for (int y = 0; y < h; ++y) {
         QRgb *row = reinterpret_cast<QRgb *>(b.image.scanLine(y));
         for (int x = 0; x < w; ++x) {
-            const int v = sel.valueAt(toStage.map(QPointF(x0 + x + 0.5, y0 + y + 0.5)));
+            int v = sel.valueAt(toStage.map(QPointF(x0 + x + 0.5, y0 + y + 0.5)));
+            if (outside)
+                v = 255 - v; // Reveal-all masks store what is hidden
             row[x] = qRgba(v, v, v, v);
         }
     }

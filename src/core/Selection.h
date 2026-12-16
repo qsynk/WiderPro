@@ -28,6 +28,10 @@ struct SelectionMask {
     QImage alpha;
     QPointF origin;
     double scale = 1.0;
+    // Everything outside `alpha`'s rectangle is selected (Select All and
+    // Invert Selection cover the whole stage, not only the camera). Grow,
+    // Shrink and Feather work on the finite image and drop the flag.
+    bool outsideSelected = false;
 
     bool isEmpty() const { return alpha.isNull(); }
     // Stage rectangle of the selected (non-zero) pixels; null when empty.
@@ -58,6 +62,9 @@ struct SelectionMask {
     SelectionMask feathered(double radius) const;
     // Everything inside `area` (stage) that is not selected.
     SelectionMask inverted(const QRectF &area) const;
+    // The complement over the whole plane: `alpha` is computed over `area`
+    // and the outside flips. Never empty.
+    SelectionMask invertedAll(const QRectF &area) const;
     // Cropped to the non-zero pixels (the null mask when there are none).
     SelectionMask trimmed() const;
 };

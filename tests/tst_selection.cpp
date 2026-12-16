@@ -10,8 +10,10 @@
 #include "TestSupport.h"
 #include "tools/SelectionOps.h"
 #include "tools/ToolSupport.h"
+#include "tools/drawing/EraserTool.h"
 #include "tools/select/MagicWandTool.h"
 
+#include <QElapsedTimer>
 #include <QPainter>
 #include <memory>
 #include <QScopeGuard>
@@ -730,6 +732,220 @@ private slots:
         edit.commit(QStringLiteral("Stroke"));
         QCOMPARE(int(l->drawingAt(0)->layer(ArtLayer::Colour).strokes.size()), 1);
         QCOMPARE(l->drawingAt(0)->layer(ArtLayer::Colour).strokes[0].points[1].pos, QPointF(80, 40));
+    }
+
+    // ---- review fixes ----------------------------------------------------
+    void selectAllAndInvertCoverTheWholeStage()
+    {
+        Document doc;
+        smallCamera(doc);
+        QVERIFY(selops::selectAll(doc));
+        QCOMPARE(v(doc.selection(), 0, 0), 255);
+        QCOMPARE(v(doc.selection(), 5000, -4000), 255); // Far off camera
+        QVERIFY(selops::invertSelection(doc)); // Everything -> nothing, still a mask
+        QCOMPARE(v(doc.selection(), 0, 0), 0);
+        QCOMPARE(v(doc.selection(), 5000, -4000), 0);
+        QVERIFY(selops::invertSelection(doc));
+        QCOMPARE(v(doc.selection(), 5000, -4000), 255);
+        // Invert of a small selection selects the rest of the stage.
+        doc.setSelection(rectMask(0, 0, 10, 10), QStringLiteral("S"));
+        QVERIFY(selops::invertSelection(doc));
+        QCOMPARE(v(doc.selection(), 5, 5), 0);
+        QCOMPARE(v(doc.selection(), 3000, 3000), 255);
+        QVERIFY(selops::invertSelection(doc)); // Back to the finite square
+        QCOMPARE(v(doc.selection(), 3000, 3000), 0);
+        QCOMPARE(doc.selection().bounds(), QRectF(0, 0, 10, 10));
+        // Combining keeps the outside meaning.
+        doc.setSelection(SelectionMask().invertedAll(QRectF(-10, -10, 20, 20)), QStringLiteral("A"));
+        const SelectionMask sub = doc.selection().combine(rectMask(0, 0, 4, 4), Op::Subtract);
+        QCOMPARE(v(sub, 1, 1), 0);
+        QCOMPARE(v(sub, 6, 6), 255);
+        QCOMPARE(v(sub, 400, 400), 255);
+        const SelectionMask inter = doc.selection().combine(rectMask(0, 0, 4, 4), Op::Intersect);
+        QCOMPARE(v(inter, 1, 1), 255);
+        QCOMPARE(v(inter, 400, 400), 0);
+    }
+
+    void paintingOffCameraAfterSelectAllIsKept()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *l = bitmapLayer(doc, QRect(-300, -200, 600, 400), Qt::transparent);
+        QVERIFY(selops::selectAll(doc));
+        DrawingEdit edit(&doc);
+        QVERIFY(edit.begin());
+        BitmapCanvas &b = edit.art().bitmap;
+        {
+            QPainter p(&b.image);
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.fillRect(b.image.rect(), Qt::blue);
+        }
+        edit.commit(QStringLiteral("Fill"));
+        const BitmapCanvas &after = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
+        QCOMPARE(after.image.pixelColor(10, 10), QColor(Qt::blue)); // Far off camera
+        QCOMPARE(after.image.pixelColor(after.image.width() - 10, after.image.height() - 10),
+            QColor(Qt::blue));
+        // Invert twice, then a selection of the inside only clips again.
+        QPainterPath rect;
+        rect.addRect(QRectF(-20, -20, 40, 40));
+        doc.setSelection(SelectionMask::fromPath(rect, false).invertedAll(QRectF(-200, -100, 400, 200)),
+            QStringLiteral("I"));
+        DrawingEdit e2(&doc);
+        QVERIFY(e2.begin());
+        {
+            QPainter p(&e2.art().bitmap.image);
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.fillRect(e2.art().bitmap.image.rect(), Qt::red);
+        }
+        e2.commit(QStringLiteral("Fill"));
+        const BitmapCanvas &a2 = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
+        auto px = [&](double x, double y) {
+            const QPointF pp = a2.toPixel(QPointF(x, y));
+            return a2.image.pixelColor(int(std::floor(pp.x())), int(std::floor(pp.y())));
+        };
+        QCOMPARE(px(0, 0), QColor(Qt::blue)); // Inside the hole: untouched
+        QCOMPARE(px(100, 60), QColor(Qt::red));
+        QCOMPARE(px(250, 150), QColor(Qt::red)); // Beyond the inverted image: outside flag
+    }
+
+    void maskFromSelectAllRevealsEverything()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *l = bitmapLayer(doc, QRect(-100, -50, 200, 100), Qt::red);
+        QVERIFY(selops::selectAll(doc));
+        QVERIFY(selops::maskFromSelection(doc));
+        QVERIFY(l->mask && l->mask->outsideVisible);
+        const QImage img = frame(doc);
+        QCOMPARE(at(img, 0, 0), QColor(Qt::red));
+        QCOMPARE(at(img, 90, 40), QColor(Qt::red));
+    }
+
+    void bigGrowShrinkFeatherAreFastAndExact()
+    {
+        QElapsedTimer t;
+        t.start();
+        const SelectionMask big = rectMask(0, 0, 1200, 800);
+        const SelectionMask g = big.grown(300);
+        QCOMPARE(g.bounds(), QRectF(-300, -300, 1800, 1400));
+        QCOMPARE(v(g, -300, -300), 0); // Corner is round
+        QCOMPARE(v(g, -213, -213), 0); // Pixel centre 300.5 from the corner
+        QCOMPARE(v(g, -212, -212), 255); // 299.1
+        QCOMPARE(v(g, -1, 400), 255);
+        QCOMPARE(v(g, -300, 400), 255);
+        const SelectionMask sh = big.shrunk(300);
+        QCOMPARE(sh.bounds(), QRectF(300, 300, 600, 200));
+        const SelectionMask f = big.feathered(150);
+        QVERIFY(f.bounds().width() >= 1200 + 2 * 120);
+        QCOMPARE(v(f, 600, 400), 255);
+        QVERIFY(std::abs(v(f, 0, 400) - 128) <= 6); // The edge is half way
+        QVERIFY(v(f, -100, 400) > 0 && v(f, -100, 400) < 60);
+        QVERIFY2(t.elapsed() < 4000, qPrintable(QString::number(t.elapsed())));
+    }
+
+    void firstStrokeOutsideTheSelectionCreatesNoCell()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *l = doc.addLayer(LayerType::Drawing);
+        doc.setCurrentLayer(l->uid);
+        doc.setCurrentArtLayer(ArtLayer::Colour);
+        QVERIFY(!l->drawingAt(0));
+        const int steps = doc.undoStack()->count();
+        QPainterPath rect;
+        rect.addRect(QRectF(-80, -40, 20, 20));
+        doc.setSelection(SelectionMask::fromPath(rect, false), QStringLiteral("S"));
+        const int withSel = doc.undoStack()->count();
+        DrawingEdit edit(&doc);
+        QVERIFY(edit.begin());
+        BitmapCanvas &b = edit.art().bitmap;
+        QVERIFY(b.ensureCovers(QRectF(40, 10, 30, 30))); // Entirely outside
+        {
+            QPainter p(&b.image);
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.fillRect(b.image.rect(), Qt::blue);
+        }
+        edit.commit(QStringLiteral("Stroke"));
+        QVERIFY(!l->drawingAt(0));
+        QCOMPARE(doc.undoStack()->count(), withSel);
+        QVERIFY(withSel > steps);
+        // A stroke that reaches into the selection still makes the cell.
+        DrawingEdit e2(&doc);
+        QVERIFY(e2.begin());
+        BitmapCanvas &b2 = e2.art().bitmap;
+        QVERIFY(b2.ensureCovers(QRectF(-100, -50, 100, 60)));
+        {
+            QPainter p(&b2.image);
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.fillRect(b2.image.rect(), Qt::blue);
+        }
+        e2.commit(QStringLiteral("Stroke"));
+        QVERIFY(l->drawingAt(0));
+        const BitmapCanvas &a = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
+        int inside = 0, outside = 0;
+        for (int y = 0; y < a.image.height(); ++y)
+            for (int x = 0; x < a.image.width(); ++x) {
+                const QPointF st = a.toLocal(QPointF(x + 0.5, y + 0.5));
+                const bool in = QRectF(-80, -40, 20, 20).contains(st);
+                if (qAlpha(a.image.pixel(x, y)))
+                    (in ? inside : outside)++;
+            }
+        QCOMPARE(inside, 400);
+        QCOMPARE(outside, 0);
+    }
+
+    void eraserHonoursTheSelectionOnEveryPath()
+    {
+        for (const int mode : { 0, 1 }) { // 0: engine, 1: "Current colour" filter path
+            for (const bool allLayers : { false, true }) {
+                Document doc;
+                smallCamera(doc);
+                Layer *l = bitmapLayer(doc, QRect(-100, -50, 200, 100), Qt::red);
+                if (allLayers) { // Colour art too, so every art layer has pixels
+                    Drawing d = *l->drawingAt(0);
+                    BitmapCanvas &line = d.layer(ArtLayer::Line).bitmap;
+                    line.image = QImage(QSize(200, 100), QImage::Format_ARGB32_Premultiplied);
+                    line.image.fill(Qt::red);
+                    line.origin = QPointF(-100, -50);
+                    line.scale = 1.0;
+                    doc.setDrawing(l->uid, d, QStringLiteral("setup"));
+                }
+                QPainterPath rect;
+                rect.addRect(QRectF(0, -50, 100, 100)); // Right half only
+                doc.setSelection(SelectionMask::fromPath(rect, false), QStringLiteral("S"));
+                EraserTool tool;
+                tool.setContext(&doc, nullptr, nullptr);
+                tool.settings().size = 60;
+                tool.settings().pressureSize = false;
+                tool.settings().hardness = 1.0;
+                tool.settings().eraseOnly = mode;
+                tool.settings().tolerance = 255;
+                tool.settings().allArtLayers = allLayers;
+                auto ev = [](double x, double y) {
+                    ToolEvent e;
+                    e.stagePos = e.viewPos = QPointF(x, y);
+                    return e;
+                };
+                tool.press(ev(-40, 0));
+                for (int x = -30; x <= 40; x += 10)
+                    tool.move(ev(x, 0));
+                tool.release(ev(40, 0));
+                const QString what = QStringLiteral("mode %1 all %2").arg(mode).arg(allLayers);
+                const BitmapCanvas &c = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
+                auto alphaAt = [&](const BitmapCanvas &bc, double x, double y) {
+                    const QPointF pp = bc.toPixel(QPointF(x, y));
+                    return bc.image.pixelColor(int(std::floor(pp.x())), int(std::floor(pp.y()))).alpha();
+                };
+                QVERIFY2(alphaAt(c, -20, 0) == 255, qPrintable(what + " left of selection erased"));
+                QVERIFY2(alphaAt(c, 10, 0) == 0, qPrintable(what + " inside selection not erased"));
+                QVERIFY2(alphaAt(c, 80, 40) == 255, qPrintable(what + " far inside intact"));
+                if (allLayers) {
+                    const BitmapCanvas &ln = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
+                    QVERIFY2(alphaAt(ln, -20, 0) == 255, qPrintable(what + " line left erased"));
+                    QVERIFY2(alphaAt(ln, 10, 0) == 0, qPrintable(what + " line inside intact"));
+                }
+            }
+        }
     }
 
     // ---- canvas ----------------------------------------------------------

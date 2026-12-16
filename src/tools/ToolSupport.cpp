@@ -172,6 +172,38 @@ void DrawingEdit::enforceAlphaLock()
     restoreAlpha(now.image, now.image.rect(), was->bitmap.image, offset);
 }
 
+namespace {
+
+// No vector content and no non-transparent bitmap pixel.
+bool drawingIsBlank(const Drawing &d)
+{
+    auto blank = [](const ArtContent &a) {
+        if (!a.fills.isEmpty() || !a.strokes.isEmpty())
+            return false;
+        const QImage &img = a.bitmap.image;
+        if (img.isNull())
+            return true;
+        const QImage argb = img.format() == QImage::Format_ARGB32_Premultiplied
+            ? img : img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < argb.height(); ++y) {
+            const QRgb *row = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
+            for (int x = 0; x < argb.width(); ++x)
+                if (qAlpha(row[x]))
+                    return false;
+        }
+        return true;
+    };
+    for (const ArtContent &a : d.art)
+        if (!blank(a))
+            return false;
+    for (const auto &kv : d.subArt)
+        if (!blank(kv.second))
+            return false;
+    return true;
+}
+
+} // namespace
+
 std::function<double(const QPointF &)> DrawingEdit::selectionClip() const
 {
     if (!m_doc || !m_doc->hasSelection() || artMode() != ArtMode::Bitmap)
@@ -278,6 +310,11 @@ void DrawingEdit::commit(const QString &text)
             return;
         const Drawing after = *cur;
         removeCreatedCell();
+        if (m_doc->hasSelection() && drawingIsBlank(after)) {
+            // The selection clipped the whole edit away: no cell, no undo step.
+            m_doc->notifyDrawingChanged(m_layer, m_name);
+            return;
+        }
         m_doc->beginMacro(QCoreApplication::translate("wp::DrawingEdit", "Draw"));
         const QString name = m_doc->createDrawing(m_layer, m_createdFrame);
         // Normally the same name as the temporary drawing; if not, the
