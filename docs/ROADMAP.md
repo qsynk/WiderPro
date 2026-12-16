@@ -67,7 +67,8 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
    High priority first, then Medium, then Low.
 0b. MCP server, action recording and AI-ready dataset (phase below): WPL
    action language, built-in MCP server, recorder and exact replay, dataset
-   format, opt-in consent. Model training comes later, outside the app.
+   format, opt-in consent; 3D modeling and CG backgrounds are covered too
+   once the 3D phase lands. Model training comes later, outside the app.
 1. Audio tracks, waveform, scrubbing and lip-sync (feeds the timesheet's
    dialogue and mouth-shape columns; Clip Studio's "Audio scrubbing").
    Material library panel (textures, image materials, brush tips) and
@@ -439,6 +440,52 @@ dataset export). Training data: own projects, consenting contributors,
 procedural exercises, CC BY data with attribution; no downloading of
 YouTube content.
 
+### 3D modeling and CG backgrounds in WPL
+
+The MCP server, the recorder and the dataset also cover 3D, so the AI can
+learn to build models and draw CG backgrounds inside WiderPro (3D layout
+→ camera → render to the 2D canvas → line art and paint-over). The repo has
+no 3D viewport yet: this part lands together with the 3D phase ("3D staging
+and models", Blender core) and shapes its design.
+
+- Record operations, not meshes. Every 3D edit is a named operation with
+  parameters (the 3D engine is built around an undoable operation log),
+  so a whole model is a short script and replay rebuilds it exactly.
+- Compact 3D verbs, same line rules as 2D: `obj + cube` / `cyl` / `sph` /
+  `plane` / `cone` / `torus` with sizes; `ext` (extrude), `ins` (inset),
+  `bev` (bevel), `cut` (loop cut), `sub` (subdivide), `mir` (mirror),
+  `bool + | - | &`, `arr` (array), `sol` (solidify); selections by
+  index ranges or named groups (`sel f 3-8`, `sel grp roof`) instead of
+  listing vertices; `mv` / `rot` / `scl` on the selection.
+- Quantised coordinates: positions on a 0–1000 grid inside a stated
+  bounding box (`box -5 0 -5 5 4 5`, scene units), angles in whole
+  degrees, so typical operations cost a handful of tokens and a full
+  background set (room, street, props) stays in the low thousands.
+- Scene verbs: `cam` (position, target, lens, film offset for layout),
+  `lt` (sun, point, area; colour, strength), `mat` (base colour from the
+  palette, roughness, toon or flat shading, outline width), `env`
+  (sky, fog), `inst` (place an instance), plus `run` and `set` paths for
+  every 3D command and setting, generated from the same registries as 2D.
+- 3D to 2D: `render L<id>` renders the camera view into a layer (flat
+  colours, shadow and light passes, depth, line art from edges and
+  creases), so the recorded log continues into the 2D paint-over of the
+  background in the same file.
+- Recording: the viewport is a fifth tap: operations, selection changes,
+  transforms with gizmo drags merged into one line per drag, camera moves
+  (throttled), materials, lights and renders, all as WPL with timing.
+- Exact replay: operations are deterministic (fixed seeds for random
+  scatter); a mesh hash after each operation, as for drawings.
+- Visual dataset: a 512 px viewport snapshot after every operation, the
+  camera render at checkpoints, and scene checkpoints (`.glb` plus the
+  operation log) in the project folder, so the model learns from images
+  as well as actions.
+- MCP: `wp_see` can look through the 3D camera or any viewport angle;
+  `wp_get` returns a compact scene outline (objects, groups, bounding
+  boxes, operation counts) instead of mesh data.
+- Curriculum additions: primitives and boolean props, modular buildings,
+  rooms in 1/2/3-point perspective, streets and nature with instancing,
+  lighting for time of day, render-and-paint-over BG passes.
+
 ### Build order (each step with its tests, CI green)
 
 1. WPL core: parser, writer, grid mapping, `WplExecutor` (lines → ToolEvents,
@@ -465,6 +512,13 @@ YouTube content.
 7. Full coverage: `set` paths and `wp_help` generated from the registries.
    Test: every command, tool and ParamSpec is reachable from WPL and
    recorded back to the same line.
+7b. 3D coverage, built with the 3D phase: the 3D engine's operation log,
+   the 3D verbs, the viewport tap, mesh hashes, viewport snapshots and
+   `render` into 2D layers. Tests: a scripted model (a house with a
+   boolean door and an array of windows) built through `wp_do` matches the
+   same model built through the UI, hash for hash; a recorded 3D session
+   replays exactly; a full background set stays within a fixed token
+   budget; the rendered layer matches the camera view.
 8. Dataset tools: note hotkey, phase dropdown, rating, A/B picker, export
    and a validator that replays every project.
 9. Model prototype (separate repo).
