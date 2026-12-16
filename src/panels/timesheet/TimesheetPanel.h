@@ -99,7 +99,8 @@ private:
     void updateScrollBars();
     void ensureFrameVisible(int frame);
     void syncFromDocument();
-    void commitEditor();
+    void commitEditor(bool restoreFocus = true);
+    const Layer *cachedLayer(Uid uid) const;
     void cancelEditor();
     void positionEditor();
     void moveCursor(int dFrame, int dColumn, bool extend);
@@ -121,7 +122,11 @@ private:
     int m_resizeStartX = 0;
     int m_resizeStartW = 0;
     QHash<QString, int> m_widths;
+    mutable QVector<Column> m_columns;
+    mutable QHash<Uid, Layer *> m_layerIndex;
+    mutable bool m_columnsValid = false;
     QString m_lastSpeaker;
+    QString m_editorInitial;
 };
 
 // The Timesheet panel: toolbar + sheet.

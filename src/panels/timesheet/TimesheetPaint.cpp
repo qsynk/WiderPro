@@ -74,8 +74,9 @@ void paintCelCell(QPainter &p, const Layer &layer, int frame, const QRect &cell,
 }
 
 void paintChart(QPainter &p, const Layer &layer, const InbetweenChart &chart, int stripX,
-    const std::function<QRect(int)> &rowRect, const SheetColors &colors, bool dimmed)
+    const std::function<QRect(int)> &rowRect, const SheetColors &colors, bool dimmed, double scale)
 {
+    const auto sc = [scale](double v) { return int(std::lround(v * scale)); };
     const int start = layer.exposure.indexOf(chart.fromDrawing);
     if (start < 0)
         return;
@@ -90,21 +91,22 @@ void paintChart(QPainter &p, const Layer &layer, const InbetweenChart &chart, in
         }
     }
     const QRect r0 = rowRect(start);
-    const int top = r0.top() + 3;
-    const int bottom = hasNext ? rowRect(end).top() + 3 : rowRect(std::max(start, end - 1)).bottom() - 2;
-    if (bottom - top < 8)
+    const int top = r0.top() + sc(3);
+    const int bottom = hasNext ? rowRect(end).top() + sc(3)
+                                : rowRect(std::max(start, end - 1)).bottom() - sc(2);
+    if (bottom - top < sc(8))
         return;
-    const int x = stripX + 8;
+    const int x = stripX + sc(8);
     const QColor line = dimmed ? colors.dim : colors.accent;
     p.save();
-    p.setPen(QPen(line, 1));
+    p.setPen(QPen(line, std::max(1, sc(1))));
     p.drawLine(x, top, x, bottom);
-    p.drawLine(x - 4, top, x + 4, top); // key
-    p.drawLine(x - 4, bottom, x + 4, bottom); // next key
+    p.drawLine(x - sc(4), top, x + sc(4), top); // key
+    p.drawLine(x - sc(4), bottom, x + sc(4), bottom); // next key
     p.setBrush(colors.paper);
     for (double t : chart.ticks) {
         const int y = top + int(t * (bottom - top) + 0.5);
-        p.drawEllipse(QPoint(x, y), 2, 2);
+        p.drawEllipse(QPoint(x, y), sc(2), sc(2));
     }
     p.restore();
 }
