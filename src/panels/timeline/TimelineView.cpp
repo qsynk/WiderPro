@@ -1,3 +1,4 @@
+#include "widgets/KeyUtil.h"
 #include "panels/timeline/TimelinePanel.h"
 
 #include "app/ActionManager.h"
@@ -1218,9 +1219,11 @@ void TimelineView::wheelEvent(QWheelEvent *e)
 bool TimelineView::event(QEvent *e)
 {
     if (e->type() == QEvent::ShortcutOverride) {
-        const int k = static_cast<QKeyEvent *>(e)->key();
-        if (k == Qt::Key_Delete || k == Qt::Key_Left || k == Qt::Key_Right || k == Qt::Key_Up
-            || k == Qt::Key_Down || k == Qt::Key_F2) {
+        const auto *ke = static_cast<QKeyEvent *>(e);
+        const int k = ke->key();
+        if (isPlainKey(ke)
+            && (k == Qt::Key_Delete || k == Qt::Key_Left || k == Qt::Key_Right || k == Qt::Key_Up
+            || k == Qt::Key_Down || k == Qt::Key_F2)) {
             e->accept();
             return true;
         }

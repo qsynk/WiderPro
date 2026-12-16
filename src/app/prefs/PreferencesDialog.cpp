@@ -113,7 +113,12 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     for (const auto &e : entries) {
         auto *item = new QListWidgetItem(icon(QString::fromLatin1(e.icon)), tr(e.text), m_list);
         item->setSizeHint(QSize(150, 32));
+        item->setData(Qt::UserRole, QString::fromLatin1(e.icon));
     }
+    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, m_list, [this]() {
+        for (int i = 0; i < m_list->count(); ++i)
+            m_list->item(i)->setIcon(icon(m_list->item(i)->data(Qt::UserRole).toString()));
+    });
 
     m_stack = new QStackedWidget(this);
     for (int i = 0; i < PageCount; ++i)

@@ -1,3 +1,4 @@
+#include "widgets/KeyUtil.h"
 #include "panels/layers/SubLayersWidget.h"
 
 #include "app/Theme.h"
@@ -382,8 +383,9 @@ void SubLayersList::leaveEvent(QEvent *)
 bool SubLayersList::event(QEvent *e)
 {
     if (e->type() == QEvent::ShortcutOverride) {
-        const int k = static_cast<QKeyEvent *>(e)->key();
-        if (k == Qt::Key_Delete || k == Qt::Key_F2) {
+        const auto *ke = static_cast<QKeyEvent *>(e);
+        const int k = ke->key();
+        if (isPlainKey(ke) && (k == Qt::Key_Delete || k == Qt::Key_F2)) {
             e->accept();
             return true;
         }

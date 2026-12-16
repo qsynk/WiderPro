@@ -72,7 +72,10 @@ signals:
 private:
     Preferences();
     void set(const QString &key, const QVariant &value);
+    void cachePressure() const;
     QSettings m_settings;
+    mutable QPointF m_c1, m_c2; // cached pressure curve (mapPressure runs per tablet event)
+    mutable bool m_pressureCached = false;
 };
 
 } // namespace wp

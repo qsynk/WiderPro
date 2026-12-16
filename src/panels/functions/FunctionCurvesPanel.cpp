@@ -1,5 +1,6 @@
 // Function Curves: graph editor for layer and camera transform channels.
 
+#include "widgets/KeyUtil.h"
 #include "panels/functions/FunctionCurvesPanel.h"
 
 #include "app/Theme.h"
@@ -207,8 +208,9 @@ protected:
         if (e->type() == QEvent::ShortcutOverride) {
             auto *ke = static_cast<QKeyEvent *>(e);
             const int k = ke->key();
-            if (k == Qt::Key_Delete || k == Qt::Key_Backspace || k == Qt::Key_Space
-                || (k == Qt::Key_F && !(ke->modifiers() & ~Qt::ShiftModifier))) {
+            if (isPlainKey(ke)
+                && (k == Qt::Key_Delete || k == Qt::Key_Backspace || k == Qt::Key_Space
+                    || (k == Qt::Key_F && !(ke->modifiers() & ~Qt::ShiftModifier)))) {
                 e->accept();
                 return true;
             }

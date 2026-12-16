@@ -1,3 +1,5 @@
+#include "panels/layers/TagColours.h"
+#include "widgets/KeyUtil.h"
 #include "panels/layers/LayersPanel.h"
 
 #include "app/Theme.h"
@@ -47,26 +49,6 @@ namespace {
             return QStringLiteral("layers/generator");
         }
         return QStringLiteral("actions/layer-drawing");
-    }
-
-    struct LabelColour {
-        const char *name;
-        QColor colour;
-    };
-
-    const std::vector<LabelColour> &labelColours()
-    {
-        static const std::vector<LabelColour> colours = {
-            { QT_TRANSLATE_NOOP("wp::LayersPanel", "Red"), QColor(224, 93, 93) },
-            { QT_TRANSLATE_NOOP("wp::LayersPanel", "Orange"), QColor(232, 145, 58) },
-            { QT_TRANSLATE_NOOP("wp::LayersPanel", "Yellow"), QColor(224, 192, 64) },
-            { QT_TRANSLATE_NOOP("wp::LayersPanel", "Green"), QColor(95, 184, 106) },
-            { QT_TRANSLATE_NOOP("wp::LayersPanel", "Cyan"), QColor(63, 182, 176) },
-            { QT_TRANSLATE_NOOP("wp::LayersPanel", "Blue"), QColor(76, 143, 224) },
-            { QT_TRANSLATE_NOOP("wp::LayersPanel", "Purple"), QColor(155, 111, 224) },
-            { QT_TRANSLATE_NOOP("wp::LayersPanel", "Pink"), QColor(224, 111, 174) },
-        };
-        return colours;
     }
 
     QPixmap swatch(const QColor &c)
@@ -367,8 +349,11 @@ void LayerTreeView::leaveEvent(QEvent *e)
 bool LayerTreeView::event(QEvent *e)
 {
     if (e->type() == QEvent::ShortcutOverride) {
-        const int k = static_cast<QKeyEvent *>(e)->key();
-        if (k == Qt::Key_Delete || k == Qt::Key_F2 || k == Qt::Key_Return || k == Qt::Key_Enter) {
+        const auto *ke = static_cast<QKeyEvent *>(e);
+        const int k = ke->key();
+        if (isPlainKey(ke)
+            && (k == Qt::Key_Delete || k == Qt::Key_F2 || k == Qt::Key_Return
+                || k == Qt::Key_Enter)) {
             e->accept();
             return true;
         }
@@ -796,9 +781,9 @@ void LayersPanel::showContextMenu(const QPoint &pos)
         none->setCheckable(true);
         none->setChecked(!l->tagColor.isValid());
         connect(none, &QAction::triggered, this, [this, uid]() { setTagColor(uid, QColor()); });
-        for (const LabelColour &lc : labelColours()) {
+        for (const TagColour &lc : layerTagColours()) {
             QAction *a = label->addAction(
-                QIcon(swatch(lc.colour)), QCoreApplication::translate("wp::LayersPanel", lc.name));
+                QIcon(swatch(lc.colour)), QCoreApplication::translate("wp::LayerTags", lc.name));
             a->setCheckable(true);
             a->setChecked(l->tagColor == lc.colour);
             const QColor colour = lc.colour;

@@ -45,7 +45,16 @@ void PlaybackController::setRange(int start, int end)
 
 void PlaybackController::setSpeed(double speed)
 {
-    m_speed = std::clamp(speed, 0.1, 4.0);
+    const double clamped = std::clamp(speed, 0.1, 4.0);
+    if (m_playing && clamped != m_speed) {
+        // Re-base the clock so the playhead continues from where it is now.
+        m_startFrame = std::clamp(m_doc->currentFrame(), first(), last());
+        m_clock.restart();
+        m_speed = clamped;
+        m_timer.start(std::max(4, int(1000.0 / (m_doc->scene().fps * m_speed) / 2)));
+    } else {
+        m_speed = clamped;
+    }
     emit settingsChanged();
 }
 

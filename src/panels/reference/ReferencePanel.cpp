@@ -135,6 +135,7 @@ protected:
         setFocus();
         if (e->button() == Qt::LeftButton && m_picking && hasImage()) {
             pickAt(e->position());
+            m_sampling = true;
         } else if (e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) {
             m_dragging = true;
             m_last = e->position();
@@ -147,12 +148,19 @@ protected:
             m_pan += e->position() - m_last;
             m_last = e->position();
             update();
-        } else if (m_picking && (e->buttons() & Qt::LeftButton) && hasImage()) {
-            pickAt(e->position());
+        } else if (m_sampling && (e->buttons() & Qt::LeftButton) && hasImage()) {
+            pickAt(e->position()); // only tracks the colour under the cursor
         }
     }
     void mouseReleaseEvent(QMouseEvent *) override
     {
+        if (m_sampling) {
+            // One swatch (and one undo step) per drag, committed on release.
+            m_sampling = false;
+            if (m_pending.isValid())
+                emit colorPicked(m_pending);
+            m_pending = QColor();
+        }
         if (m_dragging) {
             m_dragging = false;
             setCursor(m_picking ? Qt::CrossCursor : Qt::OpenHandCursor);
@@ -213,13 +221,14 @@ private:
         const int x = int(std::floor(ip.x())), y = int(std::floor(ip.y()));
         if (x < 0 || y < 0 || x >= m_image.width() || y >= m_image.height())
             return;
-        emit colorPicked(m_image.pixelColor(x, y));
+        m_pending = m_image.pixelColor(x, y);
     }
 
     QImage m_image;
     double m_zoom = 1;
     QPointF m_pan;
-    bool m_mirror = false, m_picking = false, m_dragging = false, m_sized = false;
+    bool m_mirror = false, m_picking = false, m_dragging = false, m_sized = false, m_sampling = false;
+    QColor m_pending;
     QPointF m_last;
 };
 

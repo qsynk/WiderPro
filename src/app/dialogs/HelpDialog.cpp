@@ -42,15 +42,44 @@ QString HelpDialog::buildHtml()
 
     html += section(tr("The workspace"),
         QStringLiteral("<p>%1</p><ul><li>%2</li><li>%3</li><li>%4</li><li>%5</li></ul>")
-            .arg(tr("The window is built from dockable panels. Drag a panel's title to move it, "
-                    "drop it on another panel to tab them, and use the Window menu to show or "
-                    "hide panels."),
+            .arg(tr("The window is built from dockable panels, arranged by <b>pages</b>. Drag a "
+                    "panel's title to move it, drop it on another panel to tab them, and use the "
+                    "Window menu to show or hide panels."),
                 tr("<b>Camera View</b> in the centre is where you draw. Scroll or pinch to zoom, "
                    "hold Space and drag to pan."),
-                tr("<b>Tools</b> sit in the toolbar on the left; <b>Tool Properties</b> shows the "
-                   "options of the active tool."),
-                tr("<b>Timeline</b> and <b>Xsheet</b> at the bottom hold the layers and the timing."),
-                tr("<b>Colour</b>, <b>Library</b> and <b>Onion Skin</b> panels are on the right.")));
+                tr("<b>Tools</b> sit in the toolbar on the left; the bar above the canvas shows "
+                   "the options of the active tool."),
+                tr("The <b>Timeline</b> at the bottom holds the layers and the timing; the "
+                   "<b>Timesheet</b> page shows the same timing as a printable exposure sheet."),
+                tr("<b>Colour</b>, <b>Layers</b>, <b>Library</b>, <b>Reference</b> and "
+                   "<b>Onion Skin</b> panels are on the right.")));
+
+    html += section(tr("Pages and the top bar"),
+        QStringLiteral("<p>%1</p><ul><li>%2</li><li>%3</li><li>%4</li></ul>")
+            .arg(tr("The top bar holds the menus, the page tabs and quick actions."),
+                tr("<b>Pages</b> (Draw, Animate, Timesheet, Paint, Composite, Export) are saved "
+                   "panel layouts for each stage of production. Click a tab or press "
+                   "<b>Ctrl+1</b> to <b>Ctrl+6</b> to switch."),
+                tr("The <b>cut chip</b> shows the scene name and cut information; click it to "
+                   "edit. <b>Undo</b> and <b>Redo</b> buttons sit next to it."),
+                tr("The <b>Commands</b> button opens the command palette.")));
+
+    html += section(tr("Command palette and radial menu"),
+        QStringLiteral("<p>%1</p><ul><li>%2</li><li>%3</li></ul>")
+            .arg(tr("Two shortcuts keep the tools within reach without menu hunting."),
+                tr("<b>Ctrl+Shift+P</b> opens the <b>command palette</b>: type to run any "
+                   "command, switch a tool, show a panel or go to a page."),
+                tr("<b>Hold Tab</b> (or the pen side button) over the canvas for the "
+                   "<b>radial menu</b>: move over a slot and release to pick that tool. "
+                   "Right-click a slot to assign the current tool to it.")));
+
+    html += section(tr("Layers panel"),
+        QStringLiteral("<p>%1</p>")
+            .arg(tr("The <b>Layers</b> panel lists the scene as a tree. Toggle visibility and "
+                    "lock from the row, drag to reorder or parent, search and filter at the top, "
+                    "and right-click a layer for rename, duplicate, delete and colour labels. "
+                    "Layer Properties shows blend mode, opacity, transform and effects of the "
+                    "selected layer.")));
 
     html += section(tr("Layers and art layers"),
         QStringLiteral("<p>%1</p><ul><li>%2</li><li>%3</li></ul>")
@@ -80,14 +109,22 @@ QString HelpDialog::buildHtml()
                     "swatches you do not want painted over. Clone a palette to make day and "
                     "night versions of the same scene.")));
 
-    html += section(tr("Timeline and xsheet"),
-        QStringLiteral("<p>%1</p><ul><li>%2</li><li>%3</li><li>%4</li></ul>")
+    html += section(tr("Timeline and timesheet"),
+        QStringLiteral("<p>%1</p><ul><li>%2</li><li>%3</li><li>%4</li><li>%5</li></ul>")
             .arg(tr("Each row is a layer; each cell is a frame."),
                 tr("<b>F5</b> holds the previous drawing, <b>+</b>/<b>-</b> change the exposure "
                    "of a drawing and ripple the rest."),
                 tr("Cycles and ping-pong cycles repeat a range of cells."),
+                tr("The <b>Timesheet</b> page edits the exposure sheet cell by cell, with "
+                   "dialogue and camera columns, and exports it as a PDF."),
                 tr("Press <b>Enter</b> or use the play controls to preview; the frame rate is set "
                    "in Scene > Scene Settings.")));
+
+    html += section(tr("Effects panel"),
+        QStringLiteral("<p>%1</p>")
+            .arg(tr("The <b>Effects</b> panel (Composite page) adds blur, glow, colour and other "
+                    "effects to the selected layer, with presets. Effects are non-destructive: "
+                    "reorder, disable or remove them at any time.")));
 
     html += section(tr("Onion skin and light table"),
         QStringLiteral("<p>%1</p>")

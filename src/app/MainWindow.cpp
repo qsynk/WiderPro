@@ -133,6 +133,11 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_doc, &Document::modifiedChanged, this, &MainWindow::updateTitle);
     connect(m_doc, &Document::filePathChanged, this, &MainWindow::updateTitle);
     connect(m_doc, &Document::documentReset, this, &MainWindow::updateTitle);
+    // The undo stack is cleared on every new/opened scene: apply the preferred limit then.
+    connect(m_doc, &Document::documentReset, this, [this]() {
+        if (m_doc->undoStack()->count() == 0)
+            m_doc->undoStack()->setUndoLimit(Preferences::instance()->undoLimit());
+    });
     connect(m_tools, &ToolManager::message, this, &MainWindow::showStatus);
     connect(prefs, &Preferences::changed, this, [this](const QString &key) {
         if (key == QLatin1String("appearance/flatToolbar")

@@ -1,3 +1,4 @@
+#include "panels/layers/TagColours.h"
 #include "panels/properties/LayerPropertiesPanel.h"
 
 #include "app/Theme.h"
@@ -86,24 +87,13 @@ namespace {
         return pm;
     }
 
-    struct TagColor {
-        const char *name;
-        QColor color;
-    };
-
-    QVector<TagColor> tagColors()
+    QVector<TagColour> tagColors()
     {
-        return {
-            { QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "None"), QColor() },
-            { QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Red"), QColor(230, 70, 70) },
-            { QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Orange"), QColor(240, 140, 50) },
-            { QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Yellow"), QColor(235, 200, 50) },
-            { QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Green"), QColor(80, 190, 90) },
-            { QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Cyan"), QColor(60, 190, 200) },
-            { QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Blue"), QColor(70, 120, 230) },
-            { QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Purple"), QColor(150, 90, 220) },
-            { QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "Pink"), QColor(235, 110, 170) },
-        };
+        QVector<TagColour> v;
+        v.push_back({ QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "None"), QColor() });
+        for (const TagColour &t : layerTagColours())
+            v.push_back(t);
+        return v;
     }
 
     void clearLayout(QLayout *l)
@@ -204,9 +194,11 @@ void LayerPropertiesPanel::build()
     form->addFullWidthWidget(flags);
 
     m_tag = new QComboBox;
-    for (const TagColor &t : tagColors()) {
-        m_tag->addItem(QIcon(swatch(t.color)),
-            QCoreApplication::translate("wp::LayerPropertiesPanel", t.name), t.color);
+    for (const TagColour &t : tagColors()) {
+        const bool none = !t.colour.isValid();
+        m_tag->addItem(QIcon(swatch(t.colour)),
+            QCoreApplication::translate(none ? "wp::LayerPropertiesPanel" : "wp::LayerTags", t.name),
+            t.colour);
     }
     connect(m_tag, &QComboBox::activated, this, [this](int i) {
         if (!m_updating)
