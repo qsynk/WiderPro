@@ -2,6 +2,7 @@
 #include "io/brushes/AbrReader.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -23,14 +24,51 @@ namespace {
             + QStringLiteral("/brushes");
     }
 
+    bool isReservedWindowsName(const QString &stem)
+    {
+        static const QStringList reserved = { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3",
+            "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4",
+            "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
+        return reserved.contains(stem.section(QLatin1Char('.'), 0, 0).toUpper());
+    }
+
+    // File name of a preset. Ids that are already plain keep their name; anything that had to
+    // be altered (unsafe characters, Windows device names, over-long) gets a hash of the exact
+    // id appended so that "a b" and "a_b" never share a file.
     QString fileNameFor(const QString &id)
     {
         QString safe = id;
+        bool changed = false;
         for (QChar &c : safe)
             if (!(c.isLetterOrNumber() || c == QLatin1Char('-') || c == QLatin1Char('_')
-                    || c == QLatin1Char('.')))
+                    || c == QLatin1Char('.'))) {
                 c = QLatin1Char('_');
+                changed = true;
+            }
+        if (safe.isEmpty() || safe.startsWith(QLatin1Char('.')) || safe.endsWith(QLatin1Char('.'))
+            || isReservedWindowsName(safe) || safe.size() > 120) {
+            changed = true;
+            if (safe.size() > 120)
+                safe.truncate(120);
+            if (safe.isEmpty() || safe.startsWith(QLatin1Char('.')))
+                safe.prepend(QLatin1Char('_'));
+            if (safe.endsWith(QLatin1Char('.')))
+                safe.chop(1);
+            if (isReservedWindowsName(safe))
+                safe.prepend(QLatin1Char('_'));
+        }
+        if (changed) {
+            const QByteArray h = QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha1);
+            safe += QLatin1Char('-') + QString::fromLatin1(h.toHex().left(10));
+        }
         return safe + QStringLiteral(".wpbrush");
+    }
+
+    // Same store as the tools' settings (ToolManager, PresetBar): the ini file, not the registry.
+    QSettings appSettings()
+    {
+        return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("qsynk"),
+            QStringLiteral("WiderPro"));
     }
 
     // A tip mask from any image: its alpha if it has one, else dark = paint.
@@ -40,14 +78,25 @@ namespace {
         if (img.width() > 1024 || img.height() > 1024)
             img = img.scaled(1024, 1024, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         QImage mask(img.size(), QImage::Format_Grayscale8);
-        const bool alpha = img.hasAlphaChannel();
         const QImage argb = img.convertToFormat(QImage::Format_ARGB32);
+        // The alpha channel is the shape only when it actually carries one (some pixel is not
+        // opaque, same rule as the Brush Settings dialog); an opaque image is dark = paint.
+        bool alpha = false;
+        if (img.hasAlphaChannel())
+            for (int y = 0; y < argb.height() && !alpha; ++y) {
+                const auto *in = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
+                for (int x = 0; x < argb.width(); ++x)
+                    if (qAlpha(in[x]) < 255) {
+                        alpha = true;
+                        break;
+                    }
+            }
         for (int y = 0; y < argb.height(); ++y) {
             const auto *in = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
             uchar *out = mask.scanLine(y);
             for (int x = 0; x < argb.width(); ++x) {
                 const int gray = qGray(in[x]);
-                out[x] = uchar(alpha ? qAlpha(in[x]) * (255 - gray / 2) / 255 : 255 - gray);
+                out[x] = uchar(alpha ? qAlpha(in[x]) : 255 - gray);
             }
         }
         return mask;
@@ -65,7 +114,7 @@ BrushLibrary::BrushLibrary()
 {
     loadBuiltins();
     loadUserPresets();
-    QSettings settings;
+    QSettings settings = appSettings();
     settings.beginGroup(QStringLiteral("brushes/current"));
     for (const QString &tool : settings.childKeys())
         m_current.insert(tool, settings.value(tool).toString());
@@ -189,17 +238,29 @@ bool BrushLibrary::saveUserPreset(const BrushPreset &preset, QString *error) con
 
 QString BrushLibrary::addPreset(BrushPreset preset)
 {
+    const QString id = addPresetQuiet(std::move(preset));
+    emit presetsChanged();
+    return id;
+}
+
+QString BrushLibrary::addPresetQuiet(BrushPreset preset)
+{
     if (preset.id.isEmpty() || this->preset(preset.id))
         preset.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     preset.builtin = false;
     if (preset.name.isEmpty())
         preset.name = QCoreApplication::translate("wp::Brush", "Brush");
-    saveUserPreset(preset);
+    QString saveError;
+    if (!saveUserPreset(preset, &saveError)) {
+        m_lastSaveError = saveError;
+        qWarning("Could not save brush \"%s\": %s", qPrintable(preset.name), qPrintable(saveError));
+    } else {
+        m_lastSaveError.clear();
+    }
     m_presets.push_back(std::make_shared<BrushPreset>(preset));
     if (!std::any_of(m_groups.begin(), m_groups.end(),
             [&](const BrushGroup &g) { return g.id == preset.group; }))
         m_groups.push_back({ preset.group, preset.group, QStringLiteral("tools/brush") });
-    emit presetsChanged();
     return preset.id;
 }
 
@@ -211,7 +272,13 @@ bool BrushLibrary::updatePreset(const BrushPreset &preset)
         const bool builtin = p->builtin;
         *p = preset;
         p->builtin = builtin;
-        saveUserPreset(*p);
+        QString saveError;
+        if (!saveUserPreset(*p, &saveError)) {
+            m_lastSaveError = saveError;
+            qWarning("Could not save brush \"%s\": %s", qPrintable(p->name), qPrintable(saveError));
+        } else {
+            m_lastSaveError.clear();
+        }
         emit presetChanged(preset.id);
         return true;
     }
@@ -341,8 +408,9 @@ QStringList BrushLibrary::importFile(const QString &path, QString *error)
             p.tip.image = tip.image;
             p.spacing = tip.spacing > 0.0 ? std::clamp(tip.spacing, 0.02, 4.0) : 0.25;
             p.size = std::clamp(double(std::max(tip.image.width(), tip.image.height())), 8.0, 300.0);
-            ids.push_back(addPreset(p));
+            ids.push_back(addPresetQuiet(p));
         }
+        emit presetsChanged(); // Once for the whole file, not once per tip
         return ids;
     }
     QImageReader reader(path);
@@ -389,7 +457,7 @@ void BrushLibrary::setCurrentPresetId(const QString &toolId, const QString &pres
     if (m_current.value(toolId) == presetId)
         return;
     m_current.insert(toolId, presetId);
-    QSettings settings;
+    QSettings settings = appSettings();
     settings.setValue(QStringLiteral("brushes/current/") + toolId, presetId);
     emit currentPresetChanged(toolId, presetId);
 }

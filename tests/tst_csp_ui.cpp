@@ -167,6 +167,34 @@ private slots:
             QVERIFY(std::abs(navigator::positionToZoom(navigator::zoomToPosition(z)) - z) < 1e-9);
     }
 
+    void navigatorWithRotatedCamera()
+    {
+        Document doc;
+        doc.scene().camera.channel(Channel::Rotation).setBaseValue(30);
+        CanvasView canvas(&doc);
+        canvas.resize(800, 600);
+        canvas.show();
+        AppContext ctx;
+        ctx.doc = &doc;
+        ctx.canvas = &canvas;
+        NavigatorPanel panel(ctx);
+        panel.resize(300, 300);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        canvas.setZoom(1.0);
+        // The thumbnail is the (upright) output frame: its top-left corner is the camera
+        // frame's top-left corner in stage space, which a rotated camera maps elsewhere.
+        const QRectF r = panel.thumbRect();
+        QVERIFY(std::abs(r.width() / r.height() - doc.scene().width / double(doc.scene().height)) < 1e-6);
+        panel.panToThumbPoint(r.topLeft());
+        const Scene &s = doc.scene();
+        const QPointF expect
+            = s.cameraMatrixAt(doc.currentFrame()).map(QPointF(-s.width / 2.0, -s.height / 2.0));
+        const QPointF centre = canvas.mapToStage(QPointF(canvas.width() / 2.0, canvas.height() / 2.0));
+        QVERIFY(std::abs(centre.x() - expect.x()) < 1.0);
+        QVERIFY(std::abs(centre.y() - expect.y()) < 1.0);
+    }
+
     void navigatorPanToCanvas()
     {
         Document doc;
@@ -252,6 +280,34 @@ private slots:
         strip->setCollapsed(true);
         docks["colour"]->show();
         QVERIFY(!strip->isCollapsed());
+    }
+
+    void panelStripCollapsesTabifiedDocks()
+    {
+        QMainWindow win;
+        win.setCentralWidget(new QWidget);
+        QHash<QString, QDockWidget *> docks;
+        for (const char *id : { "layers", "colour", "effects" }) {
+            auto *d = new QDockWidget(QString::fromLatin1(id), &win);
+            d->setWidget(new QWidget);
+            win.addDockWidget(Qt::RightDockWidgetArea, d);
+            if (!docks.isEmpty())
+                win.tabifyDockWidget(docks.value(QStringLiteral("layers")), d);
+            docks.insert(QString::fromLatin1(id), d);
+        }
+        auto *strip = new PanelStrip(&win, Qt::RightDockWidgetArea, &docks, nullptr, &win);
+        win.addToolBar(Qt::RightToolBarArea, strip);
+        win.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&win));
+        docks["layers"]->raise();
+        QCoreApplication::processEvents();
+        strip->setCollapsed(true);
+        QVERIFY(strip->isCollapsed());
+        // No sibling tab may pop up when the current tab is hidden.
+        for (QDockWidget *d : std::as_const(docks))
+            QVERIFY2(!d->isVisible(), qPrintable(d->windowTitle()));
+        strip->setCollapsed(false);
+        QVERIFY(docks["layers"]->isVisible());
     }
 };
 

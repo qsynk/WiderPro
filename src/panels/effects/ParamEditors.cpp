@@ -7,6 +7,7 @@
 #include "widgets/ResponseCurveEditor.h"
 
 #include <QColorDialog>
+#include <QPointer>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -129,12 +130,19 @@ namespace {
                 commit();
             });
             connect(color, &QToolButton::clicked, this, [this, i, paint, color]() {
+                // The modal dialog spins an event loop: a rebuild may deleteLater() this editor
+                // and the button meanwhile, so guard both and re-check the index afterwards.
+                QPointer<ColorMapEditor> self(this);
+                QPointer<QToolButton> btn(color);
+                if (i < 0 || i >= m_pairs.size())
+                    return;
                 const QColor c = QColorDialog::getColor(m_pairs[i].toColor, color, QString(),
                     QColorDialog::ShowAlphaChannel);
-                if (!c.isValid())
+                if (!c.isValid() || !self || i >= self->m_pairs.size())
                     return;
                 m_pairs[i].toColor = c;
-                paint(c);
+                if (btn)
+                    paint(c);
                 commit();
             });
             auto *del = new QToolButton(row);

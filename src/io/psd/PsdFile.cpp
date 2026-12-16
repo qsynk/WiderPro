@@ -275,14 +275,17 @@ bool parseLayerInfo(Cursor c, bool large, int depth, bool grey, PsdDocument *doc
         const qint32 left = qint32(c.u32());
         const qint32 bottom = qint32(c.u32());
         const qint32 right = qint32(c.u32());
-        const qint64 rw = qint64(right) - left, rh = qint64(bottom) - top;
+        // Inverted rects are empty (width/height clamp to 0), never negative: a product of two
+        // negatives would otherwise be a huge positive and overflow.
+        const qint64 rw = std::max<qint64>(0, qint64(right) - left);
+        const qint64 rh = std::max<qint64>(0, qint64(bottom) - top);
         if (rw > 300000 || rh > 300000 || rw * rh * 8 > kMaxImageBytes) {
             if (error)
                 *error = tr("A layer is too large.");
             return false;
         }
-        rec.rect = QRect(left, top, int(std::max<qint64>(0, rw)), int(std::max<qint64>(0, rh)));
-        totalImageBytes += rw > 0 && rh > 0 ? rw * rh * 8 : 0;
+        rec.rect = QRect(left, top, int(rw), int(rh));
+        totalImageBytes += rw * rh * 8;
         if (totalImageBytes > kMaxTotalImageBytes) {
             if (error)
                 *error = tr("The layers need too much memory.");

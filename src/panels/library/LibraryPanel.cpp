@@ -220,7 +220,11 @@ private:
     void rebuildCrumbs()
     {
         while (QLayoutItem *it = m_crumbs->takeAt(0)) {
-            delete it->widget();
+            // rebuildCrumbs() runs from a crumb's own clicked(): never delete it synchronously.
+            if (QWidget *w = it->widget()) {
+                w->hide();
+                w->deleteLater();
+            }
             delete it;
         }
         const QString root = rootDir();
@@ -290,14 +294,20 @@ private:
             this, tr("Add to Library"), tr("Name:"), QLineEdit::Normal, l->name, &ok);
         if (!ok || name.trimmed().isEmpty())
             return;
-        const QString target = QDir(m_dir).filePath(
+        // The layer may have been deleted while the modal dialog ran.
+        if (!m_doc || m_doc->currentLayer() != l)
+            return;
+        const QString dirNow = m_dir;
+        const QString target = QDir(dirNow).filePath(
             library::sanitizedFileName(name) + QLatin1Char('.') + QLatin1String(io::kTemplateExtension));
         if (QFileInfo::exists(target)
             && QMessageBox::question(this, tr("Library"), tr("\"%1\" already exists. Replace it?").arg(name))
                 != QMessageBox::Yes)
             return;
+        if (!m_doc || m_doc->currentLayer() != l)
+            return;
         QString err;
-        if (library::saveLayerToLibrary(m_doc, *l, m_dir, name, &err).isEmpty())
+        if (library::saveLayerToLibrary(m_doc, *l, dirNow, name, &err).isEmpty())
             QMessageBox::warning(this, tr("Library"), err);
         refresh();
     }
@@ -319,14 +329,16 @@ private:
         QListWidgetItem *it = m_list->currentItem();
         if (!it)
             return;
+        // Copy out of the item: the list can be cleared (file watcher) while the dialog runs.
         const QFileInfo fi(it->data(kPathRole).toString());
+        const bool isDir = it->data(kIsDirRole).toBool();
         bool ok = false;
         const QString name = QInputDialog::getText(this, tr("Rename"), tr("Name:"), QLineEdit::Normal,
-            it->data(kIsDirRole).toBool() ? fi.fileName() : fi.completeBaseName(), &ok);
+            isDir ? fi.fileName() : fi.completeBaseName(), &ok);
         const QString clean = library::sanitizedFileName(name);
         if (!ok || clean.isEmpty())
             return;
-        if (it->data(kIsDirRole).toBool()) {
+        if (isDir) {
             QDir(fi.absolutePath()).rename(fi.fileName(), clean);
         } else {
             const QString ext = QLatin1Char('.') + fi.suffix();
@@ -344,10 +356,11 @@ private:
         if (!it)
             return;
         const QFileInfo fi(it->data(kPathRole).toString());
+        const bool isDir = it->data(kIsDirRole).toBool();
         if (QMessageBox::question(this, tr("Delete"), tr("Move \"%1\" to the trash?").arg(fi.fileName()))
             != QMessageBox::Yes)
             return;
-        if (it->data(kIsDirRole).toBool()) {
+        if (isDir) {
             QFile::moveToTrash(fi.absoluteFilePath());
         } else {
             QFile::moveToTrash(fi.absoluteFilePath());

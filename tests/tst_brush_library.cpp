@@ -160,6 +160,50 @@ QByteArray v6Desc(const QString &name, double spacingPercent, const QString &sam
     return d.b;
 }
 
+// A real Photoshop preset: the list item carries the name, a nested "Brsh" sampledBrush
+// descriptor carries spacing and the sample id; other OSTypes sit in between.
+QByteArray v6DescNested(const QString &name, double spacingPercent, const QString &sampleId)
+{
+    Bytes d;
+    d.u32(16).unicode(QString()).id("null").u32(1);
+    d.id("Brsh").raw("VlLs").u32(1);
+    d.raw("Objc").unicode(QString()).id("Brsh").u32(5);
+    d.id("Nm  ").raw("TEXT").unicode(name);
+    d.id("junk").raw("comp").u32(0).u32(7);
+    d.id("alis").raw("alis").u32(3).raw(QByteArray("abc"));
+    // Object array with one unit-float item of two values
+    d.id("arry").raw("ObAr").u32(0).unicode(QString()).id("null").u32(1);
+    d.id("Mtrx").raw("UnFl").raw("#Pxl").u32(2).f64(1).f64(2);
+    d.id("Brsh").raw("Objc").unicode(QString()).id("samB").u32(2);
+    d.id("Spcn").raw("UntF").raw("#Prc").f64(spacingPercent);
+    d.u32(11).raw("sampledData").raw("TEXT").unicode(sampleId);
+    return d.b;
+}
+
+// One 4096 x 4096 tip, PackBits-compressed (constant rows stay small).
+QByteArray v6BigItem(const QString &key)
+{
+    const int w = 4096, h = 4096;
+    Bytes item;
+    item.u8(key.size()).raw(key.toLatin1());
+    item.raw(QByteArray(10, '\0'));
+    item.u32(0).u32(0).u32(h).u32(w).u16(8).u8(1);
+    Bytes row;
+    for (int i = 0; i < w / 128; ++i)
+        row.u8(1 - 128).u8(200);
+    Bytes lens;
+    for (int y = 0; y < h; ++y)
+        lens.u16(row.b.size());
+    item.raw(lens.b);
+    for (int y = 0; y < h; ++y)
+        item.raw(row.b);
+    Bytes out;
+    out.u32(item.b.size()).raw(item.b);
+    while (out.b.size() % 4)
+        out.u8(0);
+    return out.b;
+}
+
 } // namespace
 
 class TestBrushLibrary : public QObject {
@@ -314,6 +358,42 @@ private slots:
         f.u16(6).u16(1).raw(block("samp", v6Item(QStringLiteral("k"), 6, 6, 0)));
         const AbrFile abr = readAbr(f.b);
         QCOMPARE(abr.tips.size(), 1);
+    }
+
+    void abrV6NestedBrshKeepsNameAndTrailingNulKey()
+    {
+        // Pascal UUID keys are 37 bytes: 36 characters + NUL.
+        const QString id = QStringLiteral("11111111-2222-3333-4444-555555555555");
+        const QString keyWithNul = id + QChar(0);
+        Bytes f;
+        f.u16(6).u16(1);
+        f.raw(block("samp", v6Item(keyWithNul, 8, 8, 0)));
+        f.raw(block("desc", v6DescNested(QStringLiteral("Nested name"), 40, id)));
+        const AbrFile abr = readAbr(f.b);
+        QVERIFY2(abr.error.isEmpty(), qPrintable(abr.error));
+        QCOMPARE(abr.tips.size(), 1);
+        QCOMPARE(abr.tips[0].name, QStringLiteral("Nested name"));
+        QCOMPARE(abr.tips[0].spacing, 0.4);
+    }
+
+    void abrV6PixelBudgetIsSharedAcrossSampBlocks()
+    {
+        Bytes f;
+        f.u16(6).u16(1);
+        for (int i = 0; i < 9; ++i)
+            f.raw(block("samp", v6BigItem(QStringLiteral("big%1").arg(i))));
+        const AbrFile abr = readAbr(f.b);
+        // 8 tips of 16.7 M pixels fill the 128 M budget; the ninth must be refused.
+        QCOMPARE(abr.tips.size(), 8);
+        QVERIFY(abr.skippedBrushes >= 1);
+    }
+
+    void abrFileReaderRejectsNonRegularFiles()
+    {
+        QVERIFY(!readAbrFile(QStringLiteral("/nonexistent/dir/x.abr")).error.isEmpty());
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(!readAbrFile(dir.path()).error.isEmpty()); // A directory
     }
 
     void abrRejectsBadInput()

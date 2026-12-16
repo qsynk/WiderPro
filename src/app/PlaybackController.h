@@ -64,6 +64,7 @@ private:
     int m_rangeEnd = -1;
     int m_startFrame = 0;
     double m_speed = 1.0;
+    double m_lastFps = 0.0; // Scene fps the running clock was based on
     MarkFilter m_markFilter = MarkFilter::All;
 };
 

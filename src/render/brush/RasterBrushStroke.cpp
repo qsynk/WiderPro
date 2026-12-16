@@ -398,7 +398,7 @@ struct RasterBrushStroke::Impl {
         h = fract(h + preset.hueJitter * (nextRandom() * 2 - 1));
         s = std::clamp(s + preset.saturationJitter * (nextRandom() * 2 - 1), 0.0, 1.0);
         v = std::clamp(v + preset.valueJitter * (nextRandom() * 2 - 1), 0.0, 1.0);
-        QColor c = QColor::fromHsvF(h, s, v);
+        QColor c = QColor::fromHsvF(float(h), float(s), float(v));
         c.setAlphaF(color.alphaF());
         return c;
     }

@@ -1,5 +1,8 @@
 #include "panels/brushes/BrushSettingsDialog.h"
 
+#include <QImageReader>
+#include <QShowEvent>
+
 #include "app/CommandRegistry.h"
 #include "app/Theme.h"
 #include "core/BrushLibrary.h"
@@ -35,6 +38,16 @@ namespace {
 
     // Any image to a grayscale tile/tip (white = paint). Images with
     // transparency use their alpha as the shape.
+    // Loads an image file for use as a tip or texture, refusing absurd dimensions before decoding.
+    QImage readImageCapped(const QString &path)
+    {
+        QImageReader reader(path);
+        const QSize size = reader.size();
+        if (size.isValid() && qint64(size.width()) * size.height() > 64LL * 1024 * 1024)
+            return {};
+        return reader.read();
+    }
+
     QImage toGrayImage(const QImage &src)
     {
         if (src.isNull())
@@ -126,12 +139,29 @@ BrushSettingsDialog::BrushSettingsDialog(QWidget *parent)
         else
             updateButtons();
     });
-    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this, [this] { updatePreview(); });
+    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this, [this] {
+        if (isVisible())
+            updatePreview();
+        else
+            m_previewStale = true; // Re-rendered when shown
+    });
 }
 
 BrushSettingsDialog::~BrushSettingsDialog()
 {
+    // Pending edits are still written out, but nothing may call back into this half
+    // destroyed dialog (library signals, theme changes) while that happens.
+    disconnect(BrushLibrary::instance(), nullptr, this, nullptr);
+    disconnect(ThemeNotifier::instance(), nullptr, this, nullptr);
+    m_debounce.stop();
     flush();
+}
+
+void BrushSettingsDialog::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+    if (m_previewStale)
+        updatePreview();
 }
 
 OptionsForm *BrushSettingsDialog::addPage(const QString &title)
@@ -543,6 +573,7 @@ void BrushSettingsDialog::updateButtons()
 
 void BrushSettingsDialog::updatePreview()
 {
+    m_previewStale = false;
     const qreal dpr = devicePixelRatioF();
     const int w = qMax(120, m_previewLabel->width() - 8);
     m_previewImage = renderBrushPreview(m_preset, { w, kPreviewHeight - 8 }, Theme::colors().text, dpr);
@@ -601,7 +632,7 @@ void BrushSettingsDialog::importTip()
     const QString path = QFileDialog::getOpenFileName(this, tr("Import tip image"), {},
         tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"));
     if (!path.isEmpty())
-        setTipImage(QImage(path));
+        setTipImage(readImageCapped(path));
 }
 
 void BrushSettingsDialog::importTexture()
@@ -609,7 +640,7 @@ void BrushSettingsDialog::importTexture()
     const QString path = QFileDialog::getOpenFileName(this, tr("Import texture image"), {},
         tr("Images (*.png *.jpg *.jpeg *.bmp *.webp)"));
     if (!path.isEmpty())
-        setTextureImage(QImage(path));
+        setTextureImage(readImageCapped(path));
 }
 
 QString BrushSettingsDialog::saveAsNew(const QString &name)

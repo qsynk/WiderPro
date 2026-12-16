@@ -126,6 +126,7 @@ SubLayersList::SubLayersList(Document *doc, QWidget *parent)
     setFocusPolicy(Qt::StrongFocus);
     m_editor = new QLineEdit(this);
     m_editor->hide();
+    m_editor->installEventFilter(this);
     connect(m_editor, &QLineEdit::editingFinished, this, [this]() { endRename(true); });
     connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this, [this]() { update(); });
     if (!m_doc)
@@ -473,10 +474,30 @@ void SubLayersList::renameSubLayer(Uid uid)
     }
 }
 
+bool SubLayersList::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_editor && m_renaming) {
+        if (event->type() == QEvent::ShortcutOverride) {
+            if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+                event->accept(); // Keep a global Escape shortcut from stealing it
+                return true;
+            }
+        } else if (event->type() == QEvent::KeyPress
+            && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            endRename(false); // Cancel: discard the typed name
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void SubLayersList::endRename(bool accept)
 {
     if (!m_renaming)
         return;
+    // Only take the focus back if the editor still has it: when the rename ends because the
+    // user clicked elsewhere (focus-out), that widget keeps the focus.
+    const bool hadFocus = m_editor->hasFocus();
     const Uid uid = m_renaming;
     m_renaming = 0;
     const QString name = m_editor->text().trimmed();
@@ -486,7 +507,8 @@ void SubLayersList::endRename(bool accept)
     if (accept && def && !name.isEmpty() && name != def->name)
         m_doc->modifySubLayer(layer->uid, uid, tr("Rename Sub-Layer"),
             [name](SubLayerDef &d) { d.name = name; });
-    setFocus();
+    if (hadFocus)
+        setFocus();
 }
 
 void SubLayersList::removeSubLayer(Uid uid)

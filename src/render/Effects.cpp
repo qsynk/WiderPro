@@ -15,6 +15,14 @@ namespace wp {
 
 namespace {
 
+    // Rounds a (possibly NaN / huge, from untrusted JSON) double into [lo, hi] without UB.
+    inline int safeRound(double v, int lo, int hi)
+    {
+        if (!(v == v))
+            return lo;
+        return int(std::lround(std::clamp(v, double(lo), double(hi))));
+    }
+
     using namespace fx;
 
     struct Params {
@@ -249,7 +257,7 @@ namespace {
         const double amount = std::clamp(p.num("amount", 0.08), 0.0, 1.0);
         if (amount <= 0.0)
             return;
-        const int cell = std::max(1, int(std::lround(p.num("size", 1.0) * std::max(1.0, ppu))));
+        const int cell = std::max(1, safeRound(p.num("size", 1.0) * std::max(1.0, ppu), 1, 100000));
         const bool mono = p.flag("monochrome", true);
         const uint32_t seed = p.flag("animated", true) ? uint32_t(frame) * 7919u + 17u : 17u;
         const int k = int(amount * 256.0);
@@ -310,7 +318,7 @@ namespace {
     {
         const float amount = float(std::clamp(p.num("amount", 0.15), 0.0, 1.0));
         const float scale = float(std::max(0.05, p.num("scale", 1.0)) * std::max(0.25, ppu));
-        const uint32_t seed = uint32_t(p.num("seed", 11));
+        const uint32_t seed = uint32_t(safeRound(p.num("seed", 11), 0, 1 << 30));
         parallelRows(img.height(), [&](int y0, int y1) {
             for (int y = y0; y < y1; ++y) {
                 uint32_t *d = rowOf(img, y);
@@ -537,7 +545,7 @@ namespace {
 
     void levels(QImage &img, const Params &p)
     {
-        const int channel = std::clamp(int(std::lround(p.num("channel", 0))), 0, 3);
+        const int channel = std::clamp(safeRound(p.num("channel", 0), 0, 3), 0, 3);
         const double inB = std::clamp(p.num("inBlack", 0), 0.0, 254.0);
         const double inW = std::clamp(p.num("inWhite", 255), inB + 1.0, 255.0);
         const double gamma = std::clamp(p.num("gamma", 1.0), 0.1, 10.0);
@@ -690,7 +698,7 @@ namespace {
         const QPointF stageCentre(p.num("centerX", 0), p.num("centerY", 0));
         const QPointF c = s2p ? s2p->map(stageCentre)
                               : QPointF(w * 0.5, h * 0.5) + stageCentre * ppu;
-        const int quality = std::clamp(int(std::lround(p.num("quality", 1))), 0, 2);
+        const int quality = std::clamp(safeRound(p.num("quality", 1), 0, 2), 0, 2);
         // Extent: zoom fraction of the distance, or the arc angle in radians.
         const double extent = spin ? qDegreesToRadians(std::clamp(p.num("angle", 20), 0.0, 180.0))
                                    : std::clamp(p.num("amount", 20), 0.0, 100.0) / 100.0;
@@ -843,7 +851,7 @@ namespace {
 
     void posterize(QImage &img, const Params &p)
     {
-        const int levels = std::clamp(int(std::lround(p.num("levels", 6))), 2, 255);
+        const int levels = std::clamp(safeRound(p.num("levels", 6), 2, 255), 2, 255);
         uint8_t lut[256];
         for (int i = 0; i < 256; ++i)
             lut[i] = uint8_t(std::lround(std::floor(i * (levels - 1) / 255.0 + 0.5) * 255.0 / (levels - 1)));

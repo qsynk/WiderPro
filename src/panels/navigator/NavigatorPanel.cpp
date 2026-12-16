@@ -8,6 +8,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPainterPath>
 #include <QPainter>
 #include <QSlider>
 #include <QSpinBox>
@@ -222,8 +223,14 @@ NavigatorPanel::NavigatorPanel(const AppContext &ctx, QWidget *parent)
             if (!m_syncing && m_canvas)
                 m_canvas->setZoom(percent / 100.0);
         });
-        connect(zoomIn, &QToolButton::clicked, this, [this]() { m_canvas->zoomIn(); });
-        connect(zoomOut, &QToolButton::clicked, this, [this]() { m_canvas->zoomOut(); });
+        connect(zoomIn, &QToolButton::clicked, this, [this]() {
+            if (m_canvas)
+                m_canvas->zoomIn();
+        });
+        connect(zoomOut, &QToolButton::clicked, this, [this]() {
+            if (m_canvas)
+                m_canvas->zoomOut();
+        });
         connect(m_rotSlider, &QSlider::valueChanged, this, [this](int deg) {
             if (!m_syncing && m_canvas)
                 m_canvas->setRotation(deg);
@@ -232,9 +239,15 @@ NavigatorPanel::NavigatorPanel(const AppContext &ctx, QWidget *parent)
             if (!m_syncing && m_canvas)
                 m_canvas->setRotation(deg);
         });
-        connect(rotReset, &QToolButton::clicked, this, [this]() { m_canvas->resetRotation(); });
+        connect(rotReset, &QToolButton::clicked, this, [this]() {
+            if (m_canvas)
+                m_canvas->resetRotation();
+        });
         connect(m_flip, &QToolButton::clicked, this,
-            [this](bool on) { m_canvas->setMirrored(on); });
+            [this](bool on) {
+                if (m_canvas)
+                    m_canvas->setMirrored(on);
+            });
     }
     connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this, [this]() {
         m_thumb->update();
@@ -254,8 +267,17 @@ QRectF NavigatorPanel::stageRect() const
 {
     if (!m_doc)
         return {};
+    // The thumbnail is the rendered output frame, i.e. output pixel space: always an upright
+    // rectangle, whatever the camera's rotation is.
     const Scene &s = m_doc->scene();
-    return s.cameraMatrixAt(m_doc->currentFrame()).mapRect(s.cameraRect());
+    return QRectF(0, 0, s.width, s.height);
+}
+
+QTransform NavigatorPanel::stageToOutput() const
+{
+    if (!m_doc)
+        return {};
+    return m_doc->scene().cameraToOutput(m_doc->currentFrame());
 }
 
 QRectF NavigatorPanel::thumbRect() const
@@ -276,8 +298,8 @@ QPolygonF NavigatorPanel::viewOutline() const
 {
     if (!m_canvas)
         return {};
-    return navigator::viewPolygon(m_canvas->viewToStage(), QSizeF(m_canvas->size()),
-        navigator::stageToThumb(stageRect(), thumbRect()));
+    return navigator::viewPolygon(m_canvas->viewToStage() * stageToOutput(),
+        QSizeF(m_canvas->size()), navigator::stageToThumb(stageRect(), thumbRect()));
 }
 
 void NavigatorPanel::panToThumbPoint(const QPointF &p)
@@ -287,7 +309,10 @@ void NavigatorPanel::panToThumbPoint(const QPointF &p)
     const QTransform toThumb = navigator::stageToThumb(stageRect(), thumbRect());
     if (!toThumb.isInvertible())
         return;
-    const QPointF stagePt = toThumb.inverted().map(p);
+    const QTransform toOutput = stageToOutput();
+    if (!toOutput.isInvertible())
+        return;
+    const QPointF stagePt = toOutput.inverted().map(toThumb.inverted().map(p));
     m_canvas->panBy(navigator::panDeltaToCentre(
         m_canvas->stageToView(), QSizeF(m_canvas->size()), stagePt));
 }
