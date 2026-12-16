@@ -4,6 +4,7 @@
 #include "render/Generators.h"
 #include "render/Renderer.h"
 
+#include "PerfSupport.h"
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QSet>
@@ -277,7 +278,7 @@ private slots:
                 best = std::min<qint64>(best, tm.elapsed());
             }
             // Generous: wall-clock limits are flaky on shared CI machines.
-            QVERIFY2(best < 2000, qPrintable(LayerEffect::typeName(t)));
+            QVERIFY2(best < wptest::perfLimitMs(2000), qPrintable(LayerEffect::typeName(t)));
         }
 #endif
     }

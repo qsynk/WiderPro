@@ -7,6 +7,7 @@
 
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <memory>
 #include <QTest>
 
 #include <cmath>
@@ -45,10 +46,14 @@ bool monotone(const ResponseCurve &c)
 class PenInputTest : public QObject {
     Q_OBJECT
 
+private:
+    std::unique_ptr<QTemporaryDir> m_settingsDir; // Freed with the test object
+
 private slots:
     void initTestCase()
     {
-        QTemporaryDir *dir = new QTemporaryDir; // Lives for the whole test run
+        m_settingsDir.reset(new QTemporaryDir);
+        auto *dir = m_settingsDir.get();
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir->path());
     }
 

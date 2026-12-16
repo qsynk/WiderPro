@@ -4,6 +4,7 @@
 #include "render/brush/BrushPreview.h"
 #include "render/brush/RasterBrushStroke.h"
 
+#include "PerfSupport.h"
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QTest>
@@ -374,11 +375,15 @@ private slots:
             st.end();
             return t.nsecsElapsed() / 1e6;
         };
-        const double plain = run(p);
-        const double grain = run(textured);
+        // Best of three: the minimum is robust against scheduler noise.
+        double plain = 1e18, grain = 1e18;
+        for (int i = 0; i < 3; ++i) {
+            plain = std::min(plain, run(p));
+            grain = std::min(grain, run(textured));
+        }
         qInfo("2000 dabs of a 100px brush on 2048x2048: plain %.0f ms, textured %.0f ms", plain, grain);
         QVERIFY(grain < plain * 6 + 100);
-        QVERIFY(grain < 5000);
+        QVERIFY(grain < wptest::perfLimitMs(5000));
     }
 };
 

@@ -48,8 +48,10 @@ compositing.
   triangle showing more tools; foreground/background colour chips at the bottom.
 * **Tool options bar** (above canvas, 34 px): the active tool's 3–6 most used
   options inline; "more…" opens Tool Properties.
-* **Canvas HUD**: frame, seconds+frames, drawing name (A3), current sub-layer;
-  zoom, rotation, mirror, onion, light table at the bottom bar.
+* **Canvas HUD** (`CanvasBar`): frame, seconds+frames, layer name, drawing name
+  (A3) and the art mode of the current sub-layer (bitmap / vector); the four
+  sub-layer buttons (Overlay, Line, Colour, Underlay) show and switch the
+  current sub-layer; zoom, rotation, mirror, onion, light table at the bottom bar.
 * **Right column**: Colour + Swatches, Layers (scene stack and the current
   cel's sub-layers), Properties (layer, effects), Tool Properties.
 * **Bottom**: Timeline (horizontal) with tabs for Function Curves, Drawing

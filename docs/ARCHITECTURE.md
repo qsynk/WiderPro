@@ -122,7 +122,24 @@ items. Change it only with `setSelection` / `clearSelection` (one undo step,
 clipped to it: `RasterBrushStroke::setClip` live (soft edges blend), and
 `DrawingEdit::commit` as a net for every other bitmap tool (skipped when a tool
 clipped live: `setSelectionClippedLive`). Operations (wand, from layer, invert,
-grow, mask from selection) live in `tools/SelectionOps.h`.
+grow, mask from selection) live in `tools/SelectionOps.h`. The
+**Selection menu** (`app/SelectionCommands.cpp`, commands `selection.*`) exposes
+them: Select All, Deselect, Invert, Grow / Shrink / Feather, Selection from
+Layer (replace / add / subtract / intersect) and Convert Selection to Layer Mask.
+
+## Layer masks and clipping
+
+`Layer::mask` (`std::optional<LayerMask>`, `core/Layer.h`) is a per-layer raster
+mask: `art.bitmap` alpha marks where the mask differs from its base state
+`outsideVisible` (reveal all / hide all), `enabled` switches it off without
+deleting it, `linked` makes it follow the layer's transform (otherwise it sits
+in stage coordinates). It is edited with the bitmap tools while
+`Document::editingMask()` is on (brush reveals, eraser hides via
+`DrawingEdit::maskInvertsPaint()`); `Layer::hasActiveMask()` is what the
+renderer tests. `Layer::clipToBelow` clips a layer to the alpha of the layer
+under it. Both are changed only through `Document::modifyLayer` (undoable); the
+commands live in `app/LayerSettingsCommands.cpp` (`layer.addMask`,
+`layer.editMask`, `layer.invertMask`, `layer.clipToBelow`, ...).
 
 ## Colours, palettes, art layers
 
@@ -224,7 +241,9 @@ import/export) rather than pixels where possible.
   extended ones are implemented in `render/Effects.cpp`
   (`applyExtendedEffect`). `LayerEffect::paramSpecs(type)` and
   `GeneratorSettings::paramSpecs(type)` describe parameters (`ParamSpec`: key,
-  label, kind Number/Color/Bool/Choice, range) so panels build editors
+  label, kind Number/Color/Bool/Choice/Curve/Layer/ColorMap, range; Curve is a
+  `ResponseCurve` point list, Layer another layer's uid picked in the UI, ColorMap
+  colour override pairs, see `core/EffectParams.h`) so panels build editors
   generically.
 * **Camera**: `Scene::cameraMatrixAt(frame)` includes `Scene::cameraShake`;
   use it (not `camera.matrixAt`) wherever the rendered camera is needed.

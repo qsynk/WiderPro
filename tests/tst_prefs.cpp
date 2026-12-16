@@ -65,10 +65,14 @@ void checkSvg(const QString &path)
 class TstPrefs : public QObject {
     Q_OBJECT
 
+private:
+    std::unique_ptr<QTemporaryDir> m_settingsDir; // Freed with the test object
+
 private slots:
     void initTestCase()
     {
-        QTemporaryDir *dir = new QTemporaryDir; // Lives for the whole test run
+        m_settingsDir.reset(new QTemporaryDir);
+        auto *dir = m_settingsDir.get();
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir->path());
     }
 
@@ -237,6 +241,9 @@ private slots:
         const QString t = dlg.plainText();
         QVERIFY(t.contains(QStringLiteral("Getting Started")));
         QVERIFY(t.size() > 500);
+        // Sections for the Clip Studio style features must not drift away.
+        for (const char *h : { "Brushes panel", "Navigator", "Selection", "Layer masks and clipping" })
+            QVERIFY2(t.contains(QLatin1String(h)), h);
     }
 };
 
