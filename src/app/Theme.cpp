@@ -1,5 +1,6 @@
 #include "app/Theme.h"
 
+#include <memory>
 #include <QApplication>
 #include <QCoreApplication>
 #include <QFile>
@@ -212,8 +213,7 @@ QWidget#toolOptionsRow { background: transparent; }
         }
         void paint(QPainter *p, const QRect &rect, QIcon::Mode mode, QIcon::State state) override
         {
-            QSvgRenderer r(svgFor(mode, state));
-            r.render(p, rect);
+            rendererFor(mode, state).render(p, rect);
         }
         QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
         {
@@ -230,15 +230,29 @@ QWidget#toolOptionsRow { background: transparent; }
         }
 
     private:
-        const QByteArray &svgFor(QIcon::Mode mode, QIcon::State state) const
+        int variantFor(QIcon::Mode mode, QIcon::State state) const
         {
             if (mode == QIcon::Disabled)
-                return m_disabled;
+                return 2;
             if (state == QIcon::On || mode == QIcon::Selected)
-                return m_active;
-            return m_normal;
+                return 1;
+            return 0;
+        }
+        const QByteArray &svgFor(QIcon::Mode mode, QIcon::State state) const
+        {
+            const int v = variantFor(mode, state);
+            return v == 2 ? m_disabled : (v == 1 ? m_active : m_normal);
+        }
+        // Parsed once per colour variant instead of on every paint.
+        QSvgRenderer &rendererFor(QIcon::Mode mode, QIcon::State state)
+        {
+            const int v = variantFor(mode, state);
+            if (!m_renderers[v])
+                m_renderers[v] = std::make_unique<QSvgRenderer>(svgFor(mode, state));
+            return *m_renderers[v];
         }
         QByteArray m_normal, m_active, m_disabled;
+        std::unique_ptr<QSvgRenderer> m_renderers[3];
     };
 
 } // namespace

@@ -196,7 +196,33 @@ QString sequenceFileName(const QString &basePath, int frame, const QString &exte
         .arg(extension);
 }
 
+SpriteFrame makeSpriteFrame(const QImage &frame, const QString &name, bool trim)
+{
+    SpriteFrame f;
+    f.name = name;
+    f.sourceSize = frame.size();
+    if (trim) {
+        const QRect r = opaqueBounds(frame);
+        f.offset = r.topLeft();
+        f.image = frame.copy(r);
+    } else {
+        f.image = frame;
+    }
+    return f;
+}
+
 SpriteSheet buildSpriteSheet(const QVector<QImage> &frames, const QStringList &names, double fps,
+    const SpriteSheetOptions &options, const QString &imageFileName)
+{
+    QVector<SpriteFrame> cells;
+    cells.reserve(frames.size());
+    for (int i = 0; i < frames.size(); ++i)
+        cells.push_back(makeSpriteFrame(frames[i],
+            i < names.size() ? names[i] : QStringLiteral("frame_%1").arg(i + 1), options.trim));
+    return buildSpriteSheet(std::move(cells), fps, options, imageFileName);
+}
+
+SpriteSheet buildSpriteSheet(QVector<SpriteFrame> frames, double fps,
     const SpriteSheetOptions &options, const QString &imageFileName)
 {
     SpriteSheet out;
@@ -204,14 +230,12 @@ SpriteSheet buildSpriteSheet(const QVector<QImage> &frames, const QStringList &n
     if (n == 0)
         return out;
     const int pad = std::max(0, options.padding);
-    const QSize source = frames[0].size();
+    const QSize source = frames[0].sourceSize;
 
-    QVector<QRect> trims(n);
     QSize cell(1, 1);
     for (int i = 0; i < n; ++i) {
-        trims[i] = options.trim ? opaqueBounds(frames[i]) : QRect(QPoint(0, 0), frames[i].size());
-        cell.setWidth(std::max(cell.width(), trims[i].width()));
-        cell.setHeight(std::max(cell.height(), trims[i].height()));
+        cell.setWidth(std::max(cell.width(), frames[i].image.width()));
+        cell.setHeight(std::max(cell.height(), frames[i].image.height()));
     }
     int cols = options.columns > 0 ? options.columns
                                    : int(std::ceil(std::sqrt(double(n))));
@@ -220,36 +244,39 @@ SpriteSheet buildSpriteSheet(const QVector<QImage> &frames, const QStringList &n
     const QSize sheet(pad + cols * (cell.width() + pad), pad + rows * (cell.height() + pad));
 
     out.image = QImage(sheet, QImage::Format_ARGB32_Premultiplied);
+    if (out.image.isNull())
+        return out;
     out.image.fill(Qt::transparent);
     QPainter p(&out.image);
     p.setCompositionMode(QPainter::CompositionMode_Source);
 
     QJsonObject framesObj;
+    QJsonArray order;
     for (int i = 0; i < n; ++i) {
         const int col = i % cols, row = i / cols;
         const QPoint pos(pad + col * (cell.width() + pad), pad + row * (cell.height() + pad));
-        p.drawImage(pos, frames[i], trims[i]);
-        const QString name = i < names.size() ? names[i] : QStringLiteral("frame_%1").arg(i + 1);
-        const bool trimmed = trims[i].size() != frames[i].size();
+        const SpriteFrame &fr = frames[i];
+        p.drawImage(pos, fr.image);
+        const QString name = fr.name.isEmpty() ? QStringLiteral("frame_%1").arg(i + 1) : fr.name;
+        const QSize sz = fr.image.size();
+        const bool trimmed = sz != fr.sourceSize;
         framesObj.insert(name,
             QJsonObject {
                 { "frame",
-                    QJsonObject { { "x", pos.x() }, { "y", pos.y() }, { "w", trims[i].width() },
-                        { "h", trims[i].height() } } },
+                    QJsonObject { { "x", pos.x() }, { "y", pos.y() }, { "w", sz.width() },
+                        { "h", sz.height() } } },
                 { "rotated", false },
                 { "trimmed", trimmed },
                 { "spriteSourceSize",
-                    QJsonObject { { "x", trims[i].x() }, { "y", trims[i].y() },
-                        { "w", trims[i].width() }, { "h", trims[i].height() } } },
+                    QJsonObject { { "x", fr.offset.x() }, { "y", fr.offset.y() },
+                        { "w", sz.width() }, { "h", sz.height() } } },
                 { "sourceSize",
-                    QJsonObject { { "w", frames[i].width() }, { "h", frames[i].height() } } },
+                    QJsonObject { { "w", fr.sourceSize.width() }, { "h", fr.sourceSize.height() } } },
             });
+        order.append(name);
+        frames[i].image = QImage(); // Release as we go
     }
     p.end();
-
-    QJsonArray order;
-    for (int i = 0; i < n; ++i)
-        order.append(i < names.size() ? names[i] : QStringLiteral("frame_%1").arg(i + 1));
 
     out.json = QJsonObject {
         { "frames", framesObj },
@@ -507,19 +534,19 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
         return true;
     }
     case ExportFormat::SpriteSheet: {
-        QVector<QImage> frames;
-        QStringList names;
+        QVector<SpriteFrame> frames; // Cropped cells only: full frames are not kept
         const QString base = QFileInfo(stripExtension(s.path)).fileName();
         for (int f = first; f <= last; ++f) {
-            frames.push_back(render(f));
-            names.push_back(QStringLiteral("%1_%2").arg(base).arg(f + 1, 4, 10, QLatin1Char('0')));
+            frames.push_back(makeSpriteFrame(render(f),
+                QStringLiteral("%1_%2").arg(base).arg(f + 1, 4, 10, QLatin1Char('0')),
+                s.sprite.trim));
             if (!report(f - first + 1))
                 return false;
         }
         const QString png = stripExtension(s.path) + QStringLiteral(".png");
         const QString jsonPath = stripExtension(s.path) + QStringLiteral(".json");
         const SpriteSheet sheet = buildSpriteSheet(
-            frames, names, scene.fps, s.sprite, QFileInfo(png).fileName());
+            std::move(frames), scene.fps, s.sprite, QFileInfo(png).fileName());
         if (!sheet.isValid() || !sheet.image.save(png, "PNG"))
             return fail(tr("Could not write %1").arg(QDir::toNativeSeparators(png)));
         QSaveFile jf(jsonPath);

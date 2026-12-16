@@ -119,6 +119,9 @@ QWidget *OptionsForm::addColor(
         b->setProperty("color", c);
     };
     paint(value);
+    // The border colour comes from the theme: repaint it on a theme switch.
+    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, b,
+        [b, paint]() { paint(b->property("color").value<QColor>()); });
     connect(b, &QToolButton::clicked, this, [b, paint, onChange]() {
         const QColor c = QColorDialog::getColor(
             b->property("color").value<QColor>(), b, QString(), QColorDialog::ShowAlphaChannel);

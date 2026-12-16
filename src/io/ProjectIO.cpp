@@ -262,10 +262,14 @@ namespace {
 
     QVector<QString> exposureFromJson(const QJsonArray &a)
     {
+        // Each run is clamped, and so is the expanded total (a hostile file could
+        // otherwise chain many 100k runs into gigabytes of strings).
+        constexpr int kMaxExposureFrames = 1000000;
         QVector<QString> out;
-        for (int i = 0; i + 1 < a.size(); i += 2) {
+        for (int i = 0; i + 1 < a.size() && out.size() < kMaxExposureFrames; i += 2) {
             const QString name = a.at(i).toString();
-            const int count = std::clamp(a.at(i + 1).toInt(), 0, 100000);
+            const int count = std::clamp(a.at(i + 1).toInt(), 0,
+                std::min(100000, kMaxExposureFrames - int(out.size())));
             for (int c = 0; c < count; ++c)
                 out.push_back(name);
         }

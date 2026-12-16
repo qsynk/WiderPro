@@ -25,6 +25,8 @@ void Preferences::set(const QString &key, const QVariant &value)
     if (m_settings.value(key) == value)
         return;
     m_settings.setValue(key, value);
+    if (key.startsWith(QLatin1String("pen/pressureC")))
+        m_pressureCached = false;
     emit changed(key);
 }
 
@@ -70,25 +72,36 @@ void Preferences::setUiScale(double scale)
 
 QPointF Preferences::pressureControl1() const
 {
-    return m_settings.value("pen/pressureC1", QPointF(0.33, 0.33)).toPointF();
+    cachePressure();
+    return m_c1;
 }
 
 QPointF Preferences::pressureControl2() const
 {
-    return m_settings.value("pen/pressureC2", QPointF(0.66, 0.66)).toPointF();
+    cachePressure();
+    return m_c2;
+}
+
+void Preferences::cachePressure() const
+{
+    if (m_pressureCached)
+        return;
+    m_c1 = m_settings.value("pen/pressureC1", QPointF(0.33, 0.33)).toPointF();
+    m_c2 = m_settings.value("pen/pressureC2", QPointF(0.66, 0.66)).toPointF();
+    m_pressureCached = true;
 }
 
 void Preferences::setPressureCurve(const QPointF &c1, const QPointF &c2)
 {
-    m_settings.setValue("pen/pressureC1", c1);
+    set("pen/pressureC1", c1);
     set("pen/pressureC2", c2);
-    emit changed("pen/pressureC1");
 }
 
 double Preferences::mapPressure(double raw) const
 {
     raw = std::clamp(raw, 0.0, 1.0);
-    const QPointF c1 = pressureControl1(), c2 = pressureControl2();
+    cachePressure();
+    const QPointF c1 = m_c1, c2 = m_c2;
     // Solve x(t) = raw on the Bezier (x is monotonic for control x in [0,1]).
     auto bez = [](double p1, double p2, double t) {
         const double u = 1 - t;
@@ -127,9 +140,8 @@ double Preferences::stabilizerAmount() const
 
 void Preferences::setStabilizer(int mode, double amount)
 {
-    m_settings.setValue("pen/stabilizerMode", mode);
+    set("pen/stabilizerMode", mode);
     set("pen/stabilizerAmount", amount);
-    emit changed("pen/stabilizerMode");
 }
 
 int Preferences::autosaveMinutes() const
@@ -174,9 +186,9 @@ int Preferences::defaultFrameCount() const
 
 void Preferences::setSceneDefaults(int width, int height, double fps, int frames)
 {
-    m_settings.setValue("scene/width", width);
-    m_settings.setValue("scene/height", height);
-    m_settings.setValue("scene/fps", fps);
+    set("scene/width", width);
+    set("scene/height", height);
+    set("scene/fps", fps);
     set("scene/frames", frames);
 }
 
@@ -192,7 +204,7 @@ QColor Preferences::onionNextColor() const
 
 void Preferences::setOnionColors(const QColor &previous, const QColor &next)
 {
-    m_settings.setValue("onion/previous", previous);
+    set("onion/previous", previous);
     set("onion/next", next);
 }
 
@@ -226,6 +238,13 @@ QString Preferences::libraryFolder() const
 
 void Preferences::setLibraryFolder(const QString &path)
 {
+    if (path.isEmpty()) { // back to the default folder
+        if (!m_settings.contains("files/library"))
+            return;
+        m_settings.remove("files/library");
+        emit changed(QStringLiteral("files/library"));
+        return;
+    }
     set("files/library", path);
 }
 

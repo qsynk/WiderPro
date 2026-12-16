@@ -195,9 +195,12 @@ Layer *addGeneratorLayer(Document &doc, GeneratorSettings::Type type, const QStr
 
 Uid applyEffectPreset(Document &doc, EffectPreset preset, Uid target)
 {
-    doc.beginMacro(tr("Apply Preset: %1").arg(effectPresetName(preset)));
     if (!target)
         target = doc.currentLayerUid();
+    // A locked layer must not be edited; do not fall back to a new layer either.
+    if (const Layer *t = doc.scene().findLayer(target); t && t->locked)
+        return 0;
+    doc.beginMacro(tr("Apply Preset: %1").arg(effectPresetName(preset)));
     if (!target || !doc.scene().findLayer(target)) {
         Layer *adj = doc.addLayer(LayerType::Adjustment);
         target = adj ? adj->uid : 0;

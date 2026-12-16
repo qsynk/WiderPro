@@ -1,5 +1,6 @@
 // Library: browse, save and insert layer templates (*.wptl).
 
+#include "widgets/KeyUtil.h"
 #include "app/Preferences.h"
 #include "app/Theme.h"
 #include "core/Document.h"
@@ -38,6 +39,18 @@ public:
     using QListWidget::QListWidget;
 
 protected:
+    bool event(QEvent *e) override
+    {
+        // Keep Return/Enter for "insert into scene" instead of the global Play shortcut.
+        if (e->type() == QEvent::ShortcutOverride) {
+            const auto *ke = static_cast<QKeyEvent *>(e);
+            if (isPlainKey(ke) && (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)) {
+                e->accept();
+                return true;
+            }
+        }
+        return QListWidget::event(e);
+    }
     QMimeData *mimeData(const QList<QListWidgetItem *> &items) const override
     {
         auto *m = new QMimeData;

@@ -76,6 +76,21 @@ QString sequenceFileName(const QString &basePath, int frame, const QString &exte
 // Strips a trailing extension from a user-supplied path.
 QString stripExtension(const QString &path);
 
+// One sprite-sheet cell. `image` is already cropped to the trimmed area, which sits at
+// `offset` inside a source frame of `sourceSize`. Keeping only the cropped pixels lets an
+// exporter avoid holding every full-size rendered frame in memory.
+struct SpriteFrame {
+    QImage image;
+    QPoint offset;
+    QSize sourceSize;
+    QString name;
+};
+// Crops `frame` to its opaque bounds (when `trim`) into a SpriteFrame.
+SpriteFrame makeSpriteFrame(const QImage &frame, const QString &name, bool trim);
+// Packs prepared cells; each cell's image is released as soon as it has been drawn.
+SpriteSheet buildSpriteSheet(QVector<SpriteFrame> frames, double fps,
+    const SpriteSheetOptions &options, const QString &imageFileName);
+
 // Packs frames into one grid image and describes it in a generic JSON atlas
 // (the "JSON hash" layout understood by most game engines and tools).
 SpriteSheet buildSpriteSheet(const QVector<QImage> &frames, const QStringList &names, double fps,

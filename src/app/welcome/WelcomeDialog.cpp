@@ -105,8 +105,10 @@ namespace {
             p->drawRoundedRect(thumb, 5, 5);
             const QPixmap pm = index.data(Qt::DecorationRole).value<QPixmap>();
             if (!pm.isNull()) {
-                const QPixmap scaled = pm.scaled(thumb.size() * p->device()->devicePixelRatioF(),
-                    Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                const qreal dpr = p->device()->devicePixelRatioF();
+                QPixmap scaled = pm.scaled(thumb.size() * dpr, Qt::KeepAspectRatio,
+                    Qt::SmoothTransformation);
+                scaled.setDevicePixelRatio(dpr);
                 const QSizeF s = scaled.deviceIndependentSize();
                 p->drawPixmap(QPointF(thumb.center().x() - s.width() / 2.0 + 0.5,
                                   thumb.center().y() - s.height() / 2.0 + 0.5),

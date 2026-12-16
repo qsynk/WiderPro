@@ -286,7 +286,8 @@ void TimelinePanel::syncHeader()
         if (m_playback)
             m_loop->setChecked(m_playback->loop());
     }
-    refreshIcons();
+    // Icons are refreshed on construction, theme change and play/pause only:
+    // this runs on every playback frame.
 }
 
 WP_REGISTER_PANEL({ "timeline", QT_TRANSLATE_NOOP("wp::Panels", "Timeline"),

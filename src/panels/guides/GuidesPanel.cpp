@@ -50,6 +50,8 @@ namespace {
         return b;
     }
 
+    constexpr int kShownTextRole = Qt::UserRole + 1;
+
     bool isPerspective(Guide::Type t)
     {
         return t == Guide::Type::Perspective1 || t == Guide::Type::Perspective2
@@ -117,16 +119,21 @@ GuidesPanel::GuidesPanel(const AppContext &ctx, QWidget *parent)
             return;
         const Uid uid = it->data(Qt::UserRole).toULongLong();
         const bool on = it->checkState() == Qt::Checked;
-        const QString name = it->text();
+        // The shown text may carry a "(locked)" suffix: only treat it as a rename
+        // when the user actually edited it.
+        const bool renamed = it->text() != it->data(kShownTextRole).toString();
+        const QString name = renamed ? it->text() : QString();
         m_selfEdit = true;
-        m_doc->modifyGuides(on ? tr("Enable Guide") : tr("Disable Guide"), [&](QVector<Guide> &gs) {
-            for (Guide &g : gs)
-                if (g.uid == uid) {
-                    g.enabled = on;
-                    if (!name.isEmpty())
-                        g.name = name;
-                }
-        });
+        m_doc->modifyGuides(renamed ? tr("Rename Guide")
+                                    : (on ? tr("Enable Guide") : tr("Disable Guide")),
+            [&](QVector<Guide> &gs) {
+                for (Guide &g : gs)
+                    if (g.uid == uid) {
+                        g.enabled = on;
+                        if (!name.isEmpty())
+                            g.name = name;
+                    }
+            });
         m_selfEdit = false;
     });
 
@@ -242,6 +249,7 @@ void GuidesPanel::refreshList()
             it->setText(it->text() + tr("  (locked)"));
             it->setFlags(it->flags() & ~Qt::ItemIsEditable);
         }
+        it->setData(kShownTextRole, it->text());
         it->setToolTip(Guide::typeName(g.type));
         m_list->addItem(it);
         if (g.uid == m_selected)

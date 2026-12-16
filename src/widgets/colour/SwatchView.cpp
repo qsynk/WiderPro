@@ -1,3 +1,4 @@
+#include "widgets/KeyUtil.h"
 #include "widgets/colour/SwatchView.h"
 
 #include "app/Theme.h"
@@ -313,7 +314,7 @@ void SwatchView::contextMenuEvent(QContextMenuEvent *e)
 
 void SwatchView::keyPressEvent(QKeyEvent *e)
 {
-    if (e->key() == Qt::Key_Delete && m_current != 0) {
+    if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && m_current != 0) {
         emit deleteRequested(m_current);
         e->accept();
         return;
@@ -350,7 +351,7 @@ bool SwatchView::event(QEvent *e)
 {
     if (e->type() == QEvent::ShortcutOverride) {
         auto *k = static_cast<QKeyEvent *>(e);
-        if (k->key() == Qt::Key_Delete) {
+        if (isPlainKey(k) && (k->key() == Qt::Key_Delete || k->key() == Qt::Key_Backspace)) {
             e->accept();
             return true;
         }

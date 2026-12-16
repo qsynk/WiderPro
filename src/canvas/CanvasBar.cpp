@@ -95,6 +95,8 @@ CanvasBar::CanvasBar(Document *doc, CanvasView *canvas, QWidget *parent)
     reset->setIconSize(QSize(20, 20));
     reset->setAutoRaise(true);
     connect(reset, &QToolButton::clicked, m_canvas, &CanvasView::resetView);
+    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, reset,
+        [reset]() { reset->setIcon(icon(QStringLiteral("actions/fit"))); });
     h->addWidget(reset);
 
     m_zoom = new QComboBox(this);

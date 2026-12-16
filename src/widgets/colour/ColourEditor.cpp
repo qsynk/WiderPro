@@ -167,6 +167,11 @@ ColourEditor::ColourEditor(QWidget *parent)
         m_dropper->setText(tr("Pick"));
     m_dropper->setToolTip(tr("Eyedropper: pick a colour from the canvas"));
     last->addWidget(m_dropper);
+    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, m_dropper, [this]() {
+        const QIcon ic = icon(QStringLiteral("tools/dropper"));
+        if (!ic.isNull())
+            m_dropper->setIcon(ic);
+    });
     root->addLayout(last);
 
     // Wiring

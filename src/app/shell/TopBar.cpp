@@ -233,25 +233,38 @@ void TopBar::layoutChildren()
     right -= kControl + 8;
 
     const QFontMetrics fm(m_cutChip->font());
+    const int tabsW = m_tabs->sizeHint().width();
+    const int menuHint = m_menuBar->sizeHint().width();
     const int chipMax = 240;
-    const int chipW = std::min(chipMax, fm.horizontalAdvance(m_cutText) + 36);
-    m_cutChip->setText(fm.elidedText(m_cutText, Qt::ElideRight, chipW - 36));
-    m_cutChip->setFixedWidth(chipW);
-    m_cutChip->move(right - chipW, (h - kControl) / 2);
-    const int rightEdge = right - chipW - 12;
+    int chipW = std::min(chipMax, fm.horizontalAdvance(m_cutText) + 36);
+    // Everything must fit; drop the cut chip first, then squeeze the menus,
+    // and finally clip the page tabs rather than let widgets overlap.
+    const int menuMin = std::min(menuHint, 120);
+    if (6 + menuMin + 12 + tabsW + 12 + chipW + 12 > right)
+        chipW = 0;
+    m_cutChip->setVisible(chipW > 0);
+    int rightEdge = right;
+    if (chipW > 0) {
+        m_cutChip->setText(fm.elidedText(m_cutText, Qt::ElideRight, chipW - 36));
+        m_cutChip->setFixedWidth(chipW);
+        m_cutChip->move(right - chipW, (h - kControl) / 2);
+        rightEdge = right - chipW - 12;
+    }
 
     // Menus on the left.
-    const int menuW = std::min(m_menuBar->sizeHint().width(), std::max(120, rightEdge / 2));
-    m_menuBar->setGeometry(6, (h - m_menuBar->sizeHint().height()) / 2, menuW,
-        m_menuBar->sizeHint().height());
+    const int menuH = m_menuBar->sizeHint().height();
+    const int menuRoom = std::max(40, rightEdge - tabsW - 12 - 6 - 12);
+    const int menuW = std::min(menuHint, std::max(40, std::min(menuRoom, rightEdge / 2)));
+    m_menuBar->setGeometry(6, (h - menuH) / 2, menuW, menuH);
     const int leftEdge = 6 + menuW + 12;
 
     // Page tabs centred in the window, nudged only when they would collide.
-    const int tabsW = m_tabs->sizeHint().width();
-    int x = (width() - tabsW) / 2;
-    x = std::min(x, rightEdge - tabsW);
+    const int availW = std::max(0, rightEdge - leftEdge);
+    const int w = std::min(tabsW, availW);
+    int x = (width() - w) / 2;
+    x = std::min(x, rightEdge - w);
     x = std::max(x, leftEdge);
-    m_tabs->setGeometry(x, (h - kControl) / 2, tabsW, kControl);
+    m_tabs->setGeometry(x, (h - kControl) / 2, w, kControl);
 }
 
 void TopBar::resizeEvent(QResizeEvent *event)
