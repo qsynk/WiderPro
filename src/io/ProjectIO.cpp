@@ -483,9 +483,13 @@ std::unique_ptr<Layer> layerFromJson(const QJsonObject &o)
     l->transform = transformFromJson(o.value("transform").toObject());
     for (const QJsonValue &v : o.value("effects").toArray())
         l->effects.push_back(effectFromJson(v.toObject()));
+    // Art modes: files written before bitmap became the default for new layers
+    // may lack the key (or some entries); those art layers were vector.
     const QJsonArray modes = o.value("artMode").toArray();
-    for (int i = 0; i < kArtLayerCount && i < modes.size(); ++i)
-        l->artMode[size_t(i)] = ArtMode(std::clamp(modes.at(i).toInt(), 0, 1));
+    for (int i = 0; i < kArtLayerCount; ++i)
+        l->artMode[size_t(i)] = i < modes.size()
+            ? ArtMode(std::clamp(modes.at(i).toInt(), 0, 1))
+            : ArtMode::Vector;
     for (const QJsonValue &v : o.value("drawings").toArray()) {
         Drawing d = drawingFromJson(v.toObject());
         if (!d.name.isEmpty())
@@ -501,7 +505,7 @@ std::unique_ptr<Layer> layerFromJson(const QJsonObject &o)
         d.name = so.value("name").toString();
         d.role = SubLayerDef::Role(std::clamp(so.value("role").toInt(), 0, 3));
         d.anchor = ArtLayer(std::clamp(so.value("anchor").toInt(int(ArtLayer::Line)), 0, 3));
-        d.mode = ArtMode(std::clamp(so.value("mode").toInt(), 0, 1));
+        d.mode = ArtMode(std::clamp(so.value("mode").toInt(int(ArtMode::Vector)), 0, 1));
         d.visible = so.value("visible").toBool(true);
         d.locked = so.value("locked").toBool(false);
         d.opacity = so.value("opacity").toDouble(1.0);

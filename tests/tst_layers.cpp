@@ -296,11 +296,11 @@ private slots:
         QTest::newRow("rough") << 0 << "Rough" << int(SubLayerDef::Role::Rough) << int(ArtLayer::Line)
                                << int(ArtMode::Bitmap) << 0.5;
         QTest::newRow("clean") << 1 << "Clean" << int(SubLayerDef::Role::Normal)
-                               << int(ArtLayer::Line) << int(ArtMode::Vector) << 1.0;
+                               << int(ArtLayer::Line) << int(ArtMode::Bitmap) << 1.0;
         QTest::newRow("trace") << 2 << "Colour Trace" << int(SubLayerDef::Role::ColourTrace)
-                               << int(ArtLayer::Colour) << int(ArtMode::Vector) << 1.0;
+                               << int(ArtLayer::Colour) << int(ArtMode::Bitmap) << 1.0;
         QTest::newRow("shadow") << 3 << "Shadow" << int(SubLayerDef::Role::Normal)
-                                << int(ArtLayer::Colour) << int(ArtMode::Vector) << 1.0;
+                                << int(ArtLayer::Colour) << int(ArtMode::Bitmap) << 1.0;
         QTest::newRow("notes") << 4 << "Notes" << int(SubLayerDef::Role::Notes)
                                << int(ArtLayer::Overlay) << int(ArtMode::Vector) << 1.0;
     }

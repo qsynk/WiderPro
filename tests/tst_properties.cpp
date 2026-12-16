@@ -85,8 +85,9 @@ private slots:
         QCOMPARE(l->blend, BlendMode::Multiply);
         panel.setOpacity(40);
         QCOMPARE(l->transform.channel(Channel::Opacity).valueAt(0), 40.0);
-        panel.setArtMode(ArtLayer::Colour, ArtMode::Bitmap);
-        QCOMPARE(l->artMode[size_t(ArtLayer::Colour)], ArtMode::Bitmap);
+        QCOMPARE(l->artMode[size_t(ArtLayer::Colour)], ArtMode::Bitmap); // New layers are raster
+        panel.setArtMode(ArtLayer::Colour, ArtMode::Vector);
+        QCOMPARE(l->artMode[size_t(ArtLayer::Colour)], ArtMode::Vector);
         panel.setLayerName(QStringLiteral("Hero"));
         QCOMPARE(l->name, QStringLiteral("Hero"));
         panel.setLayerLocked(true);
@@ -96,7 +97,7 @@ private slots:
         doc.undoStack()->undo();
         QCOMPARE(l->name == QStringLiteral("Hero"), false);
         doc.undoStack()->undo();
-        QCOMPARE(l->artMode[size_t(ArtLayer::Colour)], ArtMode::Vector);
+        QCOMPARE(l->artMode[size_t(ArtLayer::Colour)], ArtMode::Bitmap);
         panel.makeCurrentArtLayer(ArtLayer::Overlay);
         QCOMPARE(doc.currentArtLayer(), ArtLayer::Overlay);
     }

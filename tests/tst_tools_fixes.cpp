@@ -1,3 +1,4 @@
+#include "TestSupport.h"
 #include "core/Document.h"
 #include "geom/FillAlgorithm.h"
 #include "geom/StrokeGeometry.h"
@@ -108,6 +109,7 @@ private slots:
     void cancelOnEmptyCellLeavesNoRedo()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         QVERIFY(!doc.currentLayer()->drawingAt(doc.currentFrame()));
         const int count = doc.undoStack()->count();
         DrawingEdit edit(&doc);
@@ -120,6 +122,7 @@ private slots:
     void stageScaleNeverZero()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         doc.modifyTransform(doc.currentLayer()->uid, QStringLiteral("t"),
             [](LayerTransform &t) {
                 t.channel(Channel::ScaleX).setValue(0, 0.0, false);
@@ -143,6 +146,7 @@ private slots:
     void toolSwitchCommitsPolyline()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         ToolManager tm(&doc, nullptr);
         tm.setCurrentTool(QStringLiteral("polyline"));
         auto *poly = tm.currentTool();
@@ -162,6 +166,7 @@ private slots:
     void springLoadNotArmedByToolbarClick()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         ToolManager tm(&doc, nullptr);
         QWidget parent;
         tm.createActions(&parent);

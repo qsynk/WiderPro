@@ -81,11 +81,12 @@ const std::vector<SubLayerPreset> &subLayerPresets()
         { QT_TRANSLATE_NOOP("wp::SubLayers", "Rough"), SubLayerDef::Role::Rough, ArtLayer::Line,
             ArtMode::Bitmap, 0.5 },
         { QT_TRANSLATE_NOOP("wp::SubLayers", "Clean"), SubLayerDef::Role::Normal, ArtLayer::Line,
-            ArtMode::Vector, 1.0 },
+            ArtMode::Bitmap, 1.0 },
         { QT_TRANSLATE_NOOP("wp::SubLayers", "Colour Trace"), SubLayerDef::Role::ColourTrace,
-            ArtLayer::Colour, ArtMode::Vector, 1.0 },
+            ArtLayer::Colour, ArtMode::Bitmap, 1.0 },
         { QT_TRANSLATE_NOOP("wp::SubLayers", "Shadow"), SubLayerDef::Role::Normal, ArtLayer::Colour,
-            ArtMode::Vector, 1.0 },
+            ArtMode::Bitmap, 1.0 },
+        // Notes stay vector: the Annotate tool writes vector marks into them.
         { QT_TRANSLATE_NOOP("wp::SubLayers", "Notes"), SubLayerDef::Role::Notes, ArtLayer::Overlay,
             ArtMode::Vector, 1.0 },
     };

@@ -1,3 +1,4 @@
+#include "TestSupport.h"
 #include "app/CommandRegistry.h"
 #include "core/Document.h"
 #include "tools/ToolManager.h"
@@ -69,6 +70,7 @@ private slots:
     void pencilCreatesStrokeWithPressure()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         auto *pencil = makeTool<PencilTool>(doc);
         pencil->settings().stabilizerMode = 0;
         pencil->settings().smoothing = 0;
@@ -101,6 +103,7 @@ private slots:
     void pencilShiftStraightLine()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         auto *pencil = makeTool<PencilTool>(doc);
         pencil->press(ev(0, 0));
         pencil->move(ev(10, 20));
@@ -115,6 +118,7 @@ private slots:
     void pencilLineBuilding()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         auto *pencil = makeTool<PencilTool>(doc);
         pencil->settings().stabilizerMode = 0;
         pencil->settings().smoothing = 0;
@@ -140,6 +144,7 @@ private slots:
     void pencilOnBitmap()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         doc.currentLayer()->artMode[size_t(int(doc.currentArtLayer()))] = ArtMode::Bitmap;
         auto *pencil = makeTool<PencilTool>(doc);
         pencil->settings().stabilizerMode = 0;
@@ -158,6 +163,7 @@ private slots:
     void eraserSplitsStroke()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         auto *pencil = makeTool<PencilTool>(doc);
         pencil->settings().stabilizerMode = 0;
         pencil->settings().smoothing = 0;
@@ -181,6 +187,7 @@ private slots:
     void eraserRemovesFillsAndRespectsProtection()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         auto *pencil = makeTool<PencilTool>(doc);
         pencil->settings().stabilizerMode = 0;
         pencil->settings().smoothing = 0;
@@ -223,6 +230,7 @@ private slots:
     void eraserNoDrawingDoesNothing()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         auto *eraser = makeTool<EraserTool>(doc);
         const int undoCount = doc.undoStack()->count();
         drag(*eraser, { { 0, 0 }, { 5, 5 } });
@@ -233,6 +241,7 @@ private slots:
     void eraserBitmap()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         doc.currentLayer()->artMode[size_t(int(doc.currentArtLayer()))] = ArtMode::Bitmap;
         auto *pencil = makeTool<PencilTool>(doc);
         pencil->settings().stabilizerMode = 0;
@@ -259,6 +268,7 @@ private slots:
     void strokeToolInvisible()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         auto *tool = makeTool<StrokeTool>(doc);
         drag(*tool, { { 0, 0 }, { 20, 10 }, { 40, 0 }, { 60, 10 } });
         QCOMPARE(art(doc).strokes.size(), 1);
@@ -289,6 +299,7 @@ private slots:
     void lockedLayerIsRespected()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         doc.modifyLayer(doc.currentLayerUid(), QStringLiteral("lock"),
             [](Layer &l) { l.locked = true; });
         auto *pencil = makeTool<PencilTool>(doc);
@@ -342,6 +353,7 @@ private slots:
     void sizeCommands()
     {
         Document doc;
+        wptest::useVectorArt(doc);
         ToolManager tm(&doc, nullptr);
         auto *pencil = qobject_cast<PencilTool *>(tm.tool(QStringLiteral("pencil")));
         auto *eraser = qobject_cast<EraserTool *>(tm.tool(QStringLiteral("eraser")));

@@ -1,3 +1,4 @@
+#include "TestSupport.h"
 #include "core/Document.h"
 #include "tools/inkpaint/CloseGapTool.h"
 #include "tools/inkpaint/DropperTool.h"
@@ -59,6 +60,7 @@ private slots:
     {
         delete doc;
         doc = new Document;
+        wptest::useVectorArt(*doc);
         const auto &sw = doc->scene().palettes.palettes[0].swatches;
         black = sw[0].id;
         red = sw[5].id;

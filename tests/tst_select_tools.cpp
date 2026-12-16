@@ -1,3 +1,4 @@
+#include "TestSupport.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "geom/StrokeGeometry.h"
@@ -55,6 +56,7 @@ struct Fixture {
     Fixture()
     {
         doc.resetScene(Scene::createDefault());
+        wptest::useVectorArt(doc);
         layer = doc.currentLayer();
         const QString name = doc.createDrawing(layer->uid, 0);
         doc.exposeDrawing(layer->uid, 0, 5, name);

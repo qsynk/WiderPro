@@ -136,7 +136,7 @@ struct SubLayerDef {
     QString name;
     Role role = Role::Normal;
     ArtLayer anchor = ArtLayer::Line;
-    ArtMode mode = ArtMode::Vector;
+    ArtMode mode = ArtMode::Bitmap; // New sub-layers are raster; files without "mode" load as vector
     bool visible = true;
     bool locked = false;
     double opacity = 1.0;
@@ -173,8 +173,11 @@ public:
     GeneratorSettings generator; // Generator layers only
 
     // --- Drawing layers --------------------------------------------------
-    std::array<ArtMode, kArtLayerCount> artMode { ArtMode::Vector, ArtMode::Vector, ArtMode::Vector,
-        ArtMode::Vector };
+    // New drawing layers are raster (bitmap) by default. Projects saved before
+    // this default changed always store their modes, and files without the
+    // "artMode" key load as vector (ProjectIO), so old work opens unchanged.
+    std::array<ArtMode, kArtLayerCount> artMode { ArtMode::Bitmap, ArtMode::Bitmap, ArtMode::Bitmap,
+        ArtMode::Bitmap };
     QVector<SubLayerDef> subLayers; // Extra sub-layers of every drawing, back to front
     QMap<int, QString> cellNotes; // Timesheet action-column notes by frame (mouth shapes, marks)
     QVector<InbetweenChart> charts; // In-between charts of key drawings

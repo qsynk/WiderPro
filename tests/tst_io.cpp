@@ -122,6 +122,53 @@ private slots:
         QVERIFY(!QFile::exists(dir.filePath(QStringLiteral("anim_0004.png"))));
     }
 
+    // New drawing layers and sub-layers are raster by default; projects that
+    // were saved before that default changed still open with their modes.
+    void newLayersDefaultToBitmap()
+    {
+        Document doc;
+        Layer *l = doc.addLayer(LayerType::Drawing);
+        QVERIFY(l);
+        for (int i = 0; i < kArtLayerCount; ++i)
+            QCOMPARE(l->artMode[size_t(i)], ArtMode::Bitmap);
+        const Uid sub = doc.addSubLayer(
+            l->uid, QStringLiteral("Clean"), SubLayerDef::Role::Normal, ArtLayer::Line, ArtMode::Bitmap);
+        QCOMPARE(l->subLayer(sub)->mode, ArtMode::Bitmap);
+        QCOMPARE(SubLayerDef().mode, ArtMode::Bitmap);
+
+        // Saved modes round-trip unchanged, vector included.
+        l->artMode[size_t(ArtLayer::Line)] = ArtMode::Vector;
+        const std::unique_ptr<Layer> back = io::layerFromJson(io::layerToJson(*l));
+        QCOMPARE(back->artMode[size_t(ArtLayer::Line)], ArtMode::Vector);
+        QCOMPARE(back->artMode[size_t(ArtLayer::Colour)], ArtMode::Bitmap);
+        QCOMPARE(back->subLayer(sub)->mode, ArtMode::Bitmap);
+    }
+
+    void legacyFilesWithoutArtModesLoadAsVector()
+    {
+        Document doc;
+        Layer *l = doc.addLayer(LayerType::Drawing);
+        doc.addSubLayer(
+            l->uid, QStringLiteral("Old"), SubLayerDef::Role::Normal, ArtLayer::Line, ArtMode::Bitmap);
+        QJsonObject o = io::layerToJson(*l);
+        // Files from before art modes were stored, or with a short array.
+        o.remove(QStringLiteral("artMode"));
+        QJsonArray subs = o.value(QStringLiteral("subLayers")).toArray();
+        QJsonObject so = subs.at(0).toObject();
+        so.remove(QStringLiteral("mode"));
+        subs[0] = so;
+        o[QStringLiteral("subLayers")] = subs;
+        std::unique_ptr<Layer> back = io::layerFromJson(o);
+        for (int i = 0; i < kArtLayerCount; ++i)
+            QCOMPARE(back->artMode[size_t(i)], ArtMode::Vector);
+        QCOMPARE(back->subLayers.at(0).mode, ArtMode::Vector);
+
+        o[QStringLiteral("artMode")] = QJsonArray { int(ArtMode::Bitmap) };
+        back = io::layerFromJson(o);
+        QCOMPARE(back->artMode[0], ArtMode::Bitmap);
+        QCOMPARE(back->artMode[1], ArtMode::Vector);
+    }
+
     void importImageLayer()
     {
         QTemporaryDir dir;
