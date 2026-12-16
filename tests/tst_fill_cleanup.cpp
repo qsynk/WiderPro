@@ -576,7 +576,9 @@ private slots:
             PaintTool::settings().narrow = narrow;
             PaintToolPaint paint;
             ctx(paint, doc);
-            Q_ASSERT(paint.applyAt({ -20, 0 }));
+            // Not inside Q_ASSERT: release builds (CI) compile that out.
+            if (!paint.applyAt({ -20, 0 }))
+                return QVector<int> { -1, -1, -1, -1 };
             const BitmapCanvas &bm = bitmapOf(l);
             return QVector<int> { alphaAt(bm, -20, 0), alphaAt(bm, -9, 0), alphaAt(bm, -8, 0),
                 alphaAt(bm, 10, 0) };
