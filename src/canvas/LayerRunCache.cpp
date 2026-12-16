@@ -118,13 +118,26 @@ QVector<LayerRunCache::Leaf> LayerRunCache::leaves(const Document &doc)
     QVector<Leaf> out;
     QHash<Uid, Classified> seen;
     seen.reserve(m_classes.size());
+    // An adjustment layer applies to everything drawn before it in its parent
+    // (and their descendants), so those layers must be drawn in one pass
+    // with it: never cached. Worked out on every walk, not cached: showing
+    // an adjustment layer does not change its siblings' generations.
+    auto hasActiveAdjustment = [](const Layer &container) {
+        for (const auto &c : container.children)
+            if (c->visible && c->type == LayerType::Adjustment
+                && std::any_of(c->effects.begin(), c->effects.end(),
+                    [](const LayerEffect &e) { return e.enabled; }))
+                return true;
+        return false;
+    };
     // Back to front: children are stored front to back.
-    std::function<void(const Layer &, quint64)> walk = [&](const Layer &parent, quint64 parentGen) {
+    std::function<void(const Layer &, quint64, bool)> walk
+        = [&](const Layer &parent, quint64 parentGen, bool underAdjustment) {
         for (auto it = parent.children.rbegin(); it != parent.children.rend(); ++it) {
             const Layer &l = **it;
             const quint64 gen = std::max(parentGen, doc.layerGeneration(l.uid));
             if (l.isContainer()) {
-                walk(l, gen);
+                walk(l, gen, underAdjustment || hasActiveAdjustment(l));
                 continue;
             }
             Leaf leaf;
@@ -140,11 +153,13 @@ QVector<LayerRunCache::Leaf> LayerRunCache::leaves(const Document &doc)
                 leaf.cacheable = isCacheable(l, scene.frameCount);
                 seen.insert(l.uid, { gen, scene.frameCount, leaf.cacheable });
             }
+            if (underAdjustment)
+                leaf.cacheable = false;
             out.push_back(leaf);
         }
     };
     if (scene.root)
-        walk(*scene.root, doc.layerGeneration(scene.root->uid));
+        walk(*scene.root, doc.layerGeneration(scene.root->uid), hasActiveAdjustment(*scene.root));
     m_classes = std::move(seen); // Forget deleted layers
     return out;
 }

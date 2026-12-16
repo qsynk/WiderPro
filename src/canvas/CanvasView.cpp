@@ -324,7 +324,37 @@ bool CanvasView::canSplitAround(const Layer *layer) const
         if (l->type == LayerType::Adjustment && l->visible)
             hasAdjustment = true;
     });
-    return !hasAdjustment;
+    if (hasAdjustment)
+        return false;
+    // The current layer and everything drawn after it are rendered on
+    // transparent images and laid over the layers below with "source over".
+    // A blend mode (Multiply, Screen...) there must blend with the layers
+    // below instead, so the view cannot be split.
+    auto blendsWithBackdrop = [](const Layer *l) {
+        for (; l; l = l->parent)
+            if (l->blend != BlendMode::Normal)
+                return true;
+        return false;
+    };
+    bool reached = false;
+    bool blocked = false;
+    std::function<void(const Layer &)> walk = [&](const Layer &parent) {
+        for (auto it = parent.children.rbegin(); it != parent.children.rend() && !blocked; ++it) {
+            const Layer &l = **it;
+            if (!l.visible)
+                continue;
+            if (l.isContainer()) {
+                walk(l);
+                continue;
+            }
+            if (&l == layer)
+                reached = true;
+            if (reached && blendsWithBackdrop(&l))
+                blocked = true;
+        }
+    };
+    walk(*m_doc->scene().root);
+    return !blocked;
 }
 
 Renderer::Options CanvasView::renderOptions() const
@@ -426,7 +456,8 @@ void CanvasView::verifyShown(const QImage &shown)
     if (pixels > 0) {
         ++g_cacheMismatches;
         qWarning("WIDERPRO_VERIFY_CACHES: the canvas differs from a direct render at frame %d "
-                 "(%d pixels, up to %d levels): a scene change missed a Document notification?",
+                 "(%d pixels, up to %d levels): a render cache bug, or a scene change that "
+                 "missed a Document notification",
             m_doc->currentFrame() + 1, pixels, worst);
     }
 }
@@ -507,25 +538,6 @@ void CanvasView::renderScene()
         paint(p);
     };
 
-    const bool split = canSplitAround(current) && !m_doc->onionSkin().allLayers;
-    if (!split) {
-        ensure(m_current);
-        m_current.fill(Theme::colors().pasteboard);
-        Renderer::Options opt = base;
-        opt.filter = soloFilter;
-        renderLayers(m_current, opt, true);
-        QPainter p;
-        begin(m_current, p);
-        drawOnion(p);
-        p.end();
-        m_below = QImage();
-        m_above = QImage();
-        m_split = false;
-        m_splitLayer = 0;
-        m_dirty = m_dirtyCurrent = false;
-        return;
-    }
-
     // Leaf layers back to front, classified for the run cache.
     const QVector<LayerRunCache::Leaf> leaves = m_runCache.leaves(*m_doc);
     QHash<const Layer *, int> order;
@@ -540,32 +552,58 @@ void CanvasView::renderScene()
             return pred(order.value(&l, -1));
         };
     };
+    // Runs of layers that are the same on every frame come from the run
+    // cache; renderRange draws the others.
+    auto renderRange = [&](QImage &img, int from, int to) {
+        Renderer::Options opt = base;
+        opt.filter = rangeFilter([from, to](int i) { return i >= from && i < to; });
+        // A few layers: not worth dispatching bands (each walks the scene).
+        renderLayers(img, opt, false, to - from >= 8);
+    };
+    const quint64 viewKey = qHashMulti(size_t(0), stageXf.m11(), stageXf.m12(), stageXf.m21(),
+        stageXf.m22(), stageXf.dx(), stageXf.dy(), px.width(), px.height(), dpr, smooth,
+        base.showInvisible, base.focusLayer, base.otherLayersOpacity,
+        base.focusArtLayer ? int(*base.focusArtLayer) : -1, view.soloLayer);
+    auto paintBackground = [&](QImage &img) {
+        QPainter p(&img); // Unclipped, before any band (see renderLayers)
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setTransform(stageXf);
+        drawBackground(p);
+    };
+
+    const bool split = canSplitAround(current) && !m_doc->onionSkin().allLayers;
+    if (!split) {
+        // One picture. Live layers are drawn over everything below them, so
+        // blend modes and adjustment layers see the right backdrop; the
+        // current layer stays live (it is being edited).
+        ensure(m_current);
+        m_current.fill(Theme::colors().pasteboard);
+        paintBackground(m_current);
+        QVector<LayerRunCache::Leaf> live = leaves;
+        if (cur >= 0)
+            live[cur].cacheable = false;
+        m_runCache.beginPass();
+        m_runCache.compose(m_current, live, 0, int(live.size()), viewKey, renderRange);
+        QPainter p;
+        begin(m_current, p);
+        drawOnion(p);
+        p.end();
+        m_below = QImage();
+        m_above = QImage();
+        m_split = false;
+        m_splitLayer = 0;
+        m_dirty = m_dirtyCurrent = false;
+        return;
+    }
 
     const bool all = m_dirty || viewChangedSinceLastRender || !m_split
         || m_splitLayer != current->uid || m_below.size() != px;
     if (all) {
-        // Below and above the current layer: runs of layers that are the same
-        // on every frame come from the run cache, the rest is drawn.
-        auto renderRange = [&](QImage &img, int from, int to) {
-            Renderer::Options opt = base;
-            opt.filter = rangeFilter([from, to](int i) { return i >= from && i < to; });
-            // A few layers: not worth dispatching bands (each walks the scene).
-            renderLayers(img, opt, false, to - from >= 8);
-        };
-        const quint64 viewKey = qHashMulti(size_t(0), stageXf.m11(), stageXf.m12(),
-            stageXf.m21(), stageXf.m22(), stageXf.dx(), stageXf.dy(), px.width(), px.height(), dpr,
-            smooth, base.showInvisible, base.focusLayer, base.otherLayersOpacity,
-            base.focusArtLayer ? int(*base.focusArtLayer) : -1, view.soloLayer);
         m_runCache.beginPass();
 
         ensure(m_below);
         m_below.fill(Theme::colors().pasteboard);
-        {
-            QPainter p(&m_below); // Unclipped, before any band (see renderLayers)
-            p.setRenderHint(QPainter::Antialiasing, true);
-            p.setTransform(stageXf);
-            drawBackground(p);
-        }
+        paintBackground(m_below);
         m_runCache.compose(m_below, leaves, 0, cur, viewKey, renderRange);
 
         ensure(m_above);

@@ -472,6 +472,86 @@ private slots:
         QVERIFY(CanvasView::cacheMismatches() > before);
     }
 
+    void blendModesAboveTheCurrentLayerRenderCorrectly_data()
+    {
+        QTest::addColumn<int>("where"); // 0: current layer, 1: above it
+        QTest::addColumn<int>("blend");
+        QTest::newRow("current multiply") << 0 << int(BlendMode::Multiply);
+        QTest::newRow("above multiply") << 1 << int(BlendMode::Multiply);
+        QTest::newRow("above screen") << 1 << int(BlendMode::Screen);
+    }
+
+    void blendModesAboveTheCurrentLayerRenderCorrectly()
+    {
+        // A Multiply/Screen layer blends with everything below it. The split
+        // caches render the current layer and the layers above it on their
+        // own transparent images, which must not change the picture.
+        QFETCH(int, where);
+        QFETCH(int, blend);
+        CanvasView::setCacheVerification(true);
+        auto off = qScopeGuard([] { CanvasView::setCacheVerification(false); });
+        const int before = CanvasView::cacheMismatches();
+        Document doc;
+        const int last = doc.scene().frameCount - 1;
+        ColorId tone = 0;
+        for (const Swatch &sw : doc.scene().palettes.palettes[0].swatches)
+            if (sw.type == Swatch::Type::Solid && sw.color.lightness() > 120
+                && sw.color.lightness() < 200 && sw.color.alpha() == 255)
+                tone = sw.id;
+        auto addFilled = [&](double x) {
+            Layer *l = doc.addLayer(LayerType::Drawing, {}, doc.scene().root->uid, 0);
+            const QString name = doc.createDrawing(l->uid, 0);
+            doc.exposeDrawing(l->uid, 0, last, name);
+            FillRegion f;
+            f.uid = newUid();
+            f.color = tone;
+            QPainterPath path;
+            path.addRect(QRectF(x, -200, 500, 400));
+            f.path = path;
+            l->findDrawing(name)->layer(ArtLayer::Colour).fills.push_back(f);
+            return l;
+        };
+        addFilled(-500); // Back
+        Layer *current = addFilled(-300);
+        Layer *top = addFilled(-100); // Front
+        (where == 0 ? current : top)->blend = BlendMode(blend);
+        doc.setCurrentLayer(current->uid);
+        doc.notifyLayersChanged();
+        CanvasView canvas(&doc);
+        canvas.resize(800, 500);
+        (void)canvas.grab();
+        QCOMPARE(CanvasView::cacheMismatches(), before);
+    }
+
+    void adjustmentLayersStayCorrectWithCaches()
+    {
+        // An adjustment layer blurs everything below it in its parent; with
+        // the run cache in use (unsplit view), its siblings must never be
+        // cached apart from it, even after it is shown or hidden.
+        CanvasView::setCacheVerification(true);
+        auto off = qScopeGuard([] { CanvasView::setCacheVerification(false); });
+        const int before = CanvasView::cacheMismatches();
+        Document doc;
+        fillCut(doc, 40, 0);
+        const QVector<Layer *> layers = doc.scene().drawingLayers();
+        Layer *adj = doc.addLayer(LayerType::Adjustment, {}, doc.scene().root->uid, 5);
+        adj->effects = { LayerEffect::create(LayerEffect::Type::Blur) };
+        doc.setCurrentLayer(layers[30]->uid);
+        doc.notifyLayersChanged();
+        CanvasView canvas(&doc);
+        canvas.resize(700, 440);
+        (void)canvas.grab();
+        adj->visible = false;
+        doc.notifyLayerChanged(adj->uid); // Scoped to the adjustment layer
+        (void)canvas.grab();
+        adj->visible = true;
+        doc.notifyLayerChanged(adj->uid);
+        (void)canvas.grab();
+        doc.setCurrentFrame(1);
+        (void)canvas.grab();
+        QCOMPARE(CanvasView::cacheMismatches(), before);
+    }
+
     void runCacheFollowsRarelyChangingCels()
     {
         // Background layers that change cel once in the cut are cached, one
