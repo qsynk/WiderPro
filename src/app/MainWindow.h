@@ -25,6 +25,8 @@ class PlaybackController;
 struct ScenePreset;
 class ToolManager;
 class ToolOptionsBar;
+class ToolSliders;
+class PanelStrip;
 class TopBar;
 
 class MainWindow : public QMainWindow {
@@ -106,6 +108,9 @@ private:
     ToolManager *m_tools = nullptr;
     PlaybackController *m_playback = nullptr;
     QToolBar *m_toolBar = nullptr;
+    ToolSliders *m_toolSliders = nullptr;
+    PanelStrip *m_rightStrip = nullptr;
+    PanelStrip *m_leftStrip = nullptr;
     QHash<QString, QDockWidget *> m_docks;
     QHash<QString, QMenu *> m_menus;
     QMenu *m_recentMenu = nullptr;
