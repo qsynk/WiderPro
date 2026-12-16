@@ -137,7 +137,7 @@ eraseops::Filter EraserTool::currentFilter() const
 void EraserTool::beginTargets()
 {
     m_targets.clear();
-    if (m_settings.allArtLayers) {
+    if (m_settings.allArtLayers && !m_edit.isMaskEdit()) {
         for (int i = 0; i < kArtLayerCount; ++i)
             m_targets.push_back(ArtLayer(i));
     } else {
@@ -147,7 +147,7 @@ void EraserTool::beginTargets()
 
 bool EraserTool::targetIsBitmap(ArtLayer a) const
 {
-    if (onSubLayer())
+    if (onSubLayer() || m_edit.isMaskEdit())
         return m_edit.artMode() == ArtMode::Bitmap;
     return m_edit.layer() && m_edit.layer()->artMode[size_t(int(a))] == ArtMode::Bitmap;
 }
@@ -326,7 +326,10 @@ void EraserTool::endRasters()
 bool EraserTool::rasterErase(
     int index, ArtContent &art, const QPointF &local, float pressure, const ToolEvent *e)
 {
-    if (art.bitmap.isNull())
+    // On a reveal-all mask the bitmap marks hidden pixels: erasing hides,
+    // so it paints marks (even on an empty bitmap).
+    const bool paintsMask = m_edit.maskInvertsPaint();
+    if (art.bitmap.isNull() && !paintsMask)
         return false;
     if (int(m_rasters.size()) <= index)
         m_rasters.resize(index + 1);
@@ -339,8 +342,12 @@ bool EraserTool::rasterErase(
     s.timeMs = e ? e->timestampMs : m_timeMs;
     auto &stroke = m_rasters[index];
     if (!stroke) {
+        BrushPreset preset = m_strokePreset;
+        if (paintsMask)
+            preset.blend = BrushBlend::Normal;
         stroke = std::make_unique<RasterBrushStroke>(
-            m_strokePreset, Qt::black, 1.0 / std::max(1e-6, m_edit.stageScale()));
+            preset, paintsMask ? QColor(Qt::white) : QColor(Qt::black), 1.0 / std::max(1e-6, m_edit.stageScale()));
+        stroke->setLockAlpha(m_edit.locksAlpha());
         stroke->begin(art.bitmap, s);
     } else {
         stroke->add(s);

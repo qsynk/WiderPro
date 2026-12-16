@@ -76,6 +76,11 @@ struct LayerProps {
     QMap<int, QString> cellNotes;
     QVector<InbetweenChart> charts;
     LayerType type = LayerType::Drawing;
+    std::optional<LayerMask> mask;
+    bool clipToBelow = false;
+    bool lockAlpha = false;
+    bool reference = false;
+    bool draft = false;
 
     static LayerProps from(const Layer &l);
     void applyTo(Layer &l) const;

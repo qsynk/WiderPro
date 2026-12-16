@@ -1,5 +1,7 @@
 #include "render/Renderer.h"
 
+#include "render/AlphaLock.h"
+
 #include "geom/StrokeGeometry.h"
 #include "render/Effects.h"
 #include "render/fx/FxUtil.h"
@@ -345,21 +347,274 @@ namespace {
 
 } // namespace
 
+namespace {
+
+    QImage blankLike(QPaintDevice *device)
+    {
+        QImage img(devicePixelSize(device), QImage::Format_ARGB32_Premultiplied);
+        img.setDevicePixelRatio(device->devicePixelRatioF());
+        img.fill(Qt::transparent);
+        return img;
+    }
+
+    // Keeps the pixels of `img` where the mask reveals them.
+    void applyMask(QImage &img, const LayerMask &mask, const QTransform &maskToDevice)
+    {
+        QImage m(img.size(), QImage::Format_ARGB32_Premultiplied);
+        m.setDevicePixelRatio(img.devicePixelRatio());
+        m.fill(mask.outsideVisible ? QColor(Qt::white) : QColor(Qt::transparent));
+        const BitmapCanvas &b = mask.art.bitmap;
+        if (!b.isNull()) {
+            // Marked pixels hide a reveal-all mask and reveal a hide-all one.
+            QPainter mp(&m);
+            mp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            mp.setTransform(maskToDevice);
+            mp.setCompositionMode(mask.outsideVisible ? QPainter::CompositionMode_DestinationOut
+                                                      : QPainter::CompositionMode_SourceOver);
+            mp.drawImage(b.bounds(), b.image);
+        }
+        QPainter ip(&img);
+        ip.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        ip.drawImage(QPointF(0, 0), m);
+    }
+
+    // Clipped onto a base drawn with it (Renderer::drawClipGroup).
+    bool isClipped(const Layer &l)
+    {
+        return l.clipToBelow && l.clipBase();
+    }
+
+    bool skippedInOutput(const Layer &l, const Renderer::Options &o)
+    {
+        return o.output && l.draft;
+    }
+
+    double focusFactor(const Layer &l, const Renderer::Options &o)
+    {
+        return o.focusLayer && l.uid != o.focusLayer ? o.otherLayersOpacity : 1.0;
+    }
+
+    bool hasActiveAdjustment(const Layer &container)
+    {
+        for (const auto &c : container.children)
+            if (c->visible && c->type == LayerType::Adjustment && hasEnabledEffects(*c)
+                && !isClipped(*c))
+                return true;
+        return false;
+    }
+
+} // namespace
+
+QImage Renderer::renderIsolated(
+    QPainter &p, const Scene &scene, const Layer &layer, int frame, const Options &options)
+{
+    QPaintDevice *device = p.device();
+    if (!layer.visible || skippedInOutput(layer, options) || !canComposite(device))
+        return {};
+    const QTransform stageToDevice = p.transform();
+    const qreal dpr = device->devicePixelRatioF();
+    QImage img;
+    if (layer.isContainer()) {
+        const double own = layer.worldOpacity(frame);
+        if (own <= 0.001)
+            return {};
+        img = blankLike(device);
+        {
+            QPainter ap(&img);
+            ap.setRenderHints(p.renderHints());
+            ap.setTransform(stageToDevice);
+            drawChildren(ap, scene, layer, frame, options, 1.0 / own, &img);
+        }
+        if (options.applyEffects) {
+            const double ppu = std::sqrt(std::abs(stageToDevice.determinant())) * dpr;
+            for (const LayerEffect &e : layer.effects)
+                if (e.enabled)
+                    applyEffect(img, e, ppu, frame);
+        }
+    } else if (layer.type == LayerType::Generator) {
+        if (options.filter && !options.filter(layer))
+            return {};
+        img = blankLike(device);
+        {
+            QPainter gp(&img);
+            gp.setRenderHints(p.renderHints());
+            gp.setTransform(stageToDevice);
+            const QPolygonF area = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
+            renderGenerator(gp, scene, layer, frame, area);
+        }
+        if (options.applyEffects) {
+            const double ppu = std::sqrt(std::abs(stageToDevice.determinant())) * dpr;
+            for (const LayerEffect &e : layer.effects)
+                if (e.enabled)
+                    applyEffect(img, e, ppu, frame);
+        }
+    } else if (layer.type == LayerType::Drawing) {
+        if (options.filter && !options.filter(layer))
+            return {};
+        const Drawing *drawing = layer.drawingAt(frame);
+        if (!drawing)
+            return {};
+        const QTransform layerToDevice = layer.worldTransform(frame) * stageToDevice;
+        img = blankLike(device);
+        {
+            QPainter lp(&img);
+            lp.setRenderHints(p.renderHints());
+            lp.setTransform(layerToDevice);
+            DrawingStyle style;
+            style.showInvisible = options.showInvisible;
+            const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
+            drawCel(lp, layer, *drawing, scene.palettes, style, options.output,
+                options.includeRoughs, isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
+        }
+        if (options.applyEffects) {
+            const double ppu = transformScale(layerToDevice) * dpr;
+            for (const LayerEffect &e : layer.effects)
+                if (e.enabled)
+                    applyEffect(img, e, ppu, frame);
+        }
+    } else {
+        return {}; // Adjustment layers draw nothing themselves
+    }
+    if (layer.hasActiveMask())
+        applyMask(img, *layer.mask,
+            (layer.mask->linked ? layer.worldTransform(frame) : QTransform()) * stageToDevice);
+    return img;
+}
+
+void Renderer::drawClipGroup(QPainter &p, const Scene &scene, const Layer &parent, size_t baseIndex,
+    int frame, const Options &options, double opacityFactor)
+{
+    const Layer &base = *parent.children[baseIndex];
+    if (!base.visible || skippedInOutput(base, options))
+        return; // A hidden base hides everything clipped to it
+    // Clipped layers above the base, bottom to top.
+    std::vector<const Layer *> clipped;
+    for (size_t j = baseIndex; j-- > 0;) {
+        const Layer *c = parent.children[j].get();
+        if (!c->clipToBelow)
+            break;
+        clipped.push_back(c);
+    }
+    if (!canComposite(p.device())) {
+        // No offscreen images on this device: draw them unclipped.
+        drawLayer(p, scene, base, frame, options, opacityFactor);
+        for (const Layer *c : clipped)
+            drawLayer(p, scene, *c, frame, options, opacityFactor);
+        return;
+    }
+    QImage group = renderIsolated(p, scene, base, frame, options);
+    if (group.isNull())
+        return; // The base shows nothing, so nothing clipped to it shows
+    const QImage baseImage = group; // Its alpha bounds the whole group
+    const double ppu = std::sqrt(std::abs(p.transform().determinant())) * group.devicePixelRatio();
+    for (const Layer *c : clipped) {
+        if (!c->visible || skippedInOutput(*c, options))
+            continue;
+        const double own = c->transform.opacityAt(frame);
+        if (own <= 0.001)
+            continue;
+        if (c->type == LayerType::Adjustment) {
+            // A clipped adjustment layer changes only its base.
+            if (!options.applyEffects || !hasEnabledEffects(*c))
+                continue;
+            const QImage before = group;
+            for (const LayerEffect &e : c->effects)
+                if (e.enabled)
+                    applyEffect(group, e, ppu, frame);
+            if (own < 0.999) {
+                QImage mixed = before;
+                QPainter mp(&mixed);
+                mp.setOpacity(own);
+                mp.drawImage(QPointF(0, 0), group);
+                mp.end();
+                group = mixed;
+            }
+            restoreAlpha(group, baseImage);
+            continue;
+        }
+        QImage img = renderIsolated(p, scene, *c, frame, options);
+        if (img.isNull())
+            continue;
+        {
+            QPainter mp(&img);
+            mp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+            mp.drawImage(QPointF(0, 0), baseImage);
+        }
+        {
+            QPainter gp(&group);
+            gp.setOpacity(own);
+            gp.setCompositionMode(toCompositionMode(c->blend));
+            gp.drawImage(QPointF(0, 0), img);
+        }
+        restoreAlpha(group, baseImage);
+    }
+    // The base's opacity and blend mode apply to the whole clip group.
+    const double opacity = base.worldOpacity(frame) * opacityFactor * focusFactor(base, options);
+    if (opacity <= 0.001)
+        return;
+    p.save();
+    p.resetTransform();
+    p.setOpacity(p.opacity() * opacity);
+    p.setCompositionMode(toCompositionMode(base.blend));
+    p.drawImage(QPointF(0, 0), group);
+    p.restore();
+}
+
+void Renderer::drawChildren(QPainter &p, const Scene &scene, const Layer &parent, int frame,
+    const Options &options, double opacityFactor, QImage *accumulator)
+{
+    // Children are stored front to back; draw back to front.
+    for (size_t i = parent.children.size(); i-- > 0;) {
+        const Layer &child = *parent.children[i];
+        if (isClipped(child))
+            continue; // Drawn with its base
+        if (child.isClipBase()) {
+            drawClipGroup(p, scene, parent, i, frame, options, opacityFactor);
+            continue;
+        }
+        if (child.type != LayerType::Adjustment || !child.visible || !accumulator) {
+            drawLayer(p, scene, child, frame, options, opacityFactor);
+            continue;
+        }
+        // Adjustment layer: its effects apply to everything drawn so far.
+        if (!options.applyEffects || !hasEnabledEffects(child))
+            continue;
+        const QTransform t = p.transform();
+        const QPainter::RenderHints hints = p.renderHints();
+        p.end();
+        QImage &acc = *accumulator;
+        const QImage before = acc;
+        const double ppu = std::sqrt(std::abs(t.determinant())) * acc.devicePixelRatio();
+        for (const LayerEffect &e : child.effects)
+            if (e.enabled)
+                applyEffect(acc, e, ppu, frame);
+        const double amount = child.worldOpacity(frame) * opacityFactor;
+        if (amount < 0.999) {
+            QImage mixed = before;
+            QPainter mp(&mixed);
+            mp.setOpacity(std::clamp(amount, 0.0, 1.0));
+            mp.drawImage(QPointF(0, 0), acc);
+            mp.end();
+            acc = mixed;
+        }
+        p.begin(&acc);
+        p.setRenderHints(hints);
+        p.setTransform(t);
+    }
+}
+
 void Renderer::drawGenerator(QPainter &p, const Scene &scene, const Layer &layer, int frame,
     const Options &options, double opacityFactor)
 {
     if (options.filter && !options.filter(layer))
         return;
-    const double opacity = layer.worldOpacity(frame) * opacityFactor
-        * (options.focusLayer && layer.uid != options.focusLayer ? options.otherLayersOpacity
-                                                                 : 1.0);
+    const double opacity = layer.worldOpacity(frame) * opacityFactor * focusFactor(layer, options);
     if (opacity <= 0.001)
         return;
-    const QPolygonF area = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
-    QPaintDevice *device = p.device();
-    const bool offscreen
-        = canComposite(device) && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal);
+    const bool offscreen = canComposite(p.device())
+        && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal || layer.hasActiveMask());
     if (!offscreen) {
+        const QPolygonF area = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
         p.save();
         p.setOpacity(p.opacity() * opacity);
         p.setCompositionMode(toCompositionMode(layer.blend));
@@ -367,20 +622,9 @@ void Renderer::drawGenerator(QPainter &p, const Scene &scene, const Layer &layer
         p.restore();
         return;
     }
-    const qreal dpr = device->devicePixelRatioF();
-    QImage img(devicePixelSize(device), QImage::Format_ARGB32_Premultiplied);
-    img.setDevicePixelRatio(dpr);
-    img.fill(Qt::transparent);
-    {
-        QPainter gp(&img);
-        gp.setRenderHints(p.renderHints());
-        gp.setTransform(p.transform());
-        renderGenerator(gp, scene, layer, frame, area);
-    }
-    const double ppu = std::sqrt(std::abs(p.transform().determinant())) * dpr;
-    for (const LayerEffect &e : layer.effects)
-        if (e.enabled)
-            applyEffect(img, e, ppu, frame);
+    const QImage img = renderIsolated(p, scene, layer, frame, options);
+    if (img.isNull())
+        return;
     p.save();
     p.resetTransform();
     p.setOpacity(p.opacity() * opacity);
@@ -392,69 +636,39 @@ void Renderer::drawGenerator(QPainter &p, const Scene &scene, const Layer &layer
 void Renderer::drawContainer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
     const Options &options, double opacityFactor)
 {
-    // Composited separately when the container has its own effects/blend
-    // (precomp) or holds adjustment layers.
-    const bool ownComp
-        = options.applyEffects && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal);
-    bool hasAdjustment = false;
-    for (const auto &c : layer.children)
-        if (c->visible && c->type == LayerType::Adjustment && hasEnabledEffects(*c))
-            hasAdjustment = true;
+    // Composited separately when the container has its own effects, blend
+    // mode or mask (precomp), or holds adjustment layers.
+    const bool ownComp = layer.hasActiveMask()
+        || (options.applyEffects && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal));
+    const bool adjust = options.applyEffects && hasActiveAdjustment(layer);
     QPaintDevice *device = p.device();
-    if ((!ownComp && !(hasAdjustment && options.applyEffects)) || !canComposite(device)) {
-        // Children are stored front to back; draw back to front.
-        for (auto it = layer.children.rbegin(); it != layer.children.rend(); ++it)
-            drawLayer(p, scene, **it, frame, options, opacityFactor);
+    if ((!ownComp && !adjust) || !canComposite(device)) {
+        drawChildren(p, scene, layer, frame, options, opacityFactor, nullptr);
         return;
     }
-
-    const qreal dpr = device->devicePixelRatioF();
-    const double ppu = std::sqrt(std::abs(p.transform().determinant())) * dpr;
-    QImage acc(devicePixelSize(device), QImage::Format_ARGB32_Premultiplied);
-    acc.setDevicePixelRatio(dpr);
-    acc.fill(Qt::transparent);
-    const double childOpacity = ownComp ? 1.0 : opacityFactor;
+    if (ownComp) {
+        const QImage img = renderIsolated(p, scene, layer, frame, options);
+        if (img.isNull())
+            return;
+        p.save();
+        p.resetTransform();
+        p.setOpacity(p.opacity() * opacityFactor * layer.worldOpacity(frame));
+        p.setCompositionMode(toCompositionMode(layer.blend));
+        p.drawImage(QPointF(0, 0), img);
+        p.restore();
+        return;
+    }
+    // Only adjustment layers: children composite onto one image (at their
+    // normal opacity), which then goes on as is.
+    QImage acc = blankLike(device);
     {
         QPainter ap(&acc);
         ap.setRenderHints(p.renderHints());
         ap.setTransform(p.transform());
-        for (auto it = layer.children.rbegin(); it != layer.children.rend(); ++it) {
-            const Layer &child = **it;
-            if (child.type != LayerType::Adjustment || !child.visible) {
-                drawLayer(ap, scene, child, frame, options, childOpacity);
-                continue;
-            }
-            // Adjustment layer: its effects apply to everything drawn so far.
-            ap.end();
-            const QImage before = acc;
-            for (const LayerEffect &e : child.effects)
-                if (e.enabled)
-                    applyEffect(acc, e, ppu, frame);
-            const double amount = child.worldOpacity(frame);
-            if (amount < 0.999) {
-                QImage mixed = before;
-                QPainter mp(&mixed);
-                mp.setOpacity(amount);
-                mp.drawImage(QPointF(0, 0), acc);
-                mp.end();
-                acc = mixed;
-            }
-            ap.begin(&acc);
-            ap.setRenderHints(p.renderHints());
-            ap.setTransform(p.transform());
-        }
-    }
-    if (ownComp) {
-        for (const LayerEffect &e : layer.effects)
-            if (e.enabled)
-                applyEffect(acc, e, ppu, frame);
+        drawChildren(ap, scene, layer, frame, options, opacityFactor, &acc);
     }
     p.save();
     p.resetTransform();
-    if (ownComp) {
-        p.setOpacity(p.opacity() * opacityFactor * layer.transform.opacityAt(frame));
-        p.setCompositionMode(toCompositionMode(layer.blend));
-    }
     p.drawImage(QPointF(0, 0), acc);
     p.restore();
 }
@@ -462,7 +676,7 @@ void Renderer::drawContainer(QPainter &p, const Scene &scene, const Layer &layer
 void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
     const Options &options, double opacityFactor)
 {
-    if (!layer.visible)
+    if (!layer.visible || skippedInOutput(layer, options))
         return;
 
     if (layer.isContainer()) {
@@ -481,65 +695,33 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     if (!drawing)
         return;
 
-    double opacity = layer.worldOpacity(frame) * opacityFactor;
-    const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
-    if (options.focusLayer && !isFocus)
-        opacity *= options.otherLayersOpacity;
+    const double opacity = layer.worldOpacity(frame) * opacityFactor * focusFactor(layer, options);
     if (opacity <= 0.001)
         return;
 
-    DrawingStyle style;
-    style.showInvisible = options.showInvisible;
-
-    const QTransform stageToDevice = p.transform();
-    const QTransform layerToDevice = layer.worldTransform(frame) * stageToDevice;
-
-    const bool hasEffects = options.applyEffects
-        && std::any_of(layer.effects.begin(), layer.effects.end(),
-            [](const LayerEffect &e) { return e.enabled; });
-    const bool needsOffscreen = hasEffects || layer.blend != BlendMode::Normal;
-    QPaintDevice *device = p.device();
-
-    auto paintContent = [&](QPainter &target) {
-        drawCel(target, layer, *drawing, scene.palettes, style, options.output,
-            options.includeRoughs, isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
-    };
-
-    if (!needsOffscreen || !device || device->width() <= 0
-        || (device->devType() != QInternal::Image && device->devType() != QInternal::Widget)) {
+    const bool hasEffects = options.applyEffects && hasEnabledEffects(layer);
+    const bool needsOffscreen
+        = hasEffects || layer.blend != BlendMode::Normal || layer.hasActiveMask();
+    if (!needsOffscreen || !canComposite(p.device())) {
+        DrawingStyle style;
+        style.showInvisible = options.showInvisible;
+        const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
         p.save();
-        p.setTransform(layerToDevice);
+        p.setTransform(layer.worldTransform(frame) * p.transform());
         p.setOpacity(p.opacity() * opacity);
-        paintContent(p);
+        drawCel(p, layer, *drawing, scene.palettes, style, options.output, options.includeRoughs,
+            isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
         p.restore();
         return;
     }
-
-    const qreal dpr = device->devicePixelRatioF();
-    // QImage reports its size in device pixels, widgets in logical pixels.
-    const QSize pixelSize = device->devType() == QInternal::Image
-        ? static_cast<QImage *>(device)->size()
-        : QSize(int(device->width() * dpr), int(device->height() * dpr));
-    QImage layerImg(pixelSize, QImage::Format_ARGB32_Premultiplied);
-    layerImg.setDevicePixelRatio(dpr);
-    layerImg.fill(Qt::transparent);
-    {
-        QPainter lp(&layerImg);
-        lp.setRenderHints(p.renderHints());
-        lp.setTransform(layerToDevice);
-        paintContent(lp);
-    }
-    if (hasEffects) {
-        const double ppu = transformScale(layerToDevice) * dpr;
-        for (const LayerEffect &e : layer.effects)
-            if (e.enabled)
-                applyEffect(layerImg, e, ppu, frame);
-    }
+    const QImage img = renderIsolated(p, scene, layer, frame, options);
+    if (img.isNull())
+        return;
     p.save();
     p.resetTransform();
     p.setOpacity(p.opacity() * opacity);
     p.setCompositionMode(toCompositionMode(layer.blend));
-    p.drawImage(QPointF(0, 0), layerImg);
+    p.drawImage(QPointF(0, 0), img);
     p.restore();
 }
 
@@ -648,6 +830,11 @@ namespace {
     {
         if (!layer.visible)
             return true;
+        if (options.output && layer.draft)
+            return true; // Not drawn
+        // Masks and clip groups composite through offscreen images.
+        if (layer.hasActiveMask() || layer.clipToBelow || layer.isClipBase())
+            return false;
         if (layer.isContainer()) {
             if (options.applyEffects
                 && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal))

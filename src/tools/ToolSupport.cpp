@@ -1,5 +1,7 @@
 #include "tools/ToolSupport.h"
 
+#include "render/AlphaLock.h"
+
 #include <QCoreApplication>
 #include <QLineF>
 #include <QUndoCommand>
@@ -31,6 +33,20 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     const int frame = m_doc->currentFrame();
     m_artLayer = m_doc->currentArtLayer();
     m_subLayer = m_doc->currentSubLayer();
+    m_maskMode = false;
+    m_createdCell = false;
+    if (m_doc->editingMask() && l->mask) {
+        // The mask belongs to the layer, not to a cel: no drawing needed.
+        m_maskMode = true;
+        m_maskBefore = l->mask;
+        m_layer = l->uid;
+        m_name.clear();
+        m_before.reset();
+        m_toStage = l->mask->linked ? l->worldTransform(frame) : QTransform();
+        m_toLocal = m_toStage.inverted();
+        m_active = true;
+        return true;
+    }
     if (const SubLayerDef *def = l->subLayer(m_subLayer); def && !def->visible) {
         if (error)
             *error = QCoreApplication::translate(
@@ -92,6 +108,11 @@ Drawing *DrawingEdit::drawing() const
 
 ArtContent &DrawingEdit::art() const
 {
+    if (m_maskMode) {
+        static ArtContent dummy;
+        Layer *l = layer();
+        return l && l->mask ? l->mask->art : dummy;
+    }
     if (m_subLayer) {
         static ArtContent dummy;
         Drawing *d = drawing();
@@ -102,13 +123,57 @@ ArtContent &DrawingEdit::art() const
 
 ArtContent &DrawingEdit::art(ArtLayer a) const
 {
+    if (m_maskMode)
+        return art();
     static ArtContent dummy;
     Drawing *d = drawing();
     return d ? d->layer(a) : dummy;
 }
 
+bool DrawingEdit::maskInvertsPaint() const
+{
+    const Layer *l = m_maskMode ? layer() : nullptr;
+    return l && l->mask && l->mask->outsideVisible;
+}
+
+bool DrawingEdit::locksAlpha() const
+{
+    const Layer *l = layer();
+    return !m_maskMode && l && l->lockAlpha && artMode() == ArtMode::Bitmap;
+}
+
+void DrawingEdit::enforceAlphaLock()
+{
+    // Safety net for every bitmap tool (fills, shapes, text...): the brush
+    // engine already keeps alpha live while painting.
+    if (!locksAlpha() || !m_before)
+        return;
+    BitmapCanvas &now = art().bitmap;
+    if (now.isNull())
+        return;
+    const ArtContent *was = nullptr;
+    if (m_subLayer) {
+        const auto it = m_before->subArt.find(m_subLayer);
+        if (it != m_before->subArt.end())
+            was = &it->second;
+    } else {
+        was = &m_before->art[size_t(int(m_artLayer))];
+    }
+    if (!was || was->bitmap.isNull()) {
+        now.image.fill(Qt::transparent); // Nothing was there, so nothing may appear
+        return;
+    }
+    if (std::abs(was->bitmap.scale - now.scale) > 1e-9)
+        return;
+    const QPointF d = (now.origin - was->bitmap.origin) / now.scale;
+    const QPoint offset(int(std::lround(d.x())), int(std::lround(d.y())));
+    restoreAlpha(now.image, now.image.rect(), was->bitmap.image, offset);
+}
+
 ArtMode DrawingEdit::artMode() const
 {
+    if (m_maskMode)
+        return ArtMode::Bitmap;
     Layer *l = layer();
     if (!l)
         return ArtMode::Vector;
@@ -124,7 +189,11 @@ double DrawingEdit::stageScale() const
 
 void DrawingEdit::touch()
 {
-    if (m_doc && m_active)
+    if (!m_doc || !m_active)
+        return;
+    if (m_maskMode)
+        m_doc->notifyLayerChanged(m_layer);
+    else
         m_doc->notifyDrawingChanged(m_layer, m_name);
 }
 
@@ -144,6 +213,14 @@ void DrawingEdit::commit(const QString &text)
 {
     if (!m_active)
         return;
+    if (m_maskMode) {
+        m_active = false;
+        m_maskMode = false;
+        m_doc->commitMask(m_layer, m_maskBefore, text);
+        m_maskBefore.reset();
+        return;
+    }
+    enforceAlphaLock();
     m_active = false;
     if (m_createdCell) {
         m_createdCell = false;
@@ -179,6 +256,8 @@ void DrawingEdit::abandon()
         return;
     m_active = false;
     m_before.reset();
+    m_maskMode = false;
+    m_maskBefore.reset();
     if (m_createdCell) {
         m_createdCell = false;
         removeCreatedCell();
@@ -190,6 +269,14 @@ void DrawingEdit::cancel()
     if (!m_active)
         return;
     m_active = false;
+    if (m_maskMode) {
+        m_maskMode = false;
+        if (Layer *l = layer())
+            l->mask = m_maskBefore;
+        m_maskBefore.reset();
+        m_doc->notifyLayerChanged(m_layer);
+        return;
+    }
     if (m_createdCell) {
         m_createdCell = false;
         removeCreatedCell();

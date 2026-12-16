@@ -102,7 +102,20 @@ public:
         QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame = 0);
     static void boxBlur(QImage &image, int radius);
 
+    // `layer` drawn alone onto a transparent image the size of the painter's
+    // device: content, effects and mask, without its own opacity and blend
+    // mode. Null when it draws nothing or the device cannot composite.
+    static QImage renderIsolated(
+        QPainter &p, const Scene &scene, const Layer &layer, int frame, const Options &options);
+
 private:
+    // Draws a base layer and the layers clipped to it (Layer::clipToBelow).
+    static void drawClipGroup(QPainter &p, const Scene &scene, const Layer &parent,
+        size_t baseIndex, int frame, const Options &options, double opacityFactor);
+    // Draws a container's children back to front, with clip groups and (when
+    // `accumulator` is the image `p` paints on) adjustment layers.
+    static void drawChildren(QPainter &p, const Scene &scene, const Layer &parent, int frame,
+        const Options &options, double opacityFactor, QImage *accumulator);
     static void drawContainer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
         const Options &options, double opacityFactor);
     static void drawGenerator(QPainter &p, const Scene &scene, const Layer &layer, int frame,

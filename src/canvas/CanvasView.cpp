@@ -323,9 +323,13 @@ bool CanvasView::canSplitAround(const Layer *layer) const
 {
     if (!layer || !(layer->isDrawingLayer() || layer->type == LayerType::Generator))
         return false;
-    // Adjustment layers and composited parents mix layers together.
+    // Adjustment layers, composited parents and clip groups mix layers
+    // together, so they cannot be split apart.
+    if (layer->clipToBelow || layer->isClipBase())
+        return false;
     for (const Layer *p = layer->parent; p; p = p->parent)
-        if (p->blend != BlendMode::Normal
+        if (p->blend != BlendMode::Normal || p->hasActiveMask() || p->clipToBelow
+            || p->isClipBase()
             || std::any_of(p->effects.begin(), p->effects.end(),
                 [](const LayerEffect &e) { return e.enabled; }))
             return false;

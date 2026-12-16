@@ -125,7 +125,28 @@ void Document::setCurrentLayer(Uid uid)
         m_subLayer = 0;
         emit currentSubLayerChanged(0);
     }
+    if (m_editMask) {
+        m_editMask = false;
+        emit editingMaskChanged(false);
+    }
     emit currentLayerChanged(uid);
+}
+
+bool Document::editingMask() const
+{
+    const Layer *l = currentLayer();
+    return m_editMask && l && l->mask;
+}
+
+void Document::setEditingMask(bool on)
+{
+    const Layer *l = currentLayer();
+    on = on && l && l->mask;
+    if (on == m_editMask)
+        return;
+    m_editMask = on;
+    emit editingMaskChanged(on);
+    emit sceneChanged(); // The canvas shows the mask while it is edited
 }
 
 void Document::ensureValidCurrentLayer()
@@ -716,6 +737,20 @@ void Document::modifyLayer(
     };
     const QString key = mergeKey.isEmpty() ? QString() : mergeKey + QString::number(uid);
     m_undo.push(new SnapshotCommand<LayerProps>(text, before, after, apply, CmdLayerProps, key));
+}
+
+void Document::commitMask(Uid uid, const std::optional<LayerMask> &before, const QString &text)
+{
+    Layer *l = m_scene->findLayer(uid);
+    if (!l)
+        return;
+    auto apply = [this, uid](const std::optional<LayerMask> &state) {
+        if (Layer *layer = m_scene->findLayer(uid)) {
+            layer->mask = state;
+            notifyLayerChanged(uid);
+        }
+    };
+    m_undo.push(new SnapshotCommand<std::optional<LayerMask>>(text, before, l->mask, apply));
 }
 
 // ---------------------------------------------------------------------------

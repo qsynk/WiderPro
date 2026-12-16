@@ -73,6 +73,10 @@ public:
     // art layer itself). See Layer::subLayers.
     Uid currentSubLayer() const;
     void setCurrentSubLayer(Uid uid);
+    // The bitmap tools paint the current layer's mask instead of its art
+    // (only while the layer has a mask; switching layers turns it off).
+    bool editingMask() const;
+    void setEditingMask(bool on);
     ColorId currentColor() const { return m_color; }
     void setCurrentColor(ColorId id);
     const ViewOptions &viewOptions() const { return m_view; }
@@ -135,6 +139,9 @@ public:
     // Consecutive calls with the same non-empty mergeKey merge into one undo step.
     void modifyLayer(Uid uid, const QString &text, const std::function<void(Layer &)> &fn,
         const QString &mergeKey = {});
+    // Records a mask edit made in place (DrawingEdit on a mask): `before` is
+    // the mask as it was, the layer's current mask is "after".
+    void commitMask(Uid layer, const std::optional<LayerMask> &before, const QString &text);
 
     // --- Keyframes -------------------------------------------------------------
     // Sets a transform channel at `frame`. Creates a key in animate mode or when
@@ -200,6 +207,7 @@ signals:
     void currentLayerChanged(wp::Uid layer);
     void currentArtLayerChanged(wp::ArtLayer layer);
     void currentSubLayerChanged(wp::Uid subLayer);
+    void editingMaskChanged(bool on);
     void timesheetChanged();
     void cutInfoChanged();
     void currentColorChanged(wp::ColorId color);
@@ -224,6 +232,7 @@ private:
     Uid m_currentLayer = 0;
     ArtLayer m_artLayer = ArtLayer::Line;
     Uid m_subLayer = 0;
+    bool m_editMask = false;
     ColorId m_color = 0;
     ViewOptions m_view;
     OnionSkinSettings m_onion;

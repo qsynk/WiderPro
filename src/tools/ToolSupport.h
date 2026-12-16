@@ -39,6 +39,14 @@ public:
     ArtMode artMode() const; // Vector or bitmap for the current art layer
     ArtLayer artLayer() const { return m_artLayer; }
     Uid subLayer() const { return m_subLayer; } // 0 = the art layer itself
+    // Editing the current layer's mask (Document::editingMask): art() is the
+    // mask's bitmap art and artMode() is Bitmap. With a reveal-all mask the
+    // bitmap marks hidden pixels, so the brush must erase (reveal) and the
+    // eraser must paint (hide): maskInvertsPaint() says when to swap.
+    bool isMaskEdit() const { return m_maskMode; }
+    bool maskInvertsPaint() const;
+    // The layer keeps each pixel's alpha (Layer::lockAlpha, bitmap art only).
+    bool locksAlpha() const;
     QTransform stageToLocal() const { return m_toLocal; }
     QTransform localToStage() const { return m_toStage; }
     QPointF toLocal(const QPointF &stage) const { return m_toLocal.map(stage); }
@@ -55,6 +63,9 @@ public:
 
 private:
     void removeCreatedCell();
+    void enforceAlphaLock();
+    bool m_maskMode = false;
+    std::optional<LayerMask> m_maskBefore;
     Document *m_doc = nullptr;
     bool m_active = false;
     bool m_createdCell = false; // begin() created the drawing (not yet on the undo stack)

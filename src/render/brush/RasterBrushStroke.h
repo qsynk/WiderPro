@@ -30,6 +30,9 @@ public:
     RasterBrushStroke &operator=(const RasterBrushStroke &) = delete;
 
     void setRandomSeed(quint32 seed); // Deterministic scatter/jitter (tests, previews)
+    // Lock transparent pixels: the stroke never changes a pixel's alpha (set
+    // before begin()).
+    void setLockAlpha(bool lock);
 
     void begin(BitmapCanvas &canvas, const PenSample &first);
     void add(const PenSample &sample);

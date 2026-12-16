@@ -1,5 +1,7 @@
 #include "core/Layer.h"
 
+#include <cmath>
+
 #include <QCollator>
 #include <QCoreApplication>
 
@@ -440,6 +442,11 @@ std::unique_ptr<Layer> Layer::clone(bool newUids) const
     c->effects = effects;
     c->generator = generator;
     c->artMode = artMode;
+    c->mask = mask;
+    c->clipToBelow = clipToBelow;
+    c->lockAlpha = lockAlpha;
+    c->reference = reference;
+    c->draft = draft;
     c->drawings = drawings;
     c->exposure = exposure;
     c->subLayers = subLayers;
@@ -634,6 +641,49 @@ QVector<ParamSpec> GeneratorSettings::paramSpecs(Type t)
             num("rays", "Rays", 0, 32, 0) };
     }
     return {};
+}
+
+double LayerMask::coverageAt(const QPointF &maskPos) const
+{
+    const BitmapCanvas &b = art.bitmap;
+    double marked = 0.0;
+    if (!b.isNull()) {
+        const QPointF px = b.toPixel(maskPos);
+        const int x = int(std::floor(px.x())), y = int(std::floor(px.y()));
+        if (x >= 0 && y >= 0 && x < b.image.width() && y < b.image.height())
+            marked = qAlpha(b.image.pixel(x, y)) / 255.0;
+    }
+    return outsideVisible ? 1.0 - marked : marked;
+}
+
+void LayerMask::fill(bool visible)
+{
+    art.bitmap = BitmapCanvas();
+    outsideVisible = visible;
+}
+
+const Layer *Layer::clipBase() const
+{
+    if (!clipToBelow || !parent)
+        return nullptr;
+    const auto &sib = parent->children; // Front to back: below = higher index
+    for (size_t i = size_t(indexInParent()) + 1; i < sib.size(); ++i) {
+        const Layer *l = sib[i].get();
+        if (l->clipToBelow)
+            continue;
+        if (l->type == LayerType::Adjustment)
+            return nullptr;
+        return l;
+    }
+    return nullptr;
+}
+
+bool Layer::isClipBase() const
+{
+    if (clipToBelow || !parent || type == LayerType::Adjustment)
+        return false;
+    const int i = indexInParent();
+    return i > 0 && parent->children[size_t(i - 1)]->clipToBelow;
 }
 
 } // namespace wp

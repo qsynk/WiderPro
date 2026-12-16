@@ -14,6 +14,8 @@
 
 #include "render/brush/RasterBrushStroke.h"
 
+#include "render/AlphaLock.h"
+
 #include <QColor>
 #include <QImage>
 
@@ -127,6 +129,11 @@ struct RasterBrushStroke::Impl {
     // Smudge
     Rgbf carry;
     bool carryValid = false;
+
+    // Lock transparent pixels: the canvas as it was when the stroke began
+    // (reference px = its pixels).
+    bool lockAlpha = false;
+    QImage lockRef;
 
     TipImage tip;
     bool imageTip = false;
@@ -419,6 +426,8 @@ struct RasterBrushStroke::Impl {
             doCoverage(d, rect, areaScale, dabColor);
             break;
         }
+        if (lockAlpha)
+            restoreAlpha(canvas->image, rect.translated(-shift), lockRef, shift);
         changed |= refPxToLocal(rect);
     }
 
@@ -677,9 +686,15 @@ void RasterBrushStroke::setRandomSeed(quint32 seed)
     d->random = seed ? seed : 1u;
 }
 
+void RasterBrushStroke::setLockAlpha(bool lock)
+{
+    d->lockAlpha = lock;
+}
+
 void RasterBrushStroke::begin(BitmapCanvas &canvas, const PenSample &first)
 {
     d->canvas = &canvas;
+    d->lockRef = d->lockAlpha ? canvas.image : QImage();
     d->active = true;
     d->last = first;
     d->distance = 0.0;
@@ -733,6 +748,7 @@ void RasterBrushStroke::end()
     d->strokeRgb.shrink_to_fit();
     d->orig = QImage();
     d->region = QRect();
+    d->lockRef = QImage();
 }
 
 bool RasterBrushStroke::isActive() const

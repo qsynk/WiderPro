@@ -29,7 +29,8 @@ namespace {
     // every frame (as far as the layer and its parents are concerned).
     bool plainAndStill(const Layer &l)
     {
-        return l.blend == BlendMode::Normal && !hasEnabledEffects(l) && !l.transform.isAnimated();
+        return l.blend == BlendMode::Normal && !hasEnabledEffects(l) && !l.transform.isAnimated()
+            && !l.hasActiveMask();
     }
 
     bool isCacheable(const Layer &leaf, int frameCount)
@@ -136,8 +137,13 @@ QVector<LayerRunCache::Leaf> LayerRunCache::leaves(const Document &doc)
         for (auto it = parent.children.rbegin(); it != parent.children.rend(); ++it) {
             const Layer &l = **it;
             const quint64 gen = std::max(parentGen, doc.layerGeneration(l.uid));
+            // A clip group (base and clipped layers) is drawn in one go, so
+            // none of its layers, nor anything inside them, may be cached.
+            // Like adjustments, worked out on every walk: clipping a layer
+            // does not change its base's generation.
+            const bool clipMember = l.clipToBelow || l.isClipBase();
             if (l.isContainer()) {
-                walk(l, gen, underAdjustment || hasActiveAdjustment(l));
+                walk(l, gen, underAdjustment || clipMember || hasActiveAdjustment(l));
                 continue;
             }
             Leaf leaf;
@@ -153,7 +159,7 @@ QVector<LayerRunCache::Leaf> LayerRunCache::leaves(const Document &doc)
                 leaf.cacheable = isCacheable(l, scene.frameCount);
                 seen.insert(l.uid, { gen, scene.frameCount, leaf.cacheable });
             }
-            if (underAdjustment)
+            if (underAdjustment || clipMember)
                 leaf.cacheable = false;
             out.push_back(leaf);
         }

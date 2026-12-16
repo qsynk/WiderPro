@@ -21,6 +21,11 @@ LayerProps LayerProps::from(const Layer &l)
     p.cellNotes = l.cellNotes;
     p.charts = l.charts;
     p.type = l.type;
+    p.mask = l.mask;
+    p.clipToBelow = l.clipToBelow;
+    p.lockAlpha = l.lockAlpha;
+    p.reference = l.reference;
+    p.draft = l.draft;
     return p;
 }
 
@@ -40,6 +45,11 @@ void LayerProps::applyTo(Layer &l) const
     l.cellNotes = cellNotes;
     l.charts = charts;
     l.type = type;
+    l.mask = mask;
+    l.clipToBelow = clipToBelow;
+    l.lockAlpha = lockAlpha;
+    l.reference = reference;
+    l.draft = draft;
 }
 
 AddLayerCommand::AddLayerCommand(

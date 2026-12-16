@@ -210,8 +210,15 @@ void BrushTool::press(const ToolEvent &e)
 
     if (m_bitmap) {
         const QColor color = document()->scene().palettes.colorOf(document()->currentColor());
+        // On a reveal-all mask the bitmap marks hidden pixels, so the brush
+        // (which reveals) removes marks.
+        BrushPreset preset = m_strokePreset;
+        if (m_edit.maskInvertsPaint()
+            && (preset.blend == BrushBlend::Normal || preset.blend == BrushBlend::Behind))
+            preset.blend = BrushBlend::Erase;
         m_raster = std::make_unique<RasterBrushStroke>(
-            m_strokePreset, color, 1.0 / std::max(1e-6, m_edit.stageScale()));
+            preset, color, 1.0 / std::max(1e-6, m_edit.stageScale()));
+        m_raster->setLockAlpha(m_edit.locksAlpha());
         PenSample s = sampleFor(first);
         s.pos = m_edit.toLocal(first.pos);
         m_raster->begin(m_edit.art().bitmap, s);

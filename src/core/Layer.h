@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace wp {
@@ -120,6 +121,28 @@ struct LayerEffect {
     static QVector<Type> allTypes();
 };
 
+// Layer mask (Clip Studio / Photoshop style). `outsideVisible` is the mask's
+// base state (reveal all or hide all); the alpha of `art.bitmap` marks where
+// it differs: with a reveal-all mask painted pixels hide the layer, with a
+// hide-all mask they reveal it. Growing the bitmap (transparent pixels)
+// therefore never changes what shows. Static over the cut; in the layer's
+// own coordinates when linked (it follows the layer's transform), otherwise
+// in stage coordinates. Edited with the bitmap tools while
+// Document::editingMask() is on: the brush reveals and the eraser hides
+// (DrawingEdit::maskInvertsPaint()).
+struct LayerMask {
+    ArtContent art; // Only the bitmap is used
+    bool enabled = true;
+    bool linked = true;
+    bool outsideVisible = true;
+
+    // Visibility at a point in mask coordinates (0..1).
+    double coverageAt(const QPointF &maskPos) const;
+    // Reveals or hides everything (clears the bitmap).
+    void fill(bool visible);
+    void invert() { outsideVisible = !outsideVisible; }
+};
+
 // An extra named layer inside every drawing (cel) of a drawing layer, like a
 // layer in an animation folder: rough, clean-up, colour-trace lines, notes...
 // Defined once per layer so hiding "Rough" hides the roughs of every cel.
@@ -171,6 +194,17 @@ public:
     LayerTransform transform;
     QVector<LayerEffect> effects;
     GeneratorSettings generator; // Generator layers only
+
+    // --- Clip Studio-style layer settings --------------------------------
+    std::optional<LayerMask> mask;
+    // Clipped to the nearest layer below in the same parent that is not
+    // itself clipped (the base): drawn only where the base has pixels, with
+    // the base's opacity and blend mode applied to the whole clip group.
+    bool clipToBelow = false;
+    bool lockAlpha = false; // Bitmap painting keeps each pixel's alpha
+    // Fill, magic wand and anti-overflow read the lines of reference layers.
+    bool reference = false;
+    bool draft = false; // Shown while working; left out of exports and fills
 
     // --- Drawing layers --------------------------------------------------
     // New drawing layers are raster (bitmap) by default. Projects saved before
@@ -224,6 +258,14 @@ public:
 
     const SubLayerDef *subLayer(Uid uid) const;
     SubLayerDef *subLayer(Uid uid);
+
+    // --- Clipping ---------------------------------------------------------
+    // The base this layer is clipped to (null when not clipped or when no
+    // layer below can serve as a base: then it draws unclipped).
+    const Layer *clipBase() const;
+    // True when the sibling directly above is clipped onto this layer.
+    bool isClipBase() const;
+    bool hasActiveMask() const { return mask && mask->enabled; }
 };
 
 } // namespace wp

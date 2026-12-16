@@ -410,6 +410,20 @@ QJsonObject layerToJson(const Layer &l)
             { "params", paramsToJson(l.generator.params) } };
     if (l.tagColor.isValid())
         o["tag"] = colorToString(l.tagColor);
+    // Clip Studio-style settings: written only when set, so older builds
+    // and files stay compatible.
+    if (l.clipToBelow)
+        o["clipToBelow"] = true;
+    if (l.lockAlpha)
+        o["lockAlpha"] = true;
+    if (l.reference)
+        o["reference"] = true;
+    if (l.draft)
+        o["draft"] = true;
+    if (l.mask)
+        o["mask"] = QJsonObject { { "art", artToJson(l.mask->art) },
+            { "enabled", l.mask->enabled }, { "linked", l.mask->linked },
+            { "outsideVisible", l.mask->outsideVisible } };
     if (!l.effects.isEmpty()) {
         QJsonArray effects;
         for (const LayerEffect &e : l.effects)
@@ -480,6 +494,19 @@ std::unique_ptr<Layer> layerFromJson(const QJsonObject &o)
         l->generator.params = paramsFromJson(go.value("params").toObject(), l->generator.params);
     }
     l->tagColor = colorFromString(o.value("tag").toString());
+    l->clipToBelow = o.value("clipToBelow").toBool(false);
+    l->lockAlpha = o.value("lockAlpha").toBool(false);
+    l->reference = o.value("reference").toBool(false);
+    l->draft = o.value("draft").toBool(false);
+    if (o.contains("mask")) {
+        const QJsonObject mo = o.value("mask").toObject();
+        LayerMask m;
+        m.art = artFromJson(mo.value("art").toObject());
+        m.enabled = mo.value("enabled").toBool(true);
+        m.linked = mo.value("linked").toBool(true);
+        m.outsideVisible = mo.value("outsideVisible").toBool(true);
+        l->mask = m;
+    }
     l->transform = transformFromJson(o.value("transform").toObject());
     for (const QJsonValue &v : o.value("effects").toArray())
         l->effects.push_back(effectFromJson(v.toObject()));
