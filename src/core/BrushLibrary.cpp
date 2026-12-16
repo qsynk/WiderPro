@@ -1,4 +1,5 @@
 #include "core/BrushLibrary.h"
+#include "io/brushes/AbrReader.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -297,8 +298,9 @@ bool BrushLibrary::exportPreset(const QString &id, const QString &path, QString 
 
 QStringList BrushLibrary::importFilters()
 {
-    return { QCoreApplication::translate("wp::Brush", "Brushes (*.wpbrush *.png *.jpg *.jpeg *.bmp *.tif *.tiff)"),
+    return { QCoreApplication::translate("wp::Brush", "Brushes (*.wpbrush *.abr *.png *.jpg *.jpeg *.bmp *.tif *.tiff)"),
         QCoreApplication::translate("wp::Brush", "WiderPro brush (*.wpbrush)"),
+        QCoreApplication::translate("wp::Brush", "Photoshop brushes (*.abr)"),
         QCoreApplication::translate("wp::Brush", "Image as brush tip (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)") };
 }
 
@@ -318,6 +320,30 @@ QStringList BrushLibrary::importFile(const QString &path, QString *error)
         if (this->preset(preset->id)) // Importing the same file twice: a copy
             preset->id.clear();
         return { addPreset(*preset) };
+    }
+    if (suffix == QLatin1String("abr")) {
+        const AbrFile abr = readAbrFile(path);
+        if (abr.tips.isEmpty()) {
+            if (error)
+                *error = abr.error;
+            return {};
+        }
+        const QString groupName = QFileInfo(path).completeBaseName();
+        QStringList ids;
+        int n = 0;
+        for (const AbrTip &tip : abr.tips) {
+            ++n;
+            BrushPreset p = BrushPreset::defaultPen();
+            p.id.clear();
+            p.name = tip.name.isEmpty() ? QStringLiteral("%1 %2").arg(groupName).arg(n) : tip.name;
+            p.group = groupName;
+            p.tip.shape = BrushTip::Shape::Image;
+            p.tip.image = tip.image;
+            p.spacing = tip.spacing > 0.0 ? std::clamp(tip.spacing, 0.02, 4.0) : 0.25;
+            p.size = std::clamp(double(std::max(tip.image.width(), tip.image.height())), 8.0, 300.0);
+            ids.push_back(addPreset(p));
+        }
+        return ids;
     }
     QImageReader reader(path);
     if (reader.canRead()) {
