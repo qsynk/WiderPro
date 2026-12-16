@@ -549,7 +549,7 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
             const Layer *matte = matteUid ? scene.findLayer(matteUid) : nullptr;
             if (!matte || matte == &owner
                 || std::find(active.begin(), active.end(), matteUid) != active.end()
-                || active.size() >= 4)
+                || active.size() >= 8)
                 continue;
             // The matte is drawn for this purpose even when hidden or a draft;
             // nothing else of the view (filter, light table) applies to it.
@@ -563,12 +563,14 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
             probe.setDevicePixelRatio(dpr);
             QImage matteImg;
             active.push_back(owner.uid);
+            active.push_back(matteUid);
             {
                 QPainter mp(&probe);
                 mp.setRenderHints(hints);
                 mp.setTransform(stageToDevice);
                 matteImg = renderIsolated(mp, scene, *matte, frame, mo);
             }
+            active.pop_back();
             active.pop_back();
             if (matteImg.isNull())
                 continue;

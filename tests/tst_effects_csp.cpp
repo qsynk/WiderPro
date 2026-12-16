@@ -858,6 +858,140 @@ private slots:
         QCOMPARE(transformCels(doc, { l->uid }, -1, -1, CelTransform()).drawings, 0);
     }
 
+    void celTransformAppliesOffsetAfterScaleAndRotation()
+    {
+        CelTransform t;
+        t.scaleX = t.scaleY = 2.0;
+        t.offset = QPointF(5, 7);
+        QPointF m = t.matrix(QPointF(0, 0)).map(QPointF(10, 0));
+        QVERIFY(std::abs(m.x() - 25) < 1e-9 && std::abs(m.y() - 7) < 1e-9);
+        // The pivot scales about itself, then moves by exactly the offset.
+        m = t.matrix(QPointF(3, 4)).map(QPointF(3, 4));
+        QVERIFY(std::abs(m.x() - 8) < 1e-9 && std::abs(m.y() - 11) < 1e-9);
+        CelTransform r;
+        r.rotation = 90.0;
+        r.offset = QPointF(5, 7);
+        m = r.matrix(QPointF(0, 0)).map(QPointF(10, 0));
+        QVERIFY(std::abs(m.x() - 5) < 1e-9 && std::abs(m.y() - 17) < 1e-9);
+
+        Document doc;
+        Layer *l = doc.addLayer(LayerType::Drawing);
+        doc.setCurrentLayer(l->uid);
+        l->artMode.fill(ArtMode::Vector);
+        const QString n = doc.createDrawing(l->uid, 0);
+        doc.exposeDrawing(l->uid, 0, 0, n);
+        VectorStroke s;
+        s.points = { StrokePoint { QPointF(10, 0), 1, 0, 0 }, StrokePoint { QPointF(30, 0), 1, 0, 0 } };
+        s.width = 4;
+        l->findDrawing(n)->layer(ArtLayer::Line).strokes.push_back(s);
+        QCOMPARE(transformCels(doc, { l->uid }, 0, 0, t).drawings, 1);
+        const Drawing *d = l->findDrawing(n);
+        QCOMPARE(d->layer(ArtLayer::Line).strokes[0].points[0].pos, QPointF(25, 7));
+        QCOMPARE(d->pivot, QPointF(5, 7));
+    }
+
+    void bakingCentreBlursKeepsContentPushedPastTheOldEdge()
+    {
+        for (auto type : { LayerEffect::Type::RadialBlur, LayerEffect::Type::SpinBlur }) {
+            Document doc;
+            Layer *l = doc.addLayer(LayerType::Drawing);
+            doc.setCurrentLayer(l->uid);
+            const QString n = doc.createDrawing(l->uid, 0);
+            doc.exposeDrawing(l->uid, 0, 0, n);
+            BitmapCanvas &b = l->findDrawing(n)->layer(ArtLayer::Colour).bitmap;
+            b.image = solidImage(40, 40, qRgba(255, 255, 255, 255));
+            b.origin = QPointF(0, 0);
+            b.scale = 1.0;
+            LayerEffect e = LayerEffect::create(type);
+            e.params["centerX"] = 0.0;
+            e.params["centerY"] = 0.0;
+            e.params["amount"] = 60.0;
+            e.params["angle"] = 60.0;
+            e.params["quality"] = 2;
+            QCOMPARE(applyFilterToCels(doc, { l->uid }, 0, 0, e).drawings, 1);
+            const BitmapCanvas &nb = l->findDrawing(n)->layer(ArtLayer::Colour).bitmap;
+            QVERIFY2(nb.bounds().width() > 40 && nb.bounds().height() > 40, "bitmap must grow");
+            // Content now exists beyond the old right / bottom edge.
+            const QPointF past = type == LayerEffect::Type::RadialBlur ? QPointF(45, 20) : QPointF(20, 46);
+            const QPointF px = nb.toPixel(past);
+            QVERIFY(nb.bounds().contains(past));
+            QVERIFY2(qAlpha(nb.image.pixel(int(px.x()), int(px.y()))) > 0,
+                type == LayerEffect::Type::RadialBlur ? "radial" : "spin");
+        }
+    }
+
+    void noChangeLeavesNoUndoEntry()
+    {
+        Document doc;
+        Layer *l = doc.addLayer(LayerType::Drawing);
+        doc.setCurrentLayer(l->uid);
+        l->artMode.fill(ArtMode::Vector); // No bitmap art to filter
+        const QString n = doc.createDrawing(l->uid, 0);
+        doc.exposeDrawing(l->uid, 0, 3, n);
+        const int count = doc.undoStack()->count();
+        const int index = doc.undoStack()->index();
+        LayerEffect e = LayerEffect::create(LayerEffect::Type::Levels);
+        QCOMPARE(applyFilterToCels(doc, { l->uid }, -1, -1, e).drawings, 0); // No bitmaps
+        CelTransform t;
+        t.offset = QPointF(1, 1);
+        QCOMPARE(transformCels(doc, { l->uid }, 10, 12, t).drawings, 0); // Empty range
+        l->locked = true;
+        QCOMPARE(transformCels(doc, { l->uid }, -1, -1, t).drawings, 0);
+        QCOMPARE(applyFilterToCels(doc, { l->uid }, -1, -1, e).drawings, 0);
+        QCOMPARE(doc.undoStack()->count(), count);
+        QCOMPARE(doc.undoStack()->index(), index);
+    }
+
+    void matteThatContainsItsOwnerIsStableAndCycleSafe()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *g = doc.addLayer(LayerType::Group);
+        Layer *a = solidLayer(doc, QRectF(0, -20, 60, 40), Qt::white, g->uid);
+        solidLayer(doc, QRectF(-60, -20, 40, 40), Qt::black, g->uid);
+        LayerEffect e = LayerEffect::create(LayerEffect::Type::MatteTone);
+        e.params["matte"] = layerRefToString(g->uid);
+        e.params["color"] = QColor(128, 128, 128);
+        a->effects = { e };
+        doc.notifyLayersChanged();
+        const QImage img = frame(doc);
+        QVERIFY(near(at(img, 30, 0).red(), 128));
+        QCOMPARE(at(img, -40, 0), QColor(0, 0, 0)); // The black sibling is untouched
+        // Two layers using each other as matte terminate with a stable image.
+        Layer *b = solidLayer(doc, QRectF(-50, 25, 20, 20), Qt::white);
+        LayerEffect e2 = LayerEffect::create(LayerEffect::Type::MatteTone);
+        e2.params["matte"] = layerRefToString(b->uid);
+        a->effects = { e2 };
+        LayerEffect e3 = e2;
+        e3.params["matte"] = layerRefToString(a->uid);
+        b->effects = { e3 };
+        doc.notifyLayersChanged();
+        const QImage one = frame(doc);
+        QCOMPARE(frame(doc), one);
+    }
+
+    void radialBlurCentreFollowsTheRenderScale()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *l = solidLayer(doc, QRectF(36, -4, 8, 8), Qt::white);
+        LayerEffect e = LayerEffect::create(LayerEffect::Type::RadialBlur);
+        e.params["amount"] = 50.0;
+        e.params["quality"] = 2;
+        e.params["centerX"] = 40.0;
+        e.params["centerY"] = 0.0;
+        l->effects = { e };
+        doc.notifyLayersChanged();
+        // Rendered at 2x: stage (x, y) is pixel (2x + 200, 2y + 100). The centre
+        // sits on the square, so its middle stays opaque.
+        QImage img = Renderer::renderFrame(doc.scene(), 0, 2.0, true).convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(img.pixelColor(280, 100).alpha(), 255);
+        l->effects[0].params["centerX"] = 0.0;
+        img = Renderer::renderFrame(doc.scene(), 0, 2.0, true).convertToFormat(QImage::Format_ARGB32);
+        QVERIFY(img.pixelColor(280, 100).alpha() < 255);
+        QVERIFY(img.pixelColor(300, 100).alpha() > 0);
+    }
+
     void commandsAreRegistered()
     {
         QStringList ids;
