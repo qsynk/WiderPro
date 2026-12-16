@@ -86,10 +86,12 @@ namespace {
         const int w = img.width(), h = img.height();
         const int window = 2 * radius + 1;
         const uint64_t inv = (uint64_t(1) << 24) / uint64_t(window) + 1u;
+        uchar *const bits = img.bits(); // Detaches here, not in the workers
+        const qsizetype bpl = img.bytesPerLine();
         parallelRows(h, [&](int y0, int y1) {
             std::vector<uint32_t> tmp(static_cast<size_t>(w));
             for (int y = y0; y < y1; ++y) {
-                uint32_t *line = reinterpret_cast<uint32_t *>(img.scanLine(y));
+                uint32_t *line = reinterpret_cast<uint32_t *>(bits + qsizetype(y) * bpl);
                 std::copy(line, line + w, tmp.begin());
                 int sa = 0, sr = 0, sg = 0, sb = 0;
                 for (int i = 0; i <= radius && i < w; ++i) {

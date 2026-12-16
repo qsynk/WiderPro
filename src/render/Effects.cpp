@@ -37,7 +37,10 @@ namespace {
 
     inline uint32_t *rowOf(QImage &img, int y)
     {
-        return reinterpret_cast<uint32_t *>(img.scanLine(y));
+        // Not scanLine(): the non-const overload may detach, which is not
+        // safe from worker threads. Callers detach before going parallel.
+        return reinterpret_cast<uint32_t *>(
+            const_cast<uchar *>(img.constBits()) + qsizetype(y) * img.bytesPerLine());
     }
     inline const uint32_t *rowOf(const QImage &img, int y)
     {
@@ -140,9 +143,17 @@ namespace {
 
     // ---- Effects --------------------------------------------------------------
 
+    // fx::blur() does nothing below this radius; glow effects must then do nothing too.
+    inline bool blurIsNoop(double radiusPx)
+    {
+        return std::lround(radiusPx / 3.0) < 1;
+    }
+
     void diffusion(QImage &img, const Params &p, double ppu)
     {
         const double radius = p.num("radius", 18) * ppu;
+        if (blurIsNoop(radius))
+            return;
         const double intensity = p.num("intensity", 0.5);
         const QVariant m = p.e.params.value(QStringLiteral("mode"));
         bool lighten = false;
@@ -160,6 +171,8 @@ namespace {
 
     void bloom(QImage &img, const Params &p, double ppu)
     {
+        if (blurIsNoop(p.num("radius", 24) * ppu))
+            return;
         QImage glow = img;
         glow.detach();
         brightPass(glow, p.num("threshold", 0.75));
@@ -350,16 +363,19 @@ namespace {
 
     void motionBlur(QImage &img, const Params &p, double ppu)
     {
-        const double dist = p.num("distance", 24) * ppu;
-        if (dist < 1.0)
+        double dist = p.num("distance", 24) * ppu;
+        if (!(dist >= 1.0)) // Also rejects NaN
             return;
+        // Offsets are ints and index the source image: bound them.
+        dist = std::min(dist, 4096.0);
         const double ang = qDegreesToRadians(p.num("angle", 0));
         const int n = int(std::clamp(std::lround(dist / 2.0), 2L, 20L));
         const double spacing = dist / n;
         QImage src = img.copy();
         if (spacing > 1.5) {
-            const int r = int(spacing * 0.5);
-            boxBlur(src, r, r, 1);
+            // Blur along the motion direction only.
+            const double r = spacing * 0.5;
+            boxBlur(src, int(r * std::abs(std::cos(ang))), int(r * std::abs(std::sin(ang))), 1);
         }
         std::vector<int> ox(size_t(n) + 1), oy(size_t(n) + 1);
         for (int i = 0; i <= n; ++i) {

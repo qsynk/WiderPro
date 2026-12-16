@@ -2,6 +2,7 @@
 
 #include "geom/StrokeGeometry.h"
 #include "render/Effects.h"
+#include "render/fx/FxUtil.h"
 #include "render/Generators.h"
 #include "render/Slate.h"
 
@@ -23,8 +24,10 @@ namespace {
     // Stroke outlines are expensive to build; cache them by stroke content.
     quint64 strokeKey(const VectorStroke &s)
     {
-        size_t h
-            = qHashBits(s.points.constData(), size_t(s.points.size()) * sizeof(StrokePoint), 0);
+        // Hash the fields, not the bytes: StrokePoint has padding.
+        size_t h = 0;
+        for (const StrokePoint &pt : s.points)
+            h = qHashMulti(h, pt.pos.x(), pt.pos.y(), pt.pressure, pt.tiltX, pt.tiltY);
         h = qHashMulti(
             h, s.width, s.minWidth, int(s.type), s.closed, s.smooth, int(s.cap), int(s.join));
         return quint64(h) ^ (quint64(s.points.size()) << 48);
@@ -830,51 +833,56 @@ QImage Renderer::renderThumbnail(const Drawing &drawing, const PaletteList &pale
     return img;
 }
 
+namespace {
+
+    // Hue shift (fraction of a turn) and saturation scale on 0..255 channels.
+    // Achromatic pixels keep their colour, like QColor's hue of -1.
+    inline void adjustHsl(int &ri, int &gi, int &bi, float hueShift, float sat)
+    {
+        const float r = ri / 255.0f, g = gi / 255.0f, b = bi / 255.0f;
+        const float mx = std::max({ r, g, b }), mn = std::min({ r, g, b });
+        const float d = mx - mn;
+        if (d <= 0.0f)
+            return;
+        const float l = (mx + mn) * 0.5f;
+        float s = l > 0.5f ? d / (2.0f - mx - mn) : d / (mx + mn);
+        float h;
+        if (mx == r)
+            h = (g - b) / d + (g < b ? 6.0f : 0.0f);
+        else if (mx == g)
+            h = (b - r) / d + 2.0f;
+        else
+            h = (r - g) / d + 4.0f;
+        h = std::fmod(h / 6.0f + hueShift + 1.0f, 1.0f);
+        s = std::clamp(s * sat, 0.0f, 1.0f);
+        const float q = l < 0.5f ? l * (1.0f + s) : l + s - l * s;
+        const float p = 2.0f * l - q;
+        auto chan = [&](float t) {
+            t = std::fmod(t + 1.0f, 1.0f);
+            float v;
+            if (t < 1.0f / 6.0f)
+                v = p + (q - p) * 6.0f * t;
+            else if (t < 0.5f)
+                v = q;
+            else if (t < 2.0f / 3.0f)
+                v = p + (q - p) * (2.0f / 3.0f - t) * 6.0f;
+            else
+                v = p;
+            return std::clamp(int(v * 255.0f + 0.5f), 0, 255);
+        };
+        ri = chan(h + 1.0f / 3.0f);
+        gi = chan(h);
+        bi = chan(h - 1.0f / 3.0f);
+    }
+
+} // namespace
+
 void Renderer::boxBlur(QImage &image, int radius)
 {
     if (radius < 1 || image.isNull())
         return;
-    if (image.format() != QImage::Format_ARGB32_Premultiplied)
-        image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    const int w = image.width(), h = image.height();
-    std::vector<quint32> tmp(size_t(std::max(w, h)));
-    auto pass = [&](bool horizontal) {
-        const int len = horizontal ? w : h;
-        const int lines = horizontal ? h : w;
-        const int window = 2 * radius + 1;
-        for (int l = 0; l < lines; ++l) {
-            auto px = [&](int i) -> QRgb & {
-                return horizontal ? reinterpret_cast<QRgb *>(image.scanLine(l))[i]
-                                  : reinterpret_cast<QRgb *>(image.scanLine(i))[l];
-            };
-            for (int i = 0; i < len; ++i)
-                tmp[size_t(i)] = px(i);
-            int sa = 0, sr = 0, sg = 0, sb = 0;
-            auto get = [&](int i) { return tmp[size_t(std::clamp(i, 0, len - 1))]; };
-            for (int i = -radius; i <= radius; ++i) {
-                const quint32 c = i < 0 || i >= len ? 0u : get(i);
-                sa += qAlpha(c);
-                sr += qRed(c);
-                sg += qGreen(c);
-                sb += qBlue(c);
-            }
-            for (int i = 0; i < len; ++i) {
-                px(i) = qRgba(sr / window, sg / window, sb / window, sa / window);
-                const int out = i - radius, in = i + radius + 1;
-                const quint32 co = out < 0 ? 0u : get(out);
-                const quint32 ci = in >= len ? 0u : get(in);
-                sa += qAlpha(ci) - qAlpha(co);
-                sr += qRed(ci) - qRed(co);
-                sg += qGreen(ci) - qGreen(co);
-                sb += qBlue(ci) - qBlue(co);
-            }
-        }
-    };
-    // Three box passes approximate a Gaussian blur.
-    for (int i = 0; i < 3; ++i) {
-        pass(true);
-        pass(false);
-    }
+    // Three box passes approximate a Gaussian blur (multi-threaded).
+    fx::boxBlur(image, radius, radius, 3);
 }
 
 void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu, int frame)
@@ -940,28 +948,34 @@ void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu,
         const double contrast = (100.0 + num("contrast", 0)) / 100.0;
         const double saturation = (100.0 + num("saturation", 0)) / 100.0;
         const int hue = int(num("hue", 0));
-        for (int y = 0; y < image.height(); ++y) {
-            QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
-            for (int x = 0; x < image.width(); ++x) {
-                const int a = qAlpha(line[x]);
-                if (a == 0)
-                    continue;
-                QColor c = QColor::fromRgba(qUnpremultiply(line[x]));
-                if (hue != 0 || saturation != 1.0) {
-                    float h, s, l, al;
-                    c.getHslF(&h, &s, &l, &al);
-                    if (h >= 0)
-                        h = std::fmod(h + hue / 360.0f + 1.0f, 1.0f);
-                    s = float(std::clamp(s * saturation, 0.0, 1.0));
-                    c.setHslF(h < 0 ? 0 : h, s, l, al);
+        if (image.format() != QImage::Format_ARGB32_Premultiplied)
+            image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        image.detach();
+        uint8_t lut[256];
+        for (int v = 0; v < 256; ++v)
+            lut[v] = uint8_t(std::clamp(
+                int(std::lround((v - 127.5) * contrast + 127.5 + brightness)), 0, 255));
+        const float hueShift = float(hue) / 360.0f;
+        const bool useHsl = hue != 0 || saturation != 1.0;
+        const float sat = float(saturation);
+        uchar *const bits = image.bits();
+        const qsizetype bpl = image.bytesPerLine();
+        const int w = image.width();
+        fx::parallelRows(image.height(), [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                QRgb *line = reinterpret_cast<QRgb *>(bits + qsizetype(y) * bpl);
+                for (int x = 0; x < w; ++x) {
+                    const int a = qAlpha(line[x]);
+                    if (a == 0)
+                        continue;
+                    const QRgb u = a == 255 ? line[x] : qUnpremultiply(line[x]);
+                    int r = qRed(u), g = qGreen(u), b = qBlue(u);
+                    if (useHsl)
+                        adjustHsl(r, g, b, hueShift, sat);
+                    line[x] = qPremultiply(qRgba(lut[r], lut[g], lut[b], a));
                 }
-                auto adj = [&](int v) {
-                    const double r = (v - 127.5) * contrast + 127.5 + brightness;
-                    return std::clamp(int(std::lround(r)), 0, 255);
-                };
-                line[x] = qPremultiply(qRgba(adj(c.red()), adj(c.green()), adj(c.blue()), a));
             }
-        }
+        });
         break;
     }
     case LayerEffect::Type::Tint: {

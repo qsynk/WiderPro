@@ -641,15 +641,23 @@ void EffectsPanel::rebuildEffects()
 
 void EffectsPanel::addEffect(LayerEffect::Type type)
 {
+    if (!m_doc)
+        return;
     Layer *l = layer();
-    if (!l && m_doc) {
+    if (l && l->locked)
+        return;
+    const QString text = tr("Add %1 Effect").arg(LayerEffect::typeName(type));
+    // With no layer selected, the new adjustment layer and the effect are one undo step.
+    const bool macro = !l;
+    if (macro) {
+        m_doc->beginMacro(text);
         addAdjustmentLayer(*m_doc);
         l = layer();
     }
-    if (!l)
-        return;
-    edit(tr("Add %1 Effect").arg(LayerEffect::typeName(type)),
-        [type](Layer &x) { x.effects.push_back(LayerEffect::create(type)); });
+    if (l)
+        edit(text, [type](Layer &x) { x.effects.push_back(LayerEffect::create(type)); });
+    if (macro)
+        m_doc->endMacro();
     scheduleRebuild();
 }
 
