@@ -20,6 +20,8 @@ namespace {
 const char kHeaderLine[] = "exchangeDigitalTimeSheet Save Data";
 const QString kNull = QStringLiteral("SYMBOL_NULL_CELL");
 const QString kHyphen = QStringLiteral("SYMBOL_HYPHEN");
+constexpr int kMaxDuration = 100000;
+constexpr qint64 kMaxCells = 5000000; // cel tracks x duration
 
 QString tr(const char *s)
 {
@@ -93,21 +95,15 @@ QVector<RawFrame> rawFrames(const QJsonObject &trackObj)
         QString v;
         const QJsonValue first = values.first();
         v = first.isDouble() ? QString::number(first.toInt()) : first.toString();
-        out.push_back({ fo.value(QStringLiteral("frame")).toInt(), v });
+        // Drop frames outside the supported range (also keeps maxFrame + 1 from overflowing).
+        const double fr = fo.value(QStringLiteral("frame")).toDouble(-1);
+        if (!(fr >= 0 && fr < kMaxDuration))
+            continue;
+        out.push_back({ int(fr), v });
     }
     std::stable_sort(out.begin(), out.end(),
         [](const RawFrame &a, const RawFrame &b) { return a.frame < b.frame; });
     return out;
-}
-
-QString sanitizeName(const QString &raw)
-{
-    QString s = raw.trimmed();
-    for (QChar &c : s)
-        if (!(c.isLetterOrNumber() && c.unicode() < 128) && c != QLatin1Char('_')
-            && c != QLatin1Char('.') && c != QLatin1Char('-'))
-            c = QLatin1Char('_');
-    return s;
 }
 
 } // namespace
@@ -239,9 +235,19 @@ ImportResult read(Document *doc, const QByteArray &data)
                 maxFrame = std::max(maxFrame, raw.last().frame);
             if (id == kFieldCell) {
                 CelTrack t;
-                t.name = no >= 0 && no < names.size() && !sanitizeName(names[no]).isEmpty()
-                    ? sanitizeName(names[no])
+                t.name = no >= 0 && no < names.size() && !names[no].trimmed().isEmpty()
+                    ? names[no].trimmed()
                     : QStringLiteral("Layer %1").arg(cel.size() + 1);
+                // Tracks sharing a name must not be merged into one layer.
+                const QString base = t.name;
+                for (int n = 2;; ++n) {
+                    bool clash = false;
+                    for (const CelTrack &o : cel)
+                        clash = clash || o.name == t.name;
+                    if (!clash)
+                        break;
+                    t.name = QStringLiteral("%1 (%2)").arg(base).arg(n);
+                }
                 t.raw = raw; // Resolved below once the duration is known
                 cel.push_back(t);
             } else if (id == kFieldDialog) {
@@ -255,7 +261,11 @@ ImportResult read(Document *doc, const QByteArray &data)
         }
     }
     duration = std::max(duration, maxFrame + 1);
-    duration = std::min(duration, 100000);
+    duration = std::min(duration, kMaxDuration);
+    if (qint64(cel.size()) * duration > kMaxCells) {
+        res.error = tr("The timesheet is too large to import.");
+        return res;
+    }
 
     for (int i = 0; i < cel.size(); ++i) {
         const QVector<RawFrame> raw = cel[i].raw;
@@ -268,7 +278,7 @@ ImportResult read(Document *doc, const QByteArray &data)
                 if (v == kNull || v.isEmpty())
                     cur.clear();
                 else if (v != kHyphen)
-                    cur = sanitizeName(v);
+                    cur = v.trimmed();
                 ++next;
             }
             cells[f] = cur;
@@ -315,7 +325,7 @@ ImportResult read(Document *doc, const QByteArray &data)
             l = doc->insertLayer(std::move(nl), root->uid, int(root->children.size()),
                 tr("Add Layer"));
         }
-        if (!l)
+        if (!l || l->isEffectivelyLocked())
             continue;
         const Uid uid = l->uid;
         QStringList used;

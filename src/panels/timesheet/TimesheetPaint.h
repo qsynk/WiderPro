@@ -40,7 +40,8 @@ void paintCelCell(QPainter &p, const Layer &layer, int frame, const QRect &cell,
 // Draws the in-between chart ladder of `chart` in the column strip `strip` (x range); rows come
 // from `rowRect(frame)`.
 void paintChart(QPainter &p, const Layer &layer, const InbetweenChart &chart, int stripX,
-    const std::function<QRect(int)> &rowRect, const SheetColors &colors, bool dimmed);
+    const std::function<QRect(int)> &rowRect, const SheetColors &colors, bool dimmed,
+    double scale = 1.0);
 
 // Draws the part of a dialogue entry in frames [from, to] (a visible segment) in column
 // [x, x + w): speaker on the entry's first row, text one character per frame below it.

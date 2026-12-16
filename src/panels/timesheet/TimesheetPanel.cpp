@@ -75,16 +75,21 @@ TimesheetView::TimesheetView(Document *doc, QWidget *parent)
     };
     connect(m_doc, &Document::exposureChanged, this, refresh);
     connect(m_doc, &Document::timesheetChanged, this, refresh);
-    connect(m_doc, &Document::layerChanged, this, refresh);
+    connect(m_doc, &Document::layerChanged, this, [this, refresh]() {
+        m_columnsValid = false;
+        refresh();
+    });
     connect(m_doc, &Document::drawingChanged, this, refresh);
     connect(m_doc, &Document::sceneSettingsChanged, this, refresh);
     connect(m_doc, &Document::layersChanged, this, [this, refresh]() {
+        m_columnsValid = false;
         cancelEditor();
         if (m_kind == Kind::Cel && !m_doc->scene().findLayer(m_layer))
             syncFromDocument();
         refresh();
     });
     connect(m_doc, &Document::documentReset, this, [this, refresh]() {
+        m_columnsValid = false;
         cancelEditor();
         m_widths.clear();
         m_from = m_to = m_anchor = 0;
@@ -165,14 +170,24 @@ int TimesheetView::columnWidth(Kind kind, Uid layer) const
 void TimesheetView::setColumnWidth(Kind kind, Uid layer, int width)
 {
     m_widths.insert(widthId(kind, layer), std::max(kMinColumnWidth, width));
+    m_columnsValid = false;
     updateScrollBars();
     positionEditor();
     viewport()->update();
 }
 
+const Layer *TimesheetView::cachedLayer(Uid uid) const
+{
+    columns(); // Makes sure the layer index is current
+    return m_layerIndex.value(uid, nullptr);
+}
+
 QVector<TimesheetView::Column> TimesheetView::columns() const
 {
+    if (m_columnsValid)
+        return m_columns;
     QVector<Column> out;
+    m_layerIndex.clear();
     int x = 0;
     auto add = [&](Kind k, Uid layer, int celIndex) {
         Column c;
@@ -186,16 +201,20 @@ QVector<TimesheetView::Column> TimesheetView::columns() const
     };
     add(Kind::Dialogue, 0, -1);
     int i = 0;
-    for (Layer *l : m_doc->scene().drawingLayers())
+    for (Layer *l : m_doc->scene().drawingLayers()) {
+        m_layerIndex.insert(l->uid, l);
         add(Kind::Cel, l->uid, i++);
+    }
     add(Kind::Camera, 0, -1);
     add(Kind::Memo, 0, -1);
+    m_columns = out;
+    m_columnsValid = true;
     return out;
 }
 
 int TimesheetView::columnIndex(Kind kind, Uid layer) const
 {
-    const QVector<Column> cols = columns();
+    const QVector<Column> &cols = m_columnsValid ? m_columns : (columns(), m_columns);
     for (int i = 0; i < cols.size(); ++i)
         if (cols[i].kind == kind && (kind != Kind::Cel || cols[i].layer == layer))
             return i;
@@ -288,7 +307,7 @@ SheetColors TimesheetView::sheetColors() const
 
 Layer *TimesheetView::activeLayer_() const
 {
-    return m_kind == Kind::Cel ? m_doc->scene().findLayer(m_layer) : nullptr;
+    return m_kind == Kind::Cel ? const_cast<Layer *>(cachedLayer(m_layer)) : nullptr;
 }
 
 bool TimesheetView::editable() const
@@ -534,7 +553,7 @@ bool TimesheetView::eventFilter(QObject *watched, QEvent *e)
             }
         }
         if (e->type() == QEvent::FocusOut) {
-            commitEditor();
+            commitEditor(false);
             return false;
         }
     }
@@ -597,6 +616,7 @@ void TimesheetView::startEdit(const QString &initial)
     m_editor->setFrame(false);
     m_editor->setMaxLength(m_kind == Kind::Cel ? 32 : 120);
     m_editor->setText(initial);
+    m_editorInitial = initial.trimmed();
     m_editor->setStyleSheet(QStringLiteral("QLineEdit { padding: 0 4px; }"));
     m_editor->installEventFilter(this);
     positionEditor();
@@ -620,7 +640,7 @@ void TimesheetView::positionEditor()
     m_editor->setGeometry(x + 1, yOfFrame(m_from), c.w - 1, geometry().rowHeight);
 }
 
-void TimesheetView::commitEditor()
+void TimesheetView::commitEditor(bool restoreFocus)
 {
     if (!m_editor)
         return;
@@ -629,9 +649,12 @@ void TimesheetView::commitEditor()
     const QString text = ed->text().trimmed();
     ed->hide();
     ed->deleteLater();
-    setFocus();
+    if (restoreFocus)
+        setFocus();
     if (!text.isEmpty())
         commitText(text);
+    else if ((m_kind == Kind::Camera || m_kind == Kind::Memo) && !m_editorInitial.isEmpty())
+        deleteSelection(); // Clearing a note's text clears the note
 }
 
 void TimesheetView::cancelEditor()
@@ -762,8 +785,17 @@ void TimesheetView::editDialogue()
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     text->setFocus();
-    if (dlg.exec() == QDialog::Accepted)
+    if (dlg.exec() == QDialog::Accepted) {
+        // Editing an existing entry from a single-frame selection replaces that whole entry
+        // instead of carving a one-frame piece out of it.
+        if (existing && m_from == m_to) {
+            const int s = existing->start;
+            const int e = existing->end;
+            m_from = s;
+            m_to = e;
+        }
         applyDialogue(speaker->currentText().trimmed(), text->text());
+    }
 }
 
 void TimesheetView::addChartDialog()
@@ -966,7 +998,7 @@ void TimesheetView::paintEvent(QPaintEvent *)
         auto rowRect = [&](int f) { return QRect(x, yOfFrame(f), c.w, g.rowHeight); };
         p.setFont(base);
         if (c.kind == Kind::Cel) {
-            const Layer *l = scene.findLayer(c.layer);
+            const Layer *l = cachedLayer(c.layer);
             if (!l)
                 continue;
             const bool dim = !l->visible;
@@ -1080,7 +1112,7 @@ void TimesheetView::paintEvent(QPaintEvent *)
         QString top;
         QString bottom;
         QColor topColor = tc.text;
-        const Layer *l = c.kind == Kind::Cel ? scene.findLayer(c.layer) : nullptr;
+        const Layer *l = c.kind == Kind::Cel ? cachedLayer(c.layer) : nullptr;
         switch (c.kind) {
         case Kind::Dialogue:
             top = QStringLiteral("セリフ");

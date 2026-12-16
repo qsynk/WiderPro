@@ -10,7 +10,10 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QTemporaryDir>
+#include <QDialog>
 #include <QTest>
+#include <QTimer>
+#include <QApplication>
 
 using namespace wp;
 
@@ -350,6 +353,122 @@ private slots:
         QVERIFY(bg->exposure[8].isEmpty());
         QVERIFY(!xdts::read(&doc, "garbage").ok);
         QVERIFY(!xdts::read(&doc, "x {").ok);
+    }
+
+    void xdtsKeepsNamesAndMergesNothing()
+    {
+        Document a;
+        a.setSceneSettings(1920, 1080, 24.0, 12, Qt::white);
+        Layer *l1 = a.currentLayer();
+        l1->name = QStringLiteral("背景");
+        Layer *l2 = a.addLayer(LayerType::Drawing, QStringLiteral("原画"));
+        Layer *l3 = a.addLayer(LayerType::Drawing, QStringLiteral("Layer 1"));
+        timesheet::enterDrawing(&a, l1->uid, 0, QStringLiteral("1"), 3);
+        timesheet::enterDrawing(&a, l2->uid, 0, QStringLiteral("2"), 3);
+        timesheet::enterDrawing(&a, l3->uid, 0, QStringLiteral("3"), 3);
+        const QByteArray data = xdts::write(a.scene());
+        const int count = a.scene().drawingLayers().size();
+        QVERIFY(xdts::read(&a, data).ok);
+        QCOMPARE(a.scene().drawingLayers().size(), count);
+        QCOMPARE(a.scene().findLayer(l1->uid)->exposure[0], QStringLiteral("1"));
+        QCOMPARE(a.scene().findLayer(l2->uid)->exposure[0], QStringLiteral("2"));
+        QCOMPARE(a.scene().findLayer(l3->uid)->exposure[0], QStringLiteral("3"));
+    }
+
+    void xdtsLimitsAndLocks()
+    {
+        // Many tracks with a huge duration are refused instead of allocating gigabytes.
+        QByteArray big = "exchangeDigitalTimeSheet Save Data\n{\"timeTables\":[{\"duration\":100000,"
+                         "\"fields\":[{\"fieldId\":0,\"tracks\":[";
+        for (int i = 0; i < 5000; ++i)
+            big += (i ? ",{}" : "{}");
+        big += "]}]}]}";
+        Document d;
+        QVERIFY(!xdts::read(&d, big).ok);
+
+        // Out-of-range frames are dropped; locked layers are left alone.
+        const QByteArray src = "exchangeDigitalTimeSheet Save Data\n"
+                               "{\"timeTables\":[{\"duration\":6,\"fields\":["
+                               "{\"fieldId\":0,\"tracks\":[{\"trackNo\":0,\"frames\":["
+                               "{\"frame\":0,\"data\":[{\"id\":0,\"values\":[\"1\"]}]}]}]},"
+                               "{\"fieldId\":5,\"tracks\":[{\"trackNo\":0,\"frames\":["
+                               "{\"frame\":2147483647,\"data\":[{\"id\":0,\"values\":[\"X\"]}]},"
+                               "{\"frame\":-5,\"data\":[{\"id\":0,\"values\":[\"Y\"]}]}]}]}],"
+                               "\"timeTableHeaders\":[{\"fieldId\":0,\"names\":[\"A\"]}]}]}";
+        Document doc;
+        doc.currentLayer()->name = QStringLiteral("A");
+        doc.currentLayer()->locked = true;
+        const Uid uid = doc.currentLayer()->uid;
+        const xdts::ImportResult r = xdts::read(&doc, src);
+        QVERIFY2(r.ok, qPrintable(r.error));
+        QVERIFY(doc.scene().findLayer(uid)->exposure.value(0).isEmpty());
+        QVERIFY(doc.scene().timesheet.cameraNotes.isEmpty());
+        QCOMPARE(r.frames, 6);
+    }
+
+    void editDialogueFromOneFrame()
+    {
+        Document doc;
+        doc.setSceneSettings(1920, 1080, 24.0, 60, Qt::white);
+        timesheet::setDialogue(&doc, 10, 40, QStringLiteral("A"), QStringLiteral("hello"));
+        AppContext ctx;
+        ctx.doc = &doc;
+        TimesheetPanel panel(ctx);
+        panel.resize(600, 400);
+        TimesheetView *v = panel.view();
+        v->select(TimesheetView::Kind::Dialogue, 0, 20, 20);
+        QTimer::singleShot(0, []() {
+            if (auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                dlg->accept();
+        });
+        v->editDialogue();
+        QCOMPARE(doc.scene().timesheet.dialogue.size(), 1);
+        QCOMPARE(doc.scene().timesheet.dialogue[0].start, 10);
+        QCOMPARE(doc.scene().timesheet.dialogue[0].end, 40);
+    }
+
+    void pdfRowsFitPage()
+    {
+        Document doc;
+        doc.setSceneSettings(1920, 1080, 24.0, 1000, Qt::white);
+        doc.modifyTimesheet(QStringLiteral("t"), [](Timesheet &ts) { ts.framesPerSheet = 1000; });
+        // 1000 frames must paginate (at least 4 pages), not overflow a single page of 500 rows.
+        QVERIFY(timesheetPdfPageCount(doc.scene()) >= 4);
+    }
+
+    void noteClearAndFocus()
+    {
+        Document doc;
+        doc.setSceneSettings(1920, 1080, 24.0, 12, Qt::white);
+        timesheet::setNote(&doc, timesheet::NoteColumn::Memo, 2, 2, QStringLiteral("hi"));
+        AppContext ctx;
+        ctx.doc = &doc;
+        TimesheetPanel panel(ctx);
+        panel.resize(600, 400);
+        TimesheetView *v = panel.view();
+        v->select(TimesheetView::Kind::Memo, 0, 2, 2);
+        v->startEdit(QStringLiteral("hi"));
+        QVERIFY(v->isEditing());
+        auto *ed = v->viewport()->findChild<QLineEdit *>();
+        QVERIFY(ed);
+        ed->clear();
+        QKeyEvent ret(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(ed, &ret);
+        QVERIFY(!doc.scene().timesheet.memos.contains(2));
+    }
+
+    void columnsAreCachedAndInvalidated()
+    {
+        Document doc;
+        doc.setSceneSettings(1920, 1080, 24.0, 12, Qt::white);
+        AppContext ctx;
+        ctx.doc = &doc;
+        TimesheetPanel panel(ctx);
+        TimesheetView *v = panel.view();
+        const int n = v->columns().size();
+        doc.addLayer(LayerType::Drawing, QStringLiteral("X"));
+        QCOMPARE(v->columns().size(), n + 1);
+        QCOMPARE(TimesheetView::columnLetter(26), QStringLiteral("AA"));
     }
 
     void pdfExport()

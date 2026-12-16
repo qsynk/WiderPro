@@ -3,6 +3,7 @@
 #include "core/Scene.h"
 #include "panels/timesheet/TimesheetOps.h"
 #include "panels/timesheet/TimesheetPaint.h"
+#include "panels/timesheet/TimesheetPanel.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -32,6 +33,8 @@ constexpr int kCameraW = 190;
 constexpr int kMemoW = 230;
 constexpr int kInfoH = 250;
 constexpr int kHeaderH = 110;
+constexpr int kMinRowH = 10;
+constexpr int kScale = 3; // Screen pixels -> 300 DPI page pixels
 
 struct PageLayout {
     int pageW = 0;
@@ -49,7 +52,8 @@ PageLayout computeLayout(const Scene &scene)
     l.pageH = int(std::lround(297.0 / 25.4 * kDpi));
     const int usable = l.pageW - 2 * kMargin - kFrameColW - kDialogueW - kCameraW - kMemoW;
     l.celsPerPage = std::max(1, usable / kCelW);
-    l.rowsPerPage = std::max(1, scene.timesheet.framesPerSheet / 2);
+    const int maxRows = std::max(1, (l.pageH - kMargin - (kMargin + kInfoH + kHeaderH)) / kMinRowH);
+    l.rowsPerPage = std::clamp(scene.timesheet.framesPerSheet / 2, 1, maxRows);
     const int cels = int(scene.drawingLayers().size());
     l.pagesAcross = std::max(1, (cels + l.celsPerPage - 1) / l.celsPerPage);
     l.pagesDown = std::max(1, (scene.frameCount + l.rowsPerPage - 1) / l.rowsPerPage);
@@ -112,7 +116,7 @@ bool exportTimesheetPdf(const Scene &scene, const QString &path, QString *error)
     }
 
     const int tableTop = kMargin + kInfoH + kHeaderH;
-    const int rowH = std::max(10, (L.pageH - kMargin - tableTop) / L.rowsPerPage);
+    const int rowH = std::max(kMinRowH, (L.pageH - kMargin - tableTop) / L.rowsPerPage);
 
     QFont base = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
     base.setPixelSize(std::max(10, int(rowH * 0.58)));
@@ -215,9 +219,7 @@ bool exportTimesheetPdf(const Scene &scene, const QString &path, QString *error)
             headerCell(frameCol, tr("FRAME"), QString());
             headerCell(dialogueCol, QStringLiteral("セリフ"), tr("Dialogue"));
             for (int i = 0; i < celCount; ++i) {
-                const QString letter = QString(QChar(QLatin1Char('A').unicode() + (c0 + i) % 26));
-                headerCell({ celX + i * kCelW, kCelW },
-                    c0 + i >= 26 ? letter + QString::number((c0 + i) / 26) : letter,
+                headerCell({ celX + i * kCelW, kCelW }, TimesheetView::columnLetter(c0 + i),
                     cels[c0 + i]->name);
             }
             headerCell(cameraCol, QStringLiteral("カメラ"), tr("Camera"));
@@ -269,9 +271,13 @@ bool exportTimesheetPdf(const Scene &scene, const QString &path, QString *error)
                 p.setFont(base);
                 for (int f = f0; f <= f1; ++f)
                     paintCelCell(p, l, f, rowRect(f, x, kCelW), colors, false);
+                // Charts map frames to page-relative y; keep them inside this page's rows.
+                p.save();
+                p.setClipRect(QRect(x, tableTop, kCelW, (f1 - f0 + 1) * rowH));
                 for (const InbetweenChart &ch : l.charts)
-                    paintChart(p, l, ch, x + kCelW - kCelNoteWidth - kCelChartWidth,
-                        [&](int f) { return rowRect(f, x, kCelW); }, colors, false);
+                    paintChart(p, l, ch, x + kCelW - kScale * (kCelNoteWidth + kCelChartWidth),
+                        [&](int f) { return rowRect(f, x, kCelW); }, colors, false, kScale);
+                p.restore();
             }
             // Camera and memo notes
             p.setFont(small);
