@@ -6,8 +6,10 @@
 #include "geom/BrushVectorStroke.h"
 #include "render/brush/BrushPreview.h"
 #include "render/brush/RasterBrushStroke.h"
+#include "widgets/ResponseCurveEditor.h"
 
 #include <QJsonDocument>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
@@ -73,6 +75,31 @@ private slots:
         const ResponseCurve soft = ResponseCurve::power(0.5);
         QVERIFY(soft.map(0.25) > 0.4); // Light touches count more
         QCOMPARE(ResponseCurve::fromJson(steep.toJson()), steep);
+    }
+
+    void curveEditorEditsPoints()
+    {
+        ResponseCurveEditor editor;
+        editor.resize(220, 180);
+        editor.show();
+        QSignalSpy changed(&editor, &ResponseCurveEditor::curveChanged);
+        QSignalSpy finished(&editor, &ResponseCurveEditor::editingFinished);
+        // Click in empty space at the middle adds a point; drag it up.
+        const QPoint mid(110, 140);
+        QTest::mousePress(&editor, Qt::LeftButton, {}, mid);
+        QTest::mouseMove(&editor, QPoint(110, 50));
+        QTest::mouseRelease(&editor, Qt::LeftButton, {}, QPoint(110, 50));
+        QVERIFY(changed.count() >= 1);
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(editor.curve().points().size(), 3);
+        QVERIFY(editor.curve().map(0.5) > 0.6); // Raised
+        // Double-click removes it again; end points stay.
+        const QPointF handle = editor.curve().points().at(1);
+        const QPoint at(int(10 + handle.x() * 200), int(170 - handle.y() * 160));
+        QTest::mouseDClick(&editor, Qt::LeftButton, {}, at);
+        QCOMPARE(editor.curve().points().size(), 2);
+        QTest::mouseDClick(&editor, Qt::LeftButton, {}, QPoint(10, 170));
+        QCOMPARE(editor.curve().points().size(), 2);
     }
 
     void tiltBecomesAltitudeAndDirection()
