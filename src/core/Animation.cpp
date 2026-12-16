@@ -77,10 +77,23 @@ double AnimatedValue::segmentValue(const Keyframe &a, const Keyframe &b, double 
     return cubic(y0, y1, y2, y3, t);
 }
 
+double AnimatedValue::steppedFrame(double frame) const
+{
+    if (m_step <= 1 || m_keys.isEmpty())
+        return frame;
+    const int origin = m_keys.firstKey();
+    if (frame <= origin)
+        return frame;
+    const int f = int(std::floor(frame));
+    return double(f - (f - origin) % m_step);
+}
+
 double AnimatedValue::valueAt(double frame) const
 {
     if (m_keys.isEmpty())
         return m_base;
+    if (frame < m_keys.last().frame)
+        frame = steppedFrame(frame); // At and after the last key the value is final
     const Keyframe &first = m_keys.first();
     if (frame <= first.frame)
         return first.value;
@@ -277,6 +290,20 @@ void LayerTransform::setInterpolationAt(int frame, Interpolation interp)
 {
     for (AnimatedValue &v : channels)
         v.setInterpolation(frame, interp);
+}
+
+void LayerTransform::setStep(int step)
+{
+    for (AnimatedValue &v : channels)
+        v.setStep(step);
+}
+
+int LayerTransform::step() const
+{
+    int s = 1;
+    for (const AnimatedValue &v : channels)
+        s = std::max(s, v.step());
+    return s;
 }
 
 } // namespace wp

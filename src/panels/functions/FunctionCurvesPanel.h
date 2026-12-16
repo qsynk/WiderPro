@@ -87,6 +87,9 @@ public:
     bool addKey(int channelId, int frame); // Key at the curve's current value
     int deleteSelectedKeys();
     void setInterpolation(Interpolation interp);
+    // Stepped evaluation (on Ns) of the channels of the selected keys, or of
+    // every visible channel when no key is selected. 1 = smooth.
+    void setStep(int step);
     void setAutoTangents();
     void flattenTangents();
     enum class EasePreset { EaseIn, EaseOut, EaseInOut, Linear };

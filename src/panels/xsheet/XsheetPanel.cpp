@@ -456,7 +456,11 @@ void XsheetPanel::contextMenuEvent(QContextMenuEvent *e)
         "timeline.decrease", nullptr, "timeline.on1s", "timeline.on2s", "timeline.on3s",
         "timeline.on4s", nullptr, "timeline.insertCell", "timeline.removeCells",
         "timeline.clearCells", "timeline.cycle", nullptr, "drawing.new", "drawing.duplicate",
-        "drawing.markKey", "drawing.markBreakdown", "drawing.markInBetween" };
+        "drawing.markKey", "drawing.markBreakdown", "drawing.markInBetween",
+        "drawing.markRetake", "drawing.clearRetake", nullptr, "timeline.cellReverse",
+        "timeline.cellRandom", "timeline.cellAutoexpose", "timeline.cellRollUp",
+        "timeline.cellRollDown", "timeline.cellEach2", "timeline.cellEach3", "timeline.cellEach4",
+        "timeline.cellResetStep" };
     QMenu menu(this);
     bool lastSep = true;
     for (const char *id : ids) {
@@ -554,6 +558,11 @@ void XsheetPanel::paintEvent(QPaintEvent *)
                     p.setPen(Qt::NoPen);
                     p.setBrush(dot);
                     p.drawEllipse(QPoint(x + kColumnWidth - 10, y + kRowHeight / 2), 3, 3);
+                }
+                if (const Drawing *d = l->findDrawing(name); d && d->retake) {
+                    p.setPen(QColor(210, 40, 60));
+                    p.drawText(QRect(x + kColumnWidth - 22, y, 10, kRowHeight), Qt::AlignCenter,
+                        QStringLiteral("R"));
                 }
             }
         }

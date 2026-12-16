@@ -14,11 +14,7 @@ struct OnionSkinSettings {
         Original, // Original colours, faded
         KeyColours, // Every drawing gets its own colour from a palette of 6
     };
-    enum class MarkFilter {
-        All,
-        Keys, // Only K drawings
-        KeysAndBreakdowns, // K and B drawings
-    };
+    using MarkFilter = wp::MarkFilter;
 
     bool enabled = false;
     int previous = 2; // How many drawings/frames before
@@ -65,6 +61,9 @@ struct ViewOptions {
     bool showGuides = true;
     bool alignWithGuides = false; // Constrain strokes to the active guides
     bool animateMode = true; // Transform changes create keyframes
+    // true: a new drawing made on an occupied cell overwrites that cell (the
+    // exposure fills in place); false: it is inserted and later cells move down.
+    bool overwriteCells = true;
     bool autoCreateDrawing = true; // Drawing on an empty cell creates a drawing
     bool showCurrentArtLayerOnly = false;
     bool hideShyLayers = false; // Timeline/Layers panel hide layers marked shy

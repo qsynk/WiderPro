@@ -88,10 +88,18 @@ enum class DrawingMark {
 };
 QString drawingMarkShortName(DrawingMark mark);
 
+struct Drawing;
+// True when `d` passes a mark filter (flip, roll, onion skin, playback).
+bool drawingPassesMarkFilter(const Drawing &d, MarkFilter filter);
+
 // One drawing (cel) of a drawing layer, with its four art sub-layers.
 struct Drawing {
     QString name;
     DrawingMark mark = DrawingMark::None;
+    // Retake (G115): a separate flag so the original K/B/I mark stays. The
+    // round counts the retakes of this drawing (1 = first retake).
+    bool retake = false;
+    int retakeRound = 0;
     std::array<ArtContent, kArtLayerCount> art;
     // Content of the layer's extra sub-layers (see Layer::subLayers), by
     // sub-layer uid. Missing entry = empty.
@@ -103,5 +111,24 @@ struct Drawing {
     bool isEmpty() const;
     QRectF bounds() const;
 };
+
+inline bool drawingPassesMarkFilter(const Drawing &d, MarkFilter filter)
+{
+    switch (filter) {
+    case MarkFilter::All:
+        return true;
+    case MarkFilter::Keys:
+        return d.mark == DrawingMark::Key;
+    case MarkFilter::KeysAndBreakdowns:
+        return d.mark == DrawingMark::Key || d.mark == DrawingMark::Breakdown;
+    case MarkFilter::InBetweens:
+        return d.mark == DrawingMark::InBetween;
+    case MarkFilter::Retakes:
+        return d.retake;
+    case MarkFilter::Breakdowns:
+        return d.mark == DrawingMark::Breakdown;
+    }
+    return true;
+}
 
 } // namespace wp

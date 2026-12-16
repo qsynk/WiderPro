@@ -14,6 +14,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QToolButton;
+class QSpinBox;
 class QVBoxLayout;
 
 namespace wp {
@@ -40,6 +41,7 @@ public:
     void setTagColor(const QColor &color); // Invalid = none
     void setBlendMode(int index);
     void setOpacity(double percent);
+    void setKeyStep(int step);
     // Edits a transform channel at the current frame (honours the aspect lock).
     void setTransformValue(Channel channel, double value);
     void toggleKey(Channel channel);
@@ -80,6 +82,7 @@ private:
     QComboBox *m_blend = nullptr;
     SliderSpin *m_opacity = nullptr;
     QToolButton *m_opacityKey = nullptr;
+    QSpinBox *m_step = nullptr; // Stepped keyframe evaluation (on Ns)
     std::array<KeyedSpin *, kChannelCount> m_spins {};
     QToolButton *m_lockButton = nullptr;
     QWidget *m_artHost = nullptr;

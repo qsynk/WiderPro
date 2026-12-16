@@ -498,7 +498,8 @@ QImage Renderer::renderIsolated(
     } else if (layer.type == LayerType::Drawing) {
         if (options.filter && !options.filter(layer))
             return {};
-        const Drawing *drawing = layer.drawingAt(frame);
+        const Drawing *drawing = layer.drawingAt(
+            options.frameOverrideLayer == layer.uid && options.frameOverride >= 0 ? options.frameOverride : frame);
         if (!drawing)
             return {};
         const QTransform layerToDevice = layer.worldTransform(frame) * stageToDevice;
@@ -787,7 +788,8 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     }
     if (options.filter && !options.filter(layer))
         return;
-    const Drawing *drawing = layer.drawingAt(frame);
+    const Drawing *drawing = layer.drawingAt(
+        options.frameOverrideLayer == layer.uid && options.frameOverride >= 0 ? options.frameOverride : frame);
     if (!drawing)
         return;
 
@@ -844,17 +846,7 @@ void Renderer::drawOnionSkins(
         return;
     const QString currentName = layer.drawingNameAt(frame);
 
-    auto passesFilter = [&](const Drawing *d) {
-        switch (s.markFilter) {
-        case OnionSkinSettings::MarkFilter::All:
-            return true;
-        case OnionSkinSettings::MarkFilter::Keys:
-            return d->mark == DrawingMark::Key;
-        case OnionSkinSettings::MarkFilter::KeysAndBreakdowns:
-            return d->mark == DrawingMark::Key || d->mark == DrawingMark::Breakdown;
-        }
-        return true;
-    };
+    auto passesFilter = [&](const Drawing *d) { return drawingPassesMarkFilter(*d, s.markFilter); };
 
     struct Skin {
         int frame;

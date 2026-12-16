@@ -1,6 +1,7 @@
 #include "app/PlaybackController.h"
 
 #include "core/Document.h"
+#include "core/FlipSequence.h"
 
 #include <cmath>
 
@@ -58,6 +59,22 @@ void PlaybackController::setSpeed(double speed)
     emit settingsChanged();
 }
 
+void PlaybackController::setMarkFilter(MarkFilter filter)
+{
+    if (filter == m_markFilter)
+        return;
+    m_markFilter = filter;
+    emit settingsChanged();
+}
+
+int PlaybackController::filteredFrame(int frame) const
+{
+    if (m_markFilter == MarkFilter::All)
+        return frame;
+    const Layer *l = m_doc->currentLayer();
+    return l ? filteredPlaybackFrame(*l, frame, first(), m_markFilter) : frame;
+}
+
 void PlaybackController::play()
 {
     if (m_playing)
@@ -79,6 +96,7 @@ void PlaybackController::stop()
         return;
     m_timer.stop();
     m_playing = false;
+    emit layerFrameOverride(0, -1);
     emit playingChanged(false);
 }
 
@@ -102,6 +120,14 @@ void PlaybackController::tick()
         }
         frame = a + (frame - a) % std::max(1, span);
     }
+    // Only the current layer flips by the filter; the playhead (camera, other
+    // layers, audio) follows the real frame.
+    const Layer *cur = m_doc->currentLayer();
+    const int shown = filteredFrame(frame);
+    if (cur && shown != frame)
+        emit layerFrameOverride(cur->uid, shown);
+    else
+        emit layerFrameOverride(0, -1);
     m_doc->setCurrentFrame(frame);
 }
 

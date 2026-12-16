@@ -80,7 +80,7 @@ private:
     static constexpr int kRulerHeight = 24;
     static constexpr int kScrollBar = 12;
 
-    enum class Drag { None, Scrub, Select, MoveCells, MoveKey, Layer, ResizeTree };
+    enum class Drag { None, Scrub, Select, MoveCells, MoveKey, Layer, ResizeTree, RippleEdge, FillHandle };
     enum class EditMode { None, LayerName, DrawingName };
 
     struct RowRects {
@@ -99,6 +99,12 @@ private:
     void selectCells(int rowA, int frameA, int rowB, int frameB);
     bool keyHit(int row, int frame, const QPoint &pos) const;
     void resolveDrop(const QPoint &pos);
+    // Fill handle at the bottom right of the cell selection (G126); empty rect
+    // when there is nothing to extend.
+    QRect fillHandleRect() const;
+    // The hold whose right edge is at `pos` on a drawing layer: its layer and a
+    // frame inside it (G187); false when `pos` is not on an edge.
+    bool rippleEdgeAt(const QPoint &pos, Uid *layer, int *frame) const;
     void showCellMenu(const QPoint &globalPos, int row, int frame);
     void showTreeMenu(const QPoint &globalPos, int row);
     void startEdit(EditMode mode, const QRect &rect, const QString &text);
@@ -132,6 +138,10 @@ private:
     int m_anchorFrame = -1;
     int m_pressFrame = 0;
     int m_dragDelta = 0;
+    Uid m_rippleLayer = 0;
+    int m_rippleFrame = 0; // A frame inside the hold being resized
+    int m_rippleEnd = 0; // Last frame of the hold while dragging
+    int m_fillTo = 0; // Last frame of the fill while dragging
     Uid m_dragLayer = 0;
     bool m_layerDragActive = false;
     Uid m_dropTarget = 0;

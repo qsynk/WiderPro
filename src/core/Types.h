@@ -30,4 +30,15 @@ enum class ArtMode {
     Bitmap,
 };
 
+// Which drawings a flip, roll or onion skin shows, by their mark. Saved in
+// settings by ordinal: append only.
+enum class MarkFilter {
+    All,
+    Keys, // Only K drawings
+    KeysAndBreakdowns, // K and B drawings
+    InBetweens, // Only I drawings
+    Retakes, // Only drawings with a retake mark
+    Breakdowns, // Only B drawings
+};
+
 } // namespace wp
