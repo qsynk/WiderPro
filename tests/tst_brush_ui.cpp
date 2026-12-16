@@ -1,0 +1,181 @@
+// Brush sub-tool panel list model and the brush settings editor.
+
+#include "core/BrushLibrary.h"
+#include "panels/brushes/BrushListModel.h"
+#include "panels/brushes/BrushSettingsDialog.h"
+#include "panels/brushes/BrushesPanel.h"
+#include "widgets/OptionsForm.h"
+
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QMimeData>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace wp;
+
+class TestBrushUi : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+
+private slots:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QVERIFY(m_dir.isValid());
+        BrushLibrary::instance()->setUserFolder(m_dir.path() + QStringLiteral("/brushes"));
+    }
+
+    void modelListsGroupAndCachesPreviews()
+    {
+        auto *lib = BrushLibrary::instance();
+        BrushListModel m;
+        m.setPreviewSize({ 200, 36 }, 1.0);
+        m.setGroup(QString::fromLatin1(brushgroup::Pen));
+        const auto presets = lib->presets(QString::fromLatin1(brushgroup::Pen));
+        QVERIFY(!presets.isEmpty());
+        QCOMPARE(m.rowCount(), int(presets.size()));
+        QCOMPARE(m.idAt(0), presets[0]->id);
+        QCOMPARE(m.renderedCount(), 0); // Lazy
+        const QPixmap a = m.preview(0);
+        QVERIFY(!a.isNull());
+        QCOMPARE(m.previewRenderCount(), 1);
+        m.preview(0);
+        QCOMPARE(m.previewRenderCount(), 1); // Cached
+
+        // A settings change invalidates exactly that preset.
+        BrushPreset p = *presets[0];
+        p.size += 3;
+        QVERIFY(lib->updatePreset(p));
+        QVERIFY(!m.hasCachedPreview(p.id));
+        m.preview(0);
+        QCOMPARE(m.previewRenderCount(), 2);
+        // A new size re-renders.
+        m.setPreviewSize({ 220, 36 }, 1.0);
+        m.preview(0);
+        QCOMPARE(m.previewRenderCount(), 3);
+        QVERIFY(lib->resetPreset(p.id));
+    }
+
+    void modelCurrentSelectionAndEraserTool()
+    {
+        auto *lib = BrushLibrary::instance();
+        QCOMPARE(BrushListModel::toolIdForGroup(QString::fromLatin1(brushgroup::Eraser)),
+            QStringLiteral("eraser"));
+        BrushListModel m;
+        m.setGroup(QString::fromLatin1(brushgroup::Pencil));
+        const QString id = m.idAt(m.rowCount() - 1);
+        lib->setCurrentPresetId(QStringLiteral("brush"), id);
+        QCOMPARE(m.currentRow(), m.rowCount() - 1);
+        QVERIFY(m.data(m.index(m.currentRow()), BrushListModel::CurrentRole).toBool());
+    }
+
+    void panelActionsAndReorder()
+    {
+        auto *lib = BrushLibrary::instance();
+        BrushesPanel panel{ AppContext {} };
+        panel.setGroup(QString::fromLatin1(brushgroup::Pen));
+        panel.selectId(panel.model()->idAt(0));
+        const int before = panel.model()->rowCount();
+        const QString copy = panel.duplicateSelected(QStringLiteral("My pen"));
+        QVERIFY(!copy.isEmpty());
+        QCOMPARE(panel.model()->rowCount(), before + 1);
+        QCOMPARE(panel.selectedId(), copy);
+
+        // Activating makes it the brush tool's preset.
+        panel.activatePreset(copy);
+        QCOMPARE(lib->currentPresetId(QStringLiteral("brush"), {}), copy);
+
+        QVERIFY(panel.renameSelected(QStringLiteral("Renamed")));
+        QCOMPARE(lib->preset(copy)->name, QStringLiteral("Renamed"));
+
+        // Drag-and-drop reorder: move the copy to the top.
+        const int from = panel.model()->rowOfId(copy);
+        QMimeData mime;
+        mime.setData(QStringLiteral("application/x-widerpro-brush-id"), copy.toUtf8());
+        QVERIFY(panel.model()->dropMimeData(&mime, Qt::CopyAction, 0, 0, {}));
+        QVERIFY(from > 0);
+        QCOMPARE(panel.model()->idAt(0), copy);
+
+        // Built-ins cannot be deleted, user presets can.
+        panel.selectId(panel.model()->idAt(1));
+        QVERIFY(!panel.deleteSelected(false));
+        panel.selectId(copy);
+        QVERIFY(panel.deleteSelected(false));
+        QVERIFY(!lib->preset(copy));
+        QCOMPARE(panel.model()->rowCount(), before);
+    }
+
+    void importExportRoundTrip()
+    {
+        auto *lib = BrushLibrary::instance();
+        BrushesPanel panel{ AppContext {} };
+        panel.setGroup(QString::fromLatin1(brushgroup::Ink));
+        panel.selectId(panel.model()->idAt(0));
+        const QString path = m_dir.path() + QStringLiteral("/out.wpbrush");
+        QVERIFY(panel.exportSelected(path));
+        QVERIFY(QFile::exists(path));
+        const QStringList ids = panel.importFiles({ path });
+        QCOMPARE(ids.size(), 1);
+        QVERIFY(lib->preset(ids[0]));
+        QCOMPARE(panel.selectedId(), ids[0]);
+        QVERIFY(panel.importFiles({ m_dir.path() + QStringLiteral("/missing.wpbrush") }).isEmpty());
+        lib->removePreset(ids[0]);
+    }
+
+    void editorRoundTrip()
+    {
+        auto *lib = BrushLibrary::instance();
+        const QString id = lib->presets(QString::fromLatin1(brushgroup::Pen)).first()->id;
+        BrushSettingsDialog dlg;
+        dlg.setPresetId(id);
+        auto *size = dlg.findChild<SliderSpin *>(QStringLiteral("size"));
+        QVERIFY(size);
+        auto *spin = size->findChild<QDoubleSpinBox *>();
+        QVERIFY(spin);
+        spin->setValue(42.0);
+        QSignalSpy changed(lib, &BrushLibrary::presetChanged);
+        dlg.flush();
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(lib->preset(id)->size, 42.0);
+        QVERIFY(lib->isModifiedBuiltin(id));
+
+        auto *hard = dlg.findChild<SliderSpin *>(QStringLiteral("hardness"));
+        hard->findChild<QDoubleSpinBox *>()->setValue(0.25);
+        const int renders = dlg.previewRenderCount();
+        dlg.flush();
+        QCOMPARE(lib->preset(id)->tip.hardness, 0.25);
+        QVERIFY(renders >= 2);
+
+        // Dynamic: the minimum.
+        auto *min = dlg.findChild<SliderSpin *>(QStringLiteral("sizeDynMin"));
+        min->findChild<QDoubleSpinBox *>()->setValue(0.6);
+        dlg.flush();
+        QCOMPARE(lib->preset(id)->sizeDynamic.minimum, 0.6);
+
+        // Image tip import.
+        QImage img(16, 16, QImage::Format_RGB32);
+        img.fill(Qt::white);
+        dlg.setTipImage(img);
+        dlg.flush();
+        QCOMPARE(lib->preset(id)->tip.shape, BrushTip::Shape::Image);
+        QVERIFY(!lib->preset(id)->tip.image.isNull());
+
+        // Save as new, then reset the built-in.
+        const QString newId = dlg.saveAsNew(QStringLiteral("Edited pen"));
+        QVERIFY(!newId.isEmpty() && newId != id);
+        QCOMPARE(lib->preset(newId)->size, 42.0);
+        QCOMPARE(dlg.presetId(), newId);
+        dlg.setPresetId(id);
+        QVERIFY(dlg.resetToDefault());
+        QVERIFY(!lib->isModifiedBuiltin(id));
+        QCOMPARE(lib->preset(id)->size, lib->builtinPreset(id)->size);
+        lib->removePreset(newId);
+    }
+};
+
+QTEST_MAIN(TestBrushUi)
+#include "tst_brush_ui.moc"
