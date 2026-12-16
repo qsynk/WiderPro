@@ -53,7 +53,8 @@ Panels in the same `tabGroup` are tabbed together. Existing groups:
 `"right-top"` (Tool Properties, Layers, Layer Properties, Effects, Camera),
 `"right-bottom"` (Colour, Library, Reference, Onion Skin, Guides), `"bottom"`
 (Timeline, Xsheet, Function Curves, Drawing Substitutions), `"left"`
-(Timesheet). Pages (`PageManager`) decide which are shown.
+(Timesheet), `"left-tools"` (Brushes), `"right-nav"` (Navigator). Pages
+(`PageManager`) decide which are shown.
 
 **Menu command** – register in any `.cpp`:
 

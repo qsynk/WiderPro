@@ -22,15 +22,15 @@ QVector<PageDef> PageManager::builtinPages()
     return {
         // Animators flip drawings all the time: Draw keeps the timeline.
         { QStringLiteral("draw"), QCoreApplication::translate("wp::Pages", "Draw"),
-            { "toolproperties", "colour", "layers", "timeline" }, {} },
+            { "brushes", "navigator", "toolproperties", "colour", "layers", "timeline" }, {} },
         { QStringLiteral("animate"), QCoreApplication::translate("wp::Pages", "Animate"),
             { "timeline", "onionskin", "substitutions" }, {} },
         { QStringLiteral("timesheet"), QCoreApplication::translate("wp::Pages", "Timesheet"),
             { "timesheet", "colour" }, { "timesheet" } },
         { QStringLiteral("paint"), QCoreApplication::translate("wp::Pages", "Paint"),
-            { "colour", "reference", "layers" }, {} },
+            { "brushes", "navigator", "colour", "reference", "layers" }, {} },
         { QStringLiteral("composite"), QCoreApplication::translate("wp::Pages", "Composite"),
-            { "layers", "effects", "layerproperties", "camera" }, {} },
+            { "navigator", "layers", "effects", "layerproperties", "camera" }, {} },
         { QStringLiteral("export"), QCoreApplication::translate("wp::Pages", "Export"),
             { "timeline", "layerproperties" }, {} },
     };

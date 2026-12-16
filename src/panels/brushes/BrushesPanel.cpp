@@ -444,8 +444,9 @@ void BrushesPanel::updatePreviewSize()
     m_model->setPreviewSize({ w, kRowHeight - 10 }, devicePixelRatioF());
 }
 
-WP_REGISTER_PANEL({ "brushes", QT_TRANSLATE_NOOP("wp::Panels", "Brushes"), Qt::RightDockWidgetArea,
-    false, 25, "right-top",
+// Left of the canvas, next to the tool rail, like Clip Studio's Sub Tool palette.
+WP_REGISTER_PANEL({ "brushes", QT_TRANSLATE_NOOP("wp::Panels", "Brushes"), Qt::LeftDockWidgetArea,
+    false, 10, "left-tools",
     [](const AppContext &ctx, QWidget *parent) -> QWidget * { return new BrushesPanel(ctx, parent); } })
 
 } // namespace wp

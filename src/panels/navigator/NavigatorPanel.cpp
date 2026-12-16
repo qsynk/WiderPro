@@ -336,7 +336,7 @@ void NavigatorPanel::syncControls()
 }
 
 WP_REGISTER_PANEL({ "navigator", QT_TRANSLATE_NOOP("wp::Panels", "Navigator"),
-    Qt::RightDockWidgetArea, true, 5, "right-top",
+    Qt::RightDockWidgetArea, true, 5, "right-nav", // Stacked above the other right panels
     [](const AppContext &ctx, QWidget *parent) -> QWidget * {
         return new NavigatorPanel(ctx, parent);
     } })
