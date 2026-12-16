@@ -2,6 +2,7 @@
 #include "core/Document.h"
 #include "geom/FillAlgorithm.h"
 #include "geom/StrokeGeometry.h"
+#include "panels/PanelRegistry.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolSupport.h"
 #include "tools/annotate/NoteArt.h"
@@ -9,6 +10,7 @@
 
 #include <QApplication>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -161,6 +163,75 @@ private slots:
         Drawing *d = doc.currentLayer()->drawingAt(doc.currentFrame());
         QVERIFY(d);
         QVERIFY(!d->layer(doc.currentArtLayer()).strokes.isEmpty());
+    }
+
+    // Holding an Alt+<key> tool shortcut and releasing the key while Alt is
+    // still down returns to the previous tool (the shortcut's own modifiers
+    // are not an extra chord); a release with an extra modifier does not.
+    void springLoadWorksForAltShortcuts()
+    {
+        Document doc;
+        ToolManager tm(&doc, nullptr);
+        QWidget parent;
+        tm.createActions(&parent);
+        Tool *target = nullptr;
+        for (Tool *t : tm.tools()) {
+            QAction *a = tm.actionFor(t->id());
+            if (t->id() != QLatin1String("brush") && a && a->shortcut().count() == 1
+                && a->shortcut()[0].keyboardModifiers() == Qt::AltModifier) {
+                target = t;
+                break;
+            }
+        }
+        QVERIFY(target);
+        const QKeyCombination combo = tm.actionFor(target->id())->shortcut()[0];
+        auto holdAndRelease = [&](Qt::KeyboardModifiers releaseMods) {
+            tm.setCurrentTool(QStringLiteral("brush"));
+            QKeyEvent press(QEvent::KeyPress, combo.key(), combo.keyboardModifiers());
+            QApplication::sendEvent(&parent, &press);
+            tm.actionFor(target->id())->trigger(); // What the shortcut does
+            QCOMPARE(tm.currentTool(), target);
+            QTest::qWait(400); // Held past the spring-load threshold
+            QKeyEvent rel(QEvent::KeyRelease, combo.key(), releaseMods);
+            QApplication::sendEvent(&parent, &rel);
+        };
+        holdAndRelease(Qt::AltModifier);
+        QCOMPARE(tm.currentTool()->id(), QStringLiteral("brush"));
+        holdAndRelease(Qt::AltModifier | Qt::ControlModifier);
+        QCOMPARE(tm.currentTool(), target);
+    }
+
+    // A rebuild queued by one tool's optionsChanged must not show that tool's
+    // options after the user switched to another tool.
+    void toolPropertiesFollowsToolSwitchDuringQueuedRebuild()
+    {
+        Document doc;
+        ToolManager tm(&doc, nullptr);
+        AppContext ctx;
+        ctx.doc = &doc;
+        ctx.tools = &tm;
+        QWidget *panel = nullptr;
+        for (const PanelInfo &p : PanelRegistry::panels())
+            if (p.id == QLatin1String("toolproperties"))
+                panel = p.create(ctx, nullptr);
+        QVERIFY(panel);
+        std::unique_ptr<QWidget> owner(panel);
+        tm.setCurrentTool(QStringLiteral("brush"));
+        Tool *brush = tm.currentTool();
+        Tool *other = tm.tool(QStringLiteral("eraser"));
+        QVERIFY(brush && other);
+        emit brush->optionsChanged(); // Queues a rebuild for the brush
+        tm.setCurrentTool(QStringLiteral("eraser"));
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        bool showsEraser = false;
+        bool showsBrush = false;
+        for (QLabel *label : panel->findChildren<QLabel *>()) {
+            showsEraser = showsEraser || label->text() == other->name();
+            showsBrush = showsBrush || label->text() == brush->name();
+        }
+        QVERIFY(showsEraser);
+        QVERIFY(!showsBrush);
     }
 
     void springLoadNotArmedByToolbarClick()

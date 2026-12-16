@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <vector>
 
 namespace wp {
@@ -186,10 +187,12 @@ struct RasterBrushStroke::Impl {
 
     // ---- region buffers --------------------------------------------------
 
-    void ensureRegion(const QRect &need)
+    // False when the buffers cannot be allocated (huge canvas, low memory):
+    // the dab is then skipped instead of writing through a null image.
+    bool ensureRegion(const QRect &need)
     {
         if (!region.isNull() && region.contains(need))
-            return;
+            return true;
         QRect target = need;
         if (!region.isNull())
             target = target.united(region);
@@ -197,11 +200,21 @@ struct RasterBrushStroke::Impl {
         target = target.adjusted(-48, -48, 48, 48).intersected(canvasRectRef().united(region));
         target = target.united(need);
         const int w = target.width(), h = target.height();
-        std::vector<float> ncov(size_t(w) * size_t(h), 0.0f);
-        QImage norig(w, h, QImage::Format_ARGB32_Premultiplied);
+        constexpr qint64 kMaxRegionPixels = qint64(64) * 1024 * 1024; // As BitmapCanvas
+        if (w <= 0 || h <= 0 || qint64(w) * h > kMaxRegionPixels)
+            return false;
+        std::vector<float> ncov;
         std::vector<QRgb> nrgb;
-        if (jitter)
-            nrgb.assign(size_t(w) * size_t(h), 0u);
+        try {
+            ncov.assign(size_t(w) * size_t(h), 0.0f);
+            if (jitter)
+                nrgb.assign(size_t(w) * size_t(h), 0u);
+        } catch (const std::bad_alloc &) {
+            return false;
+        }
+        QImage norig(w, h, QImage::Format_ARGB32_Premultiplied);
+        if (norig.isNull())
+            return false;
         // Untouched canvas pixels are the originals.
         const QRect cr = canvasRectRef();
         norig.fill(Qt::transparent);
@@ -227,6 +240,7 @@ struct RasterBrushStroke::Impl {
         cov.swap(ncov);
         orig = norig;
         strokeRgb.swap(nrgb);
+        return true;
     }
 
     // ---- masks -----------------------------------------------------------
@@ -469,7 +483,8 @@ struct RasterBrushStroke::Impl {
 
     void doCoverage(const BrushDab &d, const QRect &rect, double areaScale, const QColor &dabColor)
     {
-        ensureRegion(rect);
+        if (!ensureRegion(rect))
+            return;
         const float cap = float(d.opacity);
         const float flow = float(d.flow * areaScale);
         const int w = rect.width();

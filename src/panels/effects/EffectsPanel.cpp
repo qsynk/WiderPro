@@ -16,6 +16,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QSet>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -244,18 +245,35 @@ EffectsPanel::EffectsPanel(const AppContext &ctx, QWidget *parent)
     using T = LayerEffect::Type;
     const Group groups[] = {
         { QT_TR_NOOP("Blur && Glow"),
-            { T::Blur, T::MotionBlur, T::Glow, T::Diffusion, T::Bloom } },
-        { QT_TR_NOOP("Colour"), { T::ColorAdjust, T::ColorGrade, T::Tint } },
+            { T::Blur, T::MotionBlur, T::RadialBlur, T::SpinBlur, T::Glow, T::Diffusion,
+                T::Bloom } },
+        { QT_TR_NOOP("Colour"),
+            { T::ToneCurve, T::Levels, T::ColorBalance, T::ColorAdjust, T::ColorGrade,
+                T::Tint } },
+        { QT_TR_NOOP("Shading"), { T::MatteTone, T::ColourOverride } },
         { QT_TR_NOOP("Stylize"), { T::Outline, T::Posterize, T::DropShadow } },
         { QT_TR_NOOP("Film"),
             { T::FilmGrain, T::Vignette, T::PaperTexture, T::ChromaticAberration } },
     };
+    QSet<int> listed;
+    auto addTo = [this, &listed](QMenu *menu, T t) {
+        listed.insert(int(t));
+        QAction *a = menu->addAction(LayerEffect::typeName(t));
+        connect(a, &QAction::triggered, this, [this, t]() { addEffect(t); });
+    };
     for (const Group &g : groups) {
         QMenu *sub = addMenu->addMenu(tr(g.title));
-        for (T t : g.types) {
-            QAction *a = sub->addAction(LayerEffect::typeName(t));
-            connect(a, &QAction::triggered, this, [this, t]() { addEffect(t); });
-        }
+        for (T t : g.types)
+            addTo(sub, t);
+    }
+    // Effects added later without a group still show up.
+    QMenu *other = nullptr;
+    for (T t : LayerEffect::allTypes()) {
+        if (listed.contains(int(t)))
+            continue;
+        if (!other)
+            other = addMenu->addMenu(tr("Other"));
+        addTo(other, t);
     }
     row1->addWidget(menuButton(bar, tr("Add effect"), QStringLiteral("actions/add"), addMenu));
 

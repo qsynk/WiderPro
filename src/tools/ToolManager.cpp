@@ -135,8 +135,13 @@ bool ToolManager::eventFilter(QObject *watched, QEvent *event)
         if (!ke->isAutoRepeat() && m_springKey.count() > 0) {
             const int key = m_springKey[0].key();
             if (ke->key() == key) {
-                const bool plain = !(ke->modifiers()
-                    & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+                // A chord is a modifier beyond the shortcut's own: releasing
+                // the B of Alt+B while Alt is still held is a plain release.
+                const Qt::KeyboardModifiers chordMods
+                    = Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
+                const Qt::KeyboardModifiers extra
+                    = ke->modifiers() & chordMods & ~m_springKey[0].keyboardModifiers();
+                const bool plain = extra == Qt::NoModifier;
                 const bool held = plain && m_springTimer.isValid() && m_springTimer.elapsed() > 350;
                 const QString id = m_springTool;
                 m_springTool.clear();

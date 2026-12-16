@@ -9,6 +9,7 @@
 #include "core/Document.h"
 #include "core/EffectParams.h"
 #include "io/ProjectIO.h"
+#include "panels/PanelRegistry.h"
 #include "panels/effects/ParamEditors.h"
 #include "widgets/OptionsForm.h"
 #include "widgets/ResponseCurveEditor.h"
@@ -18,6 +19,8 @@
 #include "TestSupport.h"
 
 #include <QComboBox>
+#include <QMenu>
+#include <QToolButton>
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QScopeGuard>
@@ -25,6 +28,7 @@
 #include <QUndoStack>
 
 #include <cmath>
+#include <functional>
 
 using namespace wp;
 
@@ -165,6 +169,36 @@ class TestEffectsCsp : public QObject {
     Q_OBJECT
 
 private slots:
+    // The Effects panel's "Add effect" menu offers every effect type.
+    void addEffectMenuListsEveryEffect()
+    {
+        Document doc;
+        AppContext ctx;
+        ctx.doc = &doc;
+        std::unique_ptr<QWidget> panel;
+        for (const PanelInfo &p : PanelRegistry::panels())
+            if (p.id == QLatin1String("effects"))
+                panel.reset(p.create(ctx, nullptr));
+        QVERIFY(panel);
+        QMenu *menu = nullptr;
+        for (QToolButton *b : panel->findChildren<QToolButton *>())
+            if (b->text() == QCoreApplication::translate("wp::EffectsPanel", "Add effect") || b->text() == QStringLiteral("Add effect"))
+                menu = b->menu();
+        QVERIFY(menu);
+        QStringList offered;
+        std::function<void(QMenu *)> collect = [&](QMenu *m) {
+            for (QAction *a : m->actions()) {
+                if (a->menu())
+                    collect(a->menu());
+                else
+                    offered << a->text();
+            }
+        };
+        collect(menu);
+        for (LayerEffect::Type t : LayerEffect::allTypes())
+            QVERIFY2(offered.contains(LayerEffect::typeName(t)), qPrintable(LayerEffect::typeName(t)));
+    }
+
     // ---- G39: tone curve, levels, colour balance ----------------------------------
     void toneCurveMapsPixelsExactly()
     {

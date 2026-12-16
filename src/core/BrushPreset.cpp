@@ -53,7 +53,7 @@ void ResponseCurve::computeTangents()
     // Fritsch-Carlson: monotone piecewise cubic Hermite, so the curve never
     // overshoots its control points (no pressure above 1 or below 0).
     const int n = int(m_points.size());
-    m_tangents.assign(n, 0.0);
+    m_tangents = QVector<double>(n, 0.0); // QList::assign needs Qt 6.6
     if (n < 2)
         return;
     QVector<double> slope(n - 1);

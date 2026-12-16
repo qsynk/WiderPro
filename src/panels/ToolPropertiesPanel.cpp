@@ -40,6 +40,7 @@ public:
 private:
     void rebuild(Tool *tool)
     {
+        m_rebuildPending = false;
         if (m_connection)
             disconnect(m_connection);
         QWidget *content = tool ? tool->createOptionsWidget(nullptr) : nullptr;
@@ -65,7 +66,9 @@ private:
                     QPointer<Tool> guard(tool);
                     QTimer::singleShot(0, this, [this, guard]() {
                         m_rebuildPending = false;
-                        if (guard)
+                        // The user may have switched tools meanwhile (which
+                        // rebuilt for the new tool): never go back.
+                        if (guard && m_tools && guard == m_tools->currentTool())
                             rebuild(guard);
                     });
                 });

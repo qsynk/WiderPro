@@ -26,6 +26,7 @@ ResponseCurveEditor::ResponseCurveEditor(QWidget *parent)
 void ResponseCurveEditor::setCurve(const ResponseCurve &curve)
 {
     m_curve = curve;
+    m_dragging = -1; // Indices into the old curve mean nothing now
     update();
 }
 
@@ -201,8 +202,12 @@ void ResponseCurveEditor::mouseMoveEvent(QMouseEvent *event)
     if (m_dragging == 0 || m_dragging == last) {
         c.setX(pts[m_dragging].x()); // End points move vertically only
     } else {
-        c.setX(std::clamp(c.x(), pts[m_dragging - 1].x() + kMinGap,
-            pts[m_dragging + 1].x() - kMinGap));
+        // Neighbours closer than 2 * kMinGap (calibration blends, .wpbrush
+        // files) leave no room: keep the point centred between them.
+        const double lo = pts[m_dragging - 1].x() + kMinGap;
+        const double hi = pts[m_dragging + 1].x() - kMinGap;
+        c.setX(lo <= hi ? std::clamp(c.x(), lo, hi)
+                        : (pts[m_dragging - 1].x() + pts[m_dragging + 1].x()) / 2.0);
     }
     pts[m_dragging] = c;
     m_curve = ResponseCurve(pts);
