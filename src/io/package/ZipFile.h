@@ -37,6 +37,7 @@ private:
     QVector<Entry> m_entries;
     QString m_error;
     qint64 m_pos = 0;
+    qint64 m_cdBytes = 0;
     bool m_finished = false;
     bool put(const QByteArray &b);
 };

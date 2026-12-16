@@ -27,7 +27,7 @@ struct Cursor {
 
     bool need(qint64 n)
     {
-        if (n < 0 || p + n > size) {
+        if (n < 0 || p > size || n > size - p) {
             ok = false;
             return false;
         }
@@ -70,7 +70,7 @@ struct Cursor {
     }
     QByteArray bytes(qint64 n)
     {
-        if (!need(n))
+        if (!need(n) || n > 0x7fffffff)
             return {};
         QByteArray b(reinterpret_cast<const char *>(d + p), int(n));
         p += n;
@@ -81,10 +81,19 @@ struct Cursor {
         Cursor c;
         c.d = d;
         c.p = p;
-        c.size = std::min<qint64>(size, p + std::max<qint64>(0, length));
+        c.size = size;
+        if (length >= 0 && length < size - p)
+            c.size = p + length;
+        c.ok = ok;
         return c;
     }
 };
+
+// Limits that keep hostile files from forcing huge allocations or deep recursion.
+constexpr qint64 kMaxPlaneBytes = qint64(1) << 30; // one decoded channel plane
+constexpr qint64 kMaxImageBytes = qint64(1) << 30; // one RGBA64 layer image
+constexpr qint64 kMaxTotalImageBytes = qint64(3) << 30; // all layers together
+constexpr int kMaxGroupDepth = 128;
 
 bool bigLengthKey(const QByteArray &key)
 {
@@ -136,6 +145,8 @@ bool decodePlanes(Cursor &c, int comp, int planes, int w, int h, int depth, bool
     const int bpc = depth / 8;
     const qint64 rowBytes = qint64(w) * bpc;
     out->clear();
+    if (w <= 0 || h <= 0 || planes <= 0 || rowBytes * h > kMaxPlaneBytes)
+        return false;
     if (comp == 0) {
         for (int i = 0; i < planes; ++i) {
             QByteArray b = c.bytes(rowBytes * h);
@@ -146,6 +157,10 @@ bool decodePlanes(Cursor &c, int comp, int planes, int w, int h, int depth, bool
         return true;
     }
     if (comp == 1) {
+        // The count table must fit in the data, and RLE expands at most 64:1.
+        const qint64 tableBytes = qint64(planes) * h * (large ? 4 : 2);
+        if (tableBytes > c.size - c.p || rowBytes * h > (c.size - c.p) * 64)
+            return false;
         QVector<quint32> counts(planes * h);
         for (quint32 &n : counts)
             n = large ? quint32(c.u32()) : c.u16();
@@ -157,8 +172,9 @@ bool decodePlanes(Cursor &c, int comp, int planes, int w, int h, int depth, bool
                 const quint32 n = counts[i * h + y];
                 if (!c.need(n))
                     return false;
-                unpackBits(c.d + c.p, int(n), reinterpret_cast<uchar *>(plane.data()) + y * rowBytes,
-                    int(rowBytes));
+                if (!unpackBits(c.d + c.p, int(n), reinterpret_cast<uchar *>(plane.data()) + y * rowBytes,
+                        int(rowBytes)))
+                    return false;
                 c.p += n;
             }
             out->push_back(plane);
@@ -168,6 +184,8 @@ bool decodePlanes(Cursor &c, int comp, int planes, int w, int h, int depth, bool
     if ((comp == 2 || comp == 3) && planes == 1) {
         const qint64 expect = rowBytes * h;
         const qint64 avail = c.size - c.p;
+        if (avail > 0x7fffff00 || expect > avail * 1100 + 1024) // zlib expands at most ~1032:1
+            return false;
         QByteArray z;
         z.reserve(int(avail) + 4);
         z.append(char((expect >> 24) & 0xff));
@@ -249,13 +267,27 @@ bool parseLayerInfo(Cursor c, bool large, int depth, bool grey, PsdDocument *doc
     count = std::abs(count);
     QVector<Record> records;
     records.reserve(count);
+    qint64 totalImageBytes = 0;
+    int groupDepth = 0;
     for (int i = 0; i < count; ++i) {
         Record rec;
         const qint32 top = qint32(c.u32());
         const qint32 left = qint32(c.u32());
         const qint32 bottom = qint32(c.u32());
         const qint32 right = qint32(c.u32());
-        rec.rect = QRect(left, top, std::max(0, right - left), std::max(0, bottom - top));
+        const qint64 rw = qint64(right) - left, rh = qint64(bottom) - top;
+        if (rw > 300000 || rh > 300000 || rw * rh * 8 > kMaxImageBytes) {
+            if (error)
+                *error = tr("A layer is too large.");
+            return false;
+        }
+        rec.rect = QRect(left, top, int(std::max<qint64>(0, rw)), int(std::max<qint64>(0, rh)));
+        totalImageBytes += rw > 0 && rh > 0 ? rw * rh * 8 : 0;
+        if (totalImageBytes > kMaxTotalImageBytes) {
+            if (error)
+                *error = tr("The layers need too much memory.");
+            return false;
+        }
         const int nch = int(c.u16());
         if (!c.ok || nch > 64) {
             if (error)
@@ -302,7 +334,7 @@ bool parseLayerInfo(Cursor c, bool large, int depth, bool grey, PsdDocument *doc
                 break;
             const QByteArray key = extra.bytes(4);
             const quint64 len = extra.lenField(large && bigLengthKey(key));
-            if (!extra.ok || qint64(len) > extra.size - extra.p)
+            if (!extra.ok || len > quint64(extra.size - extra.p))
                 break;
             Cursor blk = extra.sub(qint64(len));
             if (key == "luni") {
@@ -318,6 +350,16 @@ bool parseLayerInfo(Cursor c, bool large, int depth, bool grey, PsdDocument *doc
             extra.skip(qint64(len));
         }
         c.p = extraEnd;
+        if (rec.layer.kind == LayerKind::GroupEnd) {
+            if (++groupDepth > kMaxGroupDepth) {
+                if (error)
+                    *error = tr("The layer groups are nested too deeply.");
+                return false;
+            }
+        } else if (rec.layer.kind == LayerKind::GroupOpen
+            || rec.layer.kind == LayerKind::GroupClosed) {
+            groupDepth = std::max(0, groupDepth - 1);
+        }
         records.push_back(rec);
     }
     // Channel image data follows the records, in the same order.
@@ -648,12 +690,14 @@ bool readPsd(const QByteArray &data, PsdDocument *out, QString *error)
         return fail(tr("The file is truncated."));
 
     const quint64 lmLen = c.lenField(large);
-    if (!c.ok || qint64(lmLen) > c.size - c.p)
+    if (!c.ok || lmLen > quint64(c.size - c.p))
         return fail(tr("The file is truncated."));
     const qint64 lmEnd = c.p + qint64(lmLen);
     if (lmLen > 0) {
         Cursor lc = c.sub(qint64(lmLen));
         const quint64 liLen = lc.lenField(large);
+        if (!lc.ok || liLen > quint64(lc.size - lc.p))
+            return fail(tr("The file is truncated."));
         if (liLen > 0) {
             Cursor li = lc.sub(qint64(liLen));
             QString err;
@@ -672,7 +716,7 @@ bool readPsd(const QByteArray &data, PsdDocument *out, QString *error)
                 break;
             const QByteArray key = lc.bytes(4);
             const quint64 len = lc.lenField(large && bigLengthKey(key));
-            if (!lc.ok || qint64(len) > lc.size - lc.p)
+            if (!lc.ok || len > quint64(lc.size - lc.p))
                 break;
             if ((key == "Lr16" || key == "Lr32" || key == "Layr") && doc.layers.isEmpty()) {
                 QString err;
@@ -710,10 +754,15 @@ bool readPsd(const QByteArray &data, PsdDocument *out, QString *error)
             } else {
                 // Row count table for all channels, then the planes in order.
                 const qint64 rowBytes = qint64(width) * (depth / 8);
-                QVector<quint32> counts(channels * height);
-                for (quint32 &cn : counts)
-                    cn = large ? quint32(mc.u32()) : mc.u16();
-                ok = mc.ok;
+                const qint64 tableBytes = qint64(channels) * height * (large ? 4 : 2);
+                QVector<quint32> counts;
+                if (tableBytes <= mc.size - mc.p && rowBytes * height <= kMaxPlaneBytes
+                    && rowBytes * height <= (mc.size - mc.p) * 64) {
+                    counts.resize(channels * height);
+                    for (quint32 &cn : counts)
+                        cn = large ? quint32(mc.u32()) : mc.u16();
+                    ok = mc.ok;
+                }
                 for (int i = 0; ok && i < n; ++i) {
                     QByteArray plane(int(rowBytes * height), '\0');
                     for (int y = 0; y < height && ok; ++y) {

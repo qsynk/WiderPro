@@ -28,13 +28,15 @@ struct Assets {
     QHash<QByteArray, QString> byHash;
 };
 
-QJsonValue extractAssets(const QJsonValue &v, Assets &assets);
+// Only the "png" of a bitmap canvas node (the value of a "bitmap" key) is moved into an
+// asset file; a "png" / "asset" key anywhere else in project.json is ordinary data.
+QJsonValue extractAssets(const QJsonValue &v, Assets &assets, bool bitmapNode = false);
 
-QJsonObject extractObject(const QJsonObject &o, Assets &assets)
+QJsonObject extractObject(const QJsonObject &o, Assets &assets, bool bitmapNode = false)
 {
     QJsonObject out;
     for (auto it = o.begin(); it != o.end(); ++it) {
-        if (it.key() == QLatin1String("png") && it.value().isString()
+        if (bitmapNode && it.key() == QLatin1String("png") && it.value().isString()
             && !it.value().toString().isEmpty()) {
             const QByteArray png = QByteArray::fromBase64(it.value().toString().toLatin1());
             const QByteArray hash
@@ -48,16 +50,17 @@ QJsonObject extractObject(const QJsonObject &o, Assets &assets)
             }
             out.insert(QStringLiteral("asset"), name);
         } else {
-            out.insert(it.key(), extractAssets(it.value(), assets));
+            out.insert(it.key(),
+                extractAssets(it.value(), assets, it.key() == QLatin1String("bitmap")));
         }
     }
     return out;
 }
 
-QJsonValue extractAssets(const QJsonValue &v, Assets &assets)
+QJsonValue extractAssets(const QJsonValue &v, Assets &assets, bool bitmapNode)
 {
     if (v.isObject())
-        return extractObject(v.toObject(), assets);
+        return extractObject(v.toObject(), assets, bitmapNode);
     if (v.isArray()) {
         QJsonArray a;
         for (const QJsonValue &e : v.toArray())
@@ -73,13 +76,13 @@ struct Resolver {
     QHash<QString, QString> cache; // asset name -> base64
 };
 
-QJsonValue resolveAssets(const QJsonValue &v, Resolver &r);
+QJsonValue resolveAssets(const QJsonValue &v, Resolver &r, bool bitmapNode = false);
 
-QJsonObject resolveObject(const QJsonObject &o, Resolver &r)
+QJsonObject resolveObject(const QJsonObject &o, Resolver &r, bool bitmapNode = false)
 {
     QJsonObject out;
     for (auto it = o.begin(); it != o.end(); ++it) {
-        if (it.key() == QLatin1String("asset") && it.value().isString()) {
+        if (bitmapNode && it.key() == QLatin1String("asset") && it.value().isString()) {
             const QString name = it.value().toString();
             auto c = r.cache.find(name);
             if (c == r.cache.end()) {
@@ -90,7 +93,8 @@ QJsonObject resolveObject(const QJsonObject &o, Resolver &r)
             }
             out.insert(QStringLiteral("png"), c.value());
         } else {
-            out.insert(it.key(), resolveAssets(it.value(), r));
+            out.insert(it.key(),
+                resolveAssets(it.value(), r, it.key() == QLatin1String("bitmap")));
         }
         if (!r.error.isEmpty())
             return out;
@@ -98,10 +102,10 @@ QJsonObject resolveObject(const QJsonObject &o, Resolver &r)
     return out;
 }
 
-QJsonValue resolveAssets(const QJsonValue &v, Resolver &r)
+QJsonValue resolveAssets(const QJsonValue &v, Resolver &r, bool bitmapNode)
 {
     if (v.isObject())
-        return resolveObject(v.toObject(), r);
+        return resolveObject(v.toObject(), r, bitmapNode);
     if (v.isArray()) {
         QJsonArray a;
         for (const QJsonValue &e : v.toArray()) {

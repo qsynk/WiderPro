@@ -92,7 +92,13 @@ bool ZipWriter::add(const QString &name, const QByteArray &data)
 {
     if (m_finished || !m_error.isEmpty())
         return false;
-    if (data.size() >= qint64(0xffffffffu) || m_pos >= qint64(0xf0000000u) || m_entries.size() >= 65534) {
+    // Local header + data, plus room left for the central directory and end record, must
+    // all stay below 4 GB: there is no ZIP64 support.
+    const qint64 nameLen = name.toUtf8().size();
+    const qint64 cdSoFar = m_cdBytes + 46 + nameLen;
+    if (nameLen > 0xffff || data.size() >= qint64(0xffffffffu)
+        || m_pos + 30 + nameLen + data.size() + cdSoFar + 22 >= qint64(0xffffffffu)
+        || m_entries.size() >= 65534) {
         m_error = tr("The package is too large for the ZIP format.");
         return false;
     }
@@ -122,6 +128,7 @@ bool ZipWriter::add(const QString &name, const QByteArray &data)
     if (!put(h) || !put(data))
         return false;
     m_entries.push_back(e);
+    m_cdBytes += 46 + e.name.size();
     return true;
 }
 
@@ -130,6 +137,12 @@ bool ZipWriter::finish()
     if (m_finished)
         return m_error.isEmpty();
     m_finished = true;
+    if (!m_error.isEmpty())
+        return false;
+    if (m_pos + m_cdBytes + 22 >= qint64(0xffffffffu)) {
+        m_error = tr("The package is too large for the ZIP format.");
+        return false;
+    }
     const quint32 cdStart = quint32(m_pos);
     QByteArray cd;
     for (const Entry &e : m_entries) {
@@ -161,7 +174,7 @@ bool ZipWriter::finish()
     le32(end, quint32(cd.size()));
     le32(end, cdStart);
     le16(end, 0);
-    return put(cd) && put(end);
+    return put(cd) && put(end) && m_error.isEmpty();
 }
 
 bool ZipReader::open(QIODevice *device, QString *error)

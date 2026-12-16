@@ -128,6 +128,8 @@ QByteArray tiffLzwDecode(const QByteArray &data, int expectedSize)
     for (int i = 0; i < 256; ++i)
         table[size_t(i)] = { -1, uchar(i), 1 };
     QByteArray out;
+    if (expectedSize < 0)
+        return out;
     out.reserve(expectedSize);
     const uchar *d = reinterpret_cast<const uchar *>(data.constData());
     const qint64 totalBits = qint64(data.size()) * 8;
@@ -163,10 +165,16 @@ QByteArray tiffLzwDecode(const QByteArray &data, int expectedSize)
             continue;
         }
         if (prev < 0) {
+            if (code > 255)
+                break; // Corrupt: the first code after a clear must be a literal
             emitString(code);
             prev = code;
             continue;
         }
+        // A valid code is already in the table, or is the one about to be added (KwKwK).
+        // The table holds 4096 entries: anything else is a corrupt stream.
+        if (code > next || next >= 4096)
+            break;
         uchar first;
         if (code < next) {
             first = emitString(code);

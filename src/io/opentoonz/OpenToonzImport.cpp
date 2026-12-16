@@ -18,6 +18,10 @@ namespace wp::io {
 
 namespace {
 
+// Sanity limits so a hostile scene cannot loop for ~INT_MAX iterations.
+constexpr int kMaxFrames = 1000000;
+constexpr int kMaxRunCount = 100000;
+
 QString tr(const char *s)
 {
     return QCoreApplication::translate("wp::io::OpenToonz", s);
@@ -102,8 +106,8 @@ void parseCell(QXmlStreamReader &x, OtzColumn *column)
     OtzCellRun run;
     if (parts.size() < 2)
         return;
-    run.row = parts[0].toInt();
-    run.count = std::max(1, parts[1].toInt());
+    run.row = std::clamp(parts[0].toInt(), -kMaxFrames, kMaxFrames);
+    run.count = std::clamp(parts[1].toInt(), 1, kMaxRunCount);
     int next = 2;
     if (!seenChild) { // Level given as plain id
         if (parts.size() < 3)
@@ -113,7 +117,8 @@ void parseCell(QXmlStreamReader &x, OtzColumn *column)
     }
     run.levelId = levelId;
     run.fid = parts.value(next, QStringLiteral("1"));
-    run.inc = parts.value(next + 1, QStringLiteral("1")).toInt();
+    run.inc = std::clamp(parts.value(next + 1, QStringLiteral("1")).toInt(), -kMaxRunCount,
+        kMaxRunCount);
     column->runs.push_back(run);
 }
 
@@ -196,7 +201,8 @@ bool parseTnz(const QByteArray &xml, OtzScene *out, QString *error)
                     return false;
                 }
                 sawRoot = true;
-                scene.frameCount = x.attributes().value(QLatin1String("framecount")).toInt();
+                scene.frameCount = std::clamp(
+                    x.attributes().value(QLatin1String("framecount")).toInt(), 0, kMaxFrames);
                 stack << name;
                 continue;
             }
@@ -261,7 +267,7 @@ bool parseTnz(const QByteArray &xml, OtzScene *out, QString *error)
     }
     for (const OtzColumn &c : scene.columns)
         for (const OtzCellRun &r : c.runs)
-            scene.frameCount = std::max(scene.frameCount, r.row + r.count);
+            scene.frameCount = std::min(kMaxFrames, std::max(scene.frameCount, r.row + r.count));
     *out = scene;
     return true;
 }
@@ -274,6 +280,16 @@ QMap<int, QString> findLevelFiles(const QString &levelPath, const QString &scene
     QDir parentDir = sceneDir;
     parentDir.cdUp();
     QVector<QString> candidates; // Full candidate file paths (may contain the ".." pattern)
+    // Level paths may not climb out of the scene's folders with "..".
+    const QString dirPart = p.left(std::max(0, int(p.lastIndexOf(QLatin1Char('/')))));
+    if (dirPart.split(QLatin1Char('/')).contains(QLatin1String("..")))
+        return {};
+    const QString sceneRoot = QDir::cleanPath(sceneDir.absolutePath());
+    const QString parentRoot = QDir::cleanPath(parentDir.absolutePath());
+    auto within = [](const QString &path, const QString &root) {
+        const QString c = QDir::cleanPath(path);
+        return c == root || c.startsWith(root + QLatin1Char('/'));
+    };
     if (p.startsWith(QLatin1Char('+'))) {
         const int slash = p.indexOf(QLatin1Char('/'));
         const QString folder = slash < 0 ? p.mid(1) : p.mid(1, slash - 1);
@@ -284,11 +300,15 @@ QMap<int, QString> findLevelFiles(const QString &levelPath, const QString &scene
     } else if (p.startsWith(QLatin1String("$scenefolder/"))) {
         candidates << sceneDir.filePath(p.mid(13));
     } else if (QFileInfo(p).isAbsolute()) {
-        candidates << p << sceneDir.filePath(QFileInfo(p).fileName());
+        if (within(p, sceneRoot))
+            candidates << p;
+        candidates << sceneDir.filePath(QFileInfo(p).fileName());
     } else {
         candidates << sceneDir.filePath(p);
     }
     for (const QString &c : candidates) {
+        if (!within(c, sceneRoot) && !within(c, parentRoot))
+            continue;
         const QFileInfo fi(c);
         const QMap<int, QString> m = matchInDir(QDir(fi.absolutePath()), fi.fileName());
         if (!m.isEmpty())
@@ -353,10 +373,10 @@ bool importOpenToonzScene(
             const OtzLevel lv = os.levels.value(run.levelId);
             bool suffix = false;
             const int base = leadingNumber(run.fid, &suffix);
-            for (int i = 0; i < run.count; ++i) {
+            const int firstI = std::max(0, -run.row);
+            const int lastI = std::min(run.count, frameCount - run.row);
+            for (int i = firstI; i < lastI; ++i) {
                 const int row = run.row + i;
-                if (row < 0 || row >= frameCount)
-                    continue;
                 const int number = suffix ? base : base + i * run.inc;
                 const QString fidText = suffix ? run.fid : QString::number(number);
                 const QString dname

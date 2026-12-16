@@ -297,45 +297,69 @@ bool decodeExr(const QByteArray &data, ExrImage *out, QString *error)
         return quint32(d[p]) | (quint32(d[p + 1]) << 8) | (quint32(d[p + 2]) << 16)
             | (quint32(d[p + 3]) << 24);
     };
+    // Reads a NUL-terminated string that must end before `limit`.
+    auto cstr = [&](qint64 &pos, qint64 limit, QByteArray *s) {
+        if (pos < 0 || pos >= limit)
+            return false;
+        const void *z = std::memchr(d + pos, 0, size_t(limit - pos));
+        if (!z)
+            return false;
+        const qint64 n = static_cast<const uchar *>(z) - (d + pos);
+        *s = QByteArray(reinterpret_cast<const char *>(d + pos), int(n));
+        pos += n + 1;
+        return true;
+    };
     qint64 p = 8;
-    int x0 = 0, y0 = 0, x1 = -1, y1 = -1, compression = -1;
+    qint64 x0 = 0, y0 = 0, x1 = -1, y1 = -1;
+    int compression = -1;
     QVector<QByteArray> channelNames;
     while (p < size && d[p] != 0) {
-        const QByteArray name(reinterpret_cast<const char *>(d + p));
-        p += name.size() + 1;
-        const QByteArray type(reinterpret_cast<const char *>(d + p));
-        p += type.size() + 1;
+        QByteArray name, type;
+        if (!cstr(p, size, &name) || !cstr(p, size, &type))
+            return fail(tr("The header is truncated."));
         if (p + 4 > size)
             return fail(tr("The header is truncated."));
         const qint64 len = u32(p);
         p += 4;
-        if (p + len > size)
+        if (len > size - p)
             return fail(tr("The header is truncated."));
         if (name == "dataWindow" && len == 16) {
-            x0 = int(u32(p));
-            y0 = int(u32(p + 4));
-            x1 = int(u32(p + 8));
-            y1 = int(u32(p + 12));
+            x0 = qint32(u32(p));
+            y0 = qint32(u32(p + 4));
+            x1 = qint32(u32(p + 8));
+            y1 = qint32(u32(p + 12));
         } else if (name == "compression" && len == 1) {
             compression = d[p];
         } else if (name == "channels") {
             qint64 q = p;
             while (q < p + len && d[q] != 0) {
-                const QByteArray cn(reinterpret_cast<const char *>(d + q));
-                q += cn.size() + 1 + 16;
+                QByteArray cn;
+                if (!cstr(q, p + len, &cn) || q + 16 > p + len)
+                    return fail(tr("The header is truncated."));
+                q += 16;
                 channelNames.push_back(cn);
+                if (channelNames.size() > 64)
+                    return fail(tr("Unsupported OpenEXR channels."));
             }
         }
         p += len;
     }
     ++p; // End-of-header byte
-    const int w = x1 - x0 + 1, h = y1 - y0 + 1;
-    if (w <= 0 || h <= 0 || (compression != 0 && compression != 3))
+    const qint64 w64 = x1 - x0 + 1, h64 = y1 - y0 + 1;
+    if (w64 <= 0 || h64 <= 0 || (compression != 0 && compression != 3))
         return fail(tr("Unsupported OpenEXR file."));
     if (channelNames.size() != 4)
         return fail(tr("Unsupported OpenEXR channels."));
+    // Bound the allocation: at most 64 Mpixel, and no more than the file could possibly
+    // encode (zlib expands at most ~1000:1; uncompressed data must be present).
+    if (w64 > 0x7fffff || h64 > 0x7fffff || w64 * h64 > (qint64(1) << 26)
+        || w64 * h64 * 8 > size * (compression == 3 ? 1100 : 1) + 4096)
+        return fail(tr("The image size is invalid or does not fit the file."));
+    const int w = int(w64), h = int(h64);
     const int linesPerBlock = compression == 3 ? kZipLines : 1;
     const int blocks = (h + linesPerBlock - 1) / linesPerBlock;
+    if (qint64(blocks) * 8 > size - p)
+        return fail(tr("The offset table is truncated."));
     out->width = w;
     out->height = h;
     out->compression = compression;
@@ -344,12 +368,16 @@ bool decodeExr(const QByteArray &data, ExrImage *out, QString *error)
         const qint64 table = p + qint64(b) * 8;
         if (table + 8 > size)
             return fail(tr("The offset table is truncated."));
-        const qint64 off = qint64(u32(table)) | (qint64(u32(table + 4)) << 32);
-        if (off + 8 > size)
+        const quint64 off64 = quint64(u32(table)) | (quint64(u32(table + 4)) << 32);
+        if (off64 > quint64(size) || qint64(off64) < p || qint64(off64) > size - 8)
             return fail(tr("A pixel block is outside the file."));
-        const int y = int(u32(off)) - y0;
+        const qint64 off = qint64(off64);
+        const qint64 yRel = qint64(qint32(u32(off))) - y0;
+        if (yRel < 0 || yRel >= h)
+            return fail(tr("A pixel block has an invalid scanline."));
+        const int y = int(yRel);
         const qint64 n = u32(off + 4);
-        if (off + 8 + n > size)
+        if (n > size - off - 8)
             return fail(tr("A pixel block is truncated."));
         const int lines = std::min(linesPerBlock, h - y);
         const int rawSize = lines * w * 2 * 4;
