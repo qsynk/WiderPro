@@ -6,6 +6,7 @@
 #include <QColor>
 #include <QRectF>
 
+#include <functional>
 #include <memory>
 
 namespace wp {
@@ -33,6 +34,10 @@ public:
     // Lock transparent pixels: the stroke never changes a pixel's alpha (set
     // before begin()).
     void setLockAlpha(bool lock);
+    // Selection: coverage (0..1) at a point in canvas (drawing) coordinates.
+    // After each dab the pixels are blended back toward the canvas as it was
+    // when the stroke began, by 1 - coverage (set before begin()).
+    void setClip(std::function<double(const QPointF &)> coverage);
 
     void begin(BitmapCanvas &canvas, const PenSample &first);
     void add(const PenSample &sample);

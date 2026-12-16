@@ -103,9 +103,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G1 | Layer masks (paint, invert, link, mask from selection) | CSP | ⬜ | Start from the Layer class and the renderer compositing loop. |
 | G2 | Clip to layer below | CSP | ⬜ | Start from the renderer's sibling compositing loop and the PSD clipping flag. |
 | G3 | Lock transparent pixels | CSP | ⬜ | Start from the layer lock flag and the brush coverage step. |
-| G4 | Reference layer (other tools read its lines) | CSP | 🔶 | Paint fill uses the drawing's own line and colour art; no reference-layer option. |
-| G11 | Magic wand (auto select) with refer to other layers, close gap and tolerance | CSP | ⬜ | Start from the paint bucket flood-fill mask, which already has tolerance. |
-| G12 | Selection mask: add, subtract, intersect, grow, shrink, feather, invert, save as selection layer | CSP | 🔶 | Add and toggle selection of art items; no grow, feather or invert. |
+| G4 | Reference layer (other tools read its lines) | CSP | 🔶 | The magic wand can refer to reference layers; paint fill still uses the drawing's own line and colour art. |
+| G11 | Magic wand (auto select) with refer to other layers, close gap and tolerance | CSP | ✅ | Magic Wand tool (`tools/select/MagicWandTool`, `tools/SelectionOps`): refer to editing / all visible / reference layers, tolerance, close gap, area scaling, anti-alias, Shift / Alt / Shift+Alt modifiers. |
+| G12 | Selection mask: add, subtract, intersect, grow, shrink, feather, invert, save as selection layer | CSP | 🔶 | Persistent raster selection (`core/Selection`, `Document::selection`) with the Selection menu, marching ants and bitmap edits clipped to it; no save as selection layer yet. |
 | G14 | Mesh transformation | CSP | ⬜ | Start from the perspective quad warp and the transform pipeline. |
 | G19 | Anti-overflow (stroke stays inside the lines of a reference layer) | CSP | ⬜ | Start from the fill boundary mask and the dab coverage step. |
 | G20 | Vector magnet and post correction (stroke ends snap to nearby lines) | CSP | 🔶 | Endpoints snap to open stroke ends within 8 px; no snapping to nearby lines. |
@@ -120,7 +120,7 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G82 | Clip Studio .clip import | CSP | ⬜ | Start from the PSD layered import and its single undo step. |
 | G83 | TGA sequence export | CSP | ⬜ | Start from the export writers and the export format list. |
 | G88 | Merge down, merge selected, merge visible and flatten | CSP | ⬜ | Start from the document macro and undo hooks and the compositing path. |
-| G89 | Selection from layer (Ctrl-click a thumbnail; add, subtract or intersect) | CSP | ⬜ | Start from the layer thumbnail hit test and the marquee selection region. |
+| G89 | Selection from layer (Ctrl-click a thumbnail; add, subtract or intersect) | CSP | ✅ | Selection menu commands and Ctrl(+Shift / Alt) click on a layer's icon or thumbnail. |
 | G113 | Flipping and rolling preview: flip a range at a set speed, roll previous, current and next drawings, scrub by dragging, never moving the playhead | Harmony, CSP, Pencil2D | 🔶 | Range playback and scrubbing exist; no roll preview or playhead-free flip. |
 | G114 | Flip only keys, breakdowns or in-betweens, with keys for the non-drawing hand | Harmony | 🔶 | Onion filter shows all, keys, or keys and breakdowns; no in-between or hand filters. |
 | G115 | Retake marks on drawings (retake key, breakdown, in-between) | Harmony | 🔶 | Key, breakdown and in-between marks exist; no retake mark. |

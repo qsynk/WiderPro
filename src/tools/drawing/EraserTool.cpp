@@ -348,6 +348,10 @@ bool EraserTool::rasterErase(
         stroke = std::make_unique<RasterBrushStroke>(
             preset, paintsMask ? QColor(Qt::white) : QColor(Qt::black), 1.0 / std::max(1e-6, m_edit.stageScale()));
         stroke->setLockAlpha(m_edit.locksAlpha());
+        if (auto clip = m_edit.selectionClip()) {
+            stroke->setClip(std::move(clip));
+            m_edit.setSelectionClippedLive(true);
+        }
         stroke->begin(art.bitmap, s);
     } else {
         stroke->add(s);

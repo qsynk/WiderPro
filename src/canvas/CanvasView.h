@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QImage>
 #include <QList>
+#include <QPainterPath>
 #include <QPointer>
 #include <QTimer>
 #include <QTransform>
@@ -110,6 +111,7 @@ private:
     // along at once, and render properly once the view rests.
     void viewMoved();
     void paintCameraFrame(QPainter &p);
+    void paintSelection(QPainter &p);
     void paintGrid(QPainter &p);
     ToolEvent makeEvent(const QPointF &viewPos, Qt::MouseButton button, Qt::MouseButtons buttons,
         Qt::KeyboardModifiers mods) const;
@@ -153,6 +155,12 @@ private:
     bool m_dirtyCurrent = false; // Re-render the current layer only
     bool m_split = false; // Last render used the split caches
     Uid m_splitLayer = 0; // Current layer when the caches were made
+
+    // Marching ants: the selection outline, rebuilt on selectionChanged and
+    // mapped to the view only when the view moved.
+    QPainterPath m_antsStage;
+    QPainterPath m_antsView;
+    QTransform m_antsXf;
 
     // Input state
     bool m_toolPressed = false;

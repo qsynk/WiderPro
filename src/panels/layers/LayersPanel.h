@@ -46,6 +46,8 @@ public:
     // Geometry shared with hit testing; `viewportWidth` is the right edge.
     static QRect toggleRect(Toggle toggle, const QRect &row, int viewportWidth);
     static QRect nameRect(const QRect &row, const Layer *layer, int viewportWidth);
+    // Type icon plus thumbnail: Ctrl+click here is "Selection from Layer".
+    static QRect pickRect(const QRect &row, const Layer *layer);
 
 private:
     QPointer<LayerTreeModel> m_model;
@@ -64,6 +66,9 @@ public:
 signals:
     void toggleClicked(wp::Uid layer, int toggle);
     void deleteRequested();
+    // Ctrl+click on a row's icon or thumbnail; `mods` without Ctrl:
+    // none = replace, Shift = add, Alt = subtract, Shift+Alt = intersect.
+    void selectionFromLayerRequested(wp::Uid layer, Qt::KeyboardModifiers mods);
 
 protected:
     void drawBranches(QPainter *painter, const QRect &rect, const QModelIndex &index) const override;

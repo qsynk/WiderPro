@@ -1,6 +1,7 @@
 #include "tools/ToolSupport.h"
 
 #include "render/AlphaLock.h"
+#include "core/Selection.h"
 
 #include <QCoreApplication>
 #include <QLineF>
@@ -35,6 +36,7 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     m_subLayer = m_doc->currentSubLayer();
     m_maskMode = false;
     m_createdCell = false;
+    m_clippedLive = false;
     if (m_doc->editingMask() && l->mask) {
         // The mask belongs to the layer, not to a cel: no drawing needed.
         m_maskMode = true;
@@ -170,6 +172,82 @@ void DrawingEdit::enforceAlphaLock()
     restoreAlpha(now.image, now.image.rect(), was->bitmap.image, offset);
 }
 
+namespace {
+
+// No vector content and no non-transparent bitmap pixel.
+bool drawingIsBlank(const Drawing &d)
+{
+    auto blank = [](const ArtContent &a) {
+        if (!a.fills.isEmpty() || !a.strokes.isEmpty())
+            return false;
+        const QImage &img = a.bitmap.image;
+        if (img.isNull())
+            return true;
+        const QImage argb = img.format() == QImage::Format_ARGB32_Premultiplied
+            ? img : img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < argb.height(); ++y) {
+            const QRgb *row = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
+            for (int x = 0; x < argb.width(); ++x)
+                if (qAlpha(row[x]))
+                    return false;
+        }
+        return true;
+    };
+    for (const ArtContent &a : d.art)
+        if (!blank(a))
+            return false;
+    for (const auto &kv : d.subArt)
+        if (!blank(kv.second))
+            return false;
+    return true;
+}
+
+} // namespace
+
+std::function<double(const QPointF &)> DrawingEdit::selectionClip() const
+{
+    if (!m_doc || !m_doc->hasSelection() || artMode() != ArtMode::Bitmap)
+        return {};
+    const SelectionMask sel = m_doc->selection();
+    const QTransform toStage = m_toStage;
+    return [sel, toStage](const QPointF &local) { return sel.coverageAt(toStage.map(local)); };
+}
+
+void DrawingEdit::enforceSelection()
+{
+    // Safety net for every bitmap tool: only pixels inside the selection may
+    // change. Brush strokes clip live and skip it.
+    if (m_clippedLive || !m_doc || !m_doc->hasSelection() || (!m_maskMode && !m_before))
+        return;
+    const SelectionMask &sel = m_doc->selection();
+    if (m_maskMode) {
+        Layer *l = layer();
+        if (l && l->mask)
+            clipBitmapToSelection(l->mask->art.bitmap,
+                m_maskBefore ? &m_maskBefore->art.bitmap : nullptr, sel, m_toStage);
+        return;
+    }
+    Layer *l = layer();
+    Drawing *d = drawing();
+    if (!l || !d)
+        return;
+    // A tool may touch several art layers (eraser on all layers) or a
+    // sub-layer: check every bitmap of the drawing.
+    for (int a = 0; a < kArtLayerCount; ++a) {
+        if (l->artMode[size_t(a)] != ArtMode::Bitmap)
+            continue;
+        clipBitmapToSelection(d->art[size_t(a)].bitmap, &m_before->art[size_t(a)].bitmap, sel, m_toStage);
+    }
+    for (auto &[uid, art] : d->subArt) {
+        const SubLayerDef *def = l->subLayer(uid);
+        if (def && def->mode != ArtMode::Bitmap)
+            continue;
+        const auto it = m_before->subArt.find(uid);
+        clipBitmapToSelection(art.bitmap, it != m_before->subArt.end() ? &it->second.bitmap : nullptr,
+            sel, m_toStage);
+    }
+}
+
 ArtMode DrawingEdit::artMode() const
 {
     if (m_maskMode)
@@ -214,6 +292,7 @@ void DrawingEdit::commit(const QString &text)
     if (!m_active)
         return;
     if (m_maskMode) {
+        enforceSelection();
         m_active = false;
         m_maskMode = false;
         m_doc->commitMask(m_layer, m_maskBefore, text);
@@ -221,6 +300,7 @@ void DrawingEdit::commit(const QString &text)
         return;
     }
     enforceAlphaLock();
+    enforceSelection();
     m_active = false;
     if (m_createdCell) {
         m_createdCell = false;
@@ -230,6 +310,11 @@ void DrawingEdit::commit(const QString &text)
             return;
         const Drawing after = *cur;
         removeCreatedCell();
+        if (m_doc->hasSelection() && drawingIsBlank(after)) {
+            // The selection clipped the whole edit away: no cell, no undo step.
+            m_doc->notifyDrawingChanged(m_layer, m_name);
+            return;
+        }
         m_doc->beginMacro(QCoreApplication::translate("wp::DrawingEdit", "Draw"));
         const QString name = m_doc->createDrawing(m_layer, m_createdFrame);
         // Normally the same name as the temporary drawing; if not, the

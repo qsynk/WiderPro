@@ -65,6 +65,13 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
             update();
         }
     });
+    connect(doc, &Document::selectionChanged, this, [this]() {
+        m_antsStage = m_doc->selection().outline();
+        m_antsXf = QTransform();
+        m_antsView = QPainterPath();
+        update();
+    });
+    m_antsStage = doc->selection().outline();
     connect(doc, &Document::viewOptionsChanged, this, dirty);
     connect(doc, &Document::onionSkinChanged, this, dirty);
     connect(doc, &Document::documentReset, this, [this]() {
@@ -809,6 +816,8 @@ void CanvasView::paintEvent(QPaintEvent *)
         guides::paint(p, scene.guides, stageToView(), QRectF(rect()),
             tool() && tool()->id() == QLatin1String("guide"));
 
+    paintSelection(p);
+
     if (Tool *t = tool()) {
         p.save();
         t->paintOverlay(p, *this);
@@ -823,6 +832,28 @@ void CanvasView::paintEvent(QPaintEvent *)
             p.drawEllipse(m_hoverView, r - 0.5, r - 0.5);
         }
     }
+}
+
+void CanvasView::paintSelection(QPainter &p)
+{
+    if (m_antsStage.isEmpty())
+        return;
+    const QTransform xf = stageToView();
+    if (xf != m_antsXf || m_antsView.isEmpty()) {
+        m_antsView = xf.map(m_antsStage);
+        m_antsXf = xf;
+    }
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setBrush(Qt::NoBrush);
+    // Dark under light dashes: readable on both dark and light art.
+    p.setPen(QPen(QColor(0, 0, 0, 220), 1.0));
+    p.drawPath(m_antsView);
+    QPen dash(QColor(255, 255, 255, 235), 1.0, Qt::CustomDashLine);
+    dash.setDashPattern({ 4.0, 4.0 });
+    p.setPen(dash);
+    p.drawPath(m_antsView);
+    p.restore();
 }
 
 void CanvasView::resizeEvent(QResizeEvent *event)

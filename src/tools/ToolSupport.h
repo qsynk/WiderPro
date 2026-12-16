@@ -4,6 +4,7 @@
 
 #include <QTransform>
 
+#include <functional>
 #include <optional>
 
 namespace wp {
@@ -47,6 +48,14 @@ public:
     bool maskInvertsPaint() const;
     // The layer keeps each pixel's alpha (Layer::lockAlpha, bitmap art only).
     bool locksAlpha() const;
+    // While a selection exists bitmap edits change pixels only inside it.
+    // selectionClip() gives the coverage (0..1) at a point in the edited
+    // art's local coordinates (empty = no clipping needed: no selection or
+    // vector art). A tool that clips live while painting (RasterBrushStroke::
+    // setClip) calls setSelectionClippedLive() so commit() does not apply the
+    // same soft edge a second time.
+    std::function<double(const QPointF &)> selectionClip() const;
+    void setSelectionClippedLive(bool on) { m_clippedLive = on; }
     QTransform stageToLocal() const { return m_toLocal; }
     QTransform localToStage() const { return m_toStage; }
     QPointF toLocal(const QPointF &stage) const { return m_toLocal.map(stage); }
@@ -64,6 +73,8 @@ public:
 private:
     void removeCreatedCell();
     void enforceAlphaLock();
+    void enforceSelection();
+    bool m_clippedLive = false;
     bool m_maskMode = false;
     std::optional<LayerMask> m_maskBefore;
     Document *m_doc = nullptr;
