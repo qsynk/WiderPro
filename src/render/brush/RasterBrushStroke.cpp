@@ -15,6 +15,7 @@
 #include "render/brush/RasterBrushStroke.h"
 
 #include "render/AlphaLock.h"
+#include "render/PaintMath.h"
 
 #include <QColor>
 #include <QImage>
@@ -134,8 +135,7 @@ struct RasterBrushStroke::Impl {
 
     // Colour mixing of painting brushes (Normal blend, mixing > 0): the
     // colour the brush carries, premultiplied-free RGB 0..255.
-    float mixR = 0, mixG = 0, mixB = 0;
-    bool mixValid = false;
+    QColor carried;
 
     // doBlur scratch buffers, reused across dabs.
     std::vector<float> blurSrc, blurTmp, blurOut;
@@ -527,25 +527,31 @@ struct RasterBrushStroke::Impl {
                 sw += m[x];
             }
         }
-        if (!mixValid) {
-            mixR = float(color.red());
-            mixG = float(color.green());
-            mixB = float(color.blue());
-            mixValid = true;
-        }
+        const bool running = preset.inkMix == InkMixMode::Running;
+        const bool smear = preset.inkMix == InkMixMode::Smear;
+        const QColor base = color.toRgb();
+        const QColor previous = carried;
+        if (!running && !smear)
+            carried = base;
+        if (!carried.isValid())
+            carried = base;
         if (sw > 0 && sa > 0) {
-            const float cover = float(sa / (sw * 255.0)); // Paint under the tip, 0..1
-            const float pick = float(std::clamp(0.05 + 0.25 * preset.mixing, 0.0, 1.0)) * cover;
-            mixR += (float(sr * 255.0 / sa) - mixR) * pick;
-            mixG += (float(sg * 255.0 / sa) - mixG) * pick;
-            mixB += (float(sb * 255.0 / sa) - mixB) * pick;
+            const double cover = std::clamp(sa / (sw * 255.0), 0., 1.);
+            const auto under = QColor::fromRgbF(std::clamp(sr / sa, 0., 1.),
+                std::clamp(sg / sa, 0., 1.), std::clamp(sb / sa, 0., 1.));
+            const double pick = running ? 0.05 + 0.25 * preset.mixing : preset.mixing;
+            carried = paint::interpolate(carried, under, cover * pick, preset.perceptualMix);
         }
-        // Colour jitter varies around the brush colour: keep it as an offset.
-        auto clamp255 = [](float v) { return int(std::clamp(v, 0.0f, 255.0f) + 0.5f); };
-        QColor c(clamp255(mixR + float(dabColor.red() - color.red())),
-            clamp255(mixG + float(dabColor.green() - color.green())),
-            clamp255(mixB + float(dabColor.blue() - color.blue())));
-        c.setAlphaF(dabColor.alphaF());
+        // Smear deposits the colour loaded by the previous dab. Running
+        // colour replenishes its reservoir, blend starts fresh at every dab.
+        const auto loaded = smear && previous.isValid() ? previous : carried;
+        const auto mixed = paint::interpolate(loaded, base, preset.paintAmount, preset.perceptualMix);
+        if (running)
+            carried = mixed;
+        QColor c = QColor::fromRgb(std::clamp(mixed.red() + dabColor.red() - base.red(), 0, 255),
+            std::clamp(mixed.green() + dabColor.green() - base.green(), 0, 255),
+            std::clamp(mixed.blue() + dabColor.blue() - base.blue(), 0, 255));
+        c.setAlphaF(dabColor.alphaF() * std::clamp(preset.paintDensity, 0., 1.));
         return c;
     }
 
@@ -850,7 +856,7 @@ void RasterBrushStroke::begin(BitmapCanvas &canvas, const PenSample &first)
     d->strokeRgb.clear();
     d->orig = QImage();
     d->carryValid = false;
-    d->mixValid = false;
+    d->carried = QColor();
     d->refOrigin = canvas.origin;
     d->shift = QPoint(0, 0);
     d->toNext = 0.0;

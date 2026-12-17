@@ -249,7 +249,7 @@ EffectsPanel::EffectsPanel(const AppContext &ctx, QWidget *parent)
                 T::Bloom } },
         { QT_TR_NOOP("Colour"),
             { T::ToneCurve, T::Levels, T::ColorBalance, T::ColorAdjust, T::ColorGrade,
-                T::Tint } },
+                T::Tint, T::GradientMap, T::Binarization, T::InvertColours } },
         { QT_TR_NOOP("Shading"), { T::MatteTone, T::ColourOverride } },
         { QT_TR_NOOP("Stylize"), { T::Outline, T::Posterize, T::DropShadow } },
         { QT_TR_NOOP("Film"),

@@ -20,7 +20,7 @@ namespace {
     bool hasOriginAndAngle(const Guide &g)
     {
         return g.type == Guide::Type::Ruler || g.type == Guide::Type::SquareGrid
-            || g.type == Guide::Type::Isometric || g.isSymmetry();
+            || g.type == Guide::Type::Isometric || g.isSymmetry() || g.isFigure() || g.isCurve();
     }
 
     double distanceToLine(const QPointF &p, const QPointF &origin, double angleDeg)
@@ -54,7 +54,7 @@ GuideTool::Hit GuideTool::hitTest(const QPointF &pos, bool rotating) const
         const QVector<QPointF> hs = guides::handles(g);
         for (int i = 0; i < hs.size(); ++i) {
             const double d = std::hypot(hs[i].x() - pos.x(), hs[i].y() - pos.y());
-            if (d <= bestDist) {
+            if (d < bestDist || (d == bestDist && !best.uid)) {
                 bestDist = d;
                 best = { g.uid, i };
             }

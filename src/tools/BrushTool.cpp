@@ -214,6 +214,8 @@ void BrushTool::press(const ToolEvent &e)
     m_active = true;
     m_stageSamples.clear();
     m_strokeStartStage = snapToGrid(*document(), e.stagePos);
+    if (document()->viewOptions().alignWithGuides)
+        m_strokeStartStage = guides::constrain(document()->scene().guides, m_strokeStartStage, m_strokeStartStage);
     m_lastPointerStage = e.stagePos;
     m_rotation = e.rotation;
     m_timeMs = e.timestampMs;

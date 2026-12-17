@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 43 | 24 | 31 |
+| Medium | 98 | 37 | 21 | 40 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 73 | 57 | 76 |
+| All | 206 | 67 | 54 | 85 |
 
 ### High priority (47)
 
@@ -164,20 +164,20 @@ files (G7). G75 and G199 remain deferred.
 | G13 | Quick mask, selection pen and erase selection | CSP | ✅ | Q toggles the red mask and Selection Pen. Add or erase with adjustable size, Alt or the eraser tip. Each stroke is undoable. |
 | G15 | Liquify (push, pinch, expand, twirl) | CSP | ✅ | Liquify has pressure-sensitive Push, Pinch, Expand and Twirl modes, Alt to reverse and one undo step per bitmap stroke. |
 | G16 | Puppet warp | CSP | ✅ | Puppet Warp uses movable pins, a rigid moving least squares mesh, a pose preview and a single commit on the current bitmap or vector art layer. |
-| G21 | Colour mixing ink: blend, running colour, smear, amount and density of paint, perceptual mixing | CSP | 🔶 | Smudge picks colour from the canvas and carries it; no paint reservoir or density. |
-| G22 | Gradient tool on bitmap or selection (linear, circle, freeform, dithering) | CSP | ⬜ | Start from the generator gradient maths and the colour swatch gradient. |
+| G21 | Colour mixing ink: blend, running colour, smear, amount and density of paint, perceptual mixing | CSP | ✅ | Normal bitmap brushes offer Blend, Running colour and Smear. Presets save paint amount, density and optional Oklab mixing. |
+| G22 | Gradient tool on bitmap or selection (linear, circle, freeform, dithering) | CSP | ✅ | Gradient tool fills bitmap selections or the camera area. Drag a linear or circular gradient or place freeform colour points. Supports swatch stops, dithering, alpha lock, cancellation and undo. |
 | G23 | Smart Shape (hold to straighten a stroke into a line, curve or ellipse) | CSP | ✅ | Optional Pencil Smart Shape fits lines, quadratic curves and ellipses after a short hold, with a preview on bitmap and vector art. |
 | G24 | Clip Studio .sut and .sutg brush import | CSP | ⬜ | Start from the Adobe ABR brush importer, using the same tip and sample decoding. |
 | G31 | Redraw vector line and redraw line width | CSP | ✅ | Redraw Vector Line replaces a traced section of an open vector stroke or changes its pressure profile, with a preview and undo. |
 | G32 | Simplify vector line | CSP | ✅ | Drawing → Vector Lines → Simplify Vector Line reduces selected stroke points at a chosen tolerance. |
 | G33 | Connect vector lines | CSP | ✅ | Connect Vector Lines joins two selected open lines on the same art layer at their closest ends. The first stroke supplies the style. |
 | G34 | Change brush, size or colour of existing vector lines | CSP | ✅ | Change Vector Line Style applies vector brush presets, width or the active colour to selected lines. |
-| G40 | Gradient map, Binarization and Reverse gradient (invert) adjustments | CSP | ⬜ | Start from the posterise lookup table and the effect defaults. |
-| G41 | Colour wheel ring (HSV and HLS) | CSP | 🔶 | Only an HSV square and hue strip exist; no hue ring or HLS model. |
-| G42 | Colour history | CSP | ⬜ | Start from the colour editor's colour-change hook and the palette panel. |
-| G48 | Figure ruler (ellipse, circle, rectangle) | CSP | ⬜ | Start from the guide type list and its paint and handle code. |
-| G49 | Curve ruler and ruler pen | CSP | ⬜ | Start from the guide type list, handle dragging and constrain code. |
-| G50 | Special rulers: radial line, radial curve, concentric circle, parallel curve, multiple curve | CSP | 🔶 | Only the perspective fan of radial lines exists; no radial, circle or curve rulers. |
+| G40 | Gradient map, Binarization and Reverse gradient (invert) adjustments | CSP | ✅ | Gradient Map, Binarization and Invert Colours are editable layer effects and bitmap adjustments. Bitmap maps can use multi-stop gradient swatches. The editable map uses two colours. |
+| G41 | Colour wheel ring (HSV and HLS) | CSP | ✅ | The Colour Editor switches between the original HSV square and HSV or HSL hue rings with a saturation and value or lightness square. |
+| G42 | Colour history | CSP | ✅ | The Colour Editor keeps 20 recent colours including alpha across sessions. Click to reuse or right-click to clear. |
+| G48 | Figure ruler (ellipse, circle, rectangle) | CSP | ✅ | Guides panel and Guide tool support movable, rotatable ellipse, circle and rectangle rulers with draggable size handles. Brush and Pencil snap from the first dab. |
+| G49 | Curve ruler and ruler pen | CSP | ✅ | Draw freehand guides with Ruler Pen or create a smooth Curve Ruler in Guides. Drag points with Guide, Shift-drag to rotate. Rulers persist in projects and guide sets. |
+| G50 | Special rulers: radial line, radial curve, concentric circle, parallel curve, multiple curve | CSP | ✅ | Radial lines and concentric circles follow the stroke start. Parallel curves translate through the start. Radial and multiple curves snap to one of 12 rotated or 11 spaced copies for the stroke. |
 | G55 | Lens (depth) blur | CSP | ⬜ | Start from the generic box blur and the blur case in the renderer. |
 | G56 | Distortions: wave, ripple, twirl, pinch, polar coordinates, fish-eye | CSP | ⬜ | Start from the per-pixel loop in the effects code. |
 | G57 | Smart Smoothing upscaling | CSP | ⬜ | Start from the image import resampling and the scale hooks in the renderer. |
@@ -238,7 +238,7 @@ files (G7). G75 and G199 remain deferred.
 | G164 | Guides limited to an area of the canvas | Krita | ⬜ | Start from the guide struct and its export, plus a clip rectangle. |
 | G165 | Colorize mask (flats from colour scribbles on rough bitmap lines) | Krita | ⬜ | Start from bitmap fill and line painting, with the flood-fill region finder. |
 | G166 | Filter mask (an effect painted onto part of a layer, still editable) | Krita | ⬜ | Start from the layer effect model and the effects pass, adding a mask image. |
-| G167 | Colour harmony modes and gamut masks on the wheel | Procreate, Krita | ⬜ | Start from the colour editor and the colour widgets, adding harmony guides. |
+| G167 | Colour harmony modes and gamut masks on the wheel | Procreate, Krita | ✅ | The wheel offers complementary, analogous, split, triad and tetrad hue markers, with warm, cool, muted and pastel gamut masks. |
 | G168 | Fill options: stop at darkest pixels, fill all similar colours, set the threshold by dragging | Krita 5.2, Procreate | 🔶 | Bitmap fill has a tolerance slider and contiguous fill; no stop-at-darkest or fill-similar option. |
 | G169 | Brush rendering modes (glaze to heavy blending) and secondary-colour dynamics | Procreate | 🔶 | Flow, opacity, mixing and hue jitter exist; no glaze or heavy-blend modes. |
 | G170 | Touch gestures: two-finger undo, three-finger redo and similar | Procreate | 🔶 | Native pinch, rotate and smart zoom exist; no two- or three-finger commands. |

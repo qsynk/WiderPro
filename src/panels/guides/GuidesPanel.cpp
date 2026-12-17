@@ -33,7 +33,10 @@ namespace {
         Guide::Type::Isometric, Guide::Type::Perspective1, Guide::Type::Perspective2,
         Guide::Type::Perspective3Bird, Guide::Type::Perspective3Worm,
         Guide::Type::SymmetryVertical, Guide::Type::SymmetryHorizontal,
-        Guide::Type::SymmetryQuad };
+        Guide::Type::SymmetryQuad, Guide::Type::Ellipse, Guide::Type::Circle,
+        Guide::Type::Rectangle, Guide::Type::Curve, Guide::Type::RulerPen, Guide::Type::RadialLine,
+        Guide::Type::RadialCurve, Guide::Type::ConcentricCircle, Guide::Type::ParallelCurve,
+        Guide::Type::MultipleCurve };
 
     QToolButton *toolButton(
         QWidget *parent, const QString &iconName, const QString &fallback, const QString &tip)
@@ -352,7 +355,20 @@ void GuidesPanel::rebuildProperties()
         spin(tr("Origin Y"), g.origin.y(), -big, big, 1, px,
             [](Guide &x, double v) { x.origin.setY(v); });
         spin(tr("Angle"), g.angle, -360, 360, 1, deg, [](Guide &x, double v) { x.angle = v; });
-        if (g.type == Guide::Type::SquareGrid || g.type == Guide::Type::Isometric)
+        if (g.isFigure()) {
+            spin(tr("Radius X"), g.radii.x(), 1, big, 1, px, [](Guide &x, double v) {
+                x.radii.setX(v);
+                if (x.type == Guide::Type::Circle)
+                    x.radii.setY(v);
+            });
+            if (g.type != Guide::Type::Circle)
+                spin(tr("Radius Y"), g.radii.y(), 1, big, 1, px, [](Guide &x, double v) { x.radii.setY(v); });
+        }
+        if (g.isCurve())
+            form->addNote(tr("Use the Guide tool to move control points. Shift-drag to rotate."));
+        if (g.type == Guide::Type::SquareGrid || g.type == Guide::Type::Isometric
+            || g.type == Guide::Type::MultipleCurve || g.type == Guide::Type::ConcentricCircle
+            || g.type == Guide::Type::ParallelCurve)
             spin(tr("Spacing"), g.spacing, 2, 10000, 1, px,
                 [](Guide &x, double v) { x.spacing = v; });
     }

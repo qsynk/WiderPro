@@ -385,6 +385,10 @@ QJsonObject BrushPreset::toJson() const
     o["flowDynamic"] = flowDynamic.toJson();
     o["blend"] = brushBlendKey(blend);
     o["mixing"] = mixing;
+    o["inkMix"] = int(inkMix);
+    o["paintAmount"] = paintAmount;
+    o["paintDensity"] = paintDensity;
+    o["perceptualMix"] = perceptualMix;
     o["hueJitter"] = hueJitter;
     o["saturationJitter"] = saturationJitter;
     o["valueJitter"] = valueJitter;
@@ -455,6 +459,10 @@ std::optional<BrushPreset> BrushPreset::fromJson(const QJsonObject &o, QString *
     p.flowDynamic = BrushDynamic::fromJson(o.value("flowDynamic").toObject());
     p.blend = brushBlendFromKey(o.value("blend").toString());
     p.mixing = num(o, "mixing", 0, 0, 1);
+    p.inkMix = InkMixMode(int(num(o, "inkMix", 0, 0, 2)));
+    p.paintAmount = num(o, "paintAmount", 0, 0, 1);
+    p.paintDensity = num(o, "paintDensity", 1, 0, 1);
+    p.perceptualMix = o.value("perceptualMix").toBool(false);
     p.hueJitter = num(o, "hueJitter", 0, 0, 0.5);
     p.saturationJitter = num(o, "saturationJitter", 0, 0, 1);
     p.valueJitter = num(o, "valueJitter", 0, 0, 1);

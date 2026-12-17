@@ -42,6 +42,26 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
   keeps the original line position. Set the interval to 2 to change on twos.
   **Reset Modifiers** restores the underlying stroke.
 
+## Painting and tracing
+
+- Choose **HSV wheel** or **HSL wheel** in the Colour Editor. Click a harmony
+  marker to switch hues. Click a recent colour to reuse it, or right-click
+  the history to clear it.
+- On bitmap art, drag **Gradient** across a selection or the camera area.
+  Use a gradient swatch for multiple stops. With **Freeform**, switch colours
+  between clicks to place up to 64 points. Press Enter to apply or Esc to cancel.
+- Choose **Drawing → Colour Adjustments** to map brightness to a gradient,
+  threshold to black and white, or invert colours. For an editable version,
+  add the corresponding layer effect. The editable map uses two colours.
+- In **Guides**, add a figure or curve, or use **Ruler Pen** to draw your own.
+  Drag handles with **Guide** to reshape it. Shift-drag to rotate. Turn on
+  **Align with Guides** for Brush and Pencil. The last enabled shape or
+  special ruler takes priority. Disable it to trace a different ruler.
+- For speed lines, use **Radial Lines** and start away from the centre.
+  **Concentric Circles** uses the start point to set the radius. **Parallel
+  Curves** follows a translated copy through the start point. **Multiple
+  Curves** and **Radial Curves** keep the stroke on the nearest displayed copy.
+
 ## Selecting and reshaping artwork
 
 - Press **Q** for Quick Mask. Paint the red selection with the Selection Pen,

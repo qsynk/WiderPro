@@ -1,4 +1,5 @@
 #include "guides/GuideMath.h"
+#include "guides/ShapeRulers.h"
 
 #include <QLineF>
 #include <QtMath>
@@ -200,6 +201,9 @@ void paint(QPainter &p, const QVector<Guide> &guides, const QTransform &stageToV
                 drawLineThrough(p, o, viewDir(dirFromAngle(g.angle)), viewRect);
             break;
         }
+        default:
+            shape::paint(p, g, stageToView, viewRect);
+            break;
         }
         if (showHandles && !g.locked) {
             p.setBrush(g.color);
@@ -213,6 +217,12 @@ void paint(QPainter &p, const QVector<Guide> &guides, const QTransform &stageToV
 
 QPointF constrain(const QVector<Guide> &guides, const QPointF &start, const QPointF &current)
 {
+    // A path ruler fixes the stroke position as well as its direction.
+    // The last enabled path is the topmost one in the overlay.
+    for (auto it = guides.crbegin(); it != guides.crend(); ++it)
+        if (it->enabled && it->type >= Guide::Type::Ellipse)
+            return shape::project(*it, start, current);
+
     const QPointF delta = current - start;
     const double len = std::hypot(delta.x(), delta.y());
     if (len < 1e-6)
@@ -274,8 +284,21 @@ QVector<QPointF> handles(const Guide &g)
     case Guide::Type::Perspective3Bird:
     case Guide::Type::Perspective3Worm:
         return { g.vp1, g.vp2, g.vp3 };
-    default:
-        return { g.origin };
+    default: {
+        QVector<QPointF> h { g.origin };
+        const auto t = shape::placement(g);
+        if (g.type == Guide::Type::Rectangle)
+            h.append(t.map(g.radii));
+        else if (g.isFigure()) {
+            h.append(t.map(QPointF(g.radii.x(), 0)));
+            if (g.type == Guide::Type::Ellipse)
+                h.append(t.map(QPointF(0, g.radii.y())));
+        } else if (g.isCurve()) {
+            for (const auto &point : g.points)
+                h.append(t.map(point));
+        }
+        return h;
+    }
     }
 }
 
@@ -301,9 +324,24 @@ void setHandle(Guide &g, int index, const QPointF &pos)
             g.vp3 = pos;
         }
         break;
-    default:
-        g.origin = pos;
+    default: {
+        if (index == 0) {
+            g.origin = pos;
+            break;
+        }
+        const auto local = shape::placement(g).inverted().map(pos);
+        if (g.isCurve() && index > 0 && index <= g.points.size())
+            g.points[index - 1] = local;
+        if (g.isFigure()) {
+            if (index == 1)
+                g.radii.setX(std::max(.01, std::abs(local.x())));
+            if (g.type == Guide::Type::Circle)
+                g.radii.setY(g.radii.x());
+            else if (index == 2 || g.type == Guide::Type::Rectangle)
+                g.radii.setY(std::max(.01, std::abs(local.y())));
+        }
         break;
+    }
     }
 }
 

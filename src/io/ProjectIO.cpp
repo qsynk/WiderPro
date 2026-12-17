@@ -353,7 +353,7 @@ namespace {
     LayerEffect effectFromJson(const QJsonObject &o)
     {
         LayerEffect e = LayerEffect::create(LayerEffect::Type(
-            std::clamp(o.value("type").toInt(), 0, int(LayerEffect::Type::ColourOverride))));
+            std::clamp(o.value("type").toInt(), 0, int(LayerEffect::Type::InvertColours))));
         e.enabled = o.value("enabled").toBool(true);
         const QJsonObject params = o.value("params").toObject();
         for (auto it = params.begin(); it != params.end(); ++it) {
@@ -722,17 +722,26 @@ Palette paletteFromJson(const QJsonObject &o)
 
 QJsonObject guideToJson(const Guide &g)
 {
-    return { { "uid", idToString(g.uid) }, { "type", int(g.type) }, { "name", g.name },
+    QJsonObject obj { { "uid", idToString(g.uid) }, { "type", int(g.type) }, { "name", g.name },
         { "enabled", g.enabled }, { "locked", g.locked }, { "origin", pointToJson(g.origin) },
         { "angle", g.angle }, { "spacing", g.spacing }, { "horizonY", g.horizonY },
         { "vp1", pointToJson(g.vp1) }, { "vp2", pointToJson(g.vp2) }, { "vp3", pointToJson(g.vp3) },
         { "color", colorToString(g.color) } };
+    if (g.isFigure())
+        obj["radii"] = pointToJson(g.radii);
+    if (g.isCurve()) {
+        QJsonArray points;
+        for (const auto &point : g.points)
+            points.append(pointToJson(point));
+        obj["points"] = points;
+    }
+    return obj;
 }
 
 Guide guideFromJson(const QJsonObject &o)
 {
     Guide g = Guide::create(
-        Guide::Type(std::clamp(o.value("type").toInt(), 0, int(Guide::Type::SymmetryQuad))));
+        Guide::Type(std::clamp(o.value("type").toInt(), 0, int(Guide::Type::MultipleCurve))));
     if (const quint64 uid = idFromString(o.value("uid").toString()))
         g.uid = uid;
     g.name = o.value("name").toString(g.name);
@@ -741,6 +750,18 @@ Guide guideFromJson(const QJsonObject &o)
     g.origin = pointFromJson(o.value("origin"));
     g.angle = o.value("angle").toDouble(g.angle);
     g.spacing = o.value("spacing").toDouble(g.spacing);
+    if (g.isFigure() && o.contains("radii")) {
+        const auto r = pointFromJson(o.value("radii"));
+        g.radii = { std::clamp(r.x(), .01, 1.e6), std::clamp(r.y(), .01, 1.e6) };
+    }
+    if (g.isCurve()) {
+        const auto pts = o.value("points").toArray();
+        if (pts.size() >= 2 && pts.size() <= 4096) {
+            g.points.clear();
+            for (const auto &pt : pts)
+                g.points.append(pointFromJson(pt));
+        }
+    }
     g.horizonY = o.value("horizonY").toDouble(0);
     if (o.contains("vp1"))
         g.vp1 = pointFromJson(o.value("vp1"));

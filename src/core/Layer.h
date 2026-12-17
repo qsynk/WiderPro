@@ -141,6 +141,9 @@ struct LayerEffect {
         MatteTone, // Tone / highlight driven by a matte layer. params: matte (layer uid), mode
                    // (0 tone, 1 highlight), color, opacity, softness
         ColourOverride, // Remaps palette colours while drawing. params: pairs, tolerance
+        GradientMap, // Shadows and highlights mapped by luminance
+        Binarization,
+        InvertColours,
     };
     Type type = Type::Blur;
     bool enabled = true;

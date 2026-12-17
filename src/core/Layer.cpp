@@ -192,6 +192,12 @@ QString LayerEffect::typeName(Type t)
         return QCoreApplication::translate("wp", "Colour Grade");
     case Type::Outline:
         return QCoreApplication::translate("wp", "Outline");
+    case Type::GradientMap:
+        return QCoreApplication::translate("wp", "Gradient Map");
+    case Type::Binarization:
+        return QCoreApplication::translate("wp", "Binarization");
+    case Type::InvertColours:
+        return QCoreApplication::translate("wp", "Invert Colours");
     case Type::Posterize:
         return QCoreApplication::translate("wp", "Posterize");
     case Type::ToneCurve:
@@ -265,6 +271,15 @@ LayerEffect LayerEffect::create(Type t)
         break;
     case Type::Outline:
         e.params = { { "width", 3.0 }, { "color", QColor(255, 255, 255) } };
+        break;
+    case Type::GradientMap:
+        e.params = { { "shadow", QColor(Qt::black) }, { "highlight", QColor(Qt::white) } };
+        break;
+    case Type::Binarization:
+        e.params = { { "threshold", 128 } };
+        break;
+    case Type::InvertColours:
+        e.params = { { "amount", 1.0 } };
         break;
     case Type::Posterize:
         e.params = { { "levels", 6 } };
@@ -679,7 +694,7 @@ namespace {
 QVector<LayerEffect::Type> LayerEffect::allTypes()
 {
     QVector<Type> out;
-    for (int i = 0; i <= int(Type::ColourOverride); ++i)
+    for (int i = 0; i <= int(Type::InvertColours); ++i)
         out << Type(i);
     return out;
 }
@@ -732,6 +747,12 @@ QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
             num("temperature", "Temperature", -100, 100, 0), num("tint", "Tint", -100, 100, 0) };
     case Type::Outline:
         return { num("width", "Width", 0, 60, 1), col("color", "Colour") };
+    case Type::GradientMap:
+        return { col("shadow", "Shadows"), col("highlight", "Highlights") };
+    case Type::Binarization:
+        return { num("threshold", "Threshold", 0, 255, 0) };
+    case Type::InvertColours:
+        return { num("amount", "Amount", 0, 1, 2) };
     case Type::Posterize:
         return { num("levels", "Levels", 2, 32, 0) };
     case Type::ToneCurve:

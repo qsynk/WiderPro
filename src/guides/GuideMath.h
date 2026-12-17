@@ -13,7 +13,8 @@ namespace wp::guides {
 void paint(QPainter &p, const QVector<Guide> &guides, const QTransform &stageToView,
     const QRectF &viewRect, bool showHandles);
 
-// Snaps a stroke direction: from the stroke start, returns `current` projected
+// Path rulers take precedence, newest enabled first. Pass start as current
+// on press so the first dab is on the path too. Other guides snap direction: from the stroke start, returns `current` projected
 // onto the closest guide direction (ruler, grid axes, perspective lines).
 // Returns `current` unchanged when no non-symmetry guide is enabled.
 QPointF constrain(const QVector<Guide> &guides, const QPointF &start, const QPointF &current);

@@ -159,6 +159,8 @@ namespace brushgroup {
     inline constexpr const char *Decoration = "decoration";
 } // namespace brushgroup
 
+enum class InkMixMode { Running, Blend, Smear };
+
 struct BrushPreset {
     QString id; // Stable and unique ("builtin.g-pen", or a UUID for user presets)
     QString name;
@@ -179,6 +181,10 @@ struct BrushPreset {
     BrushDynamic flowDynamic;
     BrushBlend blend = BrushBlend::Normal;
     double mixing = 0.0; // Smudge/paint: colour picked up from the canvas, 0..1
+    InkMixMode inkMix = InkMixMode::Running;
+    double paintAmount = 0; // Fresh pigment replenishing the loaded colour per dab
+    double paintDensity = 1; // Fraction of normal opacity deposited while mixing
+    bool perceptualMix = false;
     double hueJitter = 0.0; // Per dab, fraction of the colour wheel (0..0.5)
     double saturationJitter = 0.0; // 0..1
     double valueJitter = 0.0; // 0..1

@@ -7,6 +7,26 @@ namespace wp {
 QString Guide::typeName(Type t)
 {
     switch (t) {
+    case Type::Ellipse:
+        return QCoreApplication::translate("wp", "Ellipse Ruler");
+    case Type::Circle:
+        return QCoreApplication::translate("wp", "Circle Ruler");
+    case Type::Rectangle:
+        return QCoreApplication::translate("wp", "Rectangle Ruler");
+    case Type::Curve:
+        return QCoreApplication::translate("wp", "Curve Ruler");
+    case Type::RulerPen:
+        return QCoreApplication::translate("wp", "Ruler Pen");
+    case Type::RadialLine:
+        return QCoreApplication::translate("wp", "Radial Lines");
+    case Type::RadialCurve:
+        return QCoreApplication::translate("wp", "Radial Curves");
+    case Type::ConcentricCircle:
+        return QCoreApplication::translate("wp", "Concentric Circles");
+    case Type::ParallelCurve:
+        return QCoreApplication::translate("wp", "Parallel Curves");
+    case Type::MultipleCurve:
+        return QCoreApplication::translate("wp", "Multiple Curves");
     case Type::Ruler:
         return QCoreApplication::translate("wp", "Ruler");
     case Type::SquareGrid:
@@ -58,6 +78,13 @@ Guide Guide::create(Type t)
     default:
         break;
     }
+    if (g.isCurve()) {
+        g.points = { { -200, 0 }, { -100, -90 }, { 100, 90 }, { 200, 0 } };
+        if (t == Type::RadialCurve)
+            g.points = { { 0, 0 }, { 80, -40 }, { 150, -20 }, { 220, 40 } };
+    }
+    if (t == Type::Circle)
+        g.radii.setY(g.radii.x());
     return g;
 }
 

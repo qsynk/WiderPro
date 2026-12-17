@@ -158,6 +158,9 @@ namespace {
                 for (auto &g : guides) {
                     g.origin = g.origin * factor + delta;
                     g.spacing *= factor;
+                    g.radii *= factor;
+                    for (auto &point : g.points)
+                        point *= factor;
                     g.horizonY = g.horizonY * factor + delta.y();
                     g.vp1 = g.vp1 * factor + delta;
                     g.vp2 = g.vp2 * factor + delta;

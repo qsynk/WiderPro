@@ -398,6 +398,20 @@ void BrushSettingsDialog::build()
     addNumber(f, QStringLiteral("mixing"), tr("Colour mixing"), 0, 1, 2, {},
         [](const BrushPreset &p) { return p.mixing; },
         [](BrushPreset &p, double v) { p.mixing = v; });
+    addComboRow(f, QStringLiteral("inkMix"), tr("Mixing method"),
+        { tr("Running colour"), tr("Blend"), tr("Smear") },
+        [](const BrushPreset &p) { return int(p.inkMix); },
+        [](BrushPreset &p, int v) { p.inkMix = InkMixMode(v); });
+    addNumber(f, QStringLiteral("paintAmount"), tr("Amount of paint"), 0, 1, 2, {},
+        [](const BrushPreset &p) { return p.paintAmount; },
+        [](BrushPreset &p, double v) { p.paintAmount = v; });
+    addNumber(f, QStringLiteral("paintDensity"), tr("Density of paint"), 0, 1, 2, {},
+        [](const BrushPreset &p) { return p.paintDensity; },
+        [](BrushPreset &p, double v) { p.paintDensity = v; });
+    addCheckRow(f, QStringLiteral("perceptualMix"), tr("Perceptual mixing (Oklab)"),
+        [](const BrushPreset &p) { return p.perceptualMix; },
+        [](BrushPreset &p, bool v) { p.perceptualMix = v; });
+    f->addNote(tr("Mixing controls apply to Normal brushes with Colour mixing above zero."));
     f->addSection(tr("Colour jitter"));
     addNumber(f, QStringLiteral("hueJitter"), tr("Hue"), 0, 0.5, 2, {},
         [](const BrushPreset &p) { return p.hueJitter; },

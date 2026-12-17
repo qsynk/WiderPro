@@ -2,6 +2,10 @@
 
 #include "app/Theme.h"
 #include "widgets/colour/ColourWidgets.h"
+#include "widgets/colour/ColourWheel.h"
+
+#include <QSettings>
+#include <QStackedWidget>
 
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -104,9 +108,58 @@ ColourEditor::ColourEditor(QWidget *parent)
     gl->addWidget(m_bar);
     root->addWidget(m_gradientBox);
 
-    m_picker = new HsvPicker(this);
+    auto *pickerMode = new QComboBox(this);
+    pickerMode->setObjectName(QStringLiteral("colourPickerMode"));
+    pickerMode->addItems({tr("HSV square"), tr("HSV wheel"), tr("HSL wheel")});
+    root->addWidget(pickerMode);
+    auto *stack = new QStackedWidget(this);
+    m_picker = new HsvPicker(stack);
     m_picker->setMinimumHeight(110);
-    root->addWidget(m_picker, 1);
+    stack->addWidget(m_picker);
+    m_wheel = new ColourWheel(stack);
+    stack->addWidget(m_wheel);
+    root->addWidget(stack, 1);
+    auto *wheelOptions = new QWidget(this);
+    auto *row = new QHBoxLayout(wheelOptions);
+    row->setContentsMargins(0, 0, 0, 0);
+    auto *harmony = new QComboBox(wheelOptions);
+    harmony->setToolTip(tr("Colour harmony"));
+    harmony->addItems({tr("Single"), tr("Complementary"), tr("Analogous"),
+        tr("Split complementary"), tr("Triad"), tr("Tetrad")});
+    auto *mask = new QComboBox(wheelOptions);
+    mask->setToolTip(tr("Gamut mask"));
+    mask->addItems({tr("Full gamut"), tr("Warm"), tr("Cool"), tr("Muted"), tr("Pastel")});
+    for (auto *combo : {harmony, mask}) {
+        combo->setMinimumWidth(45);
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        row->addWidget(combo, 1);
+    }
+    root->addWidget(wheelOptions);
+    auto changeMode = [this, stack, wheelOptions](int index) {
+        m_wheel->setHsl(index == 2);
+        stack->setCurrentIndex(index ? 1 : 0);
+        wheelOptions->setVisible(index != 0);
+        QSettings().setValue("colour/picker", index);
+    };
+    QSettings settings;
+    pickerMode->setCurrentIndex(std::clamp(settings.value("colour/picker").toInt(), 0, 2));
+    changeMode(pickerMode->currentIndex());
+    connect(pickerMode, &QComboBox::currentIndexChanged, this, changeMode);
+    connect(harmony, &QComboBox::currentIndexChanged, this, [this](int i) {
+        m_wheel->setHarmony(ColourWheel::Harmony(i));
+        QSettings().setValue("colour/harmony", i);
+    });
+    connect(mask, &QComboBox::currentIndexChanged, this, [this](int i) {
+        m_wheel->setMask(ColourWheel::Mask(i));
+        QSettings().setValue("colour/gamut", i);
+    });
+    harmony->setCurrentIndex(std::clamp(settings.value("colour/harmony").toInt(), 0, 5));
+    mask->setCurrentIndex(std::clamp(settings.value("colour/gamut").toInt(), 0, 4));
+    connect(m_wheel, &ColourWheel::picked, this, &ColourEditor::editedColor);
+    m_history = new ColourHistory(this);
+    root->addWidget(m_history);
+    connect(m_history, &ColourHistory::chosen, this, &ColourEditor::setColor);
+    connect(this, &ColourEditor::interactionFinished, this, [this] { m_history->remember(color()); });
     m_alpha = new AlphaSlider(this);
     root->addWidget(m_alpha);
 
@@ -277,6 +330,8 @@ void ColourEditor::syncFields(const QColor &c, QObject *source)
     }
     m_a = c.alphaF();
     m_picker->setHsv(m_h, m_s, m_v);
+    if (m_wheel->color().rgba64() != c.rgba64())
+        m_wheel->setColor(c);
     m_alpha->setColor(c);
     m_alpha->setAlpha(m_a);
     auto set = [&](QSpinBox *s, int v) {

@@ -1,4 +1,7 @@
 #include "render/Effects.h"
+#include "render/PaintMath.h"
+
+#include <array>
 
 #include "core/EffectParams.h"
 #include "render/fx/FxUtil.h"
@@ -857,6 +860,48 @@ namespace {
         });
     }
 
+    void adjustLuminance(QImage &img, const Params &p)
+    {
+        using T = LayerEffect::Type;
+        const auto mode = p.e.type;
+        const auto threshold = safeRound(p.num("threshold", 128), 0, 255);
+        const auto amount = safeRound(p.num("amount", 1) * 255, 0, 255);
+        std::array<QRgb, 256> lut {};
+        if (mode == T::GradientMap) {
+            const QColor dark = p.col("shadow", Qt::black), light = p.col("highlight", Qt::white);
+            for (int i = 0; i < 256; ++i)
+                lut[i] = qPremultiply(paint::interpolate(dark, light, i / 255., false).rgba());
+        }
+        parallelRows(img.height(), [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                auto *row = rowOf(img, y);
+                for (int x = 0; x < img.width(); ++x) {
+                    const auto px = row[x];
+                    const int a = qAlpha(px);
+                    if (!a)
+                        continue;
+                    if (mode == T::InvertColours) {
+                        const auto inv = [=](int c) {
+                            return (c * (255 - amount) + (a - c) * amount + 127) / 255;
+                        };
+                        row[x] = qRgba(inv(qRed(px)), inv(qGreen(px)), inv(qBlue(px)), a);
+                        continue;
+                    }
+                    const auto rgb = qUnpremultiply(px);
+                    const int v = (54 * qRed(rgb) + 183 * qGreen(rgb) + 19 * qBlue(rgb) + 128) >> 8;
+                    if (mode == T::Binarization) {
+                        const int c = v >= threshold ? a : 0;
+                        row[x] = qRgba(c, c, c, a);
+                    } else {
+                        const auto c = lut[v];
+                        row[x] = qRgba(mul255(qRed(c), a), mul255(qGreen(c), a),
+                            mul255(qBlue(c), a), mul255(qAlpha(c), a));
+                    }
+                }
+            }
+        });
+    }
+
     void posterize(QImage &img, const Params &p)
     {
         const int levels = std::clamp(safeRound(p.num("levels", 6), 2, 255), 2, 255);
@@ -903,6 +948,9 @@ bool effectChangesOverTime(const LayerEffect &effect)
     case T::MotionBlur:
     case T::ColorGrade:
     case T::Outline:
+    case T::GradientMap:
+    case T::Binarization:
+    case T::InvertColours:
     case T::Posterize:
     case T::ToneCurve:
     case T::Levels:
@@ -932,6 +980,9 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
     case T::MotionBlur:
     case T::ColorGrade:
     case T::Outline:
+    case T::GradientMap:
+    case T::Binarization:
+    case T::InvertColours:
     case T::Posterize:
     case T::ToneCurve:
     case T::Levels:
@@ -978,6 +1029,11 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
         break;
     case T::Outline:
         outline(image, p, ppu);
+        break;
+    case T::GradientMap:
+    case T::Binarization:
+    case T::InvertColours:
+        adjustLuminance(image, p);
         break;
     case T::Posterize:
         posterize(image, p);

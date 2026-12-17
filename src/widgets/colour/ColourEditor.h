@@ -15,6 +15,8 @@ namespace wp {
 class AlphaSlider;
 class GradientBar;
 class HsvPicker;
+class ColourWheel;
+class ColourHistory;
 
 // Edits one swatch: solid colour (HSV picker, RGBA/HSV/hex fields) or a
 // linear/radial gradient (stops bar + the same picker for the selected stop).
@@ -64,6 +66,8 @@ private:
     QWidget *m_gradientBox;
     GradientBar *m_bar;
     HsvPicker *m_picker;
+    ColourWheel *m_wheel;
+    ColourHistory *m_history;
     AlphaSlider *m_alpha;
     QSpinBox *m_r, *m_g, *m_b, *m_aSpin, *m_hSpin, *m_sSpin, *m_vSpin;
     QLineEdit *m_hex;

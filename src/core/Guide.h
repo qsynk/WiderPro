@@ -5,6 +5,7 @@
 #include <QColor>
 #include <QPointF>
 #include <QString>
+#include <QVector>
 
 namespace wp {
 
@@ -22,6 +23,8 @@ struct Guide {
         SymmetryVertical, // origin + angle: mirror across a vertical axis
         SymmetryHorizontal, // origin + angle: mirror across a horizontal axis
         SymmetryQuad, // origin + angle: both axes (4-way)
+        Ellipse, Circle, Rectangle, Curve, RulerPen,
+        RadialLine, RadialCurve, ConcentricCircle, ParallelCurve, MultipleCurve,
     };
 
     Uid uid = 0;
@@ -37,6 +40,16 @@ struct Guide {
     QPointF vp2 { 800, 0 };
     QPointF vp3 { 0, 2000 };
     QColor color { 0, 170, 255 };
+
+    // Figure radii and curve points are local to the guide's origin and angle.
+    QPointF radii { 200, 120 };
+    QVector<QPointF> points;
+    bool isFigure() const { return type >= Type::Ellipse && type <= Type::Rectangle; }
+    bool isCurve() const
+    {
+        return type == Type::Curve || type == Type::RulerPen || type == Type::RadialCurve
+            || type == Type::ParallelCurve || type == Type::MultipleCurve;
+    }
 
     bool isSymmetry() const
     {

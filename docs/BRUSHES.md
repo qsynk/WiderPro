@@ -12,6 +12,15 @@ Remaining ideas: end taper on raster strokes (needs the stroke end),
 textured vector strokes, Clip Studio `.sut` import, a tip mask cache for
 very long strokes.
 
+## Mixing bitmap paint
+
+On a Normal brush, raise **Colour mixing** above zero in Brush Settings.
+**Blend** samples the canvas at each dab. **Running colour** carries a mix
+along the stroke, and **Smear** deposits the previous pickup. Increase paint
+amount to replenish the brush with the selected colour. Reduce paint density
+for a lighter deposit. Enable **Perceptual mixing** to interpolate in Oklab.
+These settings travel with the brush preset.
+
 ## Pieces
 
 | Piece | Where | What |
