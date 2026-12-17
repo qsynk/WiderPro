@@ -3,6 +3,7 @@
 // drawings" switch of the ripple timeline (G187).
 
 #include "app/CommandRegistry.h"
+#include "app/Preferences.h"
 #include "app/PlaybackController.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
@@ -185,6 +186,7 @@ bool registerAll()
                 wp::ViewOptions v = c.doc->viewOptions();
                 v.overwriteCells = !v.overwriteCells;
                 c.doc->setViewOptions(v);
+                wp::Preferences::instance()->setOverwriteCells(v.overwriteCells);
             },
             {}, [](const AppContext &c) { return c.doc->viewOptions().overwriteCells; } },
     };

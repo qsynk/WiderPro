@@ -32,6 +32,10 @@ struct DrawingStyle {
     bool skipBitmap = false;
     bool flatFills = false;
     int flatSalt = 0; // Varies the flat colours between art layers
+    // Wrap-around canvas (G159): when not null, drawCel repeats the cel around
+    // this tile (drawing coordinates), each copy clipped to its own cell. Set
+    // for the canvas only; output rendering never tiles.
+    QRectF wrapTile;
 };
 
 class Renderer {

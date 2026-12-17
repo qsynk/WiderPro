@@ -197,6 +197,7 @@ void BrushTool::press(const ToolEvent &e)
         cancel();
     m_edit.setDocument(document());
     QString error;
+    m_edit.setWrapPadding(true);
     if (!m_edit.begin(&error)) {
         showMessage(error);
         return;

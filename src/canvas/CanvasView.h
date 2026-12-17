@@ -14,6 +14,8 @@
 #include <QTransform>
 #include <QWidget>
 
+#include <QKeySequence>
+
 #include <functional>
 
 namespace wp {
@@ -83,6 +85,12 @@ public:
     // Filtered playback: draws `layer` at `frame` while the rest of the scene
     // stays at the current frame (uncached render). uid 0 / frame -1 clears.
     void setFrameOverride(Uid layer, int frame);
+    // Hold-a-key flipping (G187): while `key` (one key, no modifiers) is held
+    // the current layer's drawings flip; releasing it stops the flip. The
+    // settings come from `provider` (default: neighbourhood at the scene fps).
+    void setHoldFlipKey(const QKeySequence &key);
+    void setHoldFlipSettings(std::function<FlipSettings()> provider) { m_holdFlipSettings = std::move(provider); }
+    bool holdFlipActive() const { return m_holdFlipActive; }
     bool isFlipping() const { return m_flip.active; }
     bool isRolling() const { return m_flip.active && m_flip.roll; }
     // Frame of the drawing shown by the flip (first frame of its run), -1 none.
@@ -201,6 +209,9 @@ private:
         int scrubStartIndex = 0;
     } m_flip;
     QTimer m_flipTimer;
+    int m_holdFlipKey = 0; // Qt::Key (+ modifiers) of the hold-to-flip key, 0 = off
+    bool m_holdFlipActive = false;
+    std::function<FlipSettings()> m_holdFlipSettings;
     void paintFlip(QPainter &p);
 
     // Input state

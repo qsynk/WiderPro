@@ -1,0 +1,19 @@
+{
+  "tool.brush": "Alt+B",
+  "tool.pencil": "Alt+/",
+  "tool.eraser": "Alt+E",
+  "tool.select": "Alt+S",
+  "tool.contour-editor": "Alt+Q",
+  "tool.transform": "Alt+T",
+  "tool.cutter": "Alt+C",
+  "tool.paint": "Alt+I",
+  "tool.dropper": "Alt+D",
+  "tool.zoom": "Alt+Z",
+  "tool.hand": "H",
+  "tool.rotate-view": "Alt+R",
+  "anim.flip": "Ctrl+Alt+F",
+  "timeline.on2s": "Ctrl+2",
+  "timeline.on3s": "Ctrl+3",
+  "timeline.on4s": "Ctrl+4",
+  "timeline.on1s": "Ctrl+1"
+}

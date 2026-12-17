@@ -45,6 +45,7 @@ struct TargetInfo {
     Uid subLayer = 0; // Only for the current layer
     bool lockAlpha = false;
     bool wholeDrawing = false; // Lock alpha and the selection do not limit the op (scan ops)
+    QRectF wrapTile; // Wrap-around layer (G159): bitmap results are folded into this tile
     bool isCurrent = false;
 };
 

@@ -1338,6 +1338,11 @@ bool CanvasView::event(QEvent *event)
         // Let the tool claim keys (Return, Escape, Delete...) it is using.
         auto *ke = static_cast<QKeyEvent *>(event);
         Tool *t = tool();
+        if (m_holdFlipKey && !m_toolPressed
+            && int(ke->key() | int(ke->modifiers() & ~Qt::KeypadModifier)) == m_holdFlipKey) {
+            event->accept();
+            return true;
+        }
         if (m_flip.active
             && (ke->key() == Qt::Key_Escape || ke->key() == Qt::Key_Left || ke->key() == Qt::Key_Right
                 || (m_flip.roll && ke->key() >= Qt::Key_1 && ke->key() <= Qt::Key_3))) {
@@ -1352,8 +1357,32 @@ bool CanvasView::event(QEvent *event)
     return QWidget::event(event);
 }
 
+void CanvasView::setHoldFlipKey(const QKeySequence &key)
+{
+    m_holdFlipKey = key.isEmpty() ? 0 : int(key[0].toCombined());
+    if (!m_holdFlipKey && m_holdFlipActive) {
+        m_holdFlipActive = false;
+        stopFlip();
+    }
+}
+
 void CanvasView::keyPressEvent(QKeyEvent *event)
 {
+    if (m_holdFlipKey && !event->isAutoRepeat()
+        && int(event->key() | int(event->modifiers() & ~Qt::KeypadModifier)) == m_holdFlipKey
+        && !m_flip.active && !m_toolPressed) {
+        FlipSettings s;
+        if (m_holdFlipSettings)
+            s = m_holdFlipSettings();
+        else
+            s.fps = m_doc->scene().fps;
+        if (startFlip(s))
+            m_holdFlipActive = true;
+        return;
+    }
+    if (m_holdFlipActive && m_holdFlipKey
+        && int(event->key() | int(event->modifiers() & ~Qt::KeypadModifier)) == m_holdFlipKey)
+        return; // Auto-repeat of the held key
     if (m_flip.active) {
         if (event->key() == Qt::Key_Escape) {
             stopFlip();
@@ -1384,6 +1413,13 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
 
 void CanvasView::keyReleaseEvent(QKeyEvent *event)
 {
+    if (m_holdFlipActive && !event->isAutoRepeat()
+        && (int(event->key()) == (m_holdFlipKey & ~int(Qt::KeyboardModifierMask))
+            || int(event->key() | int(event->modifiers() & ~Qt::KeypadModifier)) == m_holdFlipKey)) {
+        m_holdFlipActive = false;
+        stopFlip();
+        return;
+    }
     if (Tool *t = tool(); t && t->keyRelease(event))
         return;
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
@@ -1409,6 +1445,10 @@ void CanvasView::leaveEvent(QEvent *event)
 
 void CanvasView::focusOutEvent(QFocusEvent *event)
 {
+    if (m_holdFlipActive) {
+        m_holdFlipActive = false;
+        stopFlip();
+    }
     m_spaceDown = false;
     updateCursor();
     QWidget::focusOutEvent(event);

@@ -248,6 +248,13 @@ public:
     bool selectionOutside = false; // The saved selection also covers everything outside its bitmap
     // Director correction layer (G182); null = an ordinary layer.
     std::optional<CorrectionInfo> correction;
+    // Wrap-around canvas (G159): the layer's bitmap is shown tiled around
+    // itself on the canvas and bitmap edits that cross a tile edge wrap to the
+    // opposite side. The tile is wrapTileWidth x wrapTileHeight drawing units
+    // centred on the drawing's origin; 0 means the camera size. Exports ignore it.
+    bool wrapAround = false;
+    int wrapTileWidth = 0;
+    int wrapTileHeight = 0;
 
     // --- Drawing layers --------------------------------------------------
     // New drawing layers are raster (bitmap) by default. Projects saved before

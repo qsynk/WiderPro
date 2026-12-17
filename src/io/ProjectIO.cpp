@@ -439,6 +439,13 @@ QJsonObject layerToJson(const Layer &l)
         o["lockAlpha"] = true;
     if (l.reference)
         o["reference"] = true;
+    if (l.wrapAround) {
+        o["wrapAround"] = true;
+        if (l.wrapTileWidth > 0 && l.wrapTileHeight > 0) {
+            o["wrapTileWidth"] = l.wrapTileWidth;
+            o["wrapTileHeight"] = l.wrapTileHeight;
+        }
+    }
     if (l.draft)
         o["draft"] = true;
     if (l.selectionStore)
@@ -555,6 +562,11 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
         c.date = QDate::fromString(co.value("date").toString(), Qt::ISODate);
         l->correction = c;
     }
+    l->wrapAround = o.value("wrapAround").toBool(false);
+    l->wrapTileWidth = std::clamp(o.value("wrapTileWidth").toInt(0), 0, 16384);
+    l->wrapTileHeight = std::clamp(o.value("wrapTileHeight").toInt(0), 0, 16384);
+    if (l->wrapTileWidth <= 0 || l->wrapTileHeight <= 0)
+        l->wrapTileWidth = l->wrapTileHeight = 0;
     if (o.contains("mask")) {
         const QJsonObject mo = o.value("mask").toObject();
         LayerMask m;

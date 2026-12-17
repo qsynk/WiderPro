@@ -1,0 +1,20 @@
+{
+  "tool.brush": "B",
+  "tool.pencil": "N",
+  "tool.eraser": "E",
+  "tool.paint": "F",
+  "tool.select": "S",
+  "tool.magicwand": "W",
+  "tool.transform": "T",
+  "tool.hand": "H",
+  "tool.zoom": "Z",
+  "tool.dropper": "I",
+  "tool.text": "Shift+T",
+  "tool.line": "L",
+  "tool.rectangle": "Shift+R",
+  "tool.ellipse": "Shift+E",
+  "tool.polyline": "Shift+P",
+  "tool.rotate-view": "R",
+  "anim.flip": "Shift+F",
+  "view.snapGrid": "Ctrl+;"
+}

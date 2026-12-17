@@ -146,7 +146,38 @@ MainWindow::MainWindow(QWidget *parent)
             m_doc->undoStack()->setUndoLimit(Preferences::instance()->undoLimit());
     });
     connect(m_tools, &ToolManager::message, this, &MainWindow::showStatus);
-    connect(prefs, &Preferences::changed, this, [this](const QString &key) {
+    // "New drawings overwrite following cells" is a preference, applied to every scene.
+    auto applyOverwrite = [this]() {
+        ViewOptions v = m_doc->viewOptions();
+        const bool want = Preferences::instance()->overwriteCells();
+        if (v.overwriteCells != want) {
+            v.overwriteCells = want;
+            m_doc->setViewOptions(v);
+        }
+    };
+    applyOverwrite();
+    connect(m_doc, &Document::documentReset, this, applyOverwrite);
+    auto applyHoldFlip = [this]() {
+        m_canvas->setHoldFlipKey(QKeySequence(Preferences::instance()->flipHoldKey()));
+    };
+    applyHoldFlip();
+    m_canvas->setHoldFlipSettings([this]() {
+        FlipSettings s;
+        s.fps = m_doc->scene().fps;
+        s.filter = m_playback->markFilter();
+        const CellSelection &sel = m_doc->cellSelection();
+        if (!sel.isEmpty() && sel.to > sel.from && sel.layers.contains(m_doc->currentLayerUid())) {
+            s.source = FlipSettings::Source::Range;
+            s.rangeFrom = sel.from;
+            s.rangeTo = sel.to;
+        }
+        return s;
+    });
+    connect(prefs, &Preferences::changed, this, [this, applyOverwrite, applyHoldFlip](const QString &key) {
+        if (key == QLatin1String("editing/overwriteCells"))
+            applyOverwrite();
+        if (key == QLatin1String("editing/flipHoldKey"))
+            applyHoldFlip();
         if (key == QLatin1String("appearance/flatToolbar")
             || key == QLatin1String("appearance/uiScale"))
             rebuildToolbar();

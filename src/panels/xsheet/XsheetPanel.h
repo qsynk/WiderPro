@@ -38,6 +38,15 @@ public:
     // Clears the exposure of the selected cells.
     void deleteSelection();
 
+    // Fill handle (bottom-right corner of the cell selection): dragging it down
+    // repeats the selected pattern (Document::fillCellPattern). Empty rect when
+    // the selection has no handle.
+    QRect fillHandleRect() const;
+    // End edge of a hold (the bottom border of its last cell): dragging it
+    // ripples the later cells (Document::rippleCel, Ctrl: all layers). On a hit,
+    // returns the layer and a frame inside the hold.
+    bool rippleEdgeAt(const QPoint &pos, Uid *layer, int *frame) const;
+
 protected:
     bool event(QEvent *e) override;
     bool eventFilter(QObject *watched, QEvent *e) override;
@@ -72,6 +81,12 @@ private:
     int m_anchorCol = -1;
     int m_anchorRow = -1;
     bool m_dragging = false;
+    enum class Drag { None, FillHandle, RippleEdge };
+    Drag m_drag = Drag::None;
+    int m_fillTo = 0;
+    Uid m_rippleLayer = 0;
+    int m_rippleFrame = 0;
+    int m_rippleEnd = 0;
     int m_editColumn = -1;
     int m_editRow = -1;
 };

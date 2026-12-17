@@ -171,6 +171,26 @@ void Preferences::setUndoLimit(int limit)
     set("editing/undoLimit", limit);
 }
 
+bool Preferences::overwriteCells() const
+{
+    return m_settings.value("editing/overwriteCells", true).toBool();
+}
+
+void Preferences::setOverwriteCells(bool on)
+{
+    set("editing/overwriteCells", on);
+}
+
+QString Preferences::flipHoldKey() const
+{
+    return m_settings.value("editing/flipHoldKey", QStringLiteral("\\")).toString();
+}
+
+void Preferences::setFlipHoldKey(const QString &key)
+{
+    set("editing/flipHoldKey", key);
+}
+
 int Preferences::defaultWidth() const
 {
     return m_settings.value("scene/width", 1920).toInt();

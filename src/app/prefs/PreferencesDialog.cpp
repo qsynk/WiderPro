@@ -1,6 +1,7 @@
 #include "app/prefs/PreferencesDialog.h"
 
 #include "app/ActionManager.h"
+#include "app/ShortcutPresets.h"
 #include "app/CommandRegistry.h"
 #include "app/Preferences.h"
 #include "app/Theme.h"
@@ -195,6 +196,8 @@ void PreferencesDialog::resetPage(Page page)
         p->setFlatToolbar(false);
         p->setAutosaveMinutes(5);
         p->setUndoLimit(500);
+        p->setOverwriteCells(true);
+        p->setFlipHoldKey(QStringLiteral("\\"));
         p->setLibraryFolder({});
         break;
     case PenTablet:
@@ -258,6 +261,15 @@ QWidget *PreferencesDialog::buildGeneral()
         [](int v) { Preferences::instance()->setUndoLimit(v); });
     f->addWidget(tr("Undo limit"), undo);
     f->addNote(tr("The undo limit applies to the next scene you open."));
+    f->addCheck(tr("New drawings overwrite the following cells"), p->overwriteCells(),
+        [](bool on) { Preferences::instance()->setOverwriteCells(on); });
+    auto *holdKey = new QKeySequenceEdit(QKeySequence(p->flipHoldKey()));
+    holdKey->setMaximumSequenceLength(1);
+    holdKey->setClearButtonEnabled(true);
+    connect(holdKey, &QKeySequenceEdit::keySequenceChanged, holdKey, [](const QKeySequence &seq) {
+        Preferences::instance()->setFlipHoldKey(seq.toString(QKeySequence::PortableText));
+    });
+    f->addWidget(tr("Hold to flip drawings"), holdKey);
 
     f->addSection(tr("Library"));
     auto *row = new QWidget;
@@ -568,6 +580,41 @@ QWidget *PreferencesDialog::buildShortcuts()
     auto *host = new QWidget;
     auto *v = new QVBoxLayout(host);
     v->setContentsMargins(0, 0, 0, 0);
+
+    auto *presetRow = new QHBoxLayout;
+    presetRow->addWidget(new QLabel(tr("Preset:"), host));
+    auto *preset = new QComboBox(host);
+    preset->setObjectName(QStringLiteral("shortcutPresetCombo"));
+    const QString currentPreset = ShortcutPresets::current();
+    preset->addItem(tr("Custom"), QString());
+    for (const ShortcutPresetInfo &info : ShortcutPresets::all())
+        preset->addItem(info.name, info.id);
+    preset->setCurrentIndex(std::max(0, preset->findData(currentPreset)));
+    presetRow->addWidget(preset, 1);
+    v->addLayout(presetRow);
+    connect(preset, &QComboBox::activated, host, [this, preset](int index) {
+        const QString id = preset->itemData(index).toString();
+        if (id.isEmpty())
+            return;
+        const ShortcutPresetReport rep = ShortcutPresets::apply(id, ActionManager::instance());
+        fillShortcutTable();
+        if (!rep.conflicts.isEmpty()) {
+            QStringList lines;
+            for (const QString &c : rep.conflicts) {
+                const QStringList parts = c.split(QLatin1Char('|'));
+                QAction *lost = ActionManager::instance()->action(parts.value(0));
+                QAction *won = ActionManager::instance()->action(parts.value(2));
+                lines << tr("%1 (%2) now belongs to %3")
+                             .arg(lost ? lost->text().remove(QLatin1Char('&')) : parts.value(0),
+                                 parts.value(1),
+                                 won ? won->text().remove(QLatin1Char('&')) : parts.value(2));
+            }
+            QMessageBox::information(this, tr("Shortcut Preset"),
+                tr("The preset took over %n shortcut(s) from other commands:", nullptr,
+                    int(rep.conflicts.size()))
+                    + QStringLiteral("\n\n") + lines.join(QLatin1Char('\n')));
+        }
+    });
 
     auto *search = new QLineEdit(host);
     search->setPlaceholderText(tr("Search commands or shortcuts"));

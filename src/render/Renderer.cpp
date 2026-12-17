@@ -1,5 +1,7 @@
 #include "render/Renderer.h"
 
+#include "core/WrapTile.h"
+
 #include "render/AlphaLock.h"
 #include "render/ColorOverride.h"
 #include "core/EffectParams.h"
@@ -550,6 +552,38 @@ void Renderer::drawCel(QPainter &p, const Layer &layer, const Drawing &drawing,
     const PaletteList &palettes, const DrawingStyle &style, bool output, bool includeRoughs,
     std::optional<ArtLayer> focusArt)
 {
+    if (!style.wrapTile.isNull() && !output && style.wrapTile.width() > 0
+        && style.wrapTile.height() > 0) {
+        const QRectF tile = style.wrapTile;
+        DrawingStyle plain = style;
+        plain.wrapTile = QRectF();
+        bool invertible = false;
+        const QTransform inv = p.worldTransform().inverted(&invertible);
+        if (invertible) {
+            QRectF window = QRectF(p.window());
+            if (p.hasClipping())
+                window = window.intersected(p.clipBoundingRect());
+            const QRectF vis = inv.mapRect(window);
+            auto cellRange = [](double lo, double hi, double origin, double size, int &a, int &b) {
+                a = int(std::floor((lo - origin) / size));
+                b = int(std::floor((hi - origin) / size));
+                b = std::min(b, a + 63); // Safety cap: 64 cells per axis (4096 in all)
+            };
+            int i0, i1, j0, j1;
+            cellRange(vis.left(), vis.right(), tile.left(), tile.width(), i0, i1);
+            cellRange(vis.top(), vis.bottom(), tile.top(), tile.height(), j0, j1);
+            for (int j = j0; j <= j1; ++j) {
+                for (int i = i0; i <= i1; ++i) {
+                    p.save();
+                    p.translate(i * tile.width(), j * tile.height());
+                    p.setClipRect(tile, Qt::IntersectClip);
+                    drawCel(p, layer, drawing, palettes, plain, output, includeRoughs, focusArt);
+                    p.restore();
+                }
+            }
+        }
+        return;
+    }
     for (int i = 0; i < kArtLayerCount; ++i) {
         DrawingStyle s = style;
         if (focusArt && ArtLayer(i) != *focusArt)
@@ -784,6 +818,8 @@ QImage Renderer::renderIsolated(
                     style.colorOverride = &overrides;
             }
             const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
+            if (layer.wrapAround && !options.output)
+                style.wrapTile = wrap::tileRect(layer, scene);
             if (isCheckDrawingMode(options.checkView))
                 drawCheckCel(lp, layer, *drawing, scene.palettes, options.checkView);
             else
@@ -1114,6 +1150,8 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
                 style.colorOverride = &overrides;
         }
         const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
+        if (layer.wrapAround && !options.output)
+            style.wrapTile = wrap::tileRect(layer, scene);
         p.save();
         p.setTransform(layer.worldTransform(frame) * p.transform());
         p.setOpacity(p.opacity() * opacity);
