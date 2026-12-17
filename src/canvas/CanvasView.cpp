@@ -344,6 +344,9 @@ bool CanvasView::canSplitAround(const Layer *layer) const
     // together, so they cannot be split apart.
     if (layer->clipToBelow || layer->isClipBase())
         return false;
+    // Check views (G123) are drawn in one picture: never split.
+    if (m_doc->viewOptions().checkView != CheckView::None)
+        return false;
     // A layer with a matte effect reads another layer: editing the matte (or
     // any layer) while another is current would leave the cached halves of
     // the split showing the old matte. Never split while such effects exist.
@@ -401,6 +404,12 @@ Renderer::Options CanvasView::renderOptions() const
     Renderer::Options base;
     base.drawBackground = false;
     base.showInvisible = view.showInvisibleStrokes;
+    base.checkView = view.checkView;
+    if (view.checkView == CheckView::Gap || view.checkView == CheckView::Fill
+        || view.checkView == CheckView::Ink || view.checkView == CheckView::Paint) {
+        base.applyEffects = false; // Check views show the art as drawn
+        base.showInvisible = false;
+    }
     if (view.lightTable) {
         base.focusLayer = m_doc->currentLayerUid();
         base.otherLayersOpacity = view.lightTableOpacity;
@@ -449,9 +458,8 @@ QImage CanvasView::renderDirect() const
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
     p.setTransform(stageToView());
-    p.setPen(Qt::NoPen);
-    p.setBrush(scene.backgroundColor);
-    p.drawPolygon(scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())));
+    Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
+        m_doc->viewOptions().checkView, scene.backgroundColor);
     Renderer::Options opt = renderOptions();
     opt.filter = soloFilter();
     Renderer::drawLayer(p, scene, *scene.root, frame, opt);
@@ -557,9 +565,7 @@ void CanvasView::renderScene()
     };
     auto drawBackground = [&](QPainter &p) {
         const QPolygonF camPoly = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
-        p.setPen(Qt::NoPen);
-        p.setBrush(scene.backgroundColor);
-        p.drawPolygon(camPoly);
+        Renderer::paintCheckBackground(p, camPoly, view.checkView, scene.backgroundColor);
     };
 
     // Renders layers into `img`, across all cores when the layers allow it.
@@ -638,7 +644,7 @@ void CanvasView::renderScene()
     const quint64 viewKey = qHashMulti(size_t(0), stageXf.m11(), stageXf.m12(), stageXf.m21(),
         stageXf.m22(), stageXf.dx(), stageXf.dy(), px.width(), px.height(), dpr, smooth,
         base.showInvisible, base.focusLayer, base.otherLayersOpacity,
-        base.focusArtLayer ? int(*base.focusArtLayer) : -1, view.soloLayer);
+        base.focusArtLayer ? int(*base.focusArtLayer) : -1, view.soloLayer, int(view.checkView));
     auto paintBackground = [&](QImage &img) {
         QPainter p(&img); // Unclipped, before any band (see renderLayers)
         p.setRenderHint(QPainter::Antialiasing, true);

@@ -10,6 +10,8 @@
 #include <QMessageBox>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace wp::tracelines {
 
 namespace {
@@ -55,6 +57,16 @@ const SubLayerDef *traceDef(const Layer &l)
 
 } // namespace
 
+QColor traceColour(const PaletteList &palettes, int index)
+{
+    static const QColor defaults[3] = { QColor(0xff, 0x52, 0x52), QColor(0x4f, 0x8c, 0xff),
+        QColor(0x3c, 0xcf, 0x7a) };
+    index = std::clamp(index, 0, 2);
+    if (const ColorId id = findNamed(palettes, nameOf(index)))
+        return palettes.colorOf(id);
+    return defaults[index];
+}
+
 Colours ensureSwatches(Document *doc)
 {
     Colours c;
@@ -78,11 +90,9 @@ Colours ensureSwatches(Document *doc)
                 pl.palettes.push_back(p);
             }
             Palette &first = pl.palettes[0];
-            const QColor cols[3] = { QColor(0xff, 0x52, 0x52), QColor(0x4f, 0x8c, 0xff),
-                QColor(0x3c, 0xcf, 0x7a) };
             for (int i = 0; i < 3; ++i)
                 if (!findNamed(pl, nameOf(i)))
-                    first.addSolid(nameOf(i), cols[i]);
+                    first.addSolid(nameOf(i), traceColour(PaletteList(), i));
         });
     lookup();
     return c;

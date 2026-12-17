@@ -42,6 +42,17 @@ struct OnionSkinSettings {
     }
 };
 
+// Paint check views (G123): view-only render modes that never change the document.
+enum class CheckView {
+    None,
+    Gap, // Unpainted transparent pixels enclosed by lines or between fills
+    Fill, // Every fill in its own flat colour
+    Ink, // Lines only, in one colour
+    Paint, // Fills only
+    Transparency, // Transparent pixels shown as a checkerboard
+    BlackBackground,
+};
+
 struct ViewOptions {
     enum class GridType {
         Square,
@@ -67,6 +78,7 @@ struct ViewOptions {
     bool autoCreateDrawing = true; // Drawing on an empty cell creates a drawing
     bool showCurrentArtLayerOnly = false;
     bool hideShyLayers = false; // Timeline/Layers panel hide layers marked shy
+    CheckView checkView = CheckView::None; // Paint check view (not saved)
     Uid soloLayer = 0; // When set, only this layer (and its parents) render in the canvas
 };
 

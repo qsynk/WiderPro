@@ -100,6 +100,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | High | 47 | 11 | 7 | 29 |
 | Medium | 98 | 57 | 37 | 4 |
 | All | 206 | 98 | 73 | 35 |
+| High | 47 | 11 | 6 | 30 |
+| All | 206 | 98 | 72 | 36 |
 
 ### High priority (47)
 
@@ -133,14 +135,14 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G117 | Speedfill: colour by squiggles that fill enclosed zones and carry to other frames | TVPaint | ✅ | Speedfill tool: scribble fills every closed zone touched (vector and bitmap); carry to the next N drawings or the cell selection range. |
 | G118 | Tone and highlight effect driven by a matte drawing (soft or hard shadow, bokashi) | Harmony | ✅ | Matte Tone / Highlight effect: matte layer picker, softness, kept inside own alpha; layers reading a matte are never cached or split apart. |
 | G119 | Colour override effect (swap colours or palette per element without editing cels) | Harmony | ✅ | Colour Override effect: palette id remap applied while drawing (vector and exact/tolerant bitmap match), layer stays cacheable. |
-| G120 | Peg-hole autocentering on scanned paper | OpenToonz | ⬜ | Start from the scanned image import, plus a new hole-finding step. |
-| G121 | Raster line clean-up for scans (line processing, despeckle, sharpness, paper removal) | OpenToonz | ⬜ | Start from the image import entry point and bitmap erase operations. |
-| G122 | Colour line separation from scans (red, blue, green pencil lines kept as colour-trace lines) | OpenToonz | 🔶 | Colour-trace sub-layers and red, blue and green trace swatches exist; no scan separation. |
-| G123 | Paint check views: gap, fill, ink, paint, transparency and black-background checks | OpenToonz | ⬜ | Start from the view options and a render mode in the canvas view. |
-| G124 | Colour model viewer docked beside the canvas, linked to the palette | OpenToonz | 🔶 | Colour panel and the Reference view's eyedropper; no model sheet linked to palette styles. |
+| G120 | Peg-hole autocentering on scanned paper | OpenToonz | ✅ | Drawing > Clean Up > Align Peg Holes: blob detection of round/Acme 2- and 3-hole layouts at the top or bottom edge, rotate and move each drawing (all art layers) onto a reference (current drawing or fixed X/Y), batch over the cell range or layer on a worker, one undo step, dialog preview overlay (`tools/scan/ScanOps`). |
+| G121 | Raster line clean-up for scans (line processing, despeckle, sharpness, paper removal) | OpenToonz | ✅ | Clean Up Scan dialog (white/black point, darkness, unsharp, despeckle via Remove Dust, binarise with kept anti-aliasing, colour), live preview on a worker, output to the Line art layer, saved presets, batch over cells on a worker. The preview runs on a reduced copy. |
+| G122 | Colour line separation from scans (red, blue, green pencil lines kept as colour-trace lines) | OpenToonz | ✅ | Separate Colour Lines: configurable red/blue/green hue rules and tolerance go to the Colour Trace sub-layer as bitmap in the trace swatch colours, black/grey to the Line art layer, batch, one undo step. The trace bitmap is not converted to vector trace strokes. |
+| G123 | Paint check views: gap, fill, ink, paint, transparency and black-background checks | OpenToonz | ✅ | View > Check Views and a canvas-bar menu: gap, fill, ink, paint, transparency and black background (`ViewOptions::checkView`, `Renderer::Options::checkView`); view-only, never split/banded, keyed in the run cache, verified with the cache verifier. Gap check treats regions cut by the viewport edge as outside. |
+| G124 | Colour model viewer docked beside the canvas, linked to the palette | OpenToonz | ✅ | Colour Model panel: sheet stored in the project (undoable), zoom/pan, click picks the nearest solid swatch by palette id, Create Palette from Model (k-means or unique colours, capped at 64). |
 | G125 | Fill, paint and erase across a range of cels in one action | OpenToonz | ✅ | Paint tools and Eraser: Apply to current drawing / cell selection range / all drawings, one undo step. The eraser repeats its swept dabs and lasso on the other drawings (hard-edged dabs on bitmaps). |
 | G126 | Xsheet cell operations: reverse, random, autoexpose, roll up/down, each 2/3/4, reset step, fill-handle drag | OpenToonz | ✅ | `Document::applyCellOp`: Reverse, Random (seeded), Autoexpose, Roll Up/Down, Each 2/3/4, Reset Step as Timeline > Cell Operations and cell menus (one undo step); fill-handle drag in the timeline (`fillCellPattern`). Xsheet has the menu commands but no fill-handle drag. |
-| G127 | Auto-colour generated in-betweens from the keys' fills | CACANi | ⬜ | Start from the in-between chart ticks and the bitmap fill boundaries. |
+| G127 | Auto-colour generated in-betweens from the keys' fills | CACANi | ✅ | Drawing > Clean Up > Auto-Colour In-Betweens: unfilled closed regions of in-betweens (marked I or between two keys) are painted from the nearest key's fill (vector fills or bitmap paint) at the same position, one undo step, report of filled and left regions. Needs the lines to line up with the keys; no motion tracking. |
 | G128 | Version compare: overlay or side by side of two takes | Kitsu, Photoshop | ✅ | Compare Drawings (two drawings of a layer) and Compare with Another Project (.wpro): overlay tint with opacity, difference, side by side, synced frame, read-only (`render/VersionCompare`, `panels/CompareDialog`). |
 | G159 | Wrap-around (seamless tiling) canvas | Krita | ⬜ | Start from the renderer's composite and the canvas paint path. |
 | G160 | Shortcut presets that copy CSP, SAI, Harmony, TVPaint and Photoshop | Krita 5.2, forums | 🔶 | Custom shortcut editing and import/export exist; no CSP, SAI or other keymap presets. |

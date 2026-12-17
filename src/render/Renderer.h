@@ -24,6 +24,14 @@ struct DrawingStyle {
     std::array<bool, kArtLayerCount> artVisible { true, true, true, true };
     // Remaps palette colours while drawing (Colour Override effect); not owned.
     const ColorOverrideMap *colorOverride = nullptr;
+    // Paint check views (G123): which kinds of art are drawn. Fills / strokes /
+    // bitmap pixels can be left out, and fills (and bitmap colours) can be drawn
+    // each in a distinct flat colour.
+    bool skipFills = false;
+    bool skipStrokes = false;
+    bool skipBitmap = false;
+    bool flatFills = false;
+    int flatSalt = 0; // Varies the flat colours between art layers
 };
 
 class Renderer {
@@ -51,7 +59,24 @@ public:
         // (filtered playback flips one layer; -1 = off). Serial path only.
         Uid frameOverrideLayer = 0;
         int frameOverride = -1;
+        // Paint check view (G123); the drawing modes make drawLayer draw drawing
+        // layers through the check path (no effects, blend modes or masks).
+        CheckView checkView = CheckView::None;
     };
+
+    // The colour of the Ink check view's lines, and of the Gap check's highlight.
+    static QColor checkInkColour() { return QColor(0, 0, 0); }
+    static QColor checkGapColour() { return QColor(255, 0, 255); }
+    // Flat colour of the `index`th fill in the Fill check view.
+    static QColor checkFillColour(int index, int salt);
+    // Paints the camera area's background for the current check view.
+    static void paintCheckBackground(QPainter &p, const QPolygonF &area, CheckView view,
+        const QColor &sceneBackground);
+    // Pixels (alpha < 8) of a rendered layer that no transparent path connects
+    // to the image border: the unpainted areas enclosed by lines or fills.
+    // Returns the number of enclosed pixels; with `highlight` they are set to
+    // checkGapColour().
+    static int markEnclosedGaps(QImage &image, bool highlight);
 
     // Draws one art layer / drawing in its local coordinates (the painter is
     // already transformed into the drawing's space).

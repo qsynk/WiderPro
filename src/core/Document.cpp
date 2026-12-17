@@ -1110,6 +1110,19 @@ void Document::setCutInfo(const CutInfo &info)
     m_undo.push(new SnapshotCommand<CutInfo>(tr("Cut Information"), before, info, apply));
 }
 
+void Document::setColourModel(const ColourModel &model)
+{
+    const ColourModel before = m_scene->colourModel;
+    m_scene->colourModel = model;
+    auto apply = [this](const ColourModel &state) {
+        m_scene->colourModel = state;
+        bump();
+        emit colourModelChanged();
+    };
+    m_undo.push(new SnapshotCommand<ColourModel>(
+        model.isEmpty() ? tr("Remove Colour Model") : tr("Set Colour Model"), before, model, apply));
+}
+
 Uid Document::addSubLayer(
     Uid layerUid, const QString &name, SubLayerDef::Role role, ArtLayer anchor, ArtMode mode)
 {
