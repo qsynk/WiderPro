@@ -360,7 +360,7 @@ bool PencilTool::mergeWithExisting(ArtContent &art, VectorStroke &stroke)
     const double viewScale = canvas() ? std::max(1e-6, canvas()->viewScale()) : 1.0;
     const double tol = 4.0 / viewScale / std::max(1e-6, m_edit.stageScale());
     const QPointF start = stroke.points.first().pos;
-    for (int i = art.strokes.size() - 1; i >= 0; --i) {
+    for (int i = int(art.strokes.size()) - 1; i >= 0; --i) {
         VectorStroke &ex = art.strokes[i];
         if (ex.type != StrokeType::Pencil || ex.closed || ex.points.size() < 2
             || ex.color != stroke.color || std::abs(ex.width - stroke.width) > 1e-3f)

@@ -3,6 +3,7 @@
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QFile>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -102,7 +103,16 @@ namespace {
     QImage imageFromBase64(const QString &s)
     {
         QImage img;
-        img.loadFromData(QByteArray::fromBase64(s.toLatin1()), "PNG");
+        QByteArray data = QByteArray::fromBase64(s.toLatin1());
+        QBuffer buf(&data);
+        buf.open(QIODevice::ReadOnly);
+        QImageReader reader(&buf, "PNG");
+        // Cap the dimensions before decoding: a tiny PNG can claim 2^31 x 2^31 pixels.
+        const QSize sz = reader.size();
+        constexpr qint64 kMaxPixels = 64LL * 1024 * 1024; // Same cap as Drawing::ensureCovers
+        if (sz.isValid() && sz.width() <= 32767 && sz.height() <= 32767
+            && qint64(sz.width()) * sz.height() <= kMaxPixels)
+            reader.read(&img);
         if (!img.isNull())
             img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         return img;
@@ -201,7 +211,9 @@ namespace {
         if (!bo.isEmpty()) {
             a.bitmap.image = imageFromBase64(bo.value("png").toString());
             a.bitmap.origin = pointFromJson(bo.value("origin"));
-            a.bitmap.scale = bo.value("scale").toDouble(1.0);
+            const double sc = bo.value("scale").toDouble(1.0);
+            // Zero, negative or non-finite scales would divide by zero in Drawing::ensureCovers.
+            a.bitmap.scale = std::isfinite(sc) && sc > 0.0 ? std::clamp(sc, 1.0 / 1024.0, 1024.0) : 1.0;
         }
         return a;
     }
@@ -484,7 +496,18 @@ QJsonObject layerToJson(const Layer &l)
     return o;
 }
 
+namespace {
+    constexpr int kMaxLayerDepth = 64; // Deeper groups are dropped (untrusted files)
+    std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth);
+} // namespace
+
 std::unique_ptr<Layer> layerFromJson(const QJsonObject &o)
+{
+    return layerFromJsonAt(o, 0);
+}
+
+namespace {
+std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
 {
     auto l = std::make_unique<Layer>(
         LayerType(std::clamp(o.value("type").toInt(), 0, int(LayerType::Generator))),
@@ -559,10 +582,12 @@ std::unique_ptr<Layer> layerFromJson(const QJsonObject &o)
             c.ticks.push_back(t.toDouble());
         l->charts.push_back(c);
     }
-    for (const QJsonValue &v : o.value("children").toArray())
-        l->addChild(layerFromJson(v.toObject()));
+    if (depth < kMaxLayerDepth)
+        for (const QJsonValue &v : o.value("children").toArray())
+            l->addChild(layerFromJsonAt(v.toObject(), depth + 1));
     return l;
 }
+} // namespace
 
 QJsonObject paletteToJson(const Palette &p)
 {

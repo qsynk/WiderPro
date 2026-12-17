@@ -3,6 +3,7 @@
 #include "core/Document.h"
 #include "core/FlipSequence.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace wp {
@@ -13,6 +14,20 @@ PlaybackController::PlaybackController(Document *doc, QObject *parent)
 {
     m_timer.setTimerType(Qt::PreciseTimer);
     connect(&m_timer, &QTimer::timeout, this, &PlaybackController::tick);
+    m_lastFps = doc->scene().fps;
+    connect(doc, &Document::sceneSettingsChanged, this, [this]() {
+        const double fps = m_doc->scene().fps;
+        if (fps == m_lastFps)
+            return;
+        m_lastFps = fps;
+        if (!m_playing)
+            return;
+        // The frame number is elapsed * fps: changing fps mid-play would jump the playhead.
+        // Re-base the clock so it continues from the current frame at the new rate.
+        m_startFrame = std::clamp(m_doc->currentFrame(), first(), last());
+        m_clock.restart();
+        m_timer.start(std::max(4, int(1000.0 / (fps * m_speed) / 2)));
+    });
     connect(doc, &Document::documentReset, this, [this]() {
         stop();
         m_rangeStart = m_rangeEnd = -1;
@@ -84,6 +99,7 @@ void PlaybackController::play()
         start = first();
     m_doc->setCurrentFrame(start);
     m_startFrame = start;
+    m_lastFps = m_doc->scene().fps;
     m_clock.start();
     m_playing = true;
     m_timer.start(std::max(4, int(1000.0 / (m_doc->scene().fps * m_speed) / 2)));

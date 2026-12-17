@@ -17,6 +17,7 @@
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentMap>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <memory>
@@ -25,6 +26,14 @@
 namespace wp {
 
 namespace {
+
+    // Rounds a (possibly NaN / huge, from untrusted JSON) double into [lo, hi] without UB.
+    inline int safeRound(double v, int lo, int hi)
+    {
+        if (!(v == v))
+            return lo;
+        return int(std::lround(std::clamp(v, double(lo), double(hi))));
+    }
 
     // Stroke outlines are expensive to build; cache them by stroke content.
     quint64 strokeKey(const VectorStroke &s)
@@ -1273,7 +1282,7 @@ void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu,
 
     switch (effect.type) {
     case LayerEffect::Type::Blur: {
-        const int r = int(std::lround(num("radius", 6) * ppu / 3.0));
+        const int r = safeRound(num("radius", 6) * ppu / 3.0, 0, 200);
         boxBlur(image, std::clamp(r, 0, 200));
         break;
     }
@@ -1286,7 +1295,7 @@ void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu,
             gp.fillRect(QRectF(QPointF(0, 0), glow.deviceIndependentSize()),
                 col("color", QColor(255, 240, 180)));
         }
-        boxBlur(glow, std::clamp(int(std::lround(num("radius", 12) * ppu / 3.0)), 1, 200));
+        boxBlur(glow, std::clamp(safeRound(num("radius", 12) * ppu / 3.0, 1, 200), 1, 200));
         const double intensity = std::clamp(num("intensity", 1.0), 0.0, 3.0);
         QPainter p(&image);
         p.setCompositionMode(QPainter::CompositionMode_Plus);
@@ -1305,7 +1314,7 @@ void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu,
             sp.fillRect(QRectF(QPointF(0, 0), shadow.deviceIndependentSize()),
                 col("color", QColor(0, 0, 0, 120)));
         }
-        boxBlur(shadow, std::clamp(int(std::lround(num("radius", 6) * ppu / 3.0)), 0, 200));
+        boxBlur(shadow, std::clamp(safeRound(num("radius", 6) * ppu / 3.0, 0, 200), 0, 200));
         QImage result(image.size(), QImage::Format_ARGB32_Premultiplied);
         result.setDevicePixelRatio(dpr);
         result.fill(Qt::transparent);
@@ -1317,10 +1326,10 @@ void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu,
         break;
     }
     case LayerEffect::Type::ColorAdjust: {
-        const double brightness = num("brightness", 0) / 100.0 * 255.0;
-        const double contrast = (100.0 + num("contrast", 0)) / 100.0;
-        const double saturation = (100.0 + num("saturation", 0)) / 100.0;
-        const int hue = int(num("hue", 0));
+        const double brightness = std::clamp(num("brightness", 0), -1000.0, 1000.0) / 100.0 * 255.0;
+        const double contrast = (100.0 + std::clamp(num("contrast", 0), -1000.0, 1000.0)) / 100.0;
+        const double saturation = (100.0 + std::clamp(num("saturation", 0), -1000.0, 1000.0)) / 100.0;
+        const int hue = safeRound(num("hue", 0), -100000, 100000);
         if (image.format() != QImage::Format_ARGB32_Premultiplied)
             image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         image.detach();

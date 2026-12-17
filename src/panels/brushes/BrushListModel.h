@@ -58,7 +58,6 @@ private:
         QSize size;
         qreal dpr = 1;
         QString theme;
-        uint settingsHash = 0;
     };
     void reload();
 

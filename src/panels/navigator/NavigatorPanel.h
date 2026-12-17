@@ -66,7 +66,8 @@ private:
     void scheduleRender();
     void renderThumbnail();
     void syncControls();
-    QRectF stageRect() const;
+    QRectF stageRect() const; // The thumbnail's source rectangle (output pixel space)
+    QTransform stageToOutput() const;
 
     QPointer<CanvasView> m_canvas;
     Document *m_doc = nullptr;

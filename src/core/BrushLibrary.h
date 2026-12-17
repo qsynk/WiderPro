@@ -45,6 +45,9 @@ public:
     QString addPreset(BrushPreset preset);
     // Replaces the preset with preset.id (built-ins become modified built-ins).
     bool updatePreset(const BrushPreset &preset);
+    // Why the last write of a preset file failed (empty if it succeeded); the in-memory
+    // change is kept either way.
+    QString lastSaveError() const { return m_lastSaveError; }
     bool removePreset(const QString &id); // User presets only
     bool resetPreset(const QString &id); // Built-in presets: back to the defaults
     bool movePreset(const QString &id, int newIndex); // Within its group
@@ -69,6 +72,7 @@ private:
     BrushLibrary();
     void loadBuiltins();
     void loadUserPresets();
+    QString addPresetQuiet(BrushPreset preset); // addPreset without the signal
     bool saveUserPreset(const BrushPreset &preset, QString *error = nullptr) const;
 
     QVector<BrushGroup> m_groups;
@@ -76,6 +80,7 @@ private:
     QVector<std::shared_ptr<BrushPreset>> m_presets; // What the user sees (display order)
     QHash<QString, QString> m_current; // tool id -> preset id
     QString m_userFolder;
+    QString m_lastSaveError;
 };
 
 // The built-in presets (core/BuiltinBrushes.cpp): tips and textures

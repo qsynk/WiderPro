@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace wp {
 
@@ -96,7 +97,12 @@ namespace cspui {
 
     void VerticalSlider::wheelEvent(QWheelEvent *event)
     {
-        const double step = event->angleDelta().y() > 0 ? 0.03 : -0.03;
+        const int dy = event->angleDelta().y();
+        if (dy == 0) { // Horizontal scrolling must not change the value
+            event->ignore();
+            return;
+        }
+        const double step = dy > 0 ? 0.03 : -0.03;
         const double v = std::clamp(m_value + step, 0.0, 1.0);
         if (!qFuzzyCompare(v + 1, m_value + 1)) {
             m_value = v;
@@ -148,6 +154,7 @@ namespace cspui {
                     if (s <= maxSize)
                         m_sizes << s;
                 setAttribute(Qt::WA_DeleteOnClose);
+                setMouseTracking(true); // Hover highlight follows the pointer without a button
                 setFixedSize(112, int(m_sizes.size()) * kRow + 12);
             }
 
@@ -198,6 +205,8 @@ namespace cspui {
             int indexAt(const QPoint &pt) const
             {
                 const int i = (pt.y() - 6) / kRow;
+                if (pt.x() < 6 || pt.x() >= width() - 6)
+                    return -1;
                 return pt.y() >= 6 && i >= 0 && i < m_sizes.size() ? i : -1;
             }
             QVector<double> m_sizes;

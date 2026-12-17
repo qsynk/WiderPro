@@ -757,7 +757,11 @@ void TimesheetView::editDialogue()
     if (m_kind != Kind::Dialogue)
         return;
     const Timesheet &ts = m_doc->scene().timesheet;
-    const DialogueEntry *existing = ts.dialogueAt(m_from);
+    // Copy the entry: the vector can change while the modal dialog runs.
+    const DialogueEntry *found = ts.dialogueAt(m_from);
+    const bool hasExisting = found != nullptr;
+    const DialogueEntry existingCopy = found ? *found : DialogueEntry();
+    const DialogueEntry *existing = hasExisting ? &existingCopy : nullptr;
     QStringList speakers;
     for (const DialogueEntry &d : ts.dialogue)
         if (!d.speaker.isEmpty() && !speakers.contains(d.speaker))

@@ -380,10 +380,12 @@ void XsheetPanel::commitEditor()
         return;
     QLineEdit *ed = m_editor;
     m_editor = nullptr; // Prevents re-entry through the focus-out filter
+    const bool hadFocus = ed->hasFocus(); // False when ended by a click elsewhere (focus-out)
     const QString text = ed->text().trimmed();
     ed->hide();
     ed->deleteLater();
-    setFocus();
+    if (hadFocus)
+        setFocus();
     if (!text.isEmpty())
         enterDrawing(text);
 }
@@ -394,9 +396,11 @@ void XsheetPanel::cancelEditor()
         return;
     QLineEdit *ed = m_editor;
     m_editor = nullptr;
+    const bool hadFocus = ed->hasFocus();
     ed->hide();
     ed->deleteLater();
-    setFocus();
+    if (hadFocus)
+        setFocus();
 }
 
 bool XsheetPanel::enterDrawing(const QString &rawName)

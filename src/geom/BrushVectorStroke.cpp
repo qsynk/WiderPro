@@ -49,7 +49,7 @@ VectorStroke buildBrushVectorStroke(const BrushPreset &preset, const QVector<Pen
     s.width = float(std::max(0.05, preset.size * units));
     s.minWidth = 0.0f;
     s.opacity = float(std::clamp(preset.opacity, 0.0, 1.0));
-    const int n = samples.size();
+    const int n = int(samples.size());
     if (n == 0)
         return s;
 

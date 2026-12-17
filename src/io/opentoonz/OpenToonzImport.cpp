@@ -11,6 +11,7 @@
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <set>
 
@@ -377,7 +378,10 @@ bool importOpenToonzScene(
             const int lastI = std::min(run.count, frameCount - run.row);
             for (int i = firstI; i < lastI; ++i) {
                 const int row = run.row + i;
-                const int number = suffix ? base : base + i * run.inc;
+                const int number = suffix ? base
+                                         : int(std::clamp<qint64>(qint64(base) + qint64(i) * run.inc,
+                                             std::numeric_limits<int>::min() / 2,
+                                             std::numeric_limits<int>::max() / 2));
                 const QString fidText = suffix ? run.fid : QString::number(number);
                 const QString dname
                     = single ? fidText : QStringLiteral("%1_%2").arg(lv.name, fidText);

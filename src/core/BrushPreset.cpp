@@ -1,6 +1,7 @@
 #include "core/BrushPreset.h"
 
 #include <QBuffer>
+#include <QImageReader>
 #include <QCoreApplication>
 #include <QUuid>
 #include <QtMath>
@@ -315,8 +316,17 @@ namespace {
     {
         if (text.isEmpty())
             return {};
+        QByteArray data = QByteArray::fromBase64(text.toLatin1());
+        QBuffer in(&data);
+        in.open(QIODevice::ReadOnly);
+        QImageReader reader(&in, "PNG");
+        // Check the size from the header first: a tiny file can declare a gigantic image.
+        const QSize declared = reader.size();
+        if (!declared.isValid() || declared.width() > 16384 || declared.height() > 16384
+            || qint64(declared.width()) * declared.height() > 64LL * 1024 * 1024)
+            return {};
         QImage img;
-        if (!img.loadFromData(QByteArray::fromBase64(text.toLatin1()), "PNG"))
+        if (!reader.read(&img) || img.isNull())
             return {};
         if (img.width() > 4096 || img.height() > 4096)
             img = img.scaled(std::min(img.width(), 4096), std::min(img.height(), 4096),

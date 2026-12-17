@@ -4,7 +4,6 @@
 #include "core/BrushLibrary.h"
 #include "render/brush/BrushPreview.h"
 
-#include <QJsonDocument>
 #include <QCoreApplication>
 #include <QMimeData>
 
@@ -13,10 +12,6 @@ namespace wp {
 namespace {
     const char *kMime = "application/x-widerpro-brush-id";
 
-    uint settingsHash(const BrushPreset &p)
-    {
-        return qHash(QJsonDocument(p.toJson()).toJson(QJsonDocument::Compact), 0x5eed);
-    }
 } // namespace
 
 BrushListModel::BrushListModel(QObject *parent)
@@ -109,7 +104,6 @@ QPixmap BrushListModel::preview(int row) const
     e.size = m_size;
     e.dpr = m_dpr;
     e.theme = theme;
-    e.settingsHash = settingsHash(*p);
     QImage img = renderBrushPreview(*p, m_size, Theme::colors().text, m_dpr);
     img.setDevicePixelRatio(m_dpr);
     e.pixmap = QPixmap::fromImage(img);

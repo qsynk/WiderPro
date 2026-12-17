@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QTimer>
 #include <functional>
+#include <vector>
 
 class QComboBox;
 class QLabel;
@@ -43,6 +44,9 @@ public:
     QString saveAsNew(const QString &name);
     bool resetToDefault();
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private:
     struct DynamicWidgets {
         QWidget *host = nullptr;
@@ -80,6 +84,7 @@ private:
     QTimer m_debounce;
     QImage m_previewImage;
     int m_previewRenders = 0;
+    bool m_previewStale = false;
     std::vector<std::function<void()>> m_loaders;
 
     QLabel *m_previewLabel = nullptr;

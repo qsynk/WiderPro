@@ -167,10 +167,21 @@ void PanelStrip::setCollapsed(bool collapsed)
     if (collapsed) {
         m_stash.clear();
         for (const QString &id : m_ids)
-            if (dockShown(id)) {
+            if (dockShown(id))
                 m_stash << id;
-                dock(id)->hide();
-            }
+        // Hiding the current tab of a tabified group reveals a sibling tab: keep hiding until
+        // nothing is shown (bounded by the number of docks). Only the docks that were open
+        // before are remembered.
+        for (int pass = 0; pass <= m_ids.size(); ++pass) {
+            bool hidAny = false;
+            for (const QString &id : m_ids)
+                if (dockShown(id)) {
+                    dock(id)->hide();
+                    hidAny = true;
+                }
+            if (!hidAny)
+                break;
+        }
         m_collapsed = true;
     } else {
         m_collapsed = false;

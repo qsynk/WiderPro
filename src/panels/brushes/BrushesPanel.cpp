@@ -201,6 +201,9 @@ void BrushesPanel::rebuildGroups()
         delete item->widget();
         delete item;
     }
+    // The previous group's buttons are gone; drop their button group too (it is parented to the
+    // host and would otherwise pile up on every rebuild).
+    qDeleteAll(m_groupHost->findChildren<QButtonGroup *>(QString(), Qt::FindDirectChildrenOnly));
     auto *bg = new QButtonGroup(m_groupHost);
     bg->setExclusive(true);
     for (const BrushGroup &g : BrushLibrary::instance()->groups()) {
@@ -299,15 +302,21 @@ QString BrushesPanel::newPreset()
 bool BrushesPanel::deleteSelected(bool confirm)
 {
     auto *lib = BrushLibrary::instance();
-    const BrushPreset *p = lib->preset(selectedId());
-    if (!p || p->builtin)
+    const BrushPreset *p0 = lib->preset(selectedId());
+    if (!p0 || p0->builtin)
         return false;
+    // Copy what is needed: the preset may be removed while a modal loop runs.
+    const QString pid = p0->id;
+    const QString pname = p0->name;
     if (confirm
-        && QMessageBox::question(this, tr("Delete brush"), tr("Delete \"%1\"?").arg(p->name))
+        && QMessageBox::question(this, tr("Delete brush"), tr("Delete \"%1\"?").arg(pname))
             != QMessageBox::Yes)
         return false;
-    const int row = m_model->rowOfId(p->id);
-    if (!lib->removePreset(p->id))
+    const BrushPreset *p = lib->preset(pid);
+    if (!p || p->builtin)
+        return false;
+    const int row = m_model->rowOfId(pid);
+    if (!lib->removePreset(pid))
         return false;
     const int n = m_model->rowCount();
     if (n > 0)
@@ -399,6 +408,10 @@ void BrushesPanel::showContextMenu(const QPoint &pos)
         m_view->setCurrentIndex(idx);
     auto *lib = BrushLibrary::instance();
     const BrushPreset *p = lib->preset(selectedId());
+    // Snapshot: the menu's event loop can outlive the preset (library reload/import).
+    const QString pName = p ? p->name : QString();
+    const bool pBuiltin = p ? p->builtin : false;
+    const bool pModified = p ? lib->isModifiedBuiltin(p->id) : false;
     QMenu menu(this);
     if (p) {
         menu.addAction(tr("Use this brush"), this, [this] { activatePreset(selectedId()); });
@@ -406,18 +419,18 @@ void BrushesPanel::showContextMenu(const QPoint &pos)
         menu.addSeparator();
         menu.addAction(tr("New"), this, [this] { newPreset(); });
         menu.addAction(tr("Duplicate"), this, [this] { duplicateSelected(); });
-        auto *ren = menu.addAction(tr("Rename..."), this, [this, p] {
+        auto *ren = menu.addAction(tr("Rename..."), this, [this, pName] {
             bool ok = false;
             const QString n = QInputDialog::getText(
-                this, tr("Rename brush"), tr("Name:"), QLineEdit::Normal, p->name, &ok);
+                this, tr("Rename brush"), tr("Name:"), QLineEdit::Normal, pName, &ok);
             if (ok)
                 renameSelected(n);
         });
-        ren->setEnabled(!p->builtin);
+        ren->setEnabled(!pBuiltin);
         auto *del = menu.addAction(tr("Delete"), this, [this] { deleteSelected(); });
-        del->setEnabled(!p->builtin);
+        del->setEnabled(!pBuiltin);
         auto *rs = menu.addAction(tr("Reset"), this, [this] { resetSelected(); });
-        rs->setEnabled(lib->isModifiedBuiltin(p->id));
+        rs->setEnabled(pModified);
         menu.addSeparator();
         menu.addAction(tr("Export..."), this, [this] { doExport(); });
     }

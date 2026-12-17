@@ -105,7 +105,7 @@ TimelinePanel::TimelinePanel(const AppContext &ctx, QWidget *parent)
     h->addSpacing(4);
     h->addWidget(makeLabel(bar, tr("FPS")));
     m_fps = new QDoubleSpinBox(bar);
-    m_fps->setRange(1.0, 240.0);
+    m_fps->setRange(1.0, 120.0); // Same limit as Document and ProjectIO
     m_fps->setDecimals(3);
     m_fps->setKeyboardTracking(false);
     m_fps->setToolTip(tr("Frames per second"));

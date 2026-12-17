@@ -2,9 +2,11 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 
 #include <algorithm>
+#include <climits>
 #include <cstring>
 
 namespace wp {
@@ -89,7 +91,7 @@ namespace {
         }
         QByteArray bytes(qint64 n)
         {
-            if (n < 0 || n > remaining()) {
+            if (n < 0 || n > remaining() || n > INT_MAX) {
                 fail();
                 return {};
             }
@@ -279,6 +281,7 @@ namespace {
         QString name;
         double spacing = 0.0;
         QString sampleId;
+        bool spacingSet = false;
     };
 
     // A descriptor key or class id: uint32 length (0 = four characters) + ASCII.
@@ -307,7 +310,9 @@ namespace {
                 return;
             }
             if (type == "Objc" || type == "GlbO") {
-                descriptor(r, depth + 1, key == QLatin1String("Brsh") ? true : false, info);
+                // A nested descriptor (e.g. the "Brsh" sampledBrush inside a preset) feeds the
+                // enclosing brush; only the items of the top-level "Brsh" list start a brush.
+                descriptor(r, depth + 1, false, info);
             } else if (type == "VlLs") {
                 const quint32 n = r.u32();
                 for (quint32 i = 0; i < n && r.ok(); ++i) {
@@ -322,21 +327,46 @@ namespace {
                 r.u8();
             } else if (type == "TEXT") {
                 const QString s = r.unicode();
-                if (info && key == QLatin1String("Nm  "))
+                // Only the preset's own name (depth 1) and the first sampledBrush count: a later
+                // dual-brush or texture descriptor must not replace them.
+                if (info && key == QLatin1String("Nm  ") && depth == 1)
                     info->name = s;
-                else if (info && key == QLatin1String("sampledData"))
+                else if (info && key == QLatin1String("sampledData") && info->sampleId.isEmpty())
                     info->sampleId = s;
             } else if (type == "UntF") {
                 r.skip(4);
                 const double v = r.f64();
-                if (info && key == QLatin1String("Spcn"))
+                if (info && key == QLatin1String("Spcn") && !info->spacingSet) {
                     info->spacing = std::clamp(v / 100.0, 0.0, 10.0);
+                    info->spacingSet = true;
+                }
             } else if (type == "enum") {
                 idString(r);
                 idString(r);
             } else if (type == "type" || type == "GlbC" || type == "Clss") {
                 r.unicode();
                 idString(r);
+            } else if (type == "comp") {
+                r.skip(8);
+            } else if (type == "alis") {
+                const quint32 n = r.u32();
+                r.skip(n);
+            } else if (type == "UnFl") {
+                unitFloats(r);
+            } else if (type == "ObAr") {
+                r.u32(); // Version
+                r.unicode();
+                idString(r);
+                const quint32 n = r.u32();
+                for (quint32 i = 0; i < n && r.ok(); ++i) {
+                    idString(r); // Key
+                    const QByteArray t = r.bytes(4);
+                    if (t != "UnFl") {
+                        r.seek(r.size() + 1);
+                        break;
+                    }
+                    unitFloats(r);
+                }
             } else if (type == "obj ") {
                 r.seek(r.size() + 1); // Reference: not needed, stop here
             } else if (type == "tdta") {
@@ -347,8 +377,24 @@ namespace {
             }
         }
 
+        // Unit float array: unit OSType, count, then that many doubles.
+        static void unitFloats(Reader &r)
+        {
+            r.skip(4);
+            const quint32 n = r.u32();
+            if (!r.ok() || qint64(n) * 8 > r.remaining()) {
+                r.seek(r.size() + 1);
+                return;
+            }
+            r.skip(qint64(n) * 8);
+        }
+
         void descriptor(Reader &r, int depth, bool brushDescriptor, DescInfo *parent)
         {
+            if (--budget < 0) {
+                r.seek(r.size() + 1);
+                return;
+            }
             r.unicode(); // Name
             idString(r); // Class id
             const quint32 n = r.u32();
@@ -383,7 +429,7 @@ namespace {
                 const quint32 count = r.u32();
                 for (quint32 k = 0; k < count && r.ok() && k < 100000; ++k) {
                     const QByteArray t = r.bytes(4);
-                    if (t == "Objc")
+                    if (t == "Objc" || t == "GlbO")
                         p.descriptor(r, 1, true, nullptr);
                     else
                         p.value(r, t, key, nullptr, 1);
@@ -403,10 +449,9 @@ namespace {
     };
 
     void readSamp(const uchar *data, qint64 size, int subVersion, AbrFile &out,
-        QVector<SampItem> &items)
+        QVector<SampItem> &items, qint64 &budget)
     {
         Reader r(data, size);
-        qint64 budget = abr::kMaxTotalPixels;
         while (r.remaining() >= 4) {
             const quint32 len = r.u32();
             if (!r.ok() || qint64(len) > r.remaining())
@@ -419,7 +464,10 @@ namespace {
             }
             Reader ir(r.ptr(), len);
             const int keyLen = int(ir.u8());
-            const QString key = QString::fromLatin1(ir.bytes(keyLen));
+            QByteArray keyBytes = ir.bytes(keyLen);
+            while (keyBytes.endsWith('\0')) // Pascal UUID keys carry a trailing NUL
+                keyBytes.chop(1);
+            const QString key = QString::fromLatin1(keyBytes);
             ir.skip(subVersion == 1 ? 10 : 264);
             const int top = ir.i32(), left = ir.i32(), bottom = ir.i32(), right = ir.i32();
             const int depth = ir.i16();
@@ -445,6 +493,7 @@ namespace {
     {
         QVector<SampItem> items;
         QVector<DescInfo> descs;
+        qint64 pixelBudget = abr::kMaxTotalPixels; // Shared by every samp block of the file
         while (r.remaining() >= 12) {
             const QByteArray sig = r.bytes(4);
             const QByteArray key = r.bytes(4);
@@ -452,7 +501,7 @@ namespace {
             if (sig != "8BIM" || qint64(len) > r.remaining())
                 break;
             if (key == "samp")
-                readSamp(r.ptr(), len, subVersion, out, items);
+                readSamp(r.ptr(), len, subVersion, out, items, pixelBudget);
             else if (key == "desc")
                 descs = parseDesc(r.ptr(), len);
             r.skip(len);
@@ -507,16 +556,24 @@ AbrFile readAbr(const QByteArray &bytes)
 AbrFile readAbrFile(const QString &path)
 {
     AbrFile out;
+    // Regular files only (a FIFO or device would block or never end), and read a bounded
+    // amount instead of trusting size() (the file may grow between the check and the read).
+    if (!QFileInfo(path).isFile()) {
+        out.error = tr("The brush file could not be read.");
+        return out;
+    }
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
         out.error = f.errorString();
         return out;
     }
-    if (f.size() > 512LL * 1024 * 1024) {
+    constexpr qint64 kMaxFile = 512LL * 1024 * 1024;
+    const QByteArray data = f.read(kMaxFile + 1);
+    if (data.size() > kMaxFile) {
         out.error = tr("The brush file is too large.");
         return out;
     }
-    return readAbr(f.readAll());
+    return readAbr(data);
 }
 
 } // namespace wp
