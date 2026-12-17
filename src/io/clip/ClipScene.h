@@ -36,5 +36,7 @@ bool importClipFile(Document *doc, const QString &path, const ClipImportOptions 
 // A new scene (no default layer) holding the file's layers; null on failure.
 std::unique_ptr<Scene> sceneFromClipFile(const QString &path, ClipImportReport *report = nullptr,
     QString *error = nullptr);
+std::unique_ptr<Scene> sceneFromClipDocument(const clip::ClipDocument &clip, const QString &path,
+    ClipImportReport *report = nullptr, QString *error = nullptr);
 
 } // namespace wp::io

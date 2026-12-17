@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "io/clip/ClipProgress.h"
 #include "io/clip/ClipScene.h"
 
 #include "app/ActionManager.h"
@@ -816,9 +817,10 @@ bool MainWindow::openFile(const QString &path)
     if (path.endsWith(QStringLiteral(".clip"), Qt::CaseInsensitive)) {
         // A Clip Studio document opens as a new, untitled scene.
         io::ClipImportReport report;
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        std::unique_ptr<Scene> scene = io::sceneFromClipFile(path, &report, &error);
-        QApplication::restoreOverrideCursor();
+        io::clip::ClipDocument clipDoc;
+        std::unique_ptr<Scene> scene;
+        if (io::readClipFileWithProgress(this, path, &clipDoc, &error))
+            scene = io::sceneFromClipDocument(clipDoc, path, &report, &error);
         if (!scene) {
             QMessageBox::warning(this, tr("Open Clip Studio Document"),
                 tr("Could not open %1.\n%2").arg(QFileInfo(path).fileName(), error));
@@ -1038,7 +1040,8 @@ void MainWindow::dropEvent(QDropEvent *event)
     for (const QUrl &url : event->mimeData()->urls()) {
         const QString path = url.toLocalFile();
         if (path.endsWith(QStringLiteral(".") + io::kProjectExtension, Qt::CaseInsensitive)
-            || path.endsWith(QStringLiteral(".wpkg"), Qt::CaseInsensitive)) {
+            || path.endsWith(QStringLiteral(".wpkg"), Qt::CaseInsensitive)
+            || path.endsWith(QStringLiteral(".clip"), Qt::CaseInsensitive)) {
             if (maybeSave())
                 openFile(path);
             return;

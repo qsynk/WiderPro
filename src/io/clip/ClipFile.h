@@ -16,6 +16,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <atomic>
 #include <vector>
 
 namespace wp::io::clip {
@@ -57,8 +58,13 @@ struct ClipChunkInfo {
 // Splits the container into chunks (bounded; fails cleanly on truncation).
 bool parseClipContainer(const QByteArray &data, std::vector<ClipChunkInfo> *chunks, QString *error);
 
-bool readClipData(const QByteArray &data, ClipDocument *out, QString *error);
-bool readClipFile(const QString &path, ClipDocument *out, QString *error);
+// `cancel` (optional) is polled between tiles; when set the read fails with
+// "cancelled". Decoding is bounded: tile inflate is capped per tile and the
+// total decoded / kept pixel counts are budgeted.
+bool readClipData(const QByteArray &data, ClipDocument *out, QString *error,
+    const std::atomic<bool> *cancel = nullptr);
+bool readClipFile(const QString &path, ClipDocument *out, QString *error,
+    const std::atomic<bool> *cancel = nullptr);
 
 // Maps a Clip Studio composite mode index to the closest WiderPro blend mode
 // (int of wp::BlendMode); unmapped modes fall back to Normal.

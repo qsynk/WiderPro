@@ -165,6 +165,12 @@ std::unique_ptr<Scene> sceneFromClipFile(const QString &path, ClipImportReport *
     clip::ClipDocument clip;
     if (!clip::readClipFile(path, &clip, error))
         return nullptr;
+    return sceneFromClipDocument(clip, path, report, error);
+}
+
+std::unique_ptr<Scene> sceneFromClipDocument(const clip::ClipDocument &clip, const QString &path,
+    ClipImportReport *report, QString *error)
+{
     ClipImportReport local;
     ClipImportReport *rep = report ? report : &local;
     *rep = ClipImportReport();

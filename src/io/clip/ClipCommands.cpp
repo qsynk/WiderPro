@@ -5,6 +5,7 @@
 #include "app/Preferences.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
+#include "io/clip/ClipProgress.h"
 #include "io/clip/ClipScene.h"
 
 #include <QApplication>
@@ -13,6 +14,8 @@
 #include <QMessageBox>
 
 namespace wp {
+
+namespace clip = io::clip;
 
 namespace {
 
@@ -31,9 +34,10 @@ void importClipCommand(const AppContext &ctx)
 
     io::ClipImportReport report;
     QString error;
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const bool ok = io::importClipFile(ctx.doc, path, io::ClipImportOptions(), &report, &error);
-    QApplication::restoreOverrideCursor();
+    clip::ClipDocument clipDoc;
+    bool ok = io::readClipFileWithProgress(ctx.window, path, &clipDoc, &error);
+    if (ok)
+        ok = io::importClipDocument(ctx.doc, clipDoc, io::ClipImportOptions(), &report, &error);
     if (!ok) {
         QMessageBox::warning(ctx.window, QObject::tr("Import Clip Studio Document"),
             QObject::tr("Could not import %1.\n%2").arg(QFileInfo(path).fileName(), error));
