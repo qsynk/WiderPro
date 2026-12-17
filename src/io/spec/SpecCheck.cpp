@@ -413,6 +413,31 @@ bool nearPalette(const QVector<QRgb> &pal, QRgb c, int tol)
     return false;
 }
 
+// True when c lies (within tol) on the straight RGB segment between two palette colours, which
+// is what anti-aliasing between two swatches produces.
+bool blendOfPalette(const QVector<QRgb> &pal, QRgb c, double tol)
+{
+    if (pal.size() < 2 || pal.size() > 48)
+        return false;
+    const double cr = qRed(c), cg = qGreen(c), cb = qBlue(c);
+    for (int i = 0; i < pal.size(); ++i)
+        for (int j = i + 1; j < pal.size(); ++j) {
+            const double ar = qRed(pal[i]), ag = qGreen(pal[i]), ab = qBlue(pal[i]);
+            const double dr = qRed(pal[j]) - ar, dg = qGreen(pal[j]) - ag, db = qBlue(pal[j]) - ab;
+            const double len2 = dr * dr + dg * dg + db * db;
+            if (len2 <= 0)
+                continue;
+            const double t = ((cr - ar) * dr + (cg - ag) * dg + (cb - ab) * db) / len2;
+            // Near an endpoint the colour is just an off-palette colour, not a blend.
+            if (t < 0.1 || t > 0.9)
+                continue;
+            const double er = ar + t * dr - cr, eg = ag + t * dg - cg, eb = ab + t * db - cb;
+            if (er * er + eg * eg + eb * eb <= tol * tol)
+                return true;
+        }
+    return false;
+}
+
 // Distinct drawings a layer exposes: name -> first frame.
 QVector<QPair<QString, int>> exposedDrawings(const Layer &l)
 {
@@ -468,7 +493,7 @@ void checkPalette(const Scene &scene, const Layer &l, const Drawing &d, int fram
                 continue;
             }
             // Anti-aliased edges carry rounding error from premultiplication.
-            if (nearPalette(pal, key, a == 255 ? 2 : 10)) {
+            if (nearPalette(pal, key, a == 255 ? 2 : 10) || blendOfPalette(pal, key, 3.0)) {
                 lastGood = key;
                 haveGood = true;
             } else {

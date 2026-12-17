@@ -59,6 +59,18 @@ VideoInfo parseFfmpegInfo(const QString &text)
     if (const auto m = sizeRe.match(line); m.hasMatch()) {
         info.size = QSize(m.captured(1).toInt(), m.captured(2).toInt());
     }
+    // ffmpeg autorotates on decode, so a 90/270 degree display matrix swaps the decoded size.
+    {
+        static const QRegularExpression rotRe(
+            QStringLiteral("rotation of\\s*(-?\\d+(?:\\.\\d+)?)"));
+        const int vi = text.indexOf(line);
+        const auto m = rotRe.match(text, vi < 0 ? 0 : vi);
+        if (m.hasMatch() && !info.size.isEmpty()) {
+            const long deg = std::lround(m.captured(1).toDouble());
+            if (((deg % 180) + 180) % 180 == 90)
+                info.size = QSize(info.size.height(), info.size.width());
+        }
+    }
     if (const auto m = fpsRe.match(line); m.hasMatch()) {
         info.fps = m.captured(1).toDouble();
     } else if (const auto t = tbrRe.match(line); t.hasMatch()) {

@@ -5,6 +5,11 @@
 #include "core/Document.h"
 #include "io/spec/SpecCheck.h"
 #include "io/spec/SpecCheckDialog.h"
+#include "tools/inkpaint/FillOps.h"
+
+#include <QFutureWatcher>
+#include <QtConcurrent>
+#include <memory>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -35,6 +40,7 @@ public:
     SpecCheckDialog(Document *doc, bool gate, QWidget *parent)
         : QDialog(parent)
         , m_doc(doc)
+        , m_gate(gate)
     {
         setWindowTitle(tr("Studio Spec Check"));
         resize(760, 460);
@@ -112,8 +118,29 @@ private:
             return;
         }
         Preferences::instance()->setValue(kPrefPreset, m_presets[i].name);
-        const QVector<io::SpecViolation> v = io::checkSpec(m_doc->scene(), m_presets[i]);
+        // The check runs on a worker from a snapshot; a newer run or an edit drops older results.
+        const int generation = ++m_generation;
+        m_summary->setText(tr("Checking..."));
+        const std::shared_ptr<Scene> snap = fillops::snapshotScene(m_doc->scene());
+        const io::SpecPreset preset = m_presets[i];
+        auto *watcher = new QFutureWatcher<QVector<io::SpecViolation>>(this);
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, generation]() {
+            const QVector<io::SpecViolation> v = watcher->result();
+            watcher->deleteLater();
+            if (generation == m_generation)
+                showResult(v);
+        });
+        watcher->setFuture(QtConcurrent::run([snap, preset]() { return io::checkSpec(*snap, preset); }));
+    }
+
+    void showResult(const QVector<io::SpecViolation> &v)
+    {
+        m_tree->clear();
         m_count = int(v.size());
+        if (m_gate && v.isEmpty()) {
+            accept();
+            return;
+        }
         int errors = 0;
         for (const io::SpecViolation &x : v) {
             if (x.severity == io::SpecSeverity::Error)
@@ -146,6 +173,8 @@ private:
     }
 
     Document *m_doc;
+    bool m_gate = false;
+    int m_generation = 0;
     QVector<io::SpecPreset> m_presets;
     QComboBox *m_combo = nullptr;
     QLabel *m_summary = nullptr;
@@ -160,16 +189,9 @@ bool specGateAllows(Document *doc, QWidget *parent)
 {
     if (!doc || !Preferences::instance()->value(kPrefEnabled, false).toBool())
         return true;
-    const QVector<io::SpecPreset> presets = io::loadSpecPresets();
-    if (presets.isEmpty())
+    if (io::loadSpecPresets().isEmpty())
         return true;
-    const QString want = Preferences::instance()->value(kPrefPreset).toString();
-    const io::SpecPreset *p = &presets.first();
-    for (const io::SpecPreset &x : presets)
-        if (x.name == want)
-            p = &x;
-    if (io::checkSpec(doc->scene(), *p).isEmpty())
-        return true;
+    // Gate mode: the dialog checks off the UI thread and closes itself when the cut is clean.
     SpecCheckDialog dlg(doc, true, parent);
     return dlg.exec() == QDialog::Accepted;
 }

@@ -1,5 +1,6 @@
 // File > Import > Video as Reference Layer, and File > New from Movie.
 
+#include <cmath>
 #include "app/CommandRegistry.h"
 #include "app/MainWindow.h"
 #include "app/Preferences.h"
@@ -137,6 +138,15 @@ void runVideoImport(const AppContext &ctx, bool newScene)
     const double fps = sc.fps;
     QObject::connect(doc, &Document::documentReset, job, &io::VideoImportJob::cancel);
     auto *task = new StatusTask(ctx.window, QObject::tr("Importing video..."), [job]() { job->cancel(); });
+    // Estimated frame count for the progress bar (the exact count is only known at the end).
+    {
+        const double rate = newScene || o.sceneFps <= 0 ? std::max(1.0, info.fps) : o.sceneFps;
+        const double endS = o.endSeconds > 0 ? std::min(o.endSeconds, info.duration) : info.duration;
+        const int expected = std::max(1,
+            int(std::ceil(std::max(0.0, endS - o.startSeconds) * rate / std::max(1, o.step))));
+        QObject::connect(job, &io::VideoImportJob::progress, task,
+            [task, expected](int n) { task->setProgress(std::min(n, expected), expected); });
+    }
     QPointer<Document> docGuard(doc);
     QPointer<QMainWindow> window(ctx.window);
     QObject::connect(job, &io::VideoImportJob::finished, ctx.window,

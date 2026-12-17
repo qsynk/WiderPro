@@ -14,6 +14,7 @@
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialog>
+#include <QUuid>
 #include <QDialogButtonBox>
 #include <QDateTime>
 #include <QDir>
@@ -258,8 +259,13 @@ public:
     {
         if (!m_doc->filePath().isEmpty() && !m_doc->isModified())
             return m_doc->filePath() + QLatin1Char('@')
-                + QString::number(QFileInfo(m_doc->filePath()).lastModified().toMSecsSinceEpoch());
-        return QStringLiteral("session:") + QString::number(m_doc->editSerial());
+                + QString::number(QFileInfo(m_doc->filePath()).lastModified().toMSecsSinceEpoch())
+                + QLatin1Char('@') + QString::number(QFileInfo(m_doc->filePath()).size());
+        // The serial restarts at 0 on every launch, so it is only meaningful together with a
+        // per-process nonce: an unsaved or modified document never resumes across restarts.
+        static const QString nonce = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        return QStringLiteral("session:") + nonce + QLatin1Char(':') + m_doc->filePath()
+            + QLatin1Char(':') + QString::number(m_doc->editSerial());
     }
 
     void accept() override

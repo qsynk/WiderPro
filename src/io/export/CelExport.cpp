@@ -267,15 +267,42 @@ bool exportCels(const Scene &scene, const CelExportOptions &o, const QString &di
     }
 
     // Timing: one CSV for the whole cut and, in the PaintMan layout, one per layer.
+    // One row per exposure (hold) so the CSV reconstructs the full timing, including later
+    // re-exposures of a drawing that is exported only once in ByDrawing mode.
+    const int tlast = std::clamp(o.to < 0 ? scene.frameCount - 1 : o.to, 0, scene.frameCount - 1);
+    const int tfirst = std::clamp(o.from, 0, tlast);
     auto csvFor = [&](Uid only) {
         QByteArray csv = "layer,drawing,frame,length,file\n";
-        for (const CelPlan &c : plan) {
-            if (only && c.layer != only)
+        QSet<Uid> doneLayers;
+        for (const CelPlan &pc : plan) {
+            if ((only && pc.layer != only) || doneLayers.contains(pc.layer))
                 continue;
-            csv += (csvField(c.layerName) + QLatin1Char(',') + csvField(c.drawing) + QLatin1Char(',')
-                + QString::number(c.firstFrame + 1) + QLatin1Char(',') + QString::number(c.length)
-                + QLatin1Char(',') + csvField(c.relPath) + QLatin1Char('\n'))
-                       .toUtf8();
+            doneLayers.insert(pc.layer);
+            const Layer *l = scene.findLayer(pc.layer);
+            if (!l)
+                continue;
+            QString prev;
+            for (int f = tfirst; f <= tlast; ++f) {
+                const QString name = l->drawingNameAt(f);
+                const bool newHold = name != prev;
+                prev = name;
+                if (!newHold || name.isEmpty() || !l->findDrawing(name))
+                    continue;
+                QString file;
+                for (const CelPlan &c : plan)
+                    if (c.layer == pc.layer
+                        && (o.naming == CelNaming::ByDrawing ? c.drawing == name : c.firstFrame == f)) {
+                        file = c.relPath;
+                        break;
+                    }
+                int len = 1;
+                while (f + len <= tlast && l->drawingNameAt(f + len) == name)
+                    ++len;
+                csv += (csvField(pc.layerName) + QLatin1Char(',') + csvField(name) + QLatin1Char(',')
+                    + QString::number(f + 1) + QLatin1Char(',') + QString::number(len)
+                    + QLatin1Char(',') + csvField(file) + QLatin1Char('\n'))
+                           .toUtf8();
+            }
         }
         return csv;
     };

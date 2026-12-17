@@ -213,6 +213,20 @@ bool writeReviewPackage(const Scene &scene, const ReviewOptions &o, const Progre
     }
     if (!QDir().mkpath(dir))
         return fail(tr("Could not create the output folder."));
+    // Never destroy a returned (reviewer-edited) review.json: keep it under a numbered name.
+    if (!zip) {
+        const QString existing = QDir(dir).filePath(QStringLiteral("review.json"));
+        if (QFileInfo::exists(existing)) {
+            QString backup;
+            for (int i = 1; i < 10000; ++i) {
+                backup = QDir(dir).filePath(QStringLiteral("review.previous-%1.json").arg(i));
+                if (!QFileInfo::exists(backup))
+                    break;
+            }
+            if (!QFile::rename(existing, backup))
+                return fail(tr("Could not keep the existing review.json."));
+        }
+    }
     const QDir root(dir);
 
     const int frames = std::max(1, scene.frameCount);
@@ -467,7 +481,7 @@ ReviewApplyResult applyReview(Document *doc, const ReviewFile &review)
         marks.push_back({ l->uid, name });
     };
     for (const ReviewRetake &r : cut->retakes) {
-        if (r.frame >= 0) {
+        if (r.frame >= 0 && (r.layer.isEmpty() || r.drawing.isEmpty())) {
             for (const Layer *l : scene.drawingLayers()) {
                 if (l->draft)
                     continue;

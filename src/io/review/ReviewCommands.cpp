@@ -134,7 +134,14 @@ void runReviewPackage(const AppContext &ctx)
                                 "spec-report.txt.")
                         .arg(result->violations.size()));
         }
+        thread->disconnect(window ? window.data() : nullptr);
         thread->deleteLater();
+    });
+    // Never let the window (or the app) go away under a running writer.
+    QObject::connect(ctx.window, &QObject::destroyed, thread, [thread, cancel]() {
+        cancel->store(true);
+        thread->wait();
+        delete thread;
     });
     thread->start();
 }

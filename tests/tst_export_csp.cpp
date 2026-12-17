@@ -619,16 +619,18 @@ private slots:
         Drawing d = *a->findDrawing("1");
         d.layer(ArtLayer::Colour).bitmap.image = filled(20, 20, qRgb(0, 0, 255));
         doc.setDrawing(a->uid, d, "recolour");
+        // Also scribble over the live image in place: a snapshot sharing pixel data would see it.
+        const_cast<Drawing *>(a->findDrawing("1"))->layer(ArtLayer::Colour).bitmap.image.fill(qRgb(0, 255, 0));
         QSignalSpy progress(&job, &io::ExportJob::progress);
         QSignalSpy finished(&job, &io::ExportJob::finished);
         job.start();
         QVERIFY(finished.wait(30000));
         QCOMPARE(finished.first().at(0).toBool(), true);
-        QVERIFY(!job.isRunning() || true);
+        QVERIFY(!job.isRunning());
         QVERIFY(progress.size() >= 1);
         QCOMPARE(filesIn(dir.path()).size(), 4);
         QCOMPARE(pixel(QImage(dir.filePath("job_0002.png")), 20, 15), qRgb(200, 50, 50));
-        QCOMPARE(pixel(Renderer::renderFrame(doc.scene(), 1), 20, 15), qRgb(0, 0, 255));
+        QCOMPARE(pixel(Renderer::renderFrame(doc.scene(), 1), 20, 15), qRgb(0, 255, 0)); // live edits stay live
     }
 
     void backgroundJobCancel()
@@ -787,8 +789,9 @@ private slots:
         QCOMPARE(pixel(Renderer::renderFrame(doc.scene(), 0), 50, 30), qRgb(255, 255, 255));
         doc.modifyLayer(l->uid, "t", [](Layer &x) { x.draft = false; });
         QVERIFY(nearRgb(pixel(Renderer::renderFrame(doc.scene(), 0), 50, 30), qRgb(255, 0, 0), 12));
-        // Undo removes the layer again.
+        // Undo reverts the draft toggle made above, then the import itself (one step).
         doc.undoStack()->undo();
+        QVERIFY(doc.scene().findLayer(l->uid));
         doc.undoStack()->undo();
         QVERIFY(!doc.scene().findLayer(l->uid));
     }
@@ -939,8 +942,126 @@ private slots:
         job2.cancel();
         job2.start();
         QVERIFY(finished2.wait(30000));
-        QVERIFY(job2.result().cancelled || job2.result().ok());
-        QVERIFY(!job2.result().cancelled || job2.result().frames.isEmpty());
+        QVERIFY(job2.result().cancelled);
+        QVERIFY(job2.result().frames.isEmpty());
+    }
+
+    // ---- review fixes -----------------------------------------------------------------
+
+    void ffmpegInfoRotatedVideoSwapsSize()
+    {
+        const io::VideoInfo a = io::parseFfmpegInfo(
+            "  Duration: 00:00:01.00, start: 0.0\n  Stream #0:0: Video: h264, yuv420p, 64x48, 10 fps, "
+            "10 tbr\n    Side data:\n      displaymatrix: rotation of 90.00 degrees\n");
+        QVERIFY(a.ok);
+        QCOMPARE(a.size, QSize(48, 64));
+        const io::VideoInfo b = io::parseFfmpegInfo(
+            "  Duration: 00:00:01.00, start: 0.0\n  Stream #0:0: Video: h264, yuv420p, 64x48, 10 fps, "
+            "10 tbr\n    Side data:\n      displaymatrix: rotation of -180.00 degrees\n");
+        QCOMPARE(b.size, QSize(64, 48));
+    }
+
+    void tgaLargeRoundTrip()
+    {
+        QImage img(20000, 2, QImage::Format_ARGB32);
+        img.fill(qRgba(10, 20, 30, 255));
+        img.setPixel(19999, 1, qRgba(200, 100, 50, 255));
+        QString err;
+        const QImage back = io::decodeTga(io::encodeTga(img, true), &err);
+        QVERIFY2(!back.isNull(), qPrintable(err));
+        QCOMPARE(back.size(), img.size());
+        QCOMPARE(pixel(back, 19999, 1), qRgb(200, 100, 50));
+    }
+
+    void celCsvKeepsReExposures()
+    {
+        Document doc;
+        resetDoc(doc, 40, 30, 6);
+        addCelLayer(doc, "A", { "1", "1", "2", "2", "1", "1" });
+        QTemporaryDir dir;
+        io::CelExportOptions o; // ByDrawing, CSV on, XDTS off
+        QString err;
+        QVERIFY2(io::exportCels(doc.scene(), o, dir.path(), {}, nullptr, &err), qPrintable(err));
+        QFile f(dir.filePath("timing.csv"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QStringList lines = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+        QCOMPARE(lines.size(), 4); // header + 3 exposures
+        QVERIFY(lines[1].startsWith("A,1,1,2,"));
+        QVERIFY(lines[2].startsWith("A,2,3,2,"));
+        QVERIFY(lines[3].startsWith("A,1,5,2,"));
+        // The re-exposure points at the single file written for drawing 1.
+        QCOMPARE(lines[3].section(',', 4), lines[1].section(',', 4));
+    }
+
+    void reviewGeneratedRetakesDoNotOverMark()
+    {
+        Document doc;
+        resetDoc(doc, 40, 30, 6);
+        Layer *a = addCelLayer(doc, "A", { "1", "1", "2", "2", "3", "3" });
+        Layer *b = addCelLayer(doc, "B", { "1", "1", "1", "1", "1", "1" });
+        doc.setDrawingRetake(a->uid, "2", true, 1);
+        QTemporaryDir dir;
+        io::ReviewOptions o;
+        o.path = dir.filePath("pkg");
+        o.lineTest = io::LineTestKind::None;
+        QVERIFY(io::writeReviewPackage(doc.scene(), o, {}, nullptr));
+        const io::ReviewFile rf = io::loadReviewFile(dir.filePath("pkg/review.json"));
+        QVERIFY(rf.ok);
+        io::applyReview(&doc, rf);
+        QVERIFY(a->findDrawing("2")->retake);
+        QVERIFY(!a->findDrawing("1")->retake);
+        QVERIFY(!a->findDrawing("3")->retake);
+        QVERIFY(!b->findDrawing("1")->retake);
+    }
+
+    void reviewRegenerateKeepsReturnedReview()
+    {
+        Document doc;
+        resetDoc(doc, 40, 30, 4);
+        addCelLayer(doc, "A", { "1", "2", "2", "3" });
+        QTemporaryDir dir;
+        io::ReviewOptions o;
+        o.path = dir.filePath("pkg");
+        o.lineTest = io::LineTestKind::None;
+        QVERIFY(io::writeReviewPackage(doc.scene(), o, {}, nullptr));
+        QFile f(dir.filePath("pkg/review.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("{\"reviewer\":\"precious\"}");
+        f.close();
+        QVERIFY(io::writeReviewPackage(doc.scene(), o, {}, nullptr));
+        QFile kept(dir.filePath("pkg/review.previous-1.json"));
+        QVERIFY(kept.open(QIODevice::ReadOnly));
+        QVERIFY(kept.readAll().contains("precious"));
+        QVERIFY(io::loadReviewFile(dir.filePath("pkg/review.json")).ok);
+    }
+
+    void specPaletteAllowsAntiAliasBlend()
+    {
+        Document doc;
+        resetDoc(doc, 40, 30, 2);
+        const auto &sw = doc.scene().palettes.palettes[0].swatches;
+        QVERIFY(sw.size() >= 2);
+        const QColor c0 = sw[0].color, c1 = sw[1].color;
+        Layer *l = addCelLayer(doc, "L", { "1" }, c0.rgb(), 10);
+        Drawing d = *l->findDrawing("1");
+        QImage &im = d.layer(ArtLayer::Colour).bitmap.image;
+        im = im.convertToFormat(QImage::Format_ARGB32);
+        const QRgb mid = qRgb((c0.red() + c1.red()) / 2, (c0.green() + c1.green()) / 2,
+            (c0.blue() + c1.blue()) / 2);
+        for (int x = 0; x < 6; ++x)
+            for (int y = 0; y < 6; ++y)
+                im.setPixel(x, y, mid);
+        doc.setDrawing(l->uid, d, "t");
+        io::SpecPreset p;
+        p.name = "t";
+        p.paletteOnly = true;
+        QVERIFY(io::checkSpec(doc.scene(), p).isEmpty());
+        // A colour that is far from every swatch pair is still reported.
+        for (int x = 0; x < 6; ++x)
+            for (int y = 0; y < 6; ++y)
+                im.setPixel(x, y, qRgb(1, 2, 3));
+        doc.setDrawing(l->uid, d, "t2");
+        QCOMPARE(io::checkSpec(doc.scene(), p).size(), 1);
     }
 
     // ---- G184 review package --------------------------------------------------------

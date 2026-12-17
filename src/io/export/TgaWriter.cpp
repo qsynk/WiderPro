@@ -63,7 +63,8 @@ void rleRow(const QByteArray &row, int width, int bpp, QByteArray &out)
 
 QByteArray encodeTga(const QImage &image, bool rle, bool withAlpha)
 {
-    if (image.isNull() || image.width() > 65535 || image.height() > 65535)
+    if (image.isNull() || image.width() > 65535 || image.height() > 65535
+        || qint64(image.width()) * image.height() > (qint64(1) << 28))
         return {};
     const QImage img = image.convertToFormat(QImage::Format_ARGB32); // Straight alpha
     const int w = img.width(), h = img.height();
@@ -130,7 +131,7 @@ QImage decodeTga(const QByteArray &data, QString *error)
     const int bits = b[16], desc = b[17];
     if ((type != 2 && type != 10) || (bits != 24 && bits != 32))
         return fail("Unsupported TGA type (only 24/32-bit true colour).");
-    if (w <= 0 || h <= 0 || w > 16384 || h > 16384)
+    if (w <= 0 || h <= 0 || w > 65535 || h > 65535 || qint64(w) * h > (qint64(1) << 28))
         return fail("The TGA image size is not supported.");
     const qint64 cmapBytes = cmapType ? qint64(cmapLen) * ((cmapBits + 7) / 8) : 0;
     qint64 pos = kTgaHeaderSize + idLen + cmapBytes;
