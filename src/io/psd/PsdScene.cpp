@@ -1,3 +1,4 @@
+#include "render/LayerBlend.h"
 #include "io/psd/PsdScene.h"
 
 #include "core/Document.h"
@@ -110,9 +111,17 @@ void paintNodes(QPainter &p, const std::vector<Node> &nodes, const QPoint &origi
         } else if (n.l && !n.l->image.isNull()) {
             p.save();
             p.setOpacity(op);
-            p.setCompositionMode(toCompositionMode(blendModeFromPsdKey(n.l->blendKey)));
-            p.drawImage(n.l->pos - origin,
-                n.l->image.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+            const auto mode = blendModeFromPsdKey(n.l->blendKey);
+            if (mode > BlendMode::Add) {
+                QImage src(p.device()->width(), p.device()->height(), QImage::Format_ARGB32_Premultiplied);
+                src.fill(Qt::transparent);
+                QPainter(&src).drawImage(n.l->pos - origin, n.l->image);
+                compositeLayer(p, std::move(src), mode);
+            } else {
+                p.setCompositionMode(toCompositionMode(mode));
+                p.drawImage(n.l->pos - origin,
+                    n.l->image.convertToFormat(QImage::Format_ARGB32_Premultiplied));
+            }
             p.restore();
         }
     }
@@ -265,6 +274,34 @@ int visibleChildCount(const Node &n)
 
 BlendMode blendModeFromPsdKey(const QByteArray &key)
 {
+    if (key == "lbrn")
+        return BlendMode::LinearBurn;
+    if (key == "fsub")
+        return BlendMode::Subtract;
+    if (key == "fdiv")
+        return BlendMode::Divide;
+    if (key == "vLit")
+        return BlendMode::VividLight;
+    if (key == "lLit")
+        return BlendMode::LinearLight;
+    if (key == "pLit")
+        return BlendMode::PinLight;
+    if (key == "hMix")
+        return BlendMode::HardMix;
+    if (key == "hue ")
+        return BlendMode::Hue;
+    if (key == "sat ")
+        return BlendMode::Saturation;
+    if (key == "colr")
+        return BlendMode::Color;
+    if (key == "lum ")
+        return BlendMode::Brightness;
+    if (key == "dkCl")
+        return BlendMode::DarkerColor;
+    if (key == "lgCl")
+        return BlendMode::LighterColor;
+    if (key == "pass")
+        return BlendMode::PassThrough;
     if (key == "mul ")
         return BlendMode::Multiply;
     if (key == "scrn")
@@ -295,6 +332,38 @@ BlendMode blendModeFromPsdKey(const QByteArray &key)
 QByteArray psdKeyFromBlendMode(BlendMode mode)
 {
     switch (mode) {
+    case BlendMode::LinearBurn:
+        return "lbrn";
+    case BlendMode::Subtract:
+        return "fsub";
+    case BlendMode::Divide:
+        return "fdiv";
+    case BlendMode::VividLight:
+        return "vLit";
+    case BlendMode::LinearLight:
+        return "lLit";
+    case BlendMode::PinLight:
+        return "pLit";
+    case BlendMode::HardMix:
+        return "hMix";
+    case BlendMode::Hue:
+        return "hue ";
+    case BlendMode::Saturation:
+        return "sat ";
+    case BlendMode::Color:
+        return "colr";
+    case BlendMode::Brightness:
+        return "lum ";
+    case BlendMode::DarkerColor:
+        return "dkCl";
+    case BlendMode::LighterColor:
+        return "lgCl";
+    case BlendMode::PassThrough:
+        return "pass";
+    case BlendMode::AddGlow:
+        return "lddg";
+    case BlendMode::GlowDodge:
+        return "div ";
     case BlendMode::Multiply:
         return "mul ";
     case BlendMode::Screen:
@@ -488,6 +557,10 @@ void emitLayer(const Scene &scene, const Layer &layer, int frame, double scale,
             style.colorOverride = &overrides;
         Renderer::drawCel(p, layer, *d, scene.palettes, style, true);
         p.end();
+        if (layer.monochrome) {
+            img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            thresholdMonochrome(img);
+        }
         // The file format here has no layer masks: bake the mask into the pixels.
         Renderer::applyLayerMask(img, layer, frame, scene.cameraToOutput(frame, scale));
         QPoint tl;

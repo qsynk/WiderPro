@@ -498,6 +498,8 @@ private slots:
         QTest::newRow("current multiply") << 0 << int(BlendMode::Multiply);
         QTest::newRow("above multiply") << 1 << int(BlendMode::Multiply);
         QTest::newRow("above screen") << 1 << int(BlendMode::Screen);
+        QTest::newRow("current hue") << 0 << int(BlendMode::Hue);
+        QTest::newRow("above subtract") << 1 << int(BlendMode::Subtract);
     }
 
     void blendModesAboveTheCurrentLayerRenderCorrectly()

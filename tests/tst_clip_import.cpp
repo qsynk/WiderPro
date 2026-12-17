@@ -369,7 +369,9 @@ private slots:
         QVERIFY(exact);
         QCOMPARE(io::clip::blendModeFromClip(8), int(BlendMode::Screen));
         QCOMPARE(io::clip::blendModeFromClip(14), int(BlendMode::Overlay));
-        QCOMPARE(io::clip::blendModeFromClip(22, &exact), int(BlendMode::Normal)); // Hue
+        QCOMPARE(io::clip::blendModeFromClip(22, &exact), int(BlendMode::Hue));
+        QVERIFY(exact);
+        QCOMPARE(io::clip::blendModeFromClip(999, &exact), int(BlendMode::Normal));
         QVERIFY(!exact);
     }
 

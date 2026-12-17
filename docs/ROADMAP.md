@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 56 | 37 | 5 |
+| Medium | 98 | 55 | 30 | 13 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 86 | 70 | 50 |
+| All | 206 | 85 | 63 | 58 |
 
 ### High priority (47)
 
@@ -152,10 +152,14 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 
 ### Medium priority (98)
 
+The first Medium package covers layers (G6, G91–G94, G97, G100 and G106).
+Next up are canvas and project files, starting with linked images and PSD
+files (G7). G75 and G199 remain deferred.
+
 | Id | Feature | From | Now | Notes |
 |---|---|---|---|---|
 | G5 | Draft layer flag | CSP | ✅ | Per-layer draft flag: shown while working, left out of exports; the wand ignores draft layers. |
-| G6 | About 15 more blend modes: Linear burn, Subtract, Divide, Glow dodge, Add (glow), Vivid, Linear and Pin light, Hard mix, Hue, Saturation, Colour, Brightness, Darker and Lighter colour | CSP | 🔶 | 13 blend modes exist; about 15 more are missing, including the non-separable HSL modes. |
+| G6 | About 15 more blend modes: Linear burn, Subtract, Divide, Glow dodge, Add (glow), Vivid, Linear and Pin light, Hard mix, Hue, Saturation, Colour, Brightness, Darker and Lighter colour | CSP | ✅ | 28 drawing blend modes in Layers and Layer Properties. Extended modes use premultiplied compositing with non-separable hue, saturation, colour and brightness. PSD keys round-trip where available. Glow Dodge and Add (Glow) export as Colour Dodge and Linear Dodge. |
 | G7 | File object layer (links an external PSD or image and reloads it) | CSP | ⬜ | Start from the image and PSD import code, plus project save and load. |
 | G13 | Quick mask, selection pen and erase selection | CSP | ⬜ | Start from the pixel selection mask and the erase operations. |
 | G15 | Liquify (push, pinch, expand, twirl) | CSP | ⬜ | Start from the brush dab and smudge engine for displacement. |
@@ -186,22 +190,22 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G75 | iPad and Android versions with cloud sync | CSP | ⬜ | Start from the project package format as the sync unit. |
 | G84 | SVG export of vector art | CSP | ⬜ | Start from the vector stroke and fill model and the export writers. |
 | G90 | Merge visible to new layer (keeps the sources) | CSP | ✅ | Merge Visible to New Layer keeps the sources (`merge::mergeVisibleToNewLayer`). |
-| G91 | Transfer to lower layer | CSP | ⬜ | Start from the move-layer and undo pattern, copying art content between layers. |
-| G92 | Select the layer above or below by shortcut | CSP | 🔶 | Up/Down steps through layers only while the timeline has focus; no global shortcut. |
-| G93 | Rasterize vector art in place | CSP | 🔶 | Art-mode flag exists; vector strokes are not rasterised in place. |
-| G94 | Pass-through blend mode for groups | CSP | 🔶 | Group blend modes exist, but groups always composite in isolation; no pass-through. |
+| G91 | Transfer to lower layer | CSP | ✅ | Layer > Transfer to Lower Layer composites the exposed cels into the drawing layer directly below. The source stays selected with its timing intact and its exposed drawings cleared. Unexposed drawings stay untouched. One undo step, with the same raster output as Merge Down. |
+| G92 | Select the layer above or below by shortcut | CSP | ✅ | Ctrl+Up and Ctrl+Down step through timeline rows from the canvas. Collapsed children and filtered shy rows are skipped. Both shortcuts are remappable. |
+| G93 | Rasterize vector art in place | CSP | ✅ | Layer > Rasterize Layer converts fills and strokes to bitmap art at drawing resolution, including unused drawings and unlocked sub-layers. Keeps timing and transforms. An oversized cel cancels the whole operation before any edit. |
+| G94 | Pass-through blend mode for groups | CSP | ✅ | New groups default to Pass Through so child blends and adjustments use the parent backdrop. Choose Normal to isolate them. Group opacity and masks mix the result once. Group effects and clip groups still require isolation. |
 | G95 | Select colour gamut (every pixel of a picked colour, across layers) | CSP | ⬜ | Start from the flood-fill mask and per-channel colour matching. |
 | G96 | Outline selection (stroke inside, on or outside the edge) | CSP | ⬜ | Start from the selection path boolean operations and a path stroker. |
-| G97 | Convert to drawing colour (recolour every bitmap line of a layer) | CSP | 🔶 | Region recolour exists, but there is no layer-wide convert of bitmap lines. |
+| G97 | Convert to drawing colour (recolour every bitmap line of a layer) | CSP | ✅ | Layer > Convert to Drawing Colour recolours bitmap pixels throughout the layer, including unused drawings and unlocked sub-layers, preserving alpha and vector art. |
 | G98 | Change image resolution (resample all art) | CSP | ⬜ | Start from the scene settings undo capture and per-stroke point scaling. |
 | G99 | Change canvas size with an anchor point, and crop to selection | CSP | ⬜ | Start from the scene size dialog and the scene settings undo pattern. |
-| G100 | Monochrome layer expression and aliased pen (no anti-aliasing) | CSP, SAI | 🔶 | Aliased pen exists for brushes; no monochrome layer expression. |
+| G100 | Monochrome layer expression and aliased pen (no anti-aliasing) | CSP, SAI | ✅ | Layer > Monochrome thresholds coverage and brightness to transparent, black or white before effects. The source art stays editable in colour. The brush engine also supports aliased pen tips. |
 | G101 | Fix the current cel while browsing other cels | CSP | ⬜ | Start from the current frame state and the canvas drawing lookup. |
 | G102 | Per-cel light table (pin chosen layers, files or frames as references for one drawing) | CSP | 🔶 | Global light table exists, opacity only; no per-cel pinned references. |
 | G103 | Time stretch a range of cels, and change total frames or fps with retiming | CSP, OpenToonz | 🔶 | Total frames and fps can be changed, and per-cel exposure steps exist; no stretching. |
 | G104 | Several timelines in one file | CSP | ⬜ | Start from the document's single scene, which would become a list. |
 | G105 | Camera path display with field guides on every frame | CSP | 🔶 | Per-layer motion path exists; no camera path or grids on every frame. |
-| G106 | Erase on all layers at once | CSP | 🔶 | Eraser works on the current drawing's art layers only, not all drawings. |
+| G106 | Erase on all layers at once | CSP | ✅ | Eraser > Apply to > All visible layers at this frame. Normal, lasso and segment erasing use each exposed drawing’s transform. Skips locked and hidden layers, respects solo and bitmap alpha locks, and commits one undo step. Use Erase all art layers to include all four art planes. |
 | G129 | Onion skin that shows the neighbouring cut's last and first frames | TVPaint 12.1 | ⬜ | Start from the onion skin drawing code, once there is a multi-cut model. |
 | G130 | Onion skin that ignores peg and camera moves | Callipeg | 🔶 | Onion skins follow peg and camera moves; no option to ignore them. |
 | G131 | Drawing in an empty frame extends the previous exposure | Callipeg | 🔶 | Manual hold exists; no auto-extend when drawing in an empty frame. |

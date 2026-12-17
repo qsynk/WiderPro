@@ -752,16 +752,26 @@ int blendModeFromClip(int composite, bool *exact)
     case 1: m = BM::Darken; break;
     case 2: m = BM::Multiply; break;
     case 3: m = BM::ColorBurn; break;
+    case 4: m = BM::LinearBurn; break;
+    case 5: m = BM::Subtract; break;
     case 7: m = BM::Lighten; break;
     case 8: m = BM::Screen; break;
     case 9: m = BM::ColorDodge; break;
+    case 10: m = BM::GlowDodge; break;
     case 11: m = BM::Add; break;
-    case 12: m = BM::Add; break;
+    case 12: m = BM::AddGlow; break;
     case 14: m = BM::Overlay; break;
     case 15: m = BM::SoftLight; break;
     case 16: m = BM::HardLight; break;
+    case 17: m = BM::VividLight; break;
+    case 18: m = BM::LinearLight; break;
+    case 19: m = BM::PinLight; break;
     case 20: m = BM::Difference; break;
     case 21: m = BM::Exclusion; break;
+    case 22: m = BM::Hue; break;
+    case 23: m = BM::Saturation; break;
+    case 24: m = BM::Color; break;
+    case 25: m = BM::Brightness; break;
     default: ok = false; break;
     }
     if (exact)

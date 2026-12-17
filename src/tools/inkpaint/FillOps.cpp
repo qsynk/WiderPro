@@ -231,6 +231,25 @@ QVector<TargetInfo> rangeTargets(Document &doc, ApplyTo to, bool allowCreate, QS
     Layer *cur = doc.currentLayer();
     const int frame = doc.currentFrame();
 
+    if (to == ApplyTo::VisibleLayers) {
+        const Layer *solo = doc.layer(doc.viewOptions().soloLayer);
+        for (Layer *l : doc.scene().drawingLayers()) {
+            if (!l->isEffectivelyVisible() || l->isEffectivelyLocked()
+                || (solo && !solo->soloIncludes(l)))
+                continue;
+            const Drawing *drawing = l->drawingAt(frame);
+            TargetInfo t;
+            if (!drawing || !makeInfo(doc, *l, drawing->name, l == cur, t))
+                continue;
+            if (const auto *sub = l->subLayer(t.subLayer); sub && (sub->locked || !sub->visible))
+                continue;
+            t.lockAlpha = l->lockAlpha;
+            out.push_back(t);
+        }
+        if (out.isEmpty())
+            return fail(tr("There are no editable drawings at this frame."));
+        return out;
+    }
     if (to == ApplyTo::CellRange) {
         const CellSelection sel = doc.effectiveCellSelection();
         for (Uid uid : sel.layers) {

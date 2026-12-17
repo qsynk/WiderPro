@@ -30,6 +30,7 @@ enum class ApplyTo {
     Current = 0, // The drawing under the playhead
     CellRange = 1, // Every drawing exposed in the timeline's cell selection
     AllDrawings = 2, // Every exposed drawing of the current layer
+    VisibleLayers = 3, // All editable drawing layers at the playhead
 };
 
 // One drawing to process, with what it takes to map and edit it.

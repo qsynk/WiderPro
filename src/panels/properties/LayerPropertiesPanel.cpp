@@ -345,6 +345,10 @@ void LayerPropertiesPanel::refresh()
                 || (!l->tagColor.isValid() && !m_tag->itemData(i).value<QColor>().isValid()))
                 tagIndex = i;
         m_tag->setCurrentIndex(tagIndex);
+        if (l->isContainer() && m_blend->count() == int(BlendMode::PassThrough))
+            m_blend->addItem(blendModeName(BlendMode::PassThrough));
+        else if (!l->isContainer() && m_blend->count() > int(BlendMode::PassThrough))
+            m_blend->removeItem(int(BlendMode::PassThrough));
         m_blend->setCurrentIndex(int(l->blend));
     }
     m_updating = false;
@@ -434,7 +438,8 @@ void LayerPropertiesPanel::setTagColor(const QColor &color)
 void LayerPropertiesPanel::setBlendMode(int index)
 {
     Layer *l = layer();
-    if (!l || index < 0 || index >= blendModeNames().size() || int(l->blend) == index)
+    if (!l || index < 0 || index >= blendModeNames().size() || int(l->blend) == index
+        || (index == int(BlendMode::PassThrough) && !l->isContainer()))
         return;
     editLayer(tr("Set Blend Mode"), [index](Layer &x) { x.blend = BlendMode(index); });
 }

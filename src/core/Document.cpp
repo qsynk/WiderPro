@@ -838,6 +838,9 @@ Layer *Document::addLayer(LayerType type, const QString &name, Uid parentUid, in
         }
     }
     auto layer = std::make_unique<Layer>(type, m_scene->uniqueLayerName(base));
+    // New folders retain the original direct-to-parent drawing behaviour.
+    if (type == LayerType::Group)
+        layer->blend = BlendMode::PassThrough;
     if (parentUid == 0) {
         // Above the current layer, in the same parent.
         Layer *cur = currentLayer();

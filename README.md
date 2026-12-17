@@ -9,6 +9,24 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
 > satsuei effects and generators, PSD/PSB, OpenToonz, XDTS and OpenEXR interchange, and a
 > canvas that stays interactive on 1000+ layer cuts. See `docs/ROADMAP.md`.
 
+## Working with layers
+
+- Press **Ctrl+Up** or **Ctrl+Down** to select an adjacent timeline row.
+  **Alt+Up** and **Alt+Down** move the layer itself.
+- Choose a blend mode in **Layers** or **Layer Properties**. New folders use
+  **Pass Through** so their children can blend with artwork below the folder.
+  Choose **Normal** to keep those blends inside the folder.
+- Right-click a drawing layer for **Monochrome**, **Rasterize Layer**,
+  **Convert to Drawing Colour**, or **Transfer to Lower Layer**. Monochrome
+  is a reversible display and output setting. Rasterizing and recolouring
+  change all drawings in the layer, including unused cels.
+- **Transfer to Lower Layer** bakes the visible result into the lower layer
+  across the timeline. The upper layer keeps its exposure timing so you can
+  immediately draw again. Undo restores both layers in one step.
+- To erase through a stack, choose **Eraser → Apply to → All visible layers
+  at this frame**. The path preview commits on release. Hidden and locked
+  layers are skipped. Edits to a held drawing affect all its exposures.
+
 ## Supported platforms
 
 | Platform | CPU | Package | Built on |

@@ -463,24 +463,15 @@ void LayerTreeModel::renderThumb(Node *node)
     t.empty = !d;
     const double dpr = std::max(1.0, qGuiApp ? qGuiApp->devicePixelRatio() : 1.0);
     const QSize size(int(kThumbWidth * dpr), int(kThumbHeight * dpr));
-    QImage img(size, QImage::Format_ARGB32_Premultiplied);
-    img.setDevicePixelRatio(dpr);
-    img.fill(d ? QColor(250, 250, 248) : QColor(0, 0, 0, 0));
+    QImage img;
     if (d) {
-        QRectF b = d->bounds();
-        for (const auto &[uid, art] : d->subArt)
-            b = b.united(art.bounds());
-        if (!b.isEmpty()) {
-            b.adjust(-4, -4, 4, 4);
-            const double s = std::min(kThumbWidth / b.width(), kThumbHeight / b.height());
-            QPainter p(&img);
-            p.setRenderHint(QPainter::Antialiasing, true);
-            p.translate(kThumbWidth / 2.0, kThumbHeight / 2.0);
-            p.scale(s, s);
-            p.translate(-b.center());
-            Renderer::drawCel(p, *layer, *d, m_doc->scene().palettes, DrawingStyle {});
-        }
+        img = Renderer::renderThumbnail(*layer, *d, m_doc->scene().palettes, size,
+            QColor(250, 250, 248));
+    } else {
+        img = QImage(size, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
     }
+    img.setDevicePixelRatio(dpr);
     t.pixmap = QPixmap::fromImage(img);
 }
 

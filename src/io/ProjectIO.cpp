@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 
+#include <algorithm>
 #include <cmath>
 
 namespace wp::io {
@@ -439,6 +440,10 @@ QJsonObject layerToJson(const Layer &l)
         o["lockAlpha"] = true;
     if (l.reference)
         o["reference"] = true;
+    if (l.type == LayerType::Group)
+        o["explicitGroupBlend"] = true;
+    if (l.monochrome)
+        o["monochrome"] = true;
     if (l.wrapAround) {
         o["wrapAround"] = true;
         if (l.wrapTileWidth > 0 && l.wrapTileHeight > 0) {
@@ -535,7 +540,9 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
     l->locked = o.value("locked").toBool(false);
     l->expanded = o.value("expanded").toBool(true);
     l->shy = o.value("shy").toBool(false);
-    l->blend = BlendMode(std::clamp(o.value("blend").toInt(), 0, int(BlendMode::Add)));
+    const int blend = o.value("blend").toInt();
+    const auto last = l->isContainer() ? BlendMode::PassThrough : BlendMode::LighterColor;
+    l->blend = blend >= 0 && blend <= int(last) ? BlendMode(blend) : BlendMode::Normal;
     if (o.contains("generator")) {
         const QJsonObject go = o.value("generator").toObject();
         l->generator = GeneratorSettings::create(GeneratorSettings::Type(
@@ -562,6 +569,7 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
         c.date = QDate::fromString(co.value("date").toString(), Qt::ISODate);
         l->correction = c;
     }
+    l->monochrome = l->isDrawingLayer() && o.value("monochrome").toBool();
     l->wrapAround = o.value("wrapAround").toBool(false);
     l->wrapTileWidth = std::clamp(o.value("wrapTileWidth").toInt(0), 0, 16384);
     l->wrapTileHeight = std::clamp(o.value("wrapTileHeight").toInt(0), 0, 16384);
@@ -622,6 +630,15 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
     if (depth < kMaxLayerDepth)
         for (const QJsonValue &v : o.value("children").toArray())
             l->addChild(layerFromJsonAt(v.toObject(), depth + 1));
+    // Old plain groups drew children directly onto the parent backdrop.
+    // Keep that appearance for artwork that depends on blending outside the group.
+    if (l->type == LayerType::Group && !o.contains("explicitGroupBlend")
+        && l->blend == BlendMode::Normal && !l->hasActiveMask() && l->effects.isEmpty()
+        && std::none_of(l->children.begin(), l->children.end(),
+            [](const auto &c) { return c->type == LayerType::Adjustment; })
+        && std::any_of(l->children.begin(), l->children.end(),
+            [](const auto &c) { return c->blend != BlendMode::Normal; }))
+        l->blend = BlendMode::PassThrough;
     return l;
 }
 } // namespace

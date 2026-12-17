@@ -1,5 +1,6 @@
 #include "render/MergeLayers.h"
 
+#include "render/LayerBlend.h"
 #include "render/Renderer.h"
 
 #include <QCoreApplication>
@@ -82,7 +83,7 @@ bool animatedChain(const Layer *l)
 bool hasContainerLook(const Layer *l)
 {
     for (const Layer *p = l->parent; p && p->parent; p = p->parent) {
-        if (p->hasActiveMask() || p->blend != BlendMode::Normal)
+        if (p->hasActiveMask() || !directGroupBlend(*p))
             return true;
         for (const LayerEffect &e : p->effects)
             if (e.enabled)
@@ -131,6 +132,7 @@ struct Combo {
 
 struct Job {
     std::vector<Layer *> sources; // Visible drawing layers that are drawn
+    Layer *transferFrom = nullptr; // Keep the upper layer and clear only its exposed cels.
     Layer *target = nullptr; // Existing target (null = a new layer)
     Uid newParent = 0;
     int newIndex = 0;
@@ -379,6 +381,7 @@ QString run(Document &doc, const Job &job, const Progress &progress)
     if (job.target) {
         const Uid uid = job.target->uid;
         doc.modifyLayer(uid, job.text, [](Layer &l) {
+            l.monochrome = false;
             l.artMode[int(ArtLayer::Line)] = ArtMode::Bitmap;
             l.transform.channel(Channel::Opacity) = AnimatedValue(100);
             l.effects.clear();
@@ -390,7 +393,21 @@ QString run(Document &doc, const Job &job, const Progress &progress)
         for (Layer *r : job.remove)
             if (r != job.target)
                 doc.removeLayer(r->uid);
-        doc.setCurrentLayer(uid);
+        if (Layer *upper = job.transferFrom) {
+            const std::set<QString> names(upper->exposure.begin(), upper->exposure.end());
+            for (const auto &name : names) {
+                const Drawing *d = upper->findDrawing(name);
+                if (!d || d->isEmpty())
+                    continue;
+                Drawing empty = *d;
+                empty.art = {};
+                empty.subArt.clear();
+                doc.setDrawing(upper->uid, empty, job.text);
+            }
+            doc.setCurrentLayer(upper->uid);
+        } else {
+            doc.setCurrentLayer(uid);
+        }
     } else {
         auto layer = std::make_unique<Layer>(
             LayerType::Drawing, doc.scene().uniqueLayerName(job.newName));
@@ -478,7 +495,7 @@ QVector<Uid> visibleMergeSources(const Document &doc)
     return out;
 }
 
-QString mergeDown(Document &doc, Uid uid, const Progress &progress)
+static QString combineDown(Document &doc, Uid uid, const Progress &progress, bool transfer)
 {
     Layer *upper = doc.layer(uid);
     if (!upper || !upper->isDrawingLayer() || !upper->parent)
@@ -493,9 +510,39 @@ QString mergeDown(Document &doc, Uid uid, const Progress &progress)
     Job job;
     job.sources = { upper, lower };
     job.target = lower;
-    job.remove = { upper };
-    job.text = tr("Merge Down");
+    if (transfer) {
+        // Don't clear content the output renderer deliberately leaves out, or
+        // change the backdrop of another clipped layer in the stack.
+        if (upper->isClipBase() || lower->clipToBelow || lower->lockAlpha)
+            return tr("Unclip the adjacent layers and unlock the lower layer's alpha first.");
+        for (const Layer *layer : job.sources) {
+            for (const SubLayerDef &sub : layer->subLayers)
+                if (sub.locked || !sub.visible || sub.role == SubLayerDef::Role::Notes
+                    || sub.role == SubLayerDef::Role::Rough)
+                    return tr("Transfer requires visible, unlocked sub-layers included in output.");
+        }
+        if (std::none_of(upper->exposure.cbegin(), upper->exposure.cend(), [upper](const QString &n) {
+                const Drawing *d = upper->findDrawing(n);
+                return d && !d->isEmpty();
+            }))
+            return tr("The upper layer has no exposed artwork to transfer.");
+        job.transferFrom = upper;
+        job.text = tr("Transfer to Lower Layer");
+    } else {
+        job.remove = { upper };
+        job.text = tr("Merge Down");
+    }
     return run(doc, job, progress);
+}
+
+QString mergeDown(Document &doc, Uid uid, const Progress &progress)
+{
+    return combineDown(doc, uid, progress, false);
+}
+
+QString transferDown(Document &doc, Uid uid, const Progress &progress)
+{
+    return combineDown(doc, uid, progress, true);
 }
 
 QString mergeSelected(Document &doc, const QVector<Uid> &uids, const Progress &progress)

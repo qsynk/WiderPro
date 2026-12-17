@@ -1,3 +1,4 @@
+#include "render/LayerBlend.h"
 #include "canvas/CanvasView.h"
 #include "core/EffectParams.h"
 
@@ -353,7 +354,7 @@ bool CanvasView::canSplitAround(const Layer *layer) const
     if (m_doc->scene().root && treeReadsOtherLayers(*m_doc->scene().root))
         return false;
     for (const Layer *p = layer->parent; p; p = p->parent)
-        if (p->blend != BlendMode::Normal || p->hasActiveMask() || p->clipToBelow
+        if (!directGroupBlend(*p) || isolatesChildBlends(*p) || p->hasActiveMask() || p->clipToBelow
             || p->isClipBase()
             || std::any_of(p->effects.begin(), p->effects.end(),
                 [](const LayerEffect &e) { return e.enabled; }))
@@ -371,7 +372,7 @@ bool CanvasView::canSplitAround(const Layer *layer) const
     // below instead, so the view cannot be split.
     auto blendsWithBackdrop = [](const Layer *l) {
         for (; l; l = l->parent)
-            if (l->blend != BlendMode::Normal)
+            if (!directGroupBlend(*l))
                 return true;
         return false;
     };

@@ -63,12 +63,6 @@ void runMerge(const AppContext &c, const std::function<QString(const wp::merge::
     report(c, error, QObject::tr("Layers merged."));
 }
 
-bool drawingCurrent(const AppContext &c)
-{
-    const wp::Layer *l = c.doc ? c.doc->currentLayer() : nullptr;
-    return l && l->isDrawingLayer();
-}
-
 bool canMergeDown(const AppContext &c)
 {
     const wp::Layer *l = c.doc ? c.doc->currentLayer() : nullptr;
@@ -90,6 +84,15 @@ bool hasCorrections(const AppContext &c)
 }
 
 } // namespace
+
+WP_REGISTER_COMMAND({ "layer.transferDown", QT_TRANSLATE_NOOP("wp::Commands", "Transfer to Lower Layer"),
+    "Layer", 332, {},
+    [](const AppContext &c) {
+        runMerge(c, [&](const wp::merge::Progress &p) {
+            return wp::merge::transferDown(*c.doc, c.doc->currentLayerUid(), p);
+        });
+    },
+    canMergeDown })
 
 WP_REGISTER_COMMAND({ "layer.mergeDown", QT_TRANSLATE_NOOP("wp::Commands", "Merge Down"),
     "Layer/Merge", 600, "Ctrl+Alt+E",

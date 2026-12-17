@@ -33,7 +33,7 @@ public:
         int eraseOnly = 0; // eraseops::Filter::Only: All / Current colour / Lines / Areas
         int eraseMode = 0; // 0 Normal, 1 Lasso, 2 Segment
         int tolerance = 40; // Bitmap colour tolerance for "Current colour" (0..255)
-        int applyTo = 0; // fillops::ApplyTo: current drawing, cell selection range, all drawings
+        int applyTo = 0; // fillops::ApplyTo
     };
     enum Mode {
         Normal = 0,
@@ -103,6 +103,11 @@ private:
         bool filtered = false; // Bitmap dabs obey the selective filter (else all pixels)
     };
     QVector<Sweep> m_sweeps;
+    bool acrossLayers() const;
+    bool eraseAcrossLayers(int mode, const QVector<ToolEvent> &events);
+    QVector<ToolEvent> m_layerStroke;
+    quint64 m_layerSerial = 0;
+    int m_layerFrame = 0;
     // With a sub-layer selected (and "all art layers" off) the sub-layer's own
     // art/mode is the target, not the art layer it is anchored to.
     bool onSubLayer() const { return !m_settings.allArtLayers && m_edit.subLayer() != 0; }

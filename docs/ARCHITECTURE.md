@@ -141,6 +141,24 @@ under it. Both are changed only through `Document::modifyLayer` (undoable); the
 commands live in `app/LayerSettingsCommands.cpp` (`layer.addMask`,
 `layer.editMask`, `layer.invertMask`, `layer.clipToBelow`, ...).
 
+## Layer compositing and art conversion
+
+* Keep existing numeric `BlendMode` values stable in project files. The first
+  13 modes use Qt composition. `render/LayerBlend` combines the extended modes
+  with the destination image, accounting for both alpha values and opacity.
+  It also thresholds monochrome art before effects without modifying the cel.
+* New folders default to Pass Through. A Normal group with child blends uses
+  its own surface. Pass Through lets children see the parent backdrop. A mask
+  or reduced opacity mixes the before and after images once. Effects on the
+  group itself and clip groups use isolated surfaces. The canvas must keep composited groups together.
+* `app/LayerArtCommands` prepares all drawings before converting art in a
+  single undo macro. `merge::transferDown` reuses the timing-aware merge
+  renderer and empties the upper layer’s exposed drawings in the same macro.
+* `fillops::ApplyTo::VisibleLayers` collects editable drawings at the playhead.
+  The eraser previews its path and applies it in drawing-local coordinates on
+  release. This also works when the active cell is empty.
+* Exercise these paths with `tst_layer_art`, `tst_canvas` and `tst_clip_import`.
+
 ## Merging, selection layers and correction layers
 
 * **Merge** (`render/MergeLayers.h`, Layer > Merge): renders the source layers

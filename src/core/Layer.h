@@ -89,6 +89,23 @@ enum class BlendMode {
     Difference,
     Exclusion,
     Add,
+    // Stored by numeric value in .wpro. Append new modes after existing ones.
+    LinearBurn,
+    Subtract,
+    Divide,
+    GlowDodge,
+    AddGlow,
+    VividLight,
+    LinearLight,
+    PinLight,
+    HardMix,
+    Hue,
+    Saturation,
+    Color,
+    Brightness,
+    DarkerColor,
+    LighterColor,
+    PassThrough,
 };
 QPainter::CompositionMode toCompositionMode(BlendMode mode);
 QString blendModeName(BlendMode mode);
@@ -248,6 +265,7 @@ public:
     bool selectionOutside = false; // The saved selection also covers everything outside its bitmap
     // Director correction layer (G182); null = an ordinary layer.
     std::optional<CorrectionInfo> correction;
+    bool monochrome = false; // Threshold the rendered cel before effects, preserving the artwork.
     // Wrap-around canvas (G159): the layer's bitmap is shown tiled around
     // itself on the canvas and bitmap edits that cross a tile edge wrap to the
     // opposite side. The tile is wrapTileWidth x wrapTileHeight drawing units

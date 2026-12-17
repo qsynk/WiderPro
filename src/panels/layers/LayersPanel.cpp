@@ -2,6 +2,7 @@
 #include "widgets/KeyUtil.h"
 #include "panels/layers/LayersPanel.h"
 
+#include "app/CommandRegistry.h"
 #include "app/Theme.h"
 #include "panels/layers/LayerTreeModel.h"
 #include "panels/layers/SubLayersWidget.h"
@@ -16,6 +17,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMainWindow>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -682,6 +684,10 @@ void LayersPanel::syncFooter()
         m_opacity->setValue(l->transform.opacityAt(m_doc->currentFrame()) * 100.0);
     }
     QSignalBlocker b2(m_blend);
+    if (l->isContainer() && m_blend->count() == int(BlendMode::PassThrough))
+        m_blend->addItem(blendModeName(BlendMode::PassThrough));
+    else if (!l->isContainer() && m_blend->count() > int(BlendMode::PassThrough))
+        m_blend->removeItem(int(BlendMode::PassThrough));
     m_blend->setCurrentIndex(int(l->blend));
 }
 
@@ -741,7 +747,8 @@ void LayersPanel::setLayerOpacity(double percent)
 void LayersPanel::setLayerBlend(int blendIndex)
 {
     Layer *l = m_doc ? m_doc->currentLayer() : nullptr;
-    if (!l || blendIndex < 0 || blendIndex >= blendModeNames().size() || int(l->blend) == blendIndex)
+    if (!l || blendIndex < 0 || blendIndex >= blendModeNames().size() || int(l->blend) == blendIndex
+        || (blendIndex == int(BlendMode::PassThrough) && !l->isContainer()))
         return;
     const BlendMode mode = BlendMode(blendIndex);
     m_doc->modifyLayer(l->uid, tr("Set Blend Mode"), [mode](Layer &x) { x.blend = mode; });
@@ -819,7 +826,27 @@ void LayersPanel::showContextMenu(const QPoint &pos)
         }
 
         if (l->isDrawingLayer()) {
-            QMenu *art = menu.addMenu(tr("Convert Art Layer"));
+            AppContext ctx;
+            ctx.doc = m_doc;
+            ctx.window = qobject_cast<QMainWindow *>(window());
+            for (const auto &cmd : CommandRegistry::commands()) {
+                if (cmd.id != QLatin1String("layer.rasterize")
+                    && cmd.id != QLatin1String("layer.convertToDrawingColor")
+                    && cmd.id != QLatin1String("layer.transferDown")
+                    && cmd.id != QLatin1String("layer.monochrome"))
+                    continue;
+                QAction *action = menu.addAction(QCoreApplication::translate("wp::Commands", cmd.text));
+                action->setEnabled(!cmd.enabled || cmd.enabled(ctx));
+                if (cmd.checked) {
+                    action->setCheckable(true);
+                    action->setChecked(cmd.checked(ctx));
+                }
+                connect(action, &QAction::triggered, this, [ctx, uid, run = cmd.run]() {
+                    if (ctx.doc->currentLayerUid() == uid)
+                        run(ctx);
+                });
+            }
+            QMenu *art = menu.addMenu(tr("Set Art Layer Mode"));
             for (int i = 0; i < kArtLayerCount; ++i) {
                 const ArtLayer layer = ArtLayer(i);
                 QMenu *sub = art->addMenu(artLayerName(layer));

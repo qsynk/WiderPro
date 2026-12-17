@@ -25,6 +25,8 @@ using Progress = std::function<bool(int done, int total)>;
 
 // The given layer onto the drawing layer directly below it (same parent).
 QString mergeDown(Document &doc, Uid layer, const Progress &progress = {});
+// Like mergeDown, but leave the source and its timing ready for new artwork.
+QString transferDown(Document &doc, Uid layer, const Progress &progress = {});
 // The given drawing layers into the lowest of them.
 QString mergeSelected(Document &doc, const QVector<Uid> &layers, const Progress &progress = {});
 // Every visible drawing layer into the lowest of them.

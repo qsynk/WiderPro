@@ -73,6 +73,11 @@ WP_REGISTER_COMMAND({ "layer.lockAlpha", QT_TRANSLATE_NOOP("wp::Commands", "Lock
     [](const wp::AppContext &c) { toggle(c, QObject::tr("Lock Transparent Pixels"), &wp::Layer::lockAlpha); },
     isDrawing, [](const wp::AppContext &c) { const wp::Layer *l = current(c); return l && l->lockAlpha; } })
 
+WP_REGISTER_COMMAND({ "layer.monochrome", QT_TRANSLATE_NOOP("wp::Commands", "Monochrome"),
+    "Layer", 424, {},
+    [](const wp::AppContext &c) { if (isDrawing(c)) toggle(c, QObject::tr("Monochrome"), &wp::Layer::monochrome); },
+    isDrawing, [](const wp::AppContext &c) { const wp::Layer *l = current(c); return l && l->monochrome; } })
+
 WP_REGISTER_COMMAND({ "layer.wrapAround", QT_TRANSLATE_NOOP("wp::Commands", "Wrap-Around Canvas"),
     "Layer", 423, {},
     [](const wp::AppContext &c) { toggle(c, QObject::tr("Wrap-Around Canvas"), &wp::Layer::wrapAround); },

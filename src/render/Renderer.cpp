@@ -1,3 +1,4 @@
+#include "render/LayerBlend.h"
 #include "render/Renderer.h"
 
 #include "core/WrapTile.h"
@@ -827,6 +828,8 @@ QImage Renderer::renderIsolated(
                     options.includeRoughs,
                     isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
         }
+        if (layer.monochrome && !isCheckDrawingMode(options.checkView))
+            thresholdMonochrome(img);
         if (options.checkView == CheckView::Gap)
             markEnclosedGaps(img, true);
         if (options.applyEffects) {
@@ -968,8 +971,7 @@ void Renderer::drawClipGroup(QPainter &p, const Scene &scene, const Layer &paren
         {
             QPainter gp(&group);
             gp.setOpacity(own);
-            gp.setCompositionMode(toCompositionMode(c->blend));
-            gp.drawImage(QPointF(0, 0), img);
+            compositeLayer(gp, std::move(img), c->blend);
         }
         restoreAlpha(group, baseImage);
     }
@@ -980,8 +982,7 @@ void Renderer::drawClipGroup(QPainter &p, const Scene &scene, const Layer &paren
     p.save();
     p.resetTransform();
     p.setOpacity(p.opacity() * opacity);
-    p.setCompositionMode(toCompositionMode(base.blend));
-    p.drawImage(QPointF(0, 0), group);
+    compositeLayer(p, std::move(group), base.blend);
     p.restore();
 }
 
@@ -1040,14 +1041,13 @@ void Renderer::drawGenerator(QPainter &p, const Scene &scene, const Layer &layer
         p.restore();
         return;
     }
-    const QImage img = renderIsolated(p, scene, layer, frame, options);
+    QImage img = renderIsolated(p, scene, layer, frame, options);
     if (img.isNull())
         return;
     p.save();
     p.resetTransform();
     p.setOpacity(p.opacity() * opacity);
-    p.setCompositionMode(toCompositionMode(layer.blend));
-    p.drawImage(QPointF(0, 0), img);
+    compositeLayer(p, std::move(img), layer.blend);
     p.restore();
 }
 
@@ -1056,8 +1056,9 @@ void Renderer::drawContainer(QPainter &p, const Scene &scene, const Layer &layer
 {
     // Composited separately when the container has its own effects, blend
     // mode or mask (precomp), or holds adjustment layers.
-    const bool ownComp = layer.hasActiveMask()
-        || (options.applyEffects && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal));
+    const bool pass = layer.blend == BlendMode::PassThrough;
+    const bool ownComp = layer.hasActiveMask() || isolatesChildBlends(layer)
+        || (options.applyEffects && (hasEnabledEffects(layer) || !directGroupBlend(layer)));
     const bool adjust = options.applyEffects && hasActiveAdjustment(layer, options.ignoreVisibility);
     QPaintDevice *device = p.device();
     if ((ownComp || adjust) && !filterReaches(layer, options.filter))
@@ -1066,15 +1067,45 @@ void Renderer::drawContainer(QPainter &p, const Scene &scene, const Layer &layer
         drawChildren(p, scene, layer, frame, options, opacityFactor, nullptr);
         return;
     }
+    if (pass && device->devType() == QInternal::Image
+        && !(options.applyEffects && hasEnabledEffects(layer))) {
+        const double own = layer.worldOpacity(frame);
+        const double amount = own * opacityFactor;
+        if (amount <= 0.001)
+            return;
+        if (!adjust && !layer.hasActiveMask() && amount >= 0.999) {
+            drawChildren(p, scene, layer, frame, options, opacityFactor, nullptr);
+            return;
+        }
+        // Let children (including adjustments) see the existing backdrop, then
+        // interpolate the whole change once. Overlapping children must not
+        // accumulate the group's opacity or apply its mask twice.
+        QImage before = static_cast<QImage *>(device)->convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        QImage result = before.copy();
+        if (result.isNull())
+            return;
+        {
+            QPainter ap(&result);
+            ap.setRenderHints(p.renderHints());
+            ap.setTransform(p.transform());
+            drawChildren(ap, scene, layer, frame, options, 1.0 / own, &result);
+        }
+        mixAdjusted(result, before, amount, layer, frame, p.transform());
+        p.save();
+        p.resetTransform();
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.drawImage(QPointF(), result);
+        p.restore();
+        return;
+    }
     if (ownComp) {
-        const QImage img = renderIsolated(p, scene, layer, frame, options);
+        QImage img = renderIsolated(p, scene, layer, frame, options);
         if (img.isNull())
             return;
         p.save();
         p.resetTransform();
         p.setOpacity(p.opacity() * opacityFactor * layer.worldOpacity(frame));
-        p.setCompositionMode(toCompositionMode(layer.blend));
-        p.drawImage(QPointF(0, 0), img);
+        compositeLayer(p, std::move(img), layer.blend);
         p.restore();
         return;
     }
@@ -1137,7 +1168,7 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     }
     const bool hasEffects = options.applyEffects && hasEnabledEffects(layer);
     const bool needsOffscreen
-        = hasEffects || layer.blend != BlendMode::Normal || layer.hasActiveMask();
+        = layer.monochrome || hasEffects || layer.blend != BlendMode::Normal || layer.hasActiveMask();
     if (!needsOffscreen || !canComposite(p.device())) {
         DrawingStyle style;
         style.showInvisible = options.showInvisible;
@@ -1160,14 +1191,13 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
         p.restore();
         return;
     }
-    const QImage img = renderIsolated(p, scene, layer, frame, options);
+    QImage img = renderIsolated(p, scene, layer, frame, options);
     if (img.isNull())
         return;
     p.save();
     p.resetTransform();
     p.setOpacity(p.opacity() * opacity);
-    p.setCompositionMode(toCompositionMode(layer.blend));
-    p.drawImage(QPointF(0, 0), img);
+    compositeLayer(p, std::move(img), layer.blend);
     p.restore();
 }
 
@@ -1277,8 +1307,8 @@ namespace {
         if (layer.hasActiveMask() || layer.clipToBelow || layer.isClipBase())
             return false;
         if (layer.isContainer()) {
-            if (options.applyEffects
-                && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal))
+            if (isolatesChildBlends(layer)
+                || (options.applyEffects && (hasEnabledEffects(layer) || !directGroupBlend(layer))))
                 return false;
             for (const auto &child : layer.children) {
                 if (options.applyEffects && child->visible
@@ -1298,7 +1328,7 @@ namespace {
             // Effects (a matte one reads another layer too) need offscreen images.
             if (options.applyEffects && (hasEnabledEffects(layer) || layerReadsOtherLayers(layer)))
                 return false;
-            return layer.blend == BlendMode::Normal;
+            return !layer.monochrome && layer.blend == BlendMode::Normal;
         default:
             return false; // Generators, and any layer type added later
         }
@@ -1457,12 +1487,21 @@ QImage Renderer::renderThumbnail(const Layer &layer, const Drawing &drawing, con
         return img;
     b.adjust(-4, -4, 4, 4);
     const double s = std::min(size.width() / b.width(), size.height() / b.height());
+    if (layer.monochrome)
+        img.fill(Qt::transparent);
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.translate(size.width() / 2.0, size.height() / 2.0);
     p.scale(s, s);
     p.translate(-b.center());
     drawCel(p, layer, drawing, palettes, DrawingStyle {});
+    if (layer.monochrome) {
+        p.end();
+        thresholdMonochrome(img);
+        QPainter back(&img);
+        back.setCompositionMode(QPainter::CompositionMode_DestinationOver);
+        back.fillRect(img.rect(), background);
+    }
     return img;
 }
 

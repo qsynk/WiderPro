@@ -84,6 +84,7 @@ struct LayerProps {
     bool selectionStore = false;
     bool selectionOutside = false;
     std::optional<CorrectionInfo> correction;
+    bool monochrome = false;
     bool wrapAround = false;
     int wrapTileWidth = 0;
     int wrapTileHeight = 0;

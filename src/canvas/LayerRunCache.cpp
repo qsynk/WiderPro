@@ -1,3 +1,4 @@
+#include "render/LayerBlend.h"
 #include "canvas/LayerRunCache.h"
 
 #include "core/Document.h"
@@ -30,7 +31,7 @@ namespace {
     // every frame (as far as the layer and its parents are concerned).
     bool plainAndStill(const Layer &l)
     {
-        return l.blend == BlendMode::Normal && !hasEnabledEffects(l) && !l.transform.isAnimated()
+        return directGroupBlend(l) && !hasEnabledEffects(l) && !l.transform.isAnimated()
             && !l.hasActiveMask();
     }
 
@@ -148,7 +149,7 @@ QVector<LayerRunCache::Leaf> LayerRunCache::leaves(const Document &doc)
             // does not change its base's generation.
             const bool clipMember = l.clipToBelow || l.isClipBase();
             if (l.isContainer()) {
-                walk(l, gen, underAdjustment || clipMember || hasActiveAdjustment(l));
+                walk(l, gen, underAdjustment || clipMember || hasActiveAdjustment(l) || isolatesChildBlends(l));
                 continue;
             }
             Leaf leaf;

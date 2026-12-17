@@ -29,6 +29,7 @@ LayerProps LayerProps::from(const Layer &l)
     p.selectionStore = l.selectionStore;
     p.selectionOutside = l.selectionOutside;
     p.correction = l.correction;
+    p.monochrome = l.monochrome;
     p.wrapAround = l.wrapAround;
     p.wrapTileWidth = l.wrapTileWidth;
     p.wrapTileHeight = l.wrapTileHeight;
@@ -59,6 +60,7 @@ void LayerProps::applyTo(Layer &l) const
     l.selectionStore = selectionStore;
     l.selectionOutside = selectionOutside;
     l.correction = correction;
+    l.monochrome = monochrome;
     l.wrapAround = wrapAround;
     l.wrapTileWidth = wrapTileWidth;
     l.wrapTileHeight = wrapTileHeight;

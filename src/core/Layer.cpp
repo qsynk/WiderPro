@@ -38,6 +38,8 @@ QPainter::CompositionMode toCompositionMode(BlendMode mode)
         return QPainter::CompositionMode_Exclusion;
     case BlendMode::Add:
         return QPainter::CompositionMode_Plus;
+    default: // Extended modes are handled by the image compositor.
+        break;
     }
     return QPainter::CompositionMode_SourceOver;
 }
@@ -58,6 +60,22 @@ QStringList blendModeNames()
         QCoreApplication::translate("wp", "Difference"),
         QCoreApplication::translate("wp", "Exclusion"),
         QCoreApplication::translate("wp", "Add"),
+        QCoreApplication::translate("wp", "Linear Burn"),
+        QCoreApplication::translate("wp", "Subtract"),
+        QCoreApplication::translate("wp", "Divide"),
+        QCoreApplication::translate("wp", "Glow Dodge"),
+        QCoreApplication::translate("wp", "Add (Glow)"),
+        QCoreApplication::translate("wp", "Vivid Light"),
+        QCoreApplication::translate("wp", "Linear Light"),
+        QCoreApplication::translate("wp", "Pin Light"),
+        QCoreApplication::translate("wp", "Hard Mix"),
+        QCoreApplication::translate("wp", "Hue"),
+        QCoreApplication::translate("wp", "Saturation"),
+        QCoreApplication::translate("wp", "Colour"),
+        QCoreApplication::translate("wp", "Brightness"),
+        QCoreApplication::translate("wp", "Darker Colour"),
+        QCoreApplication::translate("wp", "Lighter Colour"),
+        QCoreApplication::translate("wp", "Pass Through"),
     };
 }
 
@@ -498,6 +516,7 @@ std::unique_ptr<Layer> cloneTree(const Layer &src, bool newUids, QHash<Uid, Uid>
     c->selectionStore = src.selectionStore;
     c->selectionOutside = src.selectionOutside;
     c->correction = src.correction;
+    c->monochrome = src.monochrome;
     c->wrapAround = src.wrapAround;
     c->wrapTileWidth = src.wrapTileWidth;
     c->wrapTileHeight = src.wrapTileHeight;

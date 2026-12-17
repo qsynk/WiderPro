@@ -349,6 +349,10 @@ bool parseLayerInfo(Cursor c, bool large, int depth, bool grey, PsdDocument *doc
                     rec.layer.name = s;
             } else if (key == "lsct" || key == "lsdk") {
                 rec.layer.kind = kindFromDivider(blk.u32());
+                // Folder blend modes can be stored in the section divider,
+                // even when the ordinary layer record says Normal.
+                if (len >= 12 && blk.bytes(4) == "8BIM")
+                    rec.layer.blendKey = blk.bytes(4);
             }
             extra.skip(qint64(len));
         }
@@ -543,7 +547,7 @@ QByteArray layerInfoBlock(const PsdDocument &doc, QString *error)
         const bool group = l.kind == LayerKind::GroupOpen || l.kind == LayerKind::GroupClosed
             || l.kind == LayerKind::GroupEnd;
         QByteArray key = l.blendKey.size() == 4 ? l.blendKey : QByteArray("norm");
-        if (group && key == "norm")
+        if (l.kind == LayerKind::GroupEnd && key == "norm")
             key = "pass";
         rec.raw(key);
         rec.u8(unsigned(std::clamp(l.opacity, 0, 255)));
