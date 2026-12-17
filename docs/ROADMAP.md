@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 50 | 29 | 19 |
+| Medium | 98 | 45 | 29 | 24 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 80 | 62 | 64 |
+| All | 206 | 75 | 62 | 69 |
 
 ### High priority (47)
 
@@ -161,9 +161,9 @@ files (G7). G75 and G199 remain deferred.
 | G5 | Draft layer flag | CSP | ✅ | Per-layer draft flag: shown while working, left out of exports; the wand ignores draft layers. |
 | G6 | About 15 more blend modes: Linear burn, Subtract, Divide, Glow dodge, Add (glow), Vivid, Linear and Pin light, Hard mix, Hue, Saturation, Colour, Brightness, Darker and Lighter colour | CSP | ✅ | 28 drawing blend modes in Layers and Layer Properties. Extended modes use premultiplied compositing with non-separable hue, saturation, colour and brightness. PSD keys round-trip where available. Glow Dodge and Add (Glow) export as Colour Dodge and Linear Dodge. |
 | G7 | File object layer (links an external PSD or image and reloads it) | CSP | ✅ | Link an image or flattened PSD/PSB, reload, relink or detach it. Saved pixels remain available offline. |
-| G13 | Quick mask, selection pen and erase selection | CSP | ⬜ | Start from the pixel selection mask and the erase operations. |
-| G15 | Liquify (push, pinch, expand, twirl) | CSP | ⬜ | Start from the brush dab and smudge engine for displacement. |
-| G16 | Puppet warp | CSP | ⬜ | Start from the contour editor's control points and transform path. |
+| G13 | Quick mask, selection pen and erase selection | CSP | ✅ | Q toggles the red mask and Selection Pen. Add or erase with adjustable size, Alt or the eraser tip. Each stroke is undoable. |
+| G15 | Liquify (push, pinch, expand, twirl) | CSP | ✅ | Liquify has pressure-sensitive Push, Pinch, Expand and Twirl modes, Alt to reverse and one undo step per bitmap stroke. |
+| G16 | Puppet warp | CSP | ✅ | Puppet Warp uses movable pins, a rigid moving least squares mesh, a pose preview and a single commit on the current bitmap or vector art layer. |
 | G21 | Colour mixing ink: blend, running colour, smear, amount and density of paint, perceptual mixing | CSP | 🔶 | Smudge picks colour from the canvas and carries it; no paint reservoir or density. |
 | G22 | Gradient tool on bitmap or selection (linear, circle, freeform, dithering) | CSP | ⬜ | Start from the generator gradient maths and the colour swatch gradient. |
 | G23 | Smart Shape (hold to straighten a stroke into a line, curve or ellipse) | CSP | 🔶 | Shift-drag straight lines and line, rectangle and ellipse shapes exist; no shape recognition. |
@@ -194,8 +194,8 @@ files (G7). G75 and G199 remain deferred.
 | G92 | Select the layer above or below by shortcut | CSP | ✅ | Ctrl+Up and Ctrl+Down step through timeline rows from the canvas. Collapsed children and filtered shy rows are skipped. Both shortcuts are remappable. |
 | G93 | Rasterize vector art in place | CSP | ✅ | Layer > Rasterize Layer converts fills and strokes to bitmap art at drawing resolution, including unused drawings and unlocked sub-layers. Keeps timing and transforms. An oversized cel cancels the whole operation before any edit. |
 | G94 | Pass-through blend mode for groups | CSP | ✅ | New groups default to Pass Through so child blends and adjustments use the parent backdrop. Choose Normal to isolate them. Group opacity and masks mix the result once. Group effects and clip groups still require isolation. |
-| G95 | Select colour gamut (every pixel of a picked colour, across layers) | CSP | ⬜ | Start from the flood-fill mask and per-channel colour matching. |
-| G96 | Outline selection (stroke inside, on or outside the edge) | CSP | ⬜ | Start from the selection path boolean operations and a path stroker. |
+| G95 | Select colour gamut (every pixel of a picked colour, across layers) | CSP | ✅ | Select Colour Gamut matches disconnected pixels by channel tolerance across the editing layer, visible layers or reference layers. Supports add, subtract and intersect. |
+| G96 | Outline selection (stroke inside, on or outside the edge) | CSP | ✅ | Outline Selection creates a current-frame layer with an inside, centred or outside stroke in the current colour. It handles holes and inverted selections. |
 | G97 | Convert to drawing colour (recolour every bitmap line of a layer) | CSP | ✅ | Layer > Convert to Drawing Colour recolours bitmap pixels throughout the layer, including unused drawings and unlocked sub-layers, preserving alpha and vector art. |
 | G98 | Change image resolution (resample all art) | CSP | ✅ | Proportional resampling of the active timeline covers bitmap and vector art, masks, unused cels, sub-layers, pivots and animation curves. Cancellable with one undo step. |
 | G99 | Change canvas size with an anchor point, and crop to selection | CSP | ✅ | Nine anchors and crop to a bounded selection, with off-canvas art retained and camera-aware positioning. |

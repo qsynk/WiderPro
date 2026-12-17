@@ -214,6 +214,7 @@ void BrushTool::press(const ToolEvent &e)
     m_active = true;
     m_stageSamples.clear();
     m_strokeStartStage = snapToGrid(*document(), e.stagePos);
+    m_lastPointerStage = e.stagePos;
     m_rotation = e.rotation;
     m_timeMs = e.timestampMs;
 
@@ -266,6 +267,7 @@ void BrushTool::move(const ToolEvent &e)
         return;
     m_rotation = e.rotation;
     m_timeMs = e.timestampMs;
+    m_lastPointerStage = e.stagePos;
     StrokePoint p;
     p.pos = e.stagePos;
     if (document()->viewOptions().alignWithGuides)
@@ -283,6 +285,15 @@ void BrushTool::release(const ToolEvent &e)
     m_rotation = e.rotation;
     if (e.timestampMs > 0)
         m_timeMs = e.timestampMs;
+    // A release can be the only event after a fast press. Feed any remaining
+    // distance through the normal guide and stabilizer path exactly once.
+    if (e.stagePos != m_lastPointerStage) {
+        ToolEvent last = e;
+        if (last.pressure <= 0)
+            last.pressure = m_stabilizer.lastRaw().pressure;
+        last.timestampMs = m_timeMs;
+        move(last);
+    }
     addPoints(m_stabilizer.finish());
     m_active = false;
     if (m_bitmap) {

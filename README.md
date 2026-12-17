@@ -27,6 +27,22 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
   at this frame**. The path preview commits on release. Hidden and locked
   layers are skipped. Edits to a held drawing affect all its exposures.
 
+## Selecting and reshaping artwork
+
+- Press **Q** for Quick Mask. Paint the red selection with the Selection Pen,
+  hold **Alt** to erase, and press **Q** again to return to your previous tool.
+- **Selection → Select Colour Gamut** matches disconnected areas of the
+  colour you click. Adjust tolerance and choose the editing layer, visible
+  layers or reference layers. Shift adds, Alt subtracts, and Shift+Alt intersects.
+- **Selection → Outline Selection** places an inside, centred or outside border
+  on its own layer at the current frame using the current colour.
+- **Liquify** reshapes bitmap art. Choose Push, Pinch, Expand or Twirl.
+  Hold Alt to reverse the effect. Esc cancels the stroke.
+- **Puppet Warp** poses the current art layer. Place pins on the joints you
+  want to hold still and drag another pin to move the drawing. Alt-click
+  removes a pin. The preview overlays the original until you press Enter.
+  Press Esc to discard the pose.
+
 ## Managing a project
 
 - **Timeline → Manage Timelines** creates, duplicates, renames and switches

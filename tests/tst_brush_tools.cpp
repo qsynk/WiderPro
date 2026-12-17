@@ -95,6 +95,26 @@ private slots:
     }
     void cleanupTestCase() { delete m_doc; }
 
+    void releaseIncludesLastPointerPosition()
+    {
+        for (const auto mode : { ArtMode::Vector, ArtMode::Bitmap }) {
+            makeDoc(mode);
+            auto *brush = tool<BrushTool>();
+            brush->press(ev(1, 0, 1, 10));
+            brush->release(ev(140, 0, 0, 20));
+            const auto &art = drawing()->layer(ArtLayer::Line);
+            if (mode == ArtMode::Vector) {
+                QVERIFY(!art.strokes.isEmpty());
+                QVERIFY(art.strokes.first().bounds().right() > 120);
+            } else {
+                const auto &b = art.bitmap;
+                const QPoint end = b.toPixel({ 124, 0 }).toPoint();
+                QVERIFY(b.image.rect().contains(end));
+                QVERIFY(qAlpha(b.image.pixel(end)) > 0);
+            }
+        }
+    }
+
     void presetSwitchChangesWhatTheBrushDraws()
     {
         makeDoc(ArtMode::Vector);

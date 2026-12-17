@@ -95,6 +95,7 @@ private:
     BrushPreset m_strokePreset; // Preset frozen for the running stroke
     QVector<PenSample> m_stageSamples; // Vector stroke in progress (stage coordinates)
     QPointF m_strokeStartStage;
+    QPointF m_lastPointerStage;
     float m_rotation = 0;
     qint64 m_timeMs = 0;
     bool m_bitmap = false;
