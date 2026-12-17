@@ -127,7 +127,7 @@ jobs:
           cmake --install build --config Release --prefix "$(cygpath -m "$PWD/install/WiderPro")"
           echo "Package contents:"; find install/WiderPro -maxdepth 2 | sort
           test -f install/WiderPro/Qt6Core.dll   # Qt DLLs must sit next to WiderPro.exe
-          test -f install/WiderPro/sqldrivers/qsqlite.dll   # .clip import needs the SQLite driver
+          test -f install/WiderPro/plugins/sqldrivers/qsqlite.dll   # .clip import needs the SQLite driver
           mkdir -p packages
           pwsh -NoProfile -Command "Compress-Archive -Path install/WiderPro -DestinationPath packages/WiderPro-$APP_VERSION-${{ matrix.id }}.zip"
 

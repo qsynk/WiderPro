@@ -43,6 +43,20 @@ export APPIMAGE_EXTRACT_AND_RUN=1      # build machines often lack FUSE
 export QMAKE="$QT_DIR/bin/qmake"
 export LD_LIBRARY_PATH="$QT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export EXTRA_QT_PLUGINS="sqldrivers${EXTRA_QT_PLUGINS:+;$EXTRA_QT_PLUGINS}"  # .clip import needs QSQLITE
+# linuxdeploy-plugin-qt bundles every SQL driver Qt ships, and some (Mimer,
+# MySQL, ODBC, PostgreSQL) need client libraries that are not installed, so
+# deployment fails. Only SQLite is used. On CI the Qt install is a throwaway
+# copy, so drop the other drivers there; elsewhere, say what to do.
+other_drivers=$(find "$QT_DIR/plugins/sqldrivers" -name 'libqsql*.so' ! -name 'libqsqlite.so' 2>/dev/null || true)
+if [ -n "$other_drivers" ]; then
+    if [ "${CI:-}" = "true" ]; then
+        echo "Removing unused Qt SQL drivers from the CI Qt install:"; echo "$other_drivers"
+        rm -f $other_drivers
+    else
+        echo "warning: Qt has SQL drivers besides SQLite in $QT_DIR/plugins/sqldrivers;" >&2
+        echo "         linuxdeploy may fail on their missing client libraries. Move them away to package." >&2
+    fi
+fi
 export LDAI_OUTPUT="$OUT_DIR/WiderPro-$VERSION-linux-$ARCH.AppImage"
 
 cd "$WORK_DIR"
