@@ -70,13 +70,17 @@ QVector<QColor> extractColours(const QImage &imageIn, Method method, int maxColo
     const int cap = std::clamp(maxColours, 1, kMaxModelColours);
     // Sample at most ~40000 pixels, evenly.
     const QImage image = imageIn.convertToFormat(QImage::Format_ARGB32);
+    // A 2D grid, so no column or row is skipped by a stride that divides the width.
     const qint64 total = qint64(image.width()) * image.height();
-    const qint64 stride = std::max<qint64>(1, total / 40000);
+    const double step = std::max(1.0, std::sqrt(double(total) / 40000.0));
     std::vector<QRgb> px;
-    for (qint64 i = 0; i < total; i += stride) {
-        const QRgb p = reinterpret_cast<const QRgb *>(image.constScanLine(int(i / image.width())))[i % image.width()];
-        if (qAlpha(p) >= 128)
-            px.push_back(p);
+    for (double fy = 0; fy < image.height(); fy += step) {
+        const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(int(fy)));
+        for (double fx = 0; fx < image.width(); fx += step) {
+            const QRgb p = row[int(fx)];
+            if (qAlpha(p) >= 128)
+                px.push_back(p);
+        }
     }
     if (px.empty())
         return out;

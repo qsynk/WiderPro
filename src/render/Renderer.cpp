@@ -270,6 +270,7 @@ void drawCheckCel(QPainter &p, const Layer &layer, const Drawing &drawing,
         case CheckView::Ink:
             s.tint = Renderer::checkInkColour();
             s.skipFills = true;
+            s.skipStrokes = !ink;
             s.skipBitmap = !ink;
             break;
         case CheckView::Paint:

@@ -818,6 +818,153 @@ private slots:
         QCOMPARE(empty.undoStack()->count(), n);
     }
 
+    // ---- review fixes -----------------------------------------------------------------
+
+    void scanOpsIgnoreLockAlphaAndSelection()
+    {
+        Document doc;
+        QImage scan(60, 20, QImage::Format_ARGB32_Premultiplied);
+        scan.fill(qRgb(250, 250, 250));
+        QPainter p(&scan);
+        p.fillRect(40, 5, 10, 10, QColor(20, 20, 20));
+        p.end();
+        Layer *l = scanLayer(doc, { scan });
+        l->lockAlpha = true;
+        QPainterPath sel;
+        sel.addRect(QRectF(-30, -10, 10, 20)); // Only the far left strip
+        doc.setSelection(SelectionMask::fromPath(sel, false), QStringLiteral("S"));
+        const sc::ScanReport r = sc::cleanScans(doc, ApplyTo::Current, sc::CleanOptions());
+        QVERIFY2(r.applied, qPrintable(r.message));
+        const BitmapCanvas &line = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
+        const double ox = line.origin.x(), oy = line.origin.y();
+        QCOMPARE(pixelAtStage(line, ox + 5, oy + 5).alpha(), 0); // Paper gone inside the selection
+        QCOMPARE(pixelAtStage(line, ox + 55, oy + 15).alpha(), 0); // And outside it
+        QVERIFY(pixelAtStage(line, ox + 45, oy + 10).alpha() >= 230); // The line, outside it
+    }
+
+    void cleanKeepsLineArtWhenTheScanIsOnAnotherLayer()
+    {
+        Document doc;
+        QImage scan(60, 20, QImage::Format_ARGB32_Premultiplied);
+        scan.fill(qRgb(250, 250, 250));
+        QPainter p(&scan);
+        p.fillRect(40, 5, 10, 10, QColor(20, 20, 20));
+        p.end();
+        Layer *l = scanLayer(doc, { scan }, ArtLayer::Colour);
+        BitmapCanvas &old = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
+        old.image = QImage(60, 20, QImage::Format_ARGB32_Premultiplied);
+        old.image.fill(0);
+        old.image.setPixel(3, 3, qPremultiply(qRgba(200, 0, 0, 255)));
+        old.origin = QPointF(-30, -10);
+        old.scale = 1.0;
+        const sc::ScanReport r = sc::cleanScans(doc, ApplyTo::Current, sc::CleanOptions());
+        QVERIFY2(r.applied, qPrintable(r.message));
+        const BitmapCanvas &line = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
+        QCOMPARE(pixelAtStage(line, -30 + 3, -10 + 3).rgb(), QColor(200, 0, 0).rgb()); // Kept
+        QVERIFY(pixelAtStage(line, -30 + 45, -10 + 10).alpha() >= 230); // Cleaned scan added
+    }
+
+    void separatingAgainWithoutColourClearsTheOldTrace()
+    {
+        Document doc;
+        QImage scan(40, 20, QImage::Format_ARGB32_Premultiplied);
+        scan.fill(qRgb(250, 250, 250));
+        QPainter p(&scan);
+        p.fillRect(5, 5, 10, 10, QColor(230, 40, 40));
+        p.end();
+        Layer *l = scanLayer(doc, { scan });
+        sc::ScanReport r = sc::separateColourLinesInDocument(doc, ApplyTo::Current, sc::SeparateOptions());
+        QVERIFY2(r.applied, qPrintable(r.message));
+        QCOMPARE(r.primary, 100);
+        Uid sub = 0;
+        for (const SubLayerDef &d : l->subLayers)
+            if (d.role == SubLayerDef::Role::ColourTrace)
+                sub = d.uid;
+        QVERIFY(sub);
+        QVERIFY(!l->drawingAt(0)->subArt.at(sub).bitmap.isNull());
+        // The scan is still on the Line layer; the red lines were taken out of it, so
+        // put the scan back and separate with the red rule off.
+        l->drawingAt(0)->layer(ArtLayer::Line).bitmap.image = scan;
+        sc::SeparateOptions o;
+        o.red.enabled = false;
+        r = sc::separateColourLinesInDocument(doc, ApplyTo::Current, o);
+        QVERIFY2(r.applied, qPrintable(r.message));
+        QCOMPARE(r.primary, 0);
+        const auto it = l->drawingAt(0)->subArt.find(sub);
+        QVERIFY(it == l->drawingAt(0)->subArt.end() || it->second.bitmap.isNull());
+    }
+
+    void inkViewDropsStrokesOfPaintArtLayers()
+    {
+        Document doc;
+        wptest::useVectorArt(doc);
+        Layer *l = doc.scene().drawingLayers().first();
+        doc.setCurrentLayer(l->uid);
+        Drawing *d = doc.editableDrawing();
+        VectorStroke line;
+        line.uid = newUid();
+        line.type = StrokeType::Pencil;
+        line.width = 20;
+        line.minWidth = 20;
+        line.color = addSwatch(doc, "Ink", QColor(40, 40, 200));
+        for (QPointF pt : { QPointF(-50, 0), QPointF(50, 0) }) {
+            StrokePoint sp;
+            sp.pos = pt;
+            line.points.push_back(sp);
+        }
+        d->layer(ArtLayer::Colour).strokes.push_back(line); // A paint-layer stroke
+        doc.notifyLayersChanged();
+        CanvasView canvas(&doc);
+        canvas.resize(800, 500);
+        canvas.resetView();
+        const QPointF at = canvas.mapToView(QPointF(0, 0));
+        auto px = [&](const QImage &img) {
+            const qreal dpr = img.devicePixelRatio();
+            return QColor::fromRgb(img.pixel(int(at.x() * dpr), int(at.y() * dpr)));
+        };
+        ViewOptions v = doc.viewOptions();
+        v.checkView = CheckView::None;
+        doc.setViewOptions(v);
+        QCOMPARE(px(canvas.renderDirect()).rgb(), QColor(40, 40, 200).rgb());
+        v.checkView = CheckView::Ink;
+        doc.setViewOptions(v);
+        QCOMPARE(px(canvas.renderDirect()).rgb(), QColor(Qt::white).rgb());
+        v.checkView = CheckView::Paint;
+        doc.setViewOptions(v);
+        QCOMPARE(px(canvas.renderDirect()).rgb(), QColor(Qt::white).rgb());
+    }
+
+    void colourModelSamplingReachesEveryColumn()
+    {
+        // 2000x1000: a linear stride of 50 would only ever visit columns 0, 50, 100 ...
+        QImage sheet(2000, 1000, QImage::Format_ARGB32_Premultiplied);
+        sheet.fill(QColor(200, 30, 30));
+        QPainter p(&sheet);
+        p.fillRect(60, 0, 30, 1000, QColor(30, 30, 200)); // A chip between those columns
+        p.end();
+        const QVector<QColor> cols
+            = colourmodel::extractColours(sheet, colourmodel::Method::UniqueColours, 4);
+        bool blue = false;
+        for (const QColor &c : cols)
+            blue |= c.blue() > 150 && c.red() < 80;
+        QVERIFY(blue);
+    }
+
+    void detachedDrawingPathsKeepTheirShape()
+    {
+        Drawing d;
+        FillRegion f = rectFill(QRectF(-10, -20, 30, 40), 1);
+        f.path.lineTo(5, 5);
+        f.path.cubicTo(1, 2, 3, 4, 7, 8);
+        const QPainterPath before = f.path;
+        d.layer(ArtLayer::Colour).fills.push_back(f);
+        d.subArt[7].fills.push_back(f);
+        fillops::detachDrawingPaths(d);
+        QCOMPARE(d.layer(ArtLayer::Colour).fills[0].path.elementCount(), before.elementCount());
+        QCOMPARE(d.layer(ArtLayer::Colour).fills[0].path.boundingRect(), before.boundingRect());
+        QCOMPARE(d.subArt[7].fills[0].path.elementCount(), before.elementCount());
+    }
+
     // ---- G127 auto-colour --------------------------------------------------------------
 
     void autoColoursVectorInbetweens()

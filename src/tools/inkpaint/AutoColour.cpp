@@ -360,6 +360,10 @@ void colourDrawing(Drawing &d, const fillops::TargetInfo &t, const fillops::Fill
             bm.origin = area.topLeft();
             bm.scale = s;
         } else if (!bm.ensureCovers(QRectF(area.topLeft(), QSizeF(W * s, H * s)))) {
+            // Nothing was painted: the regions found count as left.
+            left += filled;
+            for (int i = 0; i < filled; ++i)
+                leftWhy << tr("the colour layer cannot grow to hold the paint");
             filled = 0;
             return;
         }
@@ -430,10 +434,12 @@ QVector<fillops::TargetInfo> inbetweenTargets(Document &doc, fillops::ApplyTo to
         KeyInfo k;
         if (!prev.isEmpty()) {
             k.prev = std::make_shared<Drawing>(*l->findDrawing(prev));
+            fillops::detachDrawingPaths(*k.prev);
             k.prevDist = i - int(seq.indexOf(prev));
         }
         if (!next.isEmpty()) {
             k.next = std::make_shared<Drawing>(*l->findDrawing(next));
+            fillops::detachDrawingPaths(*k.next);
             k.nextDist = int(seq.indexOf(next)) - i;
         }
         keys->insert(QString::number(t.layer) + QLatin1Char('/') + t.name, k);

@@ -319,11 +319,21 @@ ScanReport makeReport(bool ok, const fillops::FillOutcome &o, const QString &why
     return r;
 }
 
+// Scan operations always work on the whole drawing: lock alpha and the
+// selection do not apply to them.
+QVector<fillops::TargetInfo> wholeTargets(Document &doc, fillops::ApplyTo to, QString *why)
+{
+    QVector<fillops::TargetInfo> t = fillops::rangeTargets(doc, to, false, why);
+    for (fillops::TargetInfo &i : t)
+        i.wholeDrawing = true;
+    return t;
+}
+
 ScanReport runItem(Document &doc, fillops::ApplyTo to, const QString &text,
     const fillops::ItemOp &op, const std::shared_ptr<Shared> &sh, const QString &doneText)
 {
     QString why;
-    const QVector<fillops::TargetInfo> targets = fillops::rangeTargets(doc, to, false, &why);
+    const QVector<fillops::TargetInfo> targets = wholeTargets(doc, to, &why);
     if (targets.isEmpty()) {
         ScanReport r;
         r.message = why;
@@ -345,7 +355,7 @@ bool runItemAsync(Document &doc, fillops::ApplyTo to, const QString &text, const
                 return {};
             QString why;
             const QVector<fillops::TargetInfo> targets
-                = fillops::rangeTargets(*docPtr, to, false, &why);
+                = wholeTargets(*docPtr, to, &why);
             if (targets.isEmpty()) {
                 ScanReport r;
                 r.message = why;
@@ -623,6 +633,31 @@ void deleteCleanPreset(const QString &name)
 
 namespace {
 
+// Puts a scan result on the Line art layer. Replaces what is there when the
+// scan itself came from the Line layer; otherwise the result is laid over the
+// existing line art so it is not destroyed. False when the canvas cannot grow.
+bool placeOnLineArt(Drawing &d, const fillops::TargetInfo &t, const BitmapCanvas &result)
+{
+    BitmapCanvas &dst = d.layer(ArtLayer::Line).bitmap;
+    if (dst.isNull() || (t.art == ArtLayer::Line && !t.subLayer)) {
+        dst = result;
+        return true;
+    }
+    BitmapCanvas merged = dst;
+    if (!merged.ensureCovers(result.bounds()))
+        return false;
+    {
+        QPainter p(&merged.image);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        const QPointF at = (result.origin - merged.origin) / merged.scale;
+        const double k = result.scale / merged.scale;
+        p.drawImage(QRectF(at, QSizeF(result.image.width() * k, result.image.height() * k)),
+            result.image);
+    }
+    dst = merged;
+    return true;
+}
+
 fillops::ItemOp cleanOp(const CleanOptions &opt, const std::shared_ptr<Shared> &sh)
 {
     return [opt, sh](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &) {
@@ -643,10 +678,14 @@ fillops::ItemOp cleanOp(const CleanOptions &opt, const std::shared_ptr<Shared> &
         result.image = out;
         result.origin = src.origin;
         result.scale = src.scale;
-        if (opt.toLineArt && !t.subLayer)
-            d.layer(ArtLayer::Line).bitmap = result;
-        else
+        if (opt.toLineArt && !t.subLayer) {
+            if (!placeOnLineArt(d, t, result)) {
+                r.error = tr("The line art layer cannot grow to hold the result.");
+                return r;
+            }
+        } else {
             src = result;
+        }
         r.recoloured = 1;
         return r;
     };
@@ -794,9 +833,14 @@ fillops::ItemOp separateOp(const SeparateOptions &opt, const std::array<QColor, 
         }
         // The Line art layer takes the black/grey lines; the colours wait in a
         // placeholder sub-layer until the commit creates the real one.
-        d.layer(ArtLayer::Line).bitmap = line;
-        if (sep.colourPixels > 0)
-            d.subArt[kPendingTrace].bitmap = trace;
+        if (!placeOnLineArt(d, t, line)) {
+            r.error = tr("The line art layer cannot grow to hold the result.");
+            return r;
+        }
+        // Always handed to the commit, even when empty, so an earlier trace is replaced.
+        if (sep.colourPixels <= 0)
+            trace.image = QImage(); // Nothing to trace: clears an earlier trace on commit
+        d.subArt[kPendingTrace].bitmap = trace;
         r.recoloured = 1;
         return r;
     };
@@ -820,7 +864,8 @@ ScanReport commitSeparation(Document &doc, const fillops::PreparedFill &job,
             return fail(tr("The layer was removed while the lines were separated."));
     bool needTrace = false;
     for (const Drawing &d : outcome.drawings)
-        needTrace |= d.subArt.count(kPendingTrace) > 0;
+        if (const auto it = d.subArt.find(kPendingTrace); it != d.subArt.end())
+            needTrace |= !it->second.bitmap.isNull();
     const QString text = tr("Separate Colour Lines");
     doc.beginMacro(text);
     if (needTrace)
@@ -830,7 +875,15 @@ ScanReport commitSeparation(Document &doc, const fillops::PreparedFill &job,
         const fillops::TargetInfo &t = job.targets[outcome.changed[k]];
         Drawing d = outcome.drawings[k];
         auto pending = d.subArt.find(kPendingTrace);
-        if (pending != d.subArt.end()) {
+        if (pending != d.subArt.end() && pending->second.bitmap.isNull()) {
+            // No colour found this time: an earlier trace of the separation goes.
+            if (const Layer *tl = doc.layer(t.layer))
+                for (const SubLayerDef &def : tl->subLayers)
+                    if (def.role == SubLayerDef::Role::ColourTrace)
+                        if (auto st = d.subArt.find(def.uid); st != d.subArt.end())
+                            st->second.bitmap = BitmapCanvas();
+            d.subArt.erase(kPendingTrace);
+        } else if (pending != d.subArt.end()) {
             Uid sub = subOf.value(t.layer, 0);
             if (!sub) {
                 sub = tracelines::ensureSubLayer(&doc, t.layer);
@@ -874,7 +927,7 @@ ScanReport separateColourLinesInDocument(
 {
     ScanReport rep;
     QString why;
-    const QVector<fillops::TargetInfo> targets = fillops::rangeTargets(doc, to, false, &why);
+    const QVector<fillops::TargetInfo> targets = wholeTargets(doc, to, &why);
     if (targets.isEmpty()) {
         rep.message = why;
         return rep;
@@ -896,7 +949,7 @@ bool separateColourLinesAsync(
                 return {};
             QString why;
             const QVector<fillops::TargetInfo> targets
-                = fillops::rangeTargets(*docPtr, to, false, &why);
+                = wholeTargets(*docPtr, to, &why);
             if (targets.isEmpty()) {
                 ScanReport r;
                 r.message = why;

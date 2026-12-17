@@ -44,6 +44,7 @@ struct TargetInfo {
     std::array<ArtMode, kArtLayerCount> artModes {}; // Of all four art layers of the layer
     Uid subLayer = 0; // Only for the current layer
     bool lockAlpha = false;
+    bool wholeDrawing = false; // Lock alpha and the selection do not limit the op (scan ops)
     bool isCurrent = false;
 };
 
@@ -59,6 +60,9 @@ QVector<TargetInfo> followingTargets(Document &doc, int count, QString *why = nu
 
 // A copy of the scene that can be read on a worker thread while the user keeps editing.
 std::shared_ptr<Scene> snapshotScene(const Scene &scene);
+// Gives every fill path of the drawing its own data (safe to read on a worker
+// while the GUI thread paints the live scene).
+void detachDrawingPaths(Drawing &d);
 
 // Strokes of the layers `refer` names as fill boundaries, in the coordinates
 // of a drawing (`stageToLocal`). The editing layer's own strokes are not added.

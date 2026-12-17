@@ -121,7 +121,7 @@ bool enforceBitmaps(Drawing &d, const Drawing &before, const TargetInfo &t, cons
             return;
         if (now.image.format() != QImage::Format_ARGB32_Premultiplied)
             now.image = now.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        if (t.lockAlpha) {
+        if (t.lockAlpha && !t.wholeDrawing) {
             if (was.image.isNull()) {
                 now.image.fill(0);
             } else {
@@ -130,7 +130,7 @@ bool enforceBitmaps(Drawing &d, const Drawing &before, const TargetInfo &t, cons
                 restoreAlpha(now.image, QRect(QPoint(0, 0), now.image.size()), was.image, off);
             }
         }
-        if (!c.selection.isEmpty())
+        if (!c.selection.isEmpty() && !t.wholeDrawing)
             clipBitmapToSelection(now, &was, c.selection, t.toStage);
         if (bitmapDiffers(now, was))
             any = true;
@@ -338,16 +338,20 @@ void detachFillPaths(ArtContent &art)
 
 void detachLayerPaths(Layer &l)
 {
-    for (auto &kv : l.drawings) {
-        for (ArtContent &a : kv.second.art)
-            detachFillPaths(a);
-        for (auto &sub : kv.second.subArt)
-            detachFillPaths(sub.second);
-    }
+    for (auto &kv : l.drawings)
+        detachDrawingPaths(kv.second);
     for (const auto &child : l.children)
         detachLayerPaths(*child);
 }
 } // namespace
+
+void detachDrawingPaths(Drawing &d)
+{
+    for (ArtContent &a : d.art)
+        detachFillPaths(a);
+    for (auto &sub : d.subArt)
+        detachFillPaths(sub.second);
+}
 
 std::shared_ptr<Scene> snapshotScene(const Scene &scene)
 {
@@ -888,6 +892,7 @@ std::shared_ptr<PreparedFill> prepareFill(
         const Layer *l = doc.layer(t.layer);
         const Drawing *d = l ? l->findDrawing(t.name) : nullptr;
         job->drawings.push_back(d ? *d : Drawing());
+        detachDrawingPaths(job->drawings.back());
     }
     FillContext &c = job->ctx;
     c.palettes = doc.scene().palettes;
