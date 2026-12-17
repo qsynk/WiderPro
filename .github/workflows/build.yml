@@ -127,6 +127,7 @@ jobs:
           cmake --install build --config Release --prefix "$(cygpath -m "$PWD/install/WiderPro")"
           echo "Package contents:"; find install/WiderPro -maxdepth 2 | sort
           test -f install/WiderPro/Qt6Core.dll   # Qt DLLs must sit next to WiderPro.exe
+          test -f install/WiderPro/sqldrivers/qsqlite.dll   # .clip import needs the SQLite driver
           mkdir -p packages
           pwsh -NoProfile -Command "Compress-Archive -Path install/WiderPro -DestinationPath packages/WiderPro-$APP_VERSION-${{ matrix.id }}.zip"
 
@@ -135,6 +136,7 @@ jobs:
         run: |
           cmake --install build --prefix "$PWD/install"
           lipo -info install/WiderPro.app/Contents/MacOS/WiderPro
+          test -n "$(find install/WiderPro.app -name 'libqsqlite*.dylib')"   # .clip import needs the SQLite driver
           # Ad-hoc signature: required for Apple Silicon. Real signing comes later.
           codesign --force --deep --sign - install/WiderPro.app
           mkdir -p dmg packages

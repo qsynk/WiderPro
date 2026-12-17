@@ -16,7 +16,7 @@ target_include_directories(widerpro_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}"
 )
-target_link_libraries(widerpro_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent)
+target_link_libraries(widerpro_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::Sql)
 if(MSVC)
     target_compile_options(widerpro_core PUBLIC /W3 /permissive- /Zc:__cplusplus /utf-8)
 else()

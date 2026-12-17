@@ -42,9 +42,15 @@ fetch linuxdeploy-plugin-qt "linuxdeploy-plugin-qt-$ARCH.AppImage"
 export APPIMAGE_EXTRACT_AND_RUN=1      # build machines often lack FUSE
 export QMAKE="$QT_DIR/bin/qmake"
 export LD_LIBRARY_PATH="$QT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export EXTRA_QT_PLUGINS="sqldrivers${EXTRA_QT_PLUGINS:+;$EXTRA_QT_PLUGINS}"  # .clip import needs QSQLITE
 export LDAI_OUTPUT="$OUT_DIR/WiderPro-$VERSION-linux-$ARCH.AppImage"
 
 cd "$WORK_DIR"
-"$TOOLS_DIR/linuxdeploy-$ARCH.AppImage" --appdir AppDir --plugin qt --output appimage
+"$TOOLS_DIR/linuxdeploy-$ARCH.AppImage" --appdir AppDir --plugin qt
+if ! ls AppDir/usr/plugins/sqldrivers/libqsqlite.so >/dev/null 2>&1; then
+    echo "error: the QSQLITE plugin is missing from the AppDir (.clip import would fail)" >&2
+    exit 1
+fi
+"$TOOLS_DIR/linuxdeploy-$ARCH.AppImage" --appdir AppDir --output appimage
 
 echo "Created $LDAI_OUTPUT"

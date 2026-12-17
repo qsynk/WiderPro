@@ -93,17 +93,10 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
-| High | 47 | 11 | 8 | 28 |
+| High | 47 | 0 | 4 | 43 |
 | Medium | 98 | 56 | 37 | 5 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 97 | 74 | 35 |
-| High | 47 | 11 | 7 | 29 |
-| Medium | 98 | 57 | 37 | 4 |
-| All | 206 | 98 | 73 | 35 |
-| High | 47 | 11 | 6 | 30 |
-| All | 206 | 98 | 72 | 36 |
-| High | 47 | 13 | 6 | 28 |
-| All | 206 | 100 | 72 | 34 |
+| All | 206 | 86 | 70 | 50 |
 
 ### High priority (47)
 
@@ -126,7 +119,7 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G54 | Radial and spin blur | CSP | ✅ | Radial Blur and Spin Blur layer effects (stage-space centre, capped samples). |
 | G67 | Video import as a reference or rotoscope track (Create new from movie) | CSP | ✅ | File > Import > Video as Reference Layer and New Scene from Movie: ffmpeg raw RGBA pipe on a worker (progress, cancel), scene-fps nearest frame, range, every Nth frame, reference+draft layer, one undo step. |
 | G68 | Export cels per layer as numbered files (A0001.png) and PaintMan output | CSP | ✅ | Export > Cels per layer: A0001 naming per drawing or exposure hold, PNG/TGA/TIFF(16-bit), alpha, camera or drawing-bounds crop, flat/folder/PaintMan layouts, timing.csv and XDTS. |
-| G82 | Clip Studio .clip import | CSP | ⬜ | Start from the PSD layered import and its single undo step. |
+| G82 | Clip Studio .clip import | CSP | 🔶 | src/io/clip: CSFCHUNK container + embedded SQLite (Qt6::Sql), layer tree, name/visibility/opacity/blend/clip/lock/draft/reference, raster tiles to bitmap layers, placeholders for text/vector/filter/3D, TimeLine range and fps; File > Import and File > Open (new scene); one undo step. Hostile-input hardened: capped inflate (own decoder), pixel budgets, blob/row caps, cancellable worker-thread read with progress, drag-and-drop open. Tested on synthetic files only (no real .clip available); masks, animation cels and colour-type (palette/mono) layers not mapped. |
 | G83 | TGA sequence export | CSP | ✅ | TGA sequence export (32-bit BGRA straight alpha, optional RLE), reader for round trips; also used by cels. |
 | G88 | Merge down, merge selected, merge visible and flatten | CSP | ✅ | Layer > Merge: Merge Down, Merge Selected (timeline selection), Merge Visible, Flatten (`render/MergeLayers`): rendered through the real compositing path into bitmap art, one drawing per distinct combination of exposed drawings (timing kept), one undo step, refuses locked, hidden, draft, correction and selection layers and targets inside a group with opacity below 100, effects, mask or blend (they would apply twice); stops if the document changes meanwhile; at most 768 MB of merged art; retake flags kept. Flatten keeps drafts, corrections and selection stores out of the art and does not delete them. The target keeps its blend mode and clip flag; its opacity, mask and effects are baked in and reset. |
 | G89 | Selection from layer (Ctrl-click a thumbnail; add, subtract or intersect) | CSP | ✅ | Selection menu commands and Ctrl(+Shift / Alt) click on a layer's icon or thumbnail. |
