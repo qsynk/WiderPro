@@ -9,8 +9,15 @@ Status (December 2026): the engine, the 44 built-in brushes, `.abr`
 import, the Brush/Eraser tools on presets, the Brushes panel and Brush
 Settings editor, the tool sliders and Pen Pressure Settings are in.
 Remaining ideas: end taper on raster strokes (needs the stroke end),
-textured vector strokes, Clip Studio `.sut` import, a tip mask cache for
+textured vector strokes and a tip mask cache for
 very long strokes.
+
+## Importing Clip Studio brushes
+
+Choose **File → Import → Clip Studio Brushes** or import a `.sut` or `.sutg`
+file from the Brushes panel. The importer maps supported sub-tool settings,
+tips and textures to WiderPro presets. Keep the original files. Some settings
+may render differently, and real-world brush compatibility still needs testing.
 
 ## Mixing bitmap paint
 
