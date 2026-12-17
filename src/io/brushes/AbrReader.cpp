@@ -281,6 +281,7 @@ namespace {
         QString name;
         double spacing = 0.0;
         QString sampleId;
+        bool spacingSet = false;
     };
 
     // A descriptor key or class id: uint32 length (0 = four characters) + ASCII.
@@ -326,15 +327,19 @@ namespace {
                 r.u8();
             } else if (type == "TEXT") {
                 const QString s = r.unicode();
-                if (info && key == QLatin1String("Nm  "))
+                // Only the preset's own name (depth 1) and the first sampledBrush count: a later
+                // dual-brush or texture descriptor must not replace them.
+                if (info && key == QLatin1String("Nm  ") && depth == 1)
                     info->name = s;
-                else if (info && key == QLatin1String("sampledData"))
+                else if (info && key == QLatin1String("sampledData") && info->sampleId.isEmpty())
                     info->sampleId = s;
             } else if (type == "UntF") {
                 r.skip(4);
                 const double v = r.f64();
-                if (info && key == QLatin1String("Spcn"))
+                if (info && key == QLatin1String("Spcn") && !info->spacingSet) {
                     info->spacing = std::clamp(v / 100.0, 0.0, 10.0);
+                    info->spacingSet = true;
+                }
             } else if (type == "enum") {
                 idString(r);
                 idString(r);

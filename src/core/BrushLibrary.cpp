@@ -64,6 +64,28 @@ namespace {
         return safe + QStringLiteral(".wpbrush");
     }
 
+    // Before the hash suffix existed every unsafe character became '_' with no suffix. Files saved
+    // under that name are still loaded (by their JSON id), so delete/reset/modified checks must
+    // find them. Returns the path only when the file exists and really holds this id (the same
+    // name can belong to a different id, e.g. "a b" and "a_b").
+    QString legacyFileFor(const QString &folder, const QString &id)
+    {
+        QString safe = id;
+        for (QChar &c : safe)
+            if (!(c.isLetterOrNumber() || c == QLatin1Char('-') || c == QLatin1Char('_')
+                    || c == QLatin1Char('.')))
+                c = QLatin1Char('_');
+        const QString name = safe + QStringLiteral(".wpbrush");
+        if (name == fileNameFor(id))
+            return {};
+        const QString path = QDir(folder).filePath(name);
+        QFile f(path);
+        if (!f.exists() || !f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024 * 1024)
+            return {};
+        const auto preset = BrushPreset::fromJson(QJsonDocument::fromJson(f.readAll()).object());
+        return preset && preset->id == id ? path : QString();
+    }
+
     // Same store as the tools' settings (ToolManager, PresetBar): the ini file, not the registry.
     QSettings appSettings()
     {
@@ -211,7 +233,9 @@ const BrushPreset *BrushLibrary::builtinPreset(const QString &id) const
 
 bool BrushLibrary::isModifiedBuiltin(const QString &id) const
 {
-    return builtinPreset(id) && QFile::exists(QDir(m_userFolder).filePath(fileNameFor(id)));
+    return builtinPreset(id)
+        && (QFile::exists(QDir(m_userFolder).filePath(fileNameFor(id)))
+            || !legacyFileFor(m_userFolder, id).isEmpty());
 }
 
 bool BrushLibrary::saveUserPreset(const BrushPreset &preset, QString *error) const
@@ -233,6 +257,10 @@ bool BrushLibrary::saveUserPreset(const BrushPreset &preset, QString *error) con
             *error = f.errorString();
         return false;
     }
+    // Migrate: the preset now lives under its current file name only.
+    const QString legacy = legacyFileFor(m_userFolder, preset.id);
+    if (!legacy.isEmpty())
+        QFile::remove(legacy);
     return true;
 }
 
@@ -293,6 +321,8 @@ bool BrushLibrary::removePreset(const QString &id)
         if (m_presets[i]->builtin)
             return false;
         QFile::remove(QDir(m_userFolder).filePath(fileNameFor(id)));
+        if (const QString legacy = legacyFileFor(m_userFolder, id); !legacy.isEmpty())
+            QFile::remove(legacy);
         m_presets.removeAt(i);
         emit presetsChanged();
         return true;
@@ -306,6 +336,8 @@ bool BrushLibrary::resetPreset(const QString &id)
     if (!original)
         return false;
     QFile::remove(QDir(m_userFolder).filePath(fileNameFor(id)));
+    if (const QString legacy = legacyFileFor(m_userFolder, id); !legacy.isEmpty())
+        QFile::remove(legacy);
     for (auto &p : m_presets)
         if (p->id == id)
             *p = *original;

@@ -6,6 +6,7 @@
 #include "io/ProjectIO.h"
 #include "io/psd/PsdFile.h"
 #include "panels/layers/SubLayersWidget.h"
+#include "render/Effects.h"
 #include "render/Renderer.h"
 #include "widgets/KeyUtil.h"
 
@@ -185,6 +186,24 @@ private slots:
         }
     }
 
+    void paperTextureKeepsLargeStoredSeeds()
+    {
+        // Seeds above 2^30 are valid stored values (they used to reach the hash unclamped).
+        auto render = [](double seed) {
+            QImage img(64, 64, QImage::Format_ARGB32_Premultiplied);
+            img.fill(QColor(200, 200, 200));
+            LayerEffect e = LayerEffect::create(LayerEffect::Type::PaperTexture);
+            e.params[QStringLiteral("seed")] = seed;
+            e.params[QStringLiteral("amount")] = 1.0;
+            applyExtendedEffect(img, e, 1.0, 0);
+            return img;
+        };
+        // Differs from the 2^30 clamp value only if the seed is kept as stored.
+        QVERIFY(render(2.0e9) != render(double(1 << 30)));
+        render(std::numeric_limits<double>::quiet_NaN()); // Must not trap
+        render(-5.0);
+    }
+
     // ---- P1.20-P1.22 / P2 brush --------------------------------------------------------
     void brushFileNamesNeverCollideOrUseDeviceNames()
     {
@@ -213,6 +232,40 @@ private slots:
         QCOMPARE(lib->preset(QStringLiteral("a b"))->name, QStringLiteral("space"));
         QCOMPARE(lib->preset(QStringLiteral("a_b"))->name, QStringLiteral("underscore"));
         QVERIFY(lib->preset(QStringLiteral("NUL")));
+        lib->setUserFolder(QString());
+    }
+
+    void legacyBrushFileNamesStillResetAndDelete()
+    {
+        // Files written before ids with unsafe characters got a hash suffix: "a b" -> a_b.wpbrush.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto *lib = BrushLibrary::instance();
+        lib->setUserFolder(dir.path());
+        auto writeLegacy = [&](const QString &fileName, const QString &id, const QString &name) {
+            BrushPreset p = BrushPreset::defaultPen();
+            p.id = id;
+            p.name = name;
+            QFile f(dir.filePath(fileName));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QJsonDocument(p.toJson()).toJson(QJsonDocument::Compact));
+        };
+        writeLegacy(QStringLiteral("a_b.wpbrush"), QStringLiteral("a b"), QStringLiteral("old"));
+        // A different preset whose plain id owns the legacy name of "a b" must be left alone.
+        writeLegacy(QStringLiteral("x_y.wpbrush"), QStringLiteral("x_y"), QStringLiteral("plain"));
+        lib->setUserFolder(dir.path());
+        QVERIFY(lib->preset(QStringLiteral("a b")));
+        QVERIFY(lib->removePreset(QStringLiteral("a b")));
+        lib->setUserFolder(dir.path());
+        QVERIFY(!lib->preset(QStringLiteral("a b")));
+        QVERIFY(lib->preset(QStringLiteral("x_y")));
+        // A legacy file named after another id is not deleted by removing "x y".
+        BrushPreset other = BrushPreset::defaultPen();
+        other.id = QStringLiteral("x y");
+        lib->addPreset(other);
+        QVERIFY(lib->removePreset(QStringLiteral("x y")));
+        lib->setUserFolder(dir.path());
+        QVERIFY(lib->preset(QStringLiteral("x_y")));
         lib->setUserFolder(QString());
     }
 

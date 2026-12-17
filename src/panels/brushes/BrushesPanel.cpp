@@ -410,7 +410,6 @@ void BrushesPanel::showContextMenu(const QPoint &pos)
     const BrushPreset *p = lib->preset(selectedId());
     // Snapshot: the menu's event loop can outlive the preset (library reload/import).
     const QString pName = p ? p->name : QString();
-    const QString pId = p ? p->id : QString();
     const bool pBuiltin = p ? p->builtin : false;
     const bool pModified = p ? lib->isModifiedBuiltin(p->id) : false;
     QMenu menu(this);

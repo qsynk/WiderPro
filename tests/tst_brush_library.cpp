@@ -180,6 +180,27 @@ QByteArray v6DescNested(const QString &name, double spacingPercent, const QStrin
     return d.b;
 }
 
+// Like v6DescNested, then a dual-brush and a texture descriptor that carry their own nested
+// "Brsh" (other sampledData and Spcn) and "Nm  " text: they must not override the main tip.
+QByteArray v6DescWithDualAndTexture(const QString &name, double spacingPercent, const QString &sampleId)
+{
+    Bytes d;
+    d.u32(16).unicode(QString()).id("null").u32(1);
+    d.id("Brsh").raw("VlLs").u32(1);
+    d.raw("Objc").unicode(QString()).id("Brsh").u32(4);
+    d.id("Nm  ").raw("TEXT").unicode(name);
+    d.id("Brsh").raw("Objc").unicode(QString()).id("samB").u32(2);
+    d.id("Spcn").raw("UntF").raw("#Prc").f64(spacingPercent);
+    d.u32(11).raw("sampledData").raw("TEXT").unicode(sampleId);
+    d.id("dualBrush").raw("Objc").unicode(QString()).id("dual").u32(1);
+    d.id("Brsh").raw("Objc").unicode(QString()).id("samB").u32(2);
+    d.id("Spcn").raw("UntF").raw("#Prc").f64(250);
+    d.u32(11).raw("sampledData").raw("TEXT").unicode(QStringLiteral("other-tip"));
+    d.id("Txtr").raw("Objc").unicode(QString()).id("Txtr").u32(1);
+    d.id("Nm  ").raw("TEXT").unicode(QStringLiteral("Pattern name"));
+    return d.b;
+}
+
 // One 4096 x 4096 tip, PackBits-compressed (constant rows stay small).
 QByteArray v6BigItem(const QString &key)
 {
@@ -373,6 +394,20 @@ private slots:
         QVERIFY2(abr.error.isEmpty(), qPrintable(abr.error));
         QCOMPARE(abr.tips.size(), 1);
         QCOMPARE(abr.tips[0].name, QStringLiteral("Nested name"));
+        QCOMPARE(abr.tips[0].spacing, 0.4);
+    }
+
+    void abrV6DualBrushAndTextureDoNotOverrideMainTip()
+    {
+        const QString id = QStringLiteral("11111111-2222-3333-4444-555555555555");
+        Bytes f;
+        f.u16(6).u16(1);
+        f.raw(block("samp", v6Item(id + QChar(0), 8, 8, 0)));
+        f.raw(block("desc", v6DescWithDualAndTexture(QStringLiteral("Main"), 40, id)));
+        const AbrFile abr = readAbr(f.b);
+        QVERIFY2(abr.error.isEmpty(), qPrintable(abr.error));
+        QCOMPARE(abr.tips.size(), 1);
+        QCOMPARE(abr.tips[0].name, QStringLiteral("Main"));
         QCOMPARE(abr.tips[0].spacing, 0.4);
     }
 

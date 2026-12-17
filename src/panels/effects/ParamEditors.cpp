@@ -68,6 +68,7 @@ namespace {
 
         void rebuild()
         {
+            ++m_generation;
             while (QLayoutItem *it = m_layout->takeAt(0)) {
                 if (QWidget *w = it->widget())
                     w->deleteLater();
@@ -134,11 +135,14 @@ namespace {
                 // and the button meanwhile, so guard both and re-check the index afterwards.
                 QPointer<ColorMapEditor> self(this);
                 QPointer<QToolButton> btn(color);
+                const int generation = m_generation;
                 if (i < 0 || i >= m_pairs.size())
                     return;
                 const QColor c = QColorDialog::getColor(m_pairs[i].toColor, color, QString(),
                     QColorDialog::ShowAlphaChannel);
-                if (!c.isValid() || !self || i >= self->m_pairs.size())
+                // A rebuild meanwhile may have re-indexed the pairs: then `i` is another pair.
+                if (!c.isValid() || !self || self->m_generation != generation
+                    || i >= self->m_pairs.size())
                     return;
                 m_pairs[i].toColor = c;
                 if (btn)
@@ -164,6 +168,7 @@ namespace {
 
         PaletteList m_palettes;
         QVector<ColorOverridePair> m_pairs;
+        int m_generation = 0;
         std::function<void(const QVariantList &)> m_set;
         QVBoxLayout *m_layout = nullptr;
     };

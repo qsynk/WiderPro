@@ -23,6 +23,14 @@ namespace {
         return int(std::lround(std::clamp(v, double(lo), double(hi))));
     }
 
+    // A stored seed as uint32 without UB: NaN -> 0, out-of-range values clamp.
+    inline uint32_t seedFrom(double v)
+    {
+        if (!(v == v))
+            return 0;
+        return uint32_t(std::clamp(v, 0.0, 4294967295.0));
+    }
+
     using namespace fx;
 
     struct Params {
@@ -318,7 +326,7 @@ namespace {
     {
         const float amount = float(std::clamp(p.num("amount", 0.15), 0.0, 1.0));
         const float scale = float(std::max(0.05, p.num("scale", 1.0)) * std::max(0.25, ppu));
-        const uint32_t seed = uint32_t(safeRound(p.num("seed", 11), 0, 1 << 30));
+        const uint32_t seed = seedFrom(p.num("seed", 11));
         parallelRows(img.height(), [&](int y0, int y1) {
             for (int y = y0; y < y1; ++y) {
                 uint32_t *d = rowOf(img, y);
