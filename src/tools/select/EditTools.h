@@ -76,6 +76,7 @@ private:
     void applyDrag(const QPointF &stageNow);
 
     std::set<PointRef> m_points;
+    QList<QMetaObject::Connection> m_contextLinks;
     QSet<Uid> m_active; // Strokes/fills whose points are shown
     Uid m_hover = 0;
     Mode m_mode = Mode::Idle;

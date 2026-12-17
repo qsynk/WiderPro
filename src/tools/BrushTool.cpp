@@ -52,27 +52,36 @@ BrushTool::BrushTool()
     BrushLibrary *lib = BrushLibrary::instance();
     connect(lib, &BrushLibrary::currentPresetChanged, this, [this](const QString &tool, const QString &) {
         if (tool == kToolId) {
+            // Edits of the preset that was current still go to that preset,
+            // not lost and not written onto the newly selected one.
+            if (m_saveTimer.isActive())
+                flushPreset();
             reloadPreset();
             emit optionsChanged();
             requestRepaint();
         }
     });
     connect(lib, &BrushLibrary::presetChanged, this, [this](const QString &id) {
-        if (m_loaded && id == m_preset.id && !m_saveTimer.isActive()) {
+        if (!m_flushing && m_loaded && id == m_preset.id && !m_saveTimer.isActive()) {
             reloadPreset();
             emit optionsChanged();
             requestRepaint();
         }
     });
     connect(lib, &BrushLibrary::presetsChanged, this, [this]() {
-        if (!m_saveTimer.isActive()) {
+        if (!m_flushing && !m_saveTimer.isActive()) {
             reloadPreset();
             emit optionsChanged();
         }
     });
 }
 
-BrushTool::~BrushTool() = default;
+BrushTool::~BrushTool()
+{
+    // Edits made in the last 400 ms before the tool goes away are kept.
+    if (m_saveTimer.isActive())
+        flushPreset();
+}
 
 void BrushTool::reloadPreset()
 {
@@ -107,8 +116,13 @@ void BrushTool::flushPreset()
     if (!m_loaded)
         return;
     BrushLibrary *lib = BrushLibrary::instance();
-    if (lib->preset(m_preset.id))
+    if (lib->preset(m_preset.id)) {
+        // Our own write must not reload the preset and rebuild the option
+        // bars that are showing it.
+        m_flushing = true;
         lib->updatePreset(m_preset);
+        m_flushing = false;
+    }
 }
 
 void BrushTool::notifyOptions()
@@ -233,9 +247,12 @@ void BrushTool::press(const ToolEvent &e)
             m_raster->setClip(std::move(clip));
         PenSample s = sampleFor(first);
         s.pos = m_edit.toLocal(first.pos);
+        m_rasterChanged = false;
         m_raster->begin(m_edit.art().bitmap, s);
-        if (!m_raster->takeChangedRect().isEmpty())
+        if (!m_raster->takeChangedRect().isEmpty()) {
+            m_rasterChanged = true;
             m_edit.touch();
+        }
     }
     m_stageSamples.push_back(sampleFor(first));
     requestRepaint();
@@ -272,7 +289,10 @@ void BrushTool::release(const ToolEvent &e)
             m_raster->takeChangedRect();
             m_raster.reset();
         }
-        m_edit.commit(tr("Paint"));
+        if (m_rasterChanged)
+            m_edit.commit(tr("Paint"));
+        else
+            m_edit.cancel(); // A click that only picked up smudge colour: no undo step
     } else {
         finishVector();
     }
@@ -303,8 +323,10 @@ void BrushTool::addPoints(const QVector<StrokePoint> &pts)
             m_raster->add(s);
         }
     }
-    if (m_bitmap && m_raster && !m_raster->takeChangedRect().isEmpty())
+    if (m_bitmap && m_raster && !m_raster->takeChangedRect().isEmpty()) {
+        m_rasterChanged = true;
         m_edit.touch();
+    }
     requestRepaint();
 }
 

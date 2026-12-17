@@ -72,10 +72,12 @@ namespace {
         return maxR * half / std::max(1e-3, 1.0 - half);
     }
 
-    void bakeBitmap(BitmapCanvas &b, const LayerEffect &effect)
+    // False when nothing was baked (empty bitmap, or the padded image could not
+    // be allocated: the bitmap is left as it was).
+    bool bakeBitmap(BitmapCanvas &b, const LayerEffect &effect)
     {
         if (b.isNull() || b.scale <= 0)
-            return;
+            return false;
         const double ppu = 1.0 / b.scale; // Pixels per drawing unit
         const double reach = effectReach(effect);
         int pad = reach > 0 ? int(std::clamp(std::ceil(reach * ppu * 1.5) + 2.0, 0.0, 256.0)) : 0;
@@ -86,6 +88,8 @@ namespace {
         }
         QImage img(b.image.width() + 2 * pad, b.image.height() + 2 * pad,
             QImage::Format_ARGB32_Premultiplied);
+        if (img.isNull())
+            return false;
         img.fill(Qt::transparent);
         {
             QPainter p(&img);
@@ -95,8 +99,11 @@ namespace {
         // Drawing units to pixels: the blur centre is given in drawing units.
         const QTransform toPixel(ppu, 0, 0, ppu, -b.origin.x() * ppu + pad, -b.origin.y() * ppu + pad);
         Renderer::applyEffect(img, effect, ppu, 0, &toPixel);
+        if (img.isNull())
+            return false;
         b.image = img;
         b.origin -= QPointF(pad, pad) * b.scale;
+        return true;
     }
 
     // All art contents of a drawing (art layers and sub-layers).
@@ -133,10 +140,8 @@ CelRangeResult applyFilterToCels(
             Drawing d = *l->findDrawing(name);
             bool changed = false;
             forEachArt(d, [&](ArtContent &a) {
-                if (!a.bitmap.isNull()) {
-                    bakeBitmap(a.bitmap, effect);
+                if (!a.bitmap.isNull() && bakeBitmap(a.bitmap, effect))
                     changed = true;
-                }
             });
             if (!changed)
                 continue;
@@ -190,11 +195,15 @@ void transformArt(ArtContent &art, const QTransform &t)
         return;
     }
     const QRectF target = t.mapRect(b.bounds());
-    const int w = int(std::ceil(target.width() / b.scale));
-    const int h = int(std::ceil(target.height() / b.scale));
-    if (w < 1 || h < 1 || qint64(w) * h > qint64(64) * 1024 * 1024)
+    const double wd = std::ceil(target.width() / b.scale);
+    const double hd = std::ceil(target.height() / b.scale);
+    // Also rejects NaN and values that do not fit an int.
+    if (!(wd >= 1 && hd >= 1 && wd <= 1e6 && hd <= 1e6) || wd * hd > 64.0 * 1024 * 1024)
         return;
+    const int w = int(wd), h = int(hd);
     QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
+    if (out.isNull())
+        return; // Out of memory: keep the original bitmap
     out.fill(Qt::transparent);
     const QTransform srcToLocal = QTransform::fromScale(b.scale, b.scale)
         * QTransform::fromTranslate(b.origin.x(), b.origin.y());

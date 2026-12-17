@@ -95,6 +95,8 @@ private:
     qint64 m_timeMs = 0;
     bool m_bitmap = false;
     bool m_active = false;
+    bool m_rasterChanged = false; // The running bitmap stroke changed pixels
+    bool m_flushing = false; // flushPreset() is writing: ignore the library's echo
 };
 
 } // namespace wp

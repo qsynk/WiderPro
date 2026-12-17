@@ -111,6 +111,7 @@ struct RasterBrushStroke::Impl {
     // Path state
     PenSample last;
     double toNext = 0.0; // Drawing units until the next dab
+    double spacing = 0.0; // Distance between dabs as last assigned by placeDab
     double distance = 0.0; // Stage px
     double speed = 0.0; // Stage px / s, smoothed
     double dirValue = 0.0; // 0..1 stroke direction
@@ -130,6 +131,14 @@ struct RasterBrushStroke::Impl {
     // Smudge
     Rgbf carry;
     bool carryValid = false;
+
+    // Colour mixing of painting brushes (Normal blend, mixing > 0): the
+    // colour the brush carries, premultiplied-free RGB 0..255.
+    float mixR = 0, mixG = 0, mixB = 0;
+    bool mixValid = false;
+
+    // doBlur scratch buffers, reused across dabs.
+    std::vector<float> blurSrc, blurTmp, blurOut;
 
     // Lock transparent pixels: the canvas as it was when the stroke began
     // (reference px = its pixels).
@@ -310,9 +319,13 @@ struct RasterBrushStroke::Impl {
         while (level + 1 < int(tip.levels.size()) && ratio / double(1 << (level + 1)) >= 1.0)
             ++level;
         const QImage &img = tip.levels[size_t(level)];
-        const float toImg = float(double(L) / sizeEff) / float(1 << level); // Output px -> level px
-        const float hw = float(tip.width) / float(1 << level) * 0.5f;
-        const float hh = float(tip.height) / float(1 << level) * 0.5f;
+        // Levels are halved with floor division, so a level is not exactly
+        // width / 2^level wide: map with the real size of the level or the tip
+        // centre drifts for non-power-of-two images.
+        const float toImgX = float(double(L) / sizeEff) * float(img.width()) / float(tip.width);
+        const float toImgY = float(double(L) / sizeEff) * float(img.height()) / float(tip.height);
+        const float hw = float(img.width()) * 0.5f;
+        const float hh = float(img.height()) * 0.5f;
         const float halfW = float(tip.width) / float(L) * float(sizeEff) * 0.5f;
         const float halfH = float(tip.height) / float(L) * float(sizeEff) * 0.5f;
         for (int y = 0; y < h; ++y) {
@@ -324,7 +337,7 @@ struct RasterBrushStroke::Impl {
                 const float qy = (dx * sa + dy * ca) / rnd;
                 if (std::fabs(qx) > halfW + 1.0f || std::fabs(qy) > halfH + 1.0f)
                     continue;
-                float v = TipImage::sample(img, qx * toImg + hw, qy * toImg + hh);
+                float v = TipImage::sample(img, qx * toImgX + hw, qy * toImgY + hh);
                 if (!aa)
                     v = v >= 0.5f ? 1.0f : 0.0f;
                 row[x] = v;
@@ -435,26 +448,36 @@ struct RasterBrushStroke::Impl {
         if (d.textureStrength > 0 && !preset.texture.isNull())
             applyTexture(rect, d.textureStrength);
 
+        bool painted = true;
+        QColor paintColor = dabColor;
+        if (preset.blend == BrushBlend::Normal && preset.mixing > 0.0)
+            paintColor = mixedColor(rect, dabColor);
+
         switch (preset.blend) {
         case BrushBlend::Smudge:
-            doSmudge(d, rect, areaScale);
+            painted = doSmudge(d, rect, areaScale); // The first dab only picks up colour
             break;
         case BrushBlend::Blur:
             doBlur(d, rect, areaScale, sizePx);
             break;
         default:
-            doCoverage(d, rect, areaScale, dabColor);
+            doCoverage(d, rect, areaScale, paintColor);
             break;
         }
         if (lockAlpha)
             restoreAlpha(canvas->image, rect.translated(-shift), lockRef, shift);
         if (clip)
-            clipDab(rect.translated(-shift), before);
-        changed |= refPxToLocal(rect);
+            clipDab(rect.translated(-shift), before,
+                preset.blend == BrushBlend::Smudge || preset.blend == BrushBlend::Blur);
+        if (painted)
+            changed |= refPxToLocal(rect);
     }
 
     // Blends the pixels of `r` (canvas px) back toward the stroke's start state.
-    void clipDab(const QRect &r, const QImage &beforeDab)
+    // `perDab`: smudge and blur change pixels relative to what is there, so
+    // each dab is clipped against the pixels before that dab; blending back
+    // to the stroke start every dab would decay earlier work by cov^N.
+    void clipDab(const QRect &r, const QImage &beforeDab, bool perDab)
     {
         const QRect area = r.intersected(canvas->image.rect());
         for (int y = area.top(); y <= area.bottom(); ++y) {
@@ -465,9 +488,10 @@ struct RasterBrushStroke::Impl {
                 : nullptr;
             for (int x = area.left(); x <= area.right(); ++x) {
                 const int rx = x + shift.x();
-                const QRgb before = (ref && rx >= 0 && rx < lockRef.width()) ? ref[rx] : 0u;
-                const QRgb cur = row[x];
                 const QRgb prev = beforeDab.pixel(x - r.left(), y - r.top());
+                const QRgb before = perDab ? prev
+                    : ((ref && rx >= 0 && rx < lockRef.width()) ? ref[rx] : 0u);
+                const QRgb cur = row[x];
                 if (cur == before || cur == prev)
                     continue;
                 const double cov = std::clamp(
@@ -479,6 +503,50 @@ struct RasterBrushStroke::Impl {
                     lerp(qBlue(before), qBlue(cur)), lerp(qAlpha(before), qAlpha(cur)));
             }
         }
+    }
+
+    // Colour pickup like Clip Studio's colour mixing: the brush carries a
+    // colour that drifts toward the paint under the tip (weighted by how much
+    // paint is there), at the same rate as a smudge picks up. Transparent
+    // canvas does not tint the brush.
+    QColor mixedColor(const QRect &rect, const QColor &dabColor)
+    {
+        const int w = rect.width(), h = rect.height();
+        double sr = 0, sg = 0, sb = 0, sa = 0, sw = 0;
+        for (int y = 0; y < h; ++y) {
+            const float *m = &mask[size_t(y) * w];
+            const quint32 *px = canvasRow(rect.top() + y, rect.left());
+            for (int x = 0; x < w; ++x) {
+                if (m[x] <= 0.0f)
+                    continue;
+                const Rgbf p = unpack(px[x]);
+                sr += p.r * m[x];
+                sg += p.g * m[x];
+                sb += p.b * m[x];
+                sa += p.a * m[x];
+                sw += m[x];
+            }
+        }
+        if (!mixValid) {
+            mixR = float(color.red());
+            mixG = float(color.green());
+            mixB = float(color.blue());
+            mixValid = true;
+        }
+        if (sw > 0 && sa > 0) {
+            const float cover = float(sa / (sw * 255.0)); // Paint under the tip, 0..1
+            const float pick = float(std::clamp(0.05 + 0.25 * preset.mixing, 0.0, 1.0)) * cover;
+            mixR += (float(sr * 255.0 / sa) - mixR) * pick;
+            mixG += (float(sg * 255.0 / sa) - mixG) * pick;
+            mixB += (float(sb * 255.0 / sa) - mixB) * pick;
+        }
+        // Colour jitter varies around the brush colour: keep it as an offset.
+        auto clamp255 = [](float v) { return int(std::clamp(v, 0.0f, 255.0f) + 0.5f); };
+        QColor c(clamp255(mixR + float(dabColor.red() - color.red())),
+            clamp255(mixG + float(dabColor.green() - color.green())),
+            clamp255(mixB + float(dabColor.blue() - color.blue())));
+        c.setAlphaF(dabColor.alphaF());
+        return c;
     }
 
     void doCoverage(const BrushDab &d, const QRect &rect, double areaScale, const QColor &dabColor)
@@ -572,7 +640,7 @@ struct RasterBrushStroke::Impl {
         return (quint32(iA) << 24) | (quint32(iR) << 16) | (quint32(iG) << 8) | quint32(iB);
     }
 
-    void doSmudge(const BrushDab &d, const QRect &rect, double areaScale)
+    bool doSmudge(const BrushDab &d, const QRect &rect, double areaScale)
     {
         const int w = rect.width(), h = rect.height();
         // Average colour under the tip (mask weighted).
@@ -592,12 +660,12 @@ struct RasterBrushStroke::Impl {
             }
         }
         if (sw <= 0)
-            return;
+            return false;
         const Rgbf under { float(sr / sw), float(sg / sw), float(sb / sw), float(sa / sw) };
         if (!carryValid) {
             carry = under;
             carryValid = true;
-            return; // First dab only picks up
+            return false; // First dab only picks up
         }
         const float strength = float(std::clamp(d.flow * d.opacity * areaScale, 0.0, 1.0));
         for (int y = 0; y < h; ++y) {
@@ -617,6 +685,7 @@ struct RasterBrushStroke::Impl {
         carry.g += (under.g - carry.g) * pick;
         carry.b += (under.b - carry.b) * pick;
         carry.a += (under.a - carry.a) * pick;
+        return true;
     }
 
     void doBlur(const BrushDab &d, const QRect &rect, double areaScale, double sizePx)
@@ -624,7 +693,11 @@ struct RasterBrushStroke::Impl {
         const int radius = std::clamp(int(std::lround(std::max(1.0, sizePx * 0.08))), 1, 24);
         const QRect big = rect.adjusted(-radius, -radius, radius, radius).intersected(canvasRectRef());
         const int w = big.width(), h = big.height();
-        std::vector<float> src(size_t(w) * size_t(h) * 4), tmp(src.size());
+        const size_t cells = size_t(w) * size_t(h) * 4;
+        blurSrc.resize(cells);
+        blurTmp.resize(cells);
+        blurOut.resize(cells);
+        std::vector<float> &src = blurSrc, &tmp = blurTmp, &blurred = blurOut;
         for (int y = 0; y < h; ++y) {
             const quint32 *px = canvasRow(big.top() + y, big.left());
             for (int x = 0; x < w; ++x) {
@@ -658,7 +731,6 @@ struct RasterBrushStroke::Impl {
                 }
             }
         };
-        std::vector<float> blurred = src;
         boxPass(src, tmp, true);
         boxPass(tmp, blurred, false);
         boxPass(blurred, tmp, true);
@@ -703,14 +775,17 @@ struct RasterBrushStroke::Impl {
         QPointF pos = s.pos;
         if (preset.scatter > 0 && d.size > 0) {
             const double off = (nextRandom() * 2 - 1) * preset.scatter * d.size * units;
-            const QPointF perp(-dirUnit.y(), dirUnit.x());
-            pos += perp * off;
-            if (dirUnit.isNull()) // No direction yet: scatter both ways
-                pos += QPointF(0, (nextRandom() * 2 - 1) * preset.scatter * d.size * units);
+            if (dirUnit.isNull()) { // No direction yet: scatter both ways
+                pos += QPointF(off, (nextRandom() * 2 - 1) * preset.scatter * d.size * units);
+            } else {
+                const QPointF perp(-dirUnit.y(), dirUnit.x());
+                pos += perp * off;
+            }
         }
         dab(d, pos, jitteredColor());
         const double sizeUnits = std::max(d.size * units, 0.0);
-        toNext = std::max(sizeUnits * std::max(0.005, preset.spacing), 0.35 * canvas->scale);
+        spacing = std::max(sizeUnits * std::max(0.005, preset.spacing), 0.35 * canvas->scale);
+        toNext = spacing;
     }
 };
 
@@ -747,8 +822,22 @@ void RasterBrushStroke::setClip(std::function<double(const QPointF &)> coverage)
     d->clip = std::move(coverage);
 }
 
+namespace {
+bool finitePos(const QPointF &p)
+{
+    return std::isfinite(p.x()) && std::isfinite(p.y()) && std::abs(p.x()) < 1e12
+        && std::abs(p.y()) < 1e12;
+}
+} // namespace
+
 void RasterBrushStroke::begin(BitmapCanvas &canvas, const PenSample &first)
 {
+    // A non-positive scale or a non-finite position would make the dab
+    // stepping loop in add() run forever.
+    if (!(canvas.scale > 0.0) || !std::isfinite(canvas.scale) || !finitePos(first.pos)) {
+        d->active = false;
+        return;
+    }
     d->canvas = &canvas;
     d->lockRef = (d->lockAlpha || d->clip) ? canvas.image : QImage();
     d->active = true;
@@ -761,15 +850,17 @@ void RasterBrushStroke::begin(BitmapCanvas &canvas, const PenSample &first)
     d->strokeRgb.clear();
     d->orig = QImage();
     d->carryValid = false;
+    d->mixValid = false;
     d->refOrigin = canvas.origin;
     d->shift = QPoint(0, 0);
     d->toNext = 0.0;
+    d->spacing = 0.0;
     d->placeDab(first, QPointF());
 }
 
 void RasterBrushStroke::add(const PenSample &sample)
 {
-    if (!d->active)
+    if (!d->active || !finitePos(sample.pos))
         return;
     const QPointF delta = sample.pos - d->last.pos;
     const double length = std::hypot(delta.x(), delta.y());
@@ -786,6 +877,16 @@ void RasterBrushStroke::add(const PenSample &sample)
         d->speed += (inst - d->speed) * 0.35;
     }
     double s = 0.0;
+    // A single segment cannot sensibly hold millions of dabs (a jump across
+    // the canvas): skip the middle and paint only the last stretch.
+    constexpr double kMaxDabsPerSegment = 20000.0;
+    // Bound by the real dab spacing, not the (possibly tiny) remainder to the next dab.
+    const double step = std::max(d->spacing, 1e-9);
+    if (length / step > kMaxDabsPerSegment) {
+        s = length - kMaxDabsPerSegment * step;
+        d->distance += s / d->units;
+        d->toNext = step;
+    }
     while (d->toNext <= length - s) {
         s += d->toNext;
         d->distance += d->toNext / d->units;

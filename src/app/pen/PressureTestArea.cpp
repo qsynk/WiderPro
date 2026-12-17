@@ -2,6 +2,7 @@
 
 #include "app/Theme.h"
 
+#include <QApplication>
 #include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
@@ -86,6 +87,17 @@ void PressureTestArea::tabletEvent(QTabletEvent *e)
     const double pressure = std::clamp(e->pressure(), 0.0, 1.0);
     switch (e->type()) {
     case QEvent::TabletPress:
+        // An accepted tablet event never becomes a mouse event, so the
+        // double-click that clears the area is recognised here.
+        if (m_pressClock.isValid() && m_pressClock.elapsed() <= QApplication::doubleClickInterval()
+            && QLineF(m_lastPress, e->position()).length() <= QApplication::startDragDistance()) {
+            m_pressClock.invalidate();
+            clear();
+            emit livePressure(pressure);
+            break;
+        }
+        m_pressClock.start();
+        m_lastPress = e->position();
         m_tablet = true;
         m_drawing = true;
         addPoint(e->position(), pressure, true);

@@ -21,6 +21,11 @@ ResponseCurve::ResponseCurve()
 
 ResponseCurve::ResponseCurve(QVector<QPointF> points)
 {
+    // NaN / infinite coordinates would break the strict weak ordering of the
+    // sort below (undefined behaviour): drop such points.
+    points.erase(std::remove_if(points.begin(), points.end(),
+                     [](const QPointF &p) { return !std::isfinite(p.x()) || !std::isfinite(p.y()); }),
+        points.end());
     for (QPointF &p : points)
         p = QPointF(std::clamp(p.x(), 0.0, 1.0), std::clamp(p.y(), 0.0, 1.0));
     std::stable_sort(points.begin(), points.end(),
