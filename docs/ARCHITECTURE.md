@@ -141,6 +141,19 @@ under it. Both are changed only through `Document::modifyLayer` (undoable); the
 commands live in `app/LayerSettingsCommands.cpp` (`layer.addMask`,
 `layer.editMask`, `layer.invertMask`, `layer.clipToBelow`, ...).
 
+## Wrap-around layers, shortcut presets, episodes
+
+`Layer::wrapAround` (G159, optional `wrapTileWidth/Height`, 0 = camera size)
+makes a layer tile: `Renderer::drawCel` repeats it on the canvas when
+`DrawingStyle::wrapTile` is set (never for `Options::output`), and
+`DrawingEdit` pads the edited bitmap with the neighbouring tiles (`core/WrapTile`)
+then folds changes back modulo the tile on commit; `FillOps` folds its results
+the same way. Shortcut presets (G160) are JSON id-to-key maps in
+`resources/shortcuts/` applied by `app/ShortcutPresets`. An episode (G185) is a
+`.wpep` JSON file listing cut `.wpro` files (`io/episode/Episode`); the manager
+dialog reads cut details and renders the episode on worker threads from the
+files on disk.
+
 ## Colours, palettes, art layers
 
 Art never stores RGB: strokes and fills hold a `ColorId`; the colour comes from

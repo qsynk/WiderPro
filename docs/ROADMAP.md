@@ -93,10 +93,10 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
-| High | 47 | 15 | 8 | 24 |
+| High | 47 | 13 | 6 | 28 |
 | Medium | 98 | 57 | 37 | 4 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 102 | 74 | 30 |
+| All | 206 | 100 | 72 | 34 |
 
 ### High priority (47)
 
@@ -139,14 +139,14 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G126 | Xsheet cell operations: reverse, random, autoexpose, roll up/down, each 2/3/4, reset step, fill-handle drag | OpenToonz | ✅ | `Document::applyCellOp`: Reverse, Random (seeded), Autoexpose, Roll Up/Down, Each 2/3/4, Reset Step as Timeline > Cell Operations and cell menus (one undo step); fill-handle drag in the timeline (`fillCellPattern`). Xsheet has the menu commands but no fill-handle drag. |
 | G127 | Auto-colour generated in-betweens from the keys' fills | CACANi | ⬜ | Start from the in-between chart ticks and the bitmap fill boundaries. |
 | G128 | Version compare: overlay or side by side of two takes | Kitsu, Photoshop | ✅ | Compare Drawings (two drawings of a layer) and Compare with Another Project (.wpro): overlay tint with opacity, difference, side by side, synced frame, read-only (`render/VersionCompare`, `panels/CompareDialog`). |
-| G159 | Wrap-around (seamless tiling) canvas | Krita | ⬜ | Start from the renderer's composite and the canvas paint path. |
-| G160 | Shortcut presets that copy CSP, SAI, Harmony, TVPaint and Photoshop | Krita 5.2, forums | 🔶 | Custom shortcut editing and import/export exist; no CSP, SAI or other keymap presets. |
+| G159 | Wrap-around (seamless tiling) canvas | Krita | ✅ | Per-layer `Layer::wrapAround` (Layer > Wrap-Around Canvas, optional tile size, default camera size; saved as optional keys). The canvas repeats the cel around its tile (`DrawingStyle::wrapTile`, canvas only, exports never tile). Bitmap edits through `DrawingEdit` run on a bitmap padded with the neighbouring tiles and `wrap::foldToTile` writes changes back modulo the tile, so brush, eraser, pencil and shape dabs wrap; fill results are folded too. Limits: a fill region is not joined across the edge, and the live stroke shows the wrapped part when the stroke is committed. |
+| G160 | Shortcut presets that copy CSP, SAI, Harmony, TVPaint and Photoshop | Krita 5.2, forums | ✅ | Preferences > Shortcuts preset combo: WiderPro (defaults), Clip Studio Paint, Paint Tool SAI, Toon Boom Harmony, TVPaint, Photoshop. JSON id-to-key maps in `resources/shortcuts/`, applied in one step by `ShortcutPresets::apply` (preset wins, taken-over shortcuts are listed), still customisable. The maps are approximations of the other programs' tool keys. |
 | G182 | Correction layers for the animation director and episode director, each with author, colour and date, switchable | Japanese studio interview | ⬜ | Start from the Notes layer kind and add author, colour and date fields. |
 | G183 | Studio spec checker: validate a cut against a studio preset before hand-off | ITmedia on anime studios | ⬜ | Start from the scene presets, scene settings dialog and cut info. |
 | G184 | Review package: line test, timesheet and notes in one bundle with approve or retake per cut | ITmedia on anime studios | ⬜ | Start from the package manifest writer and the timesheet PDF. |
-| G185 | Episode and cut manager: many cuts in one project, render the episode in one step | r/ClipStudio, Callipeg | ⬜ | Start from the package format, which could hold several scenes. |
+| G185 | Episode and cut manager: many cuts in one project, render the episode in one step | r/ClipStudio, Callipeg | ✅ | `.wpep` JSON episode (cut files, order, cut number, status, notes; `.wpro` unchanged) with File > Episode Manager: add / remove / reorder, open a cut, thumbnails and lengths read on a worker, summary sheet (text and CSV), batch render on a worker to one video (letterboxed to the first cut's size and fps) or per-cut files / sequences via the export pipeline. Renders the cut files on disk, so unsaved edits in the open cut are not included. |
 | G186 | Apply an effect, adjustment or transform to a selected frame range at once | Clip Studio ASK, Krita bug 373305 | ✅ | Timeline > Apply Filter to Cels... and Transform Cels... (one undo step over the distinct drawings of the cell selection). |
-| G187 | Ripple timeline: drag a cel's edge and later cels shift; switch off automatic exposure filling | Clip Studio ASK, Harmony and OpenToonz forums | 🔶 | Dragging a hold's end edge in the timeline ripples later cels (Ctrl: all layers, `Document::rippleCel`, scene grows when needed); "New Drawings Overwrite Following Cells" switch (`ViewOptions::overwriteCells`) inserts instead. Xsheet edge drag not done. |
+| G187 | Ripple timeline: drag a cel's edge and later cels shift; switch off automatic exposure filling | Clip Studio ASK, Harmony and OpenToonz forums | ✅ | Timeline and Xsheet: dragging a hold's end edge ripples later cels (Ctrl: all layers, `Document::rippleCel`), the fill handle repeats the selected cells; the overwrite switch is a persisted Preference (`Preferences::overwriteCells`, applied to every scene, also in Preferences > General); hold-a-key flipping (`Preferences::flipHoldKey`, default backslash) flips while held and stops on release, next to the Flip toggle. |
 | G188 | Long export in the background, in chunks, resumable, never crashing the editor | r/ClipStudio | 🔶 | Export runs on the UI thread; no background, chunking or resume. |
 | G189 | Fills stay interactive on complex frames; heavy fills run in the background | Toon Boom forum, Procreate Dreams review | ✅ | Paint, Speedfill and clean-up commands run on a worker thread (`fillops::AsyncQueue`) and apply as one undo step; later clicks queue in order, Esc drops them, a fill is dropped if the document changed meanwhile. The "Stopped early" time budget is gone. |
 

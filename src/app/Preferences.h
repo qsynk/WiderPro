@@ -47,6 +47,15 @@ public:
     int undoLimit() const;
     void setUndoLimit(int limit);
 
+    // New drawings on an occupied cell overwrite it (true) or insert and push
+    // the later cells down (false). Applied to every scene that opens.
+    bool overwriteCells() const;
+    void setOverwriteCells(bool on);
+    // Key that flips the current layer's drawings while it is held down
+    // (portable text of one key, "" = off).
+    QString flipHoldKey() const;
+    void setFlipHoldKey(const QString &key);
+
     // New scenes
     int defaultWidth() const;
     int defaultHeight() const;

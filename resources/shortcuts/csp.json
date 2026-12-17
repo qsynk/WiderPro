@@ -1,0 +1,22 @@
+{
+  "tool.pencil": "P",
+  "tool.brush": "B",
+  "tool.eraser": "E",
+  "tool.paint": "G",
+  "tool.select": "M",
+  "tool.magicwand": "W",
+  "tool.transform": "Ctrl+T",
+  "tool.hand": "H",
+  "tool.zoom": "Z",
+  "tool.dropper": "I",
+  "tool.text": "T",
+  "tool.rectangle": "U",
+  "tool.rotate-view": "R",
+  "tool.guide": "Shift+G",
+  "shell.swapColours": "X",
+  "selection.deselect": "Ctrl+D",
+  "selection.invert": "Ctrl+Shift+I",
+  "layer.clipToBelow": "Ctrl+Alt+G",
+  "tools.sizeUp": "]",
+  "tools.sizeDown": "["
+}

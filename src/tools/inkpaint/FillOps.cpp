@@ -2,6 +2,7 @@
 
 #include "app/CelRangeOps.h"
 #include "geom/StrokeGeometry.h"
+#include "core/WrapTile.h"
 #include "render/AlphaLock.h"
 
 #include <QCoreApplication>
@@ -121,6 +122,8 @@ bool enforceBitmaps(Drawing &d, const Drawing &before, const TargetInfo &t, cons
             return;
         if (now.image.format() != QImage::Format_ARGB32_Premultiplied)
             now.image = now.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if (!t.wrapTile.isNull())
+            wrap::foldToTile(now, was, t.wrapTile);
         if (t.lockAlpha) {
             if (was.image.isNull()) {
                 now.image.fill(0);
@@ -211,6 +214,7 @@ bool makeInfo(Document &doc, Layer &l, const QString &name, bool isCurrent, Targ
         }
     }
     out.lockAlpha = l.lockAlpha && out.mode == ArtMode::Bitmap;
+    out.wrapTile = wrap::tileRect(l, doc.scene());
     return true;
 }
 

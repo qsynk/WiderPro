@@ -1,0 +1,18 @@
+{
+  "tool.pencil": "P",
+  "tool.brush": "B",
+  "tool.eraser": "E",
+  "tool.paint": "G",
+  "tool.select": "M",
+  "tool.magicwand": "W",
+  "tool.transform": "Ctrl+T",
+  "tool.hand": "H",
+  "tool.zoom": "Z",
+  "tool.dropper": "I",
+  "tool.rotate-view": "R",
+  "shell.swapColours": "X",
+  "selection.deselect": "Ctrl+D",
+  "selection.invert": "Ctrl+Shift+I",
+  "tools.sizeUp": "]",
+  "tools.sizeDown": "["
+}

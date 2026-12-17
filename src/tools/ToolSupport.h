@@ -73,6 +73,9 @@ public:
 private:
     void removeCreatedCell();
     void enforceAlphaLock();
+    void foldWrap();
+    static constexpr int kWrapMargin = 256; // Padding of the edited bitmap on wrap-around layers
+    QRectF m_wrapTile; // Non-null while editing a wrap-around layer
     void enforceSelection();
     bool m_clippedLive = false;
     bool m_maskMode = false;

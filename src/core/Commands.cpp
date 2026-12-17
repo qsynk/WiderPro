@@ -26,6 +26,9 @@ LayerProps LayerProps::from(const Layer &l)
     p.lockAlpha = l.lockAlpha;
     p.reference = l.reference;
     p.draft = l.draft;
+    p.wrapAround = l.wrapAround;
+    p.wrapTileWidth = l.wrapTileWidth;
+    p.wrapTileHeight = l.wrapTileHeight;
     return p;
 }
 
@@ -50,6 +53,9 @@ void LayerProps::applyTo(Layer &l) const
     l.lockAlpha = lockAlpha;
     l.reference = reference;
     l.draft = draft;
+    l.wrapAround = wrapAround;
+    l.wrapTileWidth = wrapTileWidth;
+    l.wrapTileHeight = wrapTileHeight;
 }
 
 AddLayerCommand::AddLayerCommand(

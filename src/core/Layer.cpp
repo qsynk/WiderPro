@@ -495,6 +495,9 @@ std::unique_ptr<Layer> cloneTree(const Layer &src, bool newUids, QHash<Uid, Uid>
     c->lockAlpha = src.lockAlpha;
     c->reference = src.reference;
     c->draft = src.draft;
+    c->wrapAround = src.wrapAround;
+    c->wrapTileWidth = src.wrapTileWidth;
+    c->wrapTileHeight = src.wrapTileHeight;
     c->drawings = src.drawings;
     c->exposure = src.exposure;
     c->subLayers = src.subLayers;

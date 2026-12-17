@@ -24,6 +24,10 @@ struct DrawingStyle {
     std::array<bool, kArtLayerCount> artVisible { true, true, true, true };
     // Remaps palette colours while drawing (Colour Override effect); not owned.
     const ColorOverrideMap *colorOverride = nullptr;
+    // Wrap-around canvas (G159): when not null, drawCel repeats the cel around
+    // this tile (drawing coordinates), each copy clipped to its own cell. Set
+    // for the canvas only; output rendering never tiles.
+    QRectF wrapTile;
 };
 
 class Renderer {

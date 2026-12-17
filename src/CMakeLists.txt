@@ -25,10 +25,11 @@ endif()
 
 set(RES_DIR "${PROJECT_SOURCE_DIR}/resources")
 file(GLOB_RECURSE wp_icons CONFIGURE_DEPENDS "${RES_DIR}/icons/*.svg" "${RES_DIR}/icons/*.png")
+file(GLOB wp_shortcut_presets CONFIGURE_DEPENDS "${RES_DIR}/shortcuts/*.json")
 qt_add_resources(widerpro_core "app_icons"
     PREFIX "/"
     BASE "${RES_DIR}"
-    FILES ${wp_icons}
+    FILES ${wp_icons} ${wp_shortcut_presets}
 )
 
 set(platform_sources)

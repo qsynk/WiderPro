@@ -221,6 +221,13 @@ public:
     // Fill, magic wand and anti-overflow read the lines of reference layers.
     bool reference = false;
     bool draft = false; // Shown while working; left out of exports and fills
+    // Wrap-around canvas (G159): the layer's bitmap is shown tiled around
+    // itself on the canvas and bitmap edits that cross a tile edge wrap to the
+    // opposite side. The tile is wrapTileWidth x wrapTileHeight drawing units
+    // centred on the drawing's origin; 0 means the camera size. Exports ignore it.
+    bool wrapAround = false;
+    int wrapTileWidth = 0;
+    int wrapTileHeight = 0;
 
     // --- Drawing layers --------------------------------------------------
     // New drawing layers are raster (bitmap) by default. Projects saved before

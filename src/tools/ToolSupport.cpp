@@ -2,6 +2,7 @@
 
 #include "render/AlphaLock.h"
 #include "core/Selection.h"
+#include "core/WrapTile.h"
 
 #include <QCoreApplication>
 #include <QLineF>
@@ -50,6 +51,7 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     m_maskMode = false;
     m_createdCell = false;
     m_clippedLive = false;
+    m_wrapTile = QRectF();
     if (m_doc->editingMask() && l->mask) {
         // The mask belongs to the layer, not to a cel: no drawing needed.
         m_maskMode = true;
@@ -129,7 +131,42 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     m_toStage = worldNow;
     m_toLocal = inverse;
     m_active = true;
+    m_wrapTile = wrap::tileRect(*l, m_doc->scene());
+    if (!m_wrapTile.isNull() && artMode() == ArtMode::Bitmap) {
+        // Wrap-around layer: edit a copy padded with the neighbouring tiles;
+        // commit() folds the changes back into the tile.
+        BitmapCanvas &bc = art().bitmap;
+        wrap::padForWrap(bc, m_wrapTile, kWrapMargin);
+    }
     return true;
+}
+
+void DrawingEdit::foldWrap()
+{
+    if (m_wrapTile.isNull() || m_maskMode || !m_before)
+        return;
+    Layer *l = layer();
+    Drawing *d = drawing();
+    if (!l || !d)
+        return;
+    auto fold = [&](BitmapCanvas &now, const BitmapCanvas &was) {
+        if (now.isNull())
+            return;
+        if (!was.isNull() && now.image.cacheKey() == was.image.cacheKey())
+            return; // Untouched
+        wrap::foldToTile(now, was, m_wrapTile);
+    };
+    for (int a = 0; a < kArtLayerCount; ++a)
+        if (l->artMode[size_t(a)] == ArtMode::Bitmap)
+            fold(d->art[size_t(a)].bitmap, m_before->art[size_t(a)].bitmap);
+    static const BitmapCanvas none;
+    for (auto &[uid, art] : d->subArt) {
+        const SubLayerDef *def = l->subLayer(uid);
+        if (def && def->mode != ArtMode::Bitmap)
+            continue;
+        const auto it = m_before->subArt.find(uid);
+        fold(art.bitmap, it != m_before->subArt.end() ? it->second.bitmap : none);
+    }
 }
 
 Layer *DrawingEdit::layer() const
@@ -343,6 +380,7 @@ void DrawingEdit::commit(const QString &text)
         m_maskBefore.reset();
         return;
     }
+    foldWrap();
     enforceAlphaLock();
     enforceSelection();
     m_active = false;

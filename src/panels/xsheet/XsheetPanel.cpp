@@ -4,6 +4,7 @@
 
 #include "app/ActionManager.h"
 #include "app/Theme.h"
+#include "core/CellOps.h"
 #include "core/Document.h"
 #include "widgets/KeyUtil.h"
 
@@ -36,6 +37,12 @@ QPixmap eyePixmap(bool visible, int size, qreal dpr)
     if (!QFile::exists(QStringLiteral(":/icons/%1.svg").arg(name)))
         return {};
     return icon(name).pixmap(QSize(size, size), dpr);
+}
+
+QColor withAlphaColor(QColor c, int alpha)
+{
+    c.setAlpha(alpha);
+    return c;
 }
 
 } // namespace
@@ -170,10 +177,70 @@ void XsheetPanel::selectRange(int colA, int rowA, int colB, int rowB)
     m_doc->setCellSelection(sel);
 }
 
+QRect XsheetPanel::fillHandleRect() const
+{
+    const CellSelection &sel = m_doc->cellSelection();
+    if (sel.isEmpty())
+        return {};
+    const QVector<Layer *> cols = columns();
+    int lastCol = -1;
+    for (Uid uid : sel.layers) {
+        const Layer *l = m_doc->scene().findLayer(uid);
+        if (!l || !l->isDrawingLayer())
+            return {};
+        for (int i = 0; i < cols.size(); ++i)
+            if (cols[i]->uid == uid)
+                lastCol = std::max(lastCol, i);
+    }
+    if (lastCol < 0)
+        return {};
+    const int x = kFrameColumnWidth + (lastCol + 1) * kColumnWidth - horizontalScrollBar()->value();
+    const int y = kHeaderHeight + (sel.to + 1) * kRowHeight - verticalScrollBar()->value();
+    const QRect r(x - 9, y - 9, 8, 8);
+    const QRect cells(kFrameColumnWidth, kHeaderHeight, viewport()->width() - kFrameColumnWidth,
+        viewport()->height() - kHeaderHeight);
+    return cells.contains(r) ? r : QRect();
+}
+
+bool XsheetPanel::rippleEdgeAt(const QPoint &pos, Uid *layer, int *frame) const
+{
+    const Hit h = hitTest(pos);
+    if (h.column < 0 || h.row < 0)
+        return false;
+    const Layer *l = columns().value(h.column);
+    if (!l || !l->isDrawingLayer() || h.row >= l->exposure.size() || l->exposure[h.row].isEmpty())
+        return false;
+    const int end = l->exposureStart(h.row) + l->exposureLength(h.row) - 1;
+    if (end != h.row)
+        return false;
+    const int edge = kHeaderHeight + (end + 1) * kRowHeight - verticalScrollBar()->value();
+    if (pos.y() >= edge || edge - pos.y() > 3)
+        return false;
+    if (layer)
+        *layer = l->uid;
+    if (frame)
+        *frame = h.row;
+    return true;
+}
+
 void XsheetPanel::mousePressEvent(QMouseEvent *e)
 {
     setFocus();
     commitEditor();
+    if (e->button() == Qt::LeftButton
+        && (e->modifiers() == Qt::NoModifier || e->modifiers() == Qt::ControlModifier)) {
+        const QPoint pos = e->position().toPoint();
+        if (fillHandleRect().contains(pos)) {
+            m_drag = Drag::FillHandle;
+            m_fillTo = m_doc->cellSelection().to;
+            return;
+        }
+        if (rippleEdgeAt(pos, &m_rippleLayer, &m_rippleFrame)) {
+            m_drag = Drag::RippleEdge;
+            m_rippleEnd = m_rippleFrame;
+            return;
+        }
+    }
     if (e->button() != Qt::LeftButton && e->button() != Qt::RightButton) {
         QAbstractScrollArea::mousePressEvent(e);
         return;
@@ -227,9 +294,37 @@ void XsheetPanel::mousePressEvent(QMouseEvent *e)
 
 void XsheetPanel::mouseMoveEvent(QMouseEvent *e)
 {
-    if (!m_dragging)
-        return;
     const QPoint p = e->position().toPoint();
+    if (m_drag != Drag::None) {
+        const int last = std::max(0, m_doc->scene().frameCount - 1);
+        const int row = std::clamp(
+            (p.y() + verticalScrollBar()->value() - kHeaderHeight) / kRowHeight, 0, last);
+        if (m_drag == Drag::FillHandle) {
+            if (row != m_fillTo) {
+                m_fillTo = row;
+                viewport()->update();
+            }
+        } else {
+            const Layer *l = m_doc->scene().findLayer(m_rippleLayer);
+            const int start
+                = l && m_rippleFrame < l->exposure.size() ? l->exposureStart(m_rippleFrame) : 0;
+            const int end = std::max(start, row);
+            if (end != m_rippleEnd) {
+                m_rippleEnd = end;
+                viewport()->update();
+            }
+        }
+        return;
+    }
+    if (!m_dragging) {
+        if (fillHandleRect().contains(p))
+            viewport()->setCursor(Qt::CrossCursor);
+        else if (rippleEdgeAt(p, nullptr, nullptr))
+            viewport()->setCursor(Qt::SizeVerCursor);
+        else
+            viewport()->unsetCursor();
+        return;
+    }
     const int cols = columnCount();
     if (cols == 0)
         return;
@@ -248,6 +343,33 @@ void XsheetPanel::mouseMoveEvent(QMouseEvent *e)
 
 void XsheetPanel::mouseReleaseEvent(QMouseEvent *e)
 {
+    const Drag drag = m_drag;
+    m_drag = Drag::None;
+    if (drag == Drag::RippleEdge) {
+        m_doc->rippleCel(m_rippleLayer, m_rippleFrame, m_rippleEnd,
+            bool(e->modifiers() & Qt::ControlModifier));
+        viewport()->update();
+    } else if (drag == Drag::FillHandle) {
+        const CellSelection sel = m_doc->cellSelection();
+        if (!sel.isEmpty() && m_fillTo != sel.to) {
+            QVector<Uid> todo;
+            for (Uid uid : sel.layers)
+                if (const Layer *l = m_doc->scene().findLayer(uid);
+                    l && !l->isEffectivelyLocked()
+                    && fillCellPattern(l->exposure, sel.from, sel.to, m_fillTo) != l->exposure)
+                    todo << uid;
+            if (todo.size() > 1)
+                m_doc->beginMacro(tr("Fill Cells"));
+            for (Uid uid : todo)
+                m_doc->fillCellPattern(uid, sel.from, sel.to, m_fillTo);
+            if (todo.size() > 1)
+                m_doc->endMacro();
+            CellSelection ns = sel;
+            ns.to = std::max(ns.from, m_fillTo);
+            m_doc->setCellSelection(ns);
+        }
+        viewport()->update();
+    }
     m_dragging = false;
     e->accept();
 }
@@ -569,6 +691,34 @@ void XsheetPanel::paintEvent(QPaintEvent *)
                         QStringLiteral("R"));
                 }
             }
+        }
+    }
+
+    // Fill handle and ripple edge feedback
+    if (const QRect fh = fillHandleRect(); !fh.isEmpty()) {
+        p.setPen(QPen(c.panel, 1));
+        p.setBrush(c.accent);
+        p.drawRect(fh);
+        if (m_drag == Drag::FillHandle && m_fillTo > sel.to) {
+            for (Uid uid : sel.layers) {
+                const int ci = int(cols.indexOf(m_doc->scene().findLayer(uid)));
+                if (ci < 0)
+                    continue;
+                p.setPen(QPen(c.accent, 1, Qt::DashLine));
+                p.setBrush(withAlphaColor(c.accent, 30));
+                p.drawRect(QRect(kFrameColumnWidth + ci * kColumnWidth - sx,
+                    kHeaderHeight + (sel.to + 1) * kRowHeight - sy, kColumnWidth - 2,
+                    (m_fillTo - sel.to) * kRowHeight - 1));
+            }
+        }
+    }
+    if (m_drag == Drag::RippleEdge) {
+        const int ci = int(cols.indexOf(m_doc->scene().findLayer(m_rippleLayer)));
+        if (ci >= 0) {
+            const int x = kFrameColumnWidth + ci * kColumnWidth - sx;
+            const int y = kHeaderHeight + (m_rippleEnd + 1) * kRowHeight - sy;
+            p.setPen(QPen(c.accent, 2));
+            p.drawLine(x, y - 1, x + kColumnWidth - 2, y - 1);
         }
     }
 

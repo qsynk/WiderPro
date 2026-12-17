@@ -81,6 +81,9 @@ struct LayerProps {
     bool lockAlpha = false;
     bool reference = false;
     bool draft = false;
+    bool wrapAround = false;
+    int wrapTileWidth = 0;
+    int wrapTileHeight = 0;
 
     static LayerProps from(const Layer &l);
     void applyTo(Layer &l) const;

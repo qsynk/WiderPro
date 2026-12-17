@@ -44,6 +44,7 @@ struct TargetInfo {
     std::array<ArtMode, kArtLayerCount> artModes {}; // Of all four art layers of the layer
     Uid subLayer = 0; // Only for the current layer
     bool lockAlpha = false;
+    QRectF wrapTile; // Wrap-around layer (G159): bitmap results are folded into this tile
     bool isCurrent = false;
 };
 
