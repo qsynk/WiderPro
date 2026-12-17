@@ -64,7 +64,7 @@ public:
         const bool cycle = e.modifiers.testFlag(Qt::AltModifier);
         QVector<Uid> hits;
         for (auto *l : s.layersInOrder()) {
-            if (!l->isDrawingLayer() || l->selectionStore || !l->drawingAt(frame)
+            if (!l->isDrawingLayer() || l->selectionStore || !l->drawingAt(l->sourceFrame(frame))
                 || (solo && solo != l && !solo->isAncestorOf(l)))
                 continue;
             if (!painted(s, *l, frame, e.stagePos, zoom))
@@ -186,8 +186,10 @@ private:
         m_pin = { };
         m_name.clear();
         if (on && document()) {
-            if (const auto *drawing = document()->currentDrawing()) {
-                m_pin = { document()->currentLayerUid(), document()->currentFrame() };
+            const auto *l = document()->currentLayer();
+            const int frame = l ? l->sourceFrame(document()->currentFrame()) : -1;
+            if (const auto *drawing = l ? l->drawingAt(frame) : nullptr) {
+                m_pin = { document()->currentLayerUid(), frame };
                 m_name = drawing->name;
             } else
                 showMessage(tr("Choose a cel to pin."));

@@ -224,6 +224,12 @@ OnionSkinPanel::OnionSkinPanel(const AppContext &ctx, QWidget *parent)
             applyOnion([on](OnionSkinSettings &s) { s.allLayers = on; });
     }, tr("Show onion skins of every visible drawing layer, not only the current one"));
     m_allLayers->setObjectName(QStringLiteral("onionAllLayers"));
+    m_registered = form->addCheck(tr("Ignore peg and camera motion"), o.registered,
+        [this](bool on) {
+            if (!m_updating)
+                applyOnion([on](OnionSkinSettings &s) { s.registered = on; });
+        }, tr("Compare neighbouring drawings at the current layer and camera pose."));
+    m_registered->setObjectName(QStringLiteral("onionRegistered"));
     m_prevColor = form->addColor(tr("Previous colour"), o.previousColor, [this](const QColor &c) {
         if (!m_updating)
             applyOnion([c](OnionSkinSettings &s) { s.previousColor = c; });
@@ -291,6 +297,7 @@ void OnionSkinPanel::refresh()
         m_mode->setCurrentIndex(int(o.mode));
         m_filter->setCurrentIndex(int(o.markFilter));
         m_allLayers->setChecked(o.allLayers);
+        m_registered->setChecked(o.registered);
         m_lightTable->setChecked(v.lightTable);
     }
     m_prev->setValue(o.previous);

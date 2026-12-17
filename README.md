@@ -50,6 +50,16 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
   To change fps without changing the duration, tick **Keep duration**.
   Shortening can drop exposures and combine keys. Undo restores the original.
 
+- **View → Cel References** pins up to eight snapshots from a frame, layer
+  or image to the selected drawing. Adjust visibility and opacity independently.
+  Shift+L toggles the light table. Snapshots are saved with the project and
+  stay out of renders. The longest side is limited to 2,048 pixels.
+- In **Onion Skin**, turn on **Ignore peg and camera motion** to compare poses.
+  **View → Load Neighbouring Onion Skins** reads an episode containing your
+  saved cut. Reload to refresh either adjacent cut after it changes.
+- **Layer → Cel Playback** loops a range with an offset, freezes one frame,
+  reverses or plays ping-pong. Return to Normal to draw on the original cels.
+
 ## Working with vector lines
 
 - With **Pencil**, enable **Smart Shape** under Tool Properties. Hold still

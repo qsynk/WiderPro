@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 33 | 17 | 48 |
+| Medium | 98 | 32 | 14 | 52 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 63 | 50 | 93 |
+| All | 206 | 62 | 47 | 97 |
 
 ### High priority (47)
 
@@ -201,13 +201,13 @@ files (G7). G75 and G199 remain deferred.
 | G99 | Change canvas size with an anchor point, and crop to selection | CSP | ✅ | Nine anchors and crop to a bounded selection, with off-canvas art retained and camera-aware positioning. |
 | G100 | Monochrome layer expression and aliased pen (no anti-aliasing) | CSP, SAI | ✅ | Layer > Monochrome thresholds coverage and brightness to transparent, black or white before effects. The source art stays editable in colour. The brush engine also supports aliased pen tips. |
 | G101 | Fix the current cel while browsing other cels | CSP | ✅ | Pin Current Cel in Scrub Frames holds the selected drawing while other layers advance. Changing tools releases the view-only pin. |
-| G102 | Per-cel light table (pin chosen layers, files or frames as references for one drawing) | CSP | 🔶 | Global light table exists, opacity only; no per-cel pinned references. |
+| G102 | Per-cel light table (pin chosen layers, files or frames as references for one drawing) | CSP | ✅ | View → Cel References pins up to eight embedded snapshots per drawing, from layers, frames or images. Each has visibility and opacity. Shift+L toggles the light table. The 2048 px previews are excluded from output. |
 | G103 | Time stretch a range of cels, and change total frames or fps with retiming | CSP, OpenToonz | ✅ | Timeline → Stretch Cells shifts later cels and notes on selected columns. Retime Timeline scales exposures, layer and camera keys, shake range, notes and dialogue with optional duration preservation when changing fps. Reducing frames can drop exposures and merge keys. |
 | G104 | Several timelines in one file | CSP | ✅ | Manage Timelines creates, duplicates, renames, switches and removes independent timelines. Projects and packages keep them all. |
 | G105 | Camera path display with field guides on every frame | CSP | ✅ | View → Camera Path and Fields overlays the camera centre path, key labels, framing and crosshairs for every distinct pose, with the current field highlighted. Geometry is cached until a camera or scene settings change. |
 | G106 | Erase on all layers at once | CSP | ✅ | Eraser > Apply to > All visible layers at this frame. Normal, lasso and segment erasing use each exposed drawing’s transform. Skips locked and hidden layers, respects solo and bitmap alpha locks, and commits one undo step. Use Erase all art layers to include all four art planes. |
-| G129 | Onion skin that shows the neighbouring cut's last and first frames | TVPaint 12.1 | ⬜ | Start from the onion skin drawing code, once there is a multi-cut model. |
-| G130 | Onion skin that ignores peg and camera moves | Callipeg | 🔶 | Onion skins follow peg and camera moves; no option to ignore them. |
+| G129 | Onion skin that shows the neighbouring cut's last and first frames | TVPaint 12.1 | ✅ | Load Neighbouring Onion Skins reads the previous cut’s last frame and next cut’s first frame from an episode containing the saved cut. Session snapshots follow the onion range and clear when changing projects. |
+| G130 | Onion skin that ignores peg and camera moves | Callipeg | ✅ | Ignore peg and camera motion in Onion Skin draws neighbouring cels in the current pose. |
 | G131 | Drawing in an empty frame extends the previous exposure | Callipeg | ✅ | Optional Extend Previous Cel When Drawing fills gaps for Brush, Pencil, Stroke and Shape. The previous drawing is edited in place. Cancel restores the gap and redo history. Undo reverses the hold and edit together. |
 | G132 | Split every exposure at its middle, ready for in-betweens | TVPaint | ✅ | Split Holds at Midpoints creates independent in-between copies for the second half of each complete selected hold, or across all frames of selected columns. Skips blanks and locked layers. |
 | G133 | Split a held frame into two drawings | Procreate Dreams | ✅ | Split Hold at Playhead duplicates the active held drawing from the playhead to the end of that hold, leaving later exposures intact. |
@@ -225,7 +225,7 @@ files (G7). G75 and G199 remain deferred.
 | G145 | Camera capture line test (webcam or DSLR into cells) | OpenToonz, Tahoma2D | ⬜ | Start from the image import path and timesheet cell model. |
 | G146 | Scrub frames by dragging in the canvas, cell preview tooltips | Tahoma2D | ✅ | Scrub Frames provides horizontal canvas scrubbing, Shift for finer steps and Esc to restore. Timeline and Xsheet tooltips show a thumbnail, drawing name and held frame range. |
 | G147 | Open Cel Animation (OCA) import and export | Callipeg, Krita, Tahoma2D | ⬜ | Start from the XDTS exchange writer as a template for a new module. |
-| G148 | Time offset per layer (fixed frame, ping-pong, reverse) without editing exposures | Blender Grease Pencil | 🔶 | Ping-pong and cycles exist but rewrite exposures; no per-layer time offset. |
+| G148 | Time offset per layer (fixed frame, ping-pong, reverse) without editing exposures | Blender Grease Pencil | ✅ | Layer → Cel Playback maps a source range to a loop with offset, fixed frame, reverse or ping-pong for canvas and rendering. Normal restores direct editing. The original exposure sheet stays intact. |
 | G149 | Stroke modifiers: build (draw-on), noise (line boil), thickness, dash | Blender Grease Pencil | ✅ | Stroke Modifiers applies draw-on, line boil, thickness and dash/gap lengths without changing the original points. Settings persist in the project. |
 | G150 | Fill gap closing with visible helper lines, and fill outside | Blender Grease Pencil | 🔶 | Close gap and snap to stroke ends exist; no visible helper lines or fill-outside. |
 | G151 | Smart line boil on held drawings | Moho Pro 14 | ✅ | Deterministic line boil varies held strokes at a chosen frame interval and restarts with each exposure. The run cache skips these layers. |

@@ -404,6 +404,23 @@ double Layer::worldOpacity(double frame) const
     return o;
 }
 
+int CelPlayback::sourceFrame(int frame, int count) const
+{
+    if (mode == Mode::Normal || frame < 0 || frame >= count)
+        return frame;
+    if (mode == Mode::Fixed)
+        return std::clamp(offset, 0, count - 1);
+    const int a = std::clamp(first, 0, count - 1);
+    const int b = last < 0 ? count - 1 : std::clamp(last, a, count - 1);
+    if (a == b)
+        return a;
+    const qint64 period = mode == Mode::PingPong ? 2LL * (b - a) : b - a + 1;
+    const int t = int(((qint64(frame) + offset - a) % period + period) % period);
+    if (mode == Mode::Reverse)
+        return b - t;
+    return t <= b - a ? a + t : b - (t - (b - a));
+}
+
 QString Layer::drawingNameAt(int frame) const
 {
     if (frame < 0 || frame >= exposure.size())
@@ -534,6 +551,7 @@ std::unique_ptr<Layer> cloneTree(const Layer &src, bool newUids, QHash<Uid, Uid>
     c->fileSource = src.fileSource;
     c->fileDrawing = src.fileDrawing;
     c->fileScale = src.fileScale;
+    c->playback = src.playback;
     c->monochrome = src.monochrome;
     c->wrapAround = src.wrapAround;
     c->wrapTileWidth = src.wrapTileWidth;

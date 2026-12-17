@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QImage>
+
 #include "core/Types.h"
 
 #include <QColor>
@@ -19,6 +21,8 @@ struct OnionSkinSettings {
     bool enabled = false;
     int previous = 2; // How many drawings/frames before
     int next = 2; // How many after
+    bool registered = false; // Show neighbouring drawings at the current pose.
+    QImage previousCut, nextCut; // Session-only adjacent cut frames
     bool byDrawings = true; // Count unique drawings (skip holds) instead of frames
     double opacity = 0.5; // Nearest skin; farther ones fade out
     Mode mode = Mode::Wash;

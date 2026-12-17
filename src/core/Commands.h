@@ -87,6 +87,7 @@ struct LayerProps {
     QString fileSource;
     QString fileDrawing;
     double fileScale = 1.0; // Stage resolution relative to the linked source
+    CelPlayback playback;
     bool monochrome = false;
     bool wrapAround = false;
     int wrapTileWidth = 0;

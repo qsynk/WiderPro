@@ -394,6 +394,13 @@ QJsonObject drawingToJson(const Drawing &d)
         if (!sub.isEmpty())
             o["sub"] = sub;
     }
+    if (!d.references.isEmpty()) {
+        QJsonArray refs;
+        for (const auto &ref : d.references)
+            refs.append(QJsonObject { { "label", ref.label }, { "png", imageToBase64(ref.image) },
+                { "opacity", ref.opacity }, { "visible", ref.visible } });
+        o["references"] = refs;
+    }
     if (d.mark != DrawingMark::None)
         o["mark"] = int(d.mark);
     if (d.retake) {
@@ -409,6 +416,17 @@ Drawing drawingFromJson(const QJsonObject &o)
 {
     Drawing d;
     d.name = o.value("name").toString();
+    const auto refs = o.value("references").toArray();
+    for (int i = 0; i < refs.size() && i < 8; ++i) {
+        const auto ref = refs[i].toObject();
+        const auto png = ref.value("png").toString();
+        if (png.size() > (32 << 20))
+            continue;
+        const auto image = imageFromBase64(png);
+        if (!image.isNull() && image.width() <= 2048 && image.height() <= 2048)
+            d.references.append(CelReference { ref.value("label").toString().left(256), image,
+                std::clamp(ref.value("opacity").toDouble(.35), 0., 1.), ref.value("visible").toBool(true) });
+    }
     d.mark = DrawingMark(std::clamp(o.value("mark").toInt(0), 0, 3));
     d.retake = o.value("retake").toBool(false);
     d.retakeRound = d.retake ? std::max(1, o.value("retakeRound").toInt(1)) : 0;
@@ -467,6 +485,9 @@ QJsonObject layerToJson(const Layer &l)
         o["reference"] = true;
     if (l.type == LayerType::Group)
         o["explicitGroupBlend"] = true;
+    if (l.playback.mode != CelPlayback::Mode::Normal)
+        o["celPlayback"] = QJsonObject { { "mode", int(l.playback.mode) },
+            { "offset", l.playback.offset }, { "first", l.playback.first }, { "last", l.playback.last } };
     if (l.monochrome)
         o["monochrome"] = true;
     if (l.wrapAround) {
@@ -598,6 +619,16 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
             c.color = col;
         c.date = QDate::fromString(co.value("date").toString(), Qt::ISODate);
         l->correction = c;
+    }
+    if (l->isDrawingLayer() && o.contains("celPlayback")) {
+        const auto t = o.value("celPlayback").toObject();
+        const auto mode = t.value("mode").toInt();
+        if (mode > 0 && mode <= int(CelPlayback::Mode::PingPong)) {
+            l->playback.mode = CelPlayback::Mode(mode);
+            l->playback.offset = std::clamp(t.value("offset").toInt(), -100000, 100000);
+            l->playback.first = std::clamp(t.value("first").toInt(), 0, 99999);
+            l->playback.last = std::clamp(t.value("last").toInt(-1), -1, 99999);
+        }
     }
     l->monochrome = l->isDrawingLayer() && o.value("monochrome").toBool();
     l->wrapAround = o.value("wrapAround").toBool(false);

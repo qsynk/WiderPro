@@ -76,9 +76,9 @@ namespace {
         int changes = 0;
         int held = 1; // Length of the current stretch
         int shortest = frameCount;
-        QString previous = leaf.drawingNameAt(0);
+        QString previous = leaf.drawingNameAt(leaf.sourceFrame(0));
         for (int f = 1; f < frameCount; ++f) {
-            QString name = leaf.drawingNameAt(f);
+            QString name = leaf.drawingNameAt(leaf.sourceFrame(f));
             if (name == previous) {
                 ++held;
                 continue;
@@ -167,7 +167,7 @@ QVector<LayerRunCache::Leaf> LayerRunCache::leaves(const Document &doc)
             Leaf leaf;
             leaf.layer = &l;
             leaf.generation = gen;
-            leaf.cel = qHash(l.drawingNameAt(doc.currentFrame()));
+            leaf.cel = qHash(l.drawingNameAt(l.sourceFrame(doc.currentFrame())));
             const auto known = m_classes.constFind(l.uid);
             if (known != m_classes.cend() && known->generation == gen
                 && known->frameCount == scene.frameCount) {

@@ -32,6 +32,7 @@ LayerProps LayerProps::from(const Layer &l)
     p.fileSource = l.fileSource;
     p.fileDrawing = l.fileDrawing;
     p.fileScale = l.fileScale;
+    p.playback = l.playback;
     p.monochrome = l.monochrome;
     p.wrapAround = l.wrapAround;
     p.wrapTileWidth = l.wrapTileWidth;
@@ -66,6 +67,7 @@ void LayerProps::applyTo(Layer &l) const
     l.fileSource = fileSource;
     l.fileDrawing = fileDrawing;
     l.fileScale = fileScale;
+    l.playback = playback;
     l.monochrome = monochrome;
     l.wrapAround = wrapAround;
     l.wrapTileWidth = wrapTileWidth;

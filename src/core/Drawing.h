@@ -106,6 +106,15 @@ struct Drawing;
 // True when `d` passes a mark filter (flip, roll, onion skin, playback).
 bool drawingPassesMarkFilter(const Drawing &d, MarkFilter filter);
 
+// A view-only camera snapshot or imported reference pinned to a drawing.
+// Images are embedded so the reference survives moving the project.
+struct CelReference {
+    QString label;
+    QImage image;
+    double opacity = .35;
+    bool visible = true;
+};
+
 // One drawing (cel) of a drawing layer, with its four art sub-layers.
 struct Drawing {
     QString name;
@@ -119,6 +128,7 @@ struct Drawing {
     // sub-layer uid. Missing entry = empty.
     std::map<Uid, ArtContent> subArt;
     QPointF pivot; // Embedded pivot, drawing coordinates
+    QVector<CelReference> references;
 
     ArtContent &layer(ArtLayer a) { return art[int(a)]; }
     const ArtContent &layer(ArtLayer a) const { return art[int(a)]; }

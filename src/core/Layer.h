@@ -232,6 +232,15 @@ struct CorrectionInfo {
     QString roleLabel() const; // Custom role text or the role name
 };
 
+struct CelPlayback {
+    enum class Mode { Normal, Offset, Fixed, Reverse, PingPong };
+    Mode mode = Mode::Normal;
+    int offset = 0; // Fixed source frame, or offset added to the playhead
+    int first = 0;
+    int last = -1; // -1 means the last frame of this timeline
+    int sourceFrame(int frame, int count) const;
+};
+
 class Layer {
 public:
     explicit Layer(LayerType type = LayerType::Drawing, const QString &name = {});
@@ -290,6 +299,8 @@ public:
     QMap<int, QString> cellNotes; // Timesheet action-column notes by frame (mouth shapes, marks)
     QVector<InbetweenChart> charts; // In-between charts of key drawings
     std::map<QString, Drawing> drawings; // All cels of this element, by name
+    CelPlayback playback;
+    int sourceFrame(int frame) const { return playback.sourceFrame(frame, int(exposure.size())); }
     QVector<QString> exposure; // Drawing name per frame ("" = empty cell)
 
     // --- Tree --------------------------------------------------------------

@@ -82,6 +82,9 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
 void Document::resetEditingState()
 {
     m_view.soloLayer = 0;
+    m_onion.previousCut = {};
+    m_onion.nextCut = {};
+    emit onionSkinChanged();
     m_subLayer = 0;
     m_scene->setFrameCount(m_scene->frameCount);
     if (m_scene->palettes.isEmpty())
@@ -378,6 +381,8 @@ bool Document::canEditCurrentLayer(QString *why) const
     // A mask can be edited on any layer type (Group, Peg, Generator, Adjustment).
     if (!l->isDrawingLayer() && !editingMask())
         return fail(tr("The current layer is not a drawing layer."));
+    if (!editingMask() && l->isDrawingLayer() && l->playback.mode != CelPlayback::Mode::Normal)
+        return fail(tr("Set Cel Playback to Normal before editing the source drawings."));
     if (l->isEffectivelyLocked())
         return fail(tr("The current layer is locked."));
     if (!l->isEffectivelyVisible())

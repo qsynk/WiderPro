@@ -4,6 +4,7 @@
 #include "tools/CelNavigation.h"
 #include "core/EffectParams.h"
 
+#include "app/CelReferences.h"
 #include "app/Preferences.h"
 #include "app/pen/PenEventMapping.h"
 #include "app/Theme.h"
@@ -880,6 +881,10 @@ void CanvasView::paintEvent(QPaintEvent *)
         guides::paint(p, scene.guides, stageToView(), QRectF(rect()),
             tool() && tool()->id() == QLatin1String("guide"));
 
+    p.save();
+    p.setTransform(stageToView());
+    references::paint(p, *m_doc);
+    p.restore();
     paintSelection(p);
 
     if (Tool *t = tool()) {

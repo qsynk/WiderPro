@@ -807,8 +807,9 @@ QImage Renderer::renderIsolated(
     } else if (layer.type == LayerType::Drawing) {
         if (options.filter && !options.filter(layer))
             return {};
-        const Drawing *drawing = layer.drawingAt(
-            options.frameOverrideLayer == layer.uid && options.frameOverride >= 0 ? options.frameOverride : frame);
+        const int source = options.frameOverrideLayer == layer.uid && options.frameOverride >= 0
+            ? options.frameOverride : layer.sourceFrame(frame);
+        const Drawing *drawing = layer.drawingAt(source);
         if (!drawing)
             return {};
         const QTransform layerToDevice = layer.worldTransform(frame) * stageToDevice;
@@ -818,8 +819,7 @@ QImage Renderer::renderIsolated(
             lp.setRenderHints(p.renderHints());
             lp.setTransform(layerToDevice);
             DrawingStyle style;
-            style.frame = options.frameOverrideLayer == layer.uid && options.frameOverride >= 0
-                ? options.frameOverride : frame;
+            style.frame = source;
             style.showInvisible = options.showInvisible;
             if (layer.correction && !options.output)
                 style.tint = layer.correction->color;
@@ -1154,8 +1154,9 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     }
     if (options.filter && !options.filter(layer))
         return;
-    const Drawing *drawing = layer.drawingAt(
-        options.frameOverrideLayer == layer.uid && options.frameOverride >= 0 ? options.frameOverride : frame);
+    const int source = options.frameOverrideLayer == layer.uid && options.frameOverride >= 0
+        ? options.frameOverride : layer.sourceFrame(frame);
+    const Drawing *drawing = layer.drawingAt(source);
     if (!drawing)
         return;
 
@@ -1182,8 +1183,7 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
         = layer.monochrome || hasEffects || layer.blend != BlendMode::Normal || layer.hasActiveMask();
     if (!needsOffscreen || !canComposite(p.device())) {
         DrawingStyle style;
-        style.frame = options.frameOverrideLayer == layer.uid && options.frameOverride >= 0
-            ? options.frameOverride : frame;
+        style.frame = source;
         style.showInvisible = options.showInvisible;
         if (layer.correction && !options.output)
             style.tint = layer.correction->color;
@@ -1234,7 +1234,7 @@ void Renderer::drawOnionSkins(
 {
     if (!s.enabled || !layer.isDrawingLayer() || !layer.isEffectivelyVisible())
         return;
-    const QString currentName = layer.drawingNameAt(frame);
+    const QString currentName = layer.drawingNameAt(layer.sourceFrame(frame));
 
     auto passesFilter = [&](const Drawing *d) { return drawingPassesMarkFilter(*d, s.markFilter); };
 
@@ -1249,7 +1249,7 @@ void Renderer::drawOnionSkins(
         int found = 0;
         QString last = currentName;
         for (int f = frame + dir; f >= 0 && f < layer.exposure.size() && found < wanted; f += dir) {
-            const QString name = layer.exposure[f];
+            const QString name = layer.exposure[layer.sourceFrame(f)];
             if (s.byDrawings) {
                 if (name.isEmpty() || name == last)
                     continue;
@@ -1279,7 +1279,8 @@ void Renderer::drawOnionSkins(
     std::sort(skins.begin(), skins.end(),
         [](const Skin &a, const Skin &b) { return a.distance > b.distance; });
     for (const Skin &skin : skins) {
-        const Drawing *d = layer.drawingAt(skin.frame);
+        const int source = layer.sourceFrame(skin.frame);
+        const Drawing *d = layer.drawingAt(source);
         if (!d)
             continue;
         const int count = skin.before ? s.previous : s.next;
@@ -1295,12 +1296,13 @@ void Renderer::drawOnionSkins(
             continue;
         if (s.mode == OnionSkinSettings::Mode::KeyColours)
             style.tint = OnionSkinSettings::keyColour(
-                int(uniqueOrder.indexOf(layer.exposure.value(skin.frame))));
+                int(uniqueOrder.indexOf(layer.exposure.value(source))));
         else if (s.mode != OnionSkinSettings::Mode::Original)
             style.tint = skin.before ? s.previousColor : s.nextColor;
         style.outlineOnly = s.mode == OnionSkinSettings::Mode::Outline;
         p.save();
-        p.setTransform(layer.worldTransform(skin.frame) * stage);
+        style.frame = source;
+        p.setTransform(layer.worldTransform(s.registered ? frame : skin.frame) * stage);
         // Notes never show in onion skins; roughs do.
         drawCel(p, layer, *d, scene.palettes, style, true, true);
         p.restore();
@@ -1422,7 +1424,7 @@ bool Renderer::renderInBands(QImage &image, const Scene &scene, int frame,
     for (const Layer *layer : scene.layersInOrder()) {
         if (!layer->isDrawingLayer() || (drawnLayers && !drawnLayers(*layer)))
             continue;
-        const Drawing *d = layer->drawingAt(frame);
+        const Drawing *d = layer->drawingAt(layer->sourceFrame(frame));
         if (!d)
             continue;
         for (const ArtContent &art : d->art)
