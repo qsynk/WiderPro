@@ -49,7 +49,8 @@ bool hasDrawingTarget(const AppContext &c)
     if (!c.doc)
         return false;
     for (wp::Uid uid : targetOf(c).layers)
-        if (const wp::Layer *l = c.doc->scene().findLayer(uid); l && l->isDrawingLayer())
+        if (const wp::Layer *l = c.doc->scene().findLayer(uid);
+            l && l->isDrawingLayer() && !l->isEffectivelyLocked())
             return true;
     return false;
 }

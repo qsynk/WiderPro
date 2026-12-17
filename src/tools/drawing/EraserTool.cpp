@@ -289,7 +289,11 @@ bool EraserTool::eraseLasso(const QVector<QPointF> &stagePoints)
     for (ArtLayer a : std::as_const(m_targets)) {
         ArtContent &art = targetArt(a);
         const bool bitmap = targetIsBitmap(a);
-        if (bitmap)
+        if (bitmap && m_edit.maskInvertsPaint()) {
+            // Reveal-all mask: the bitmap marks hidden pixels, so erasing paints marks.
+            paintops::paintPathIntoBitmap(art, area, QColor(Qt::white));
+            changed = true;
+        } else if (bitmap)
             changed |= eraseops::eraseBitmapArea(art.bitmap, area, filter);
         else
             changed |= eraseops::eraseVectorArea(art, area, filter, palettes, showInvisible);
@@ -539,7 +543,8 @@ void EraserTool::processPoint(const QPointF &stagePos, float pressure, const Too
     m_sweeps.push_back(sweep);
 
     bool changed = false;
-    const bool useEngine = m_settings.eraseOnly == eraseops::Filter::All;
+    // On a reveal-all mask erasing hides, which only the engine path does (paints marks).
+    const bool useEngine = m_settings.eraseOnly == eraseops::Filter::All || m_edit.maskInvertsPaint();
     for (int ti = 0; ti < m_targets.size(); ++ti) {
         const ArtLayer a = m_targets.at(ti);
         ArtContent &art = targetArt(a);

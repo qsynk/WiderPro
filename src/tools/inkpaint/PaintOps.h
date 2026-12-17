@@ -74,8 +74,10 @@ bool recolourStrokeAt(ArtContent &art, const PaletteList &palettes, const QPoint
 Result bitmapFill(
     ArtContent &art, const QPointF &local, const Params &params, const PaletteList &palettes);
 // Paints a vector shape path (drawing coordinates) into the bitmap.
-void paintPathIntoBitmap(ArtContent &art, const QPainterPath &path, const QColor &color);
+// `erase` removes the shape instead (a brush on a reveal-all mask: DrawingEdit::maskInvertsPaint()).
+void paintPathIntoBitmap(
+    ArtContent &art, const QPainterPath &path, const QColor &color, bool erase = false);
 void strokePathIntoBitmap(
-    ArtContent &art, const QPainterPath &path, const QPen &pen, const QColor &color, bool behind);
+    ArtContent &art, const QPainterPath &path, const QPen &pen, const QColor &color, bool behind, bool erase = false);
 
 } // namespace wp::paintops

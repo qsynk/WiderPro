@@ -126,7 +126,13 @@ LayerPropertiesPanel::LayerPropertiesPanel(const AppContext &ctx, QWidget *paren
         });
         connect(m_doc, &Document::currentFrameChanged, this, [this]() { refreshValues(); });
         connect(m_doc, &Document::currentArtLayerChanged, this, [this]() { rebuildArt(); });
+        connect(m_doc, &Document::currentSubLayerChanged, this, [this]() { rebuildArt(); });
     }
+    // Icons and tag colours come from the theme: rebuild the generated rows.
+    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this, [this]() {
+        rebuildArt();
+        rebuildEffects();
+    });
     refresh();
 }
 
@@ -308,9 +314,27 @@ void LayerPropertiesPanel::refresh()
     m_updating = true;
     if (m_name->text() != l->name)
         m_name->setText(l->name);
-    m_type->setText(l->type == LayerType::Drawing ? tr("Drawing")
-            : l->type == LayerType::Peg           ? tr("Peg")
-                                                  : tr("Group"));
+    {
+        QString typeName;
+        switch (l->type) {
+        case LayerType::Drawing:
+            typeName = tr("Drawing");
+            break;
+        case LayerType::Peg:
+            typeName = tr("Peg");
+            break;
+        case LayerType::Group:
+            typeName = tr("Group");
+            break;
+        case LayerType::Adjustment:
+            typeName = tr("Adjustment");
+            break;
+        case LayerType::Generator:
+            typeName = tr("Generator");
+            break;
+        }
+        m_type->setText(typeName);
+    }
     {
         QSignalBlocker b1(m_visible), b2(m_locked), b3(m_tag), b4(m_blend);
         m_visible->setChecked(l->visible);
@@ -421,7 +445,8 @@ void LayerPropertiesPanel::setOpacity(double percent)
         return;
     m_selfEdit = true;
     m_doc->setChannelValue(m_uid, Channel::Opacity, m_doc->currentFrame(),
-        std::clamp(percent, 0.0, 100.0), QStringLiteral("prop-opacity"));
+        std::clamp(percent, 0.0, 100.0),
+        QStringLiteral("prop-opacity-%1").arg(m_doc->currentFrame())); // Per frame: no merging across frames
     m_selfEdit = false;
 }
 
@@ -431,7 +456,7 @@ void LayerPropertiesPanel::setTransformValue(Channel channel, double value)
     if (!l)
         return;
     const int f = m_doc->currentFrame();
-    const QString key = QStringLiteral("prop-") + QString::number(int(channel));
+    const QString key = QStringLiteral("prop-%1-%2").arg(int(channel)).arg(f);
     m_selfEdit = true;
     if (m_lockAspect && (channel == Channel::ScaleX || channel == Channel::ScaleY)) {
         const Channel other = channel == Channel::ScaleX ? Channel::ScaleY : Channel::ScaleX;
@@ -539,7 +564,7 @@ void LayerPropertiesPanel::rebuildArt()
         auto *cur = miniButton(row, {}, QStringLiteral("●"),
             tr("Make %1 the current art layer").arg(artLayerName(art)));
         cur->setCheckable(true);
-        cur->setChecked(m_doc && m_doc->currentArtLayer() == art);
+        cur->setChecked(m_doc && !m_doc->currentSubLayer() && m_doc->currentArtLayer() == art);
         connect(cur, &QToolButton::clicked, this, [this, art]() { makeCurrentArtLayer(art); });
         h->addWidget(cur);
         form->addWidget(artLayerName(art), row);
@@ -554,6 +579,8 @@ void LayerPropertiesPanel::addEffect(LayerEffect::Type type)
     Layer *l = layer();
     if (!l)
         return;
+    if (l->isEffectivelyLocked())
+        return; // Locked layers keep their effects
     editLayer(tr("Add %1 Effect").arg(LayerEffect::typeName(type)),
         [type](Layer &x) { x.effects.push_back(LayerEffect::create(type)); });
     rebuildEffects();
@@ -564,6 +591,8 @@ void LayerPropertiesPanel::removeEffect(int index)
     Layer *l = layer();
     if (!l || index < 0 || index >= l->effects.size())
         return;
+    if (l->isEffectivelyLocked())
+        return; // Locked layers keep their effects
     editLayer(tr("Remove Effect"), [index](Layer &x) { x.effects.removeAt(index); });
     rebuildEffects();
 }
@@ -574,6 +603,8 @@ void LayerPropertiesPanel::moveEffect(int index, int delta)
     const int to = index + delta;
     if (!l || index < 0 || index >= l->effects.size() || to < 0 || to >= l->effects.size())
         return;
+    if (l->isEffectivelyLocked())
+        return; // Locked layers keep their effects
     editLayer(tr("Reorder Effects"), [index, to](Layer &x) { x.effects.swapItemsAt(index, to); });
     rebuildEffects();
 }
@@ -583,6 +614,8 @@ void LayerPropertiesPanel::setEffectEnabled(int index, bool enabled)
     Layer *l = layer();
     if (!l || index < 0 || index >= l->effects.size() || l->effects[index].enabled == enabled)
         return;
+    if (l->isEffectivelyLocked())
+        return; // Locked layers keep their effects
     editLayer(enabled ? tr("Enable Effect") : tr("Disable Effect"),
         [index, enabled](Layer &x) { x.effects[index].enabled = enabled; });
 }
@@ -592,6 +625,8 @@ void LayerPropertiesPanel::setEffectParam(int index, const QString &key, const Q
     Layer *l = layer();
     if (!l || index < 0 || index >= l->effects.size())
         return;
+    if (l->isEffectivelyLocked())
+        return; // Locked layers keep their effects
     editLayer(
         tr("Edit Effect"), [index, key, value](Layer &x) { x.effects[index].params[key] = value; },
         QStringLiteral("fx-%1-%2").arg(index).arg(key));

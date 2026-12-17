@@ -17,6 +17,7 @@
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentMap>
 
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -174,9 +175,17 @@ namespace {
 
     // Bitmap with the colour override applied, remembered per thread: the
     // source image and the map decide the key.
+    std::atomic<unsigned> g_threadCacheGeneration { 0 };
+
     const QImage &overriddenBitmap(const QImage &src, const ColorOverrideMap &map)
     {
         thread_local QCache<quint64, QImage> cache(96 * 1024 * 1024);
+        thread_local unsigned cacheGeneration = 0;
+        const unsigned gen = g_threadCacheGeneration.load(std::memory_order_relaxed);
+        if (cacheGeneration != gen) {
+            cache.clear();
+            cacheGeneration = gen;
+        }
         size_t h = qHashMulti(size_t(src.cacheKey()), map.tolerance);
         for (const ColorOverrideMap::BitmapPair &bp : map.bitmap)
             h = qHashMulti(h, bp.from, bp.to.rgba());
@@ -194,6 +203,11 @@ namespace {
     }
 
 } // namespace
+
+void Renderer::clearThreadCaches()
+{
+    g_threadCacheGeneration.fetch_add(1, std::memory_order_relaxed);
+}
 
 void Renderer::drawArt(
     QPainter &p, const ArtContent &art, const PaletteList &palettes, const DrawingStyle &style)
@@ -248,7 +262,8 @@ void Renderer::drawArt(
     p.setPen(Qt::NoPen);
 
     if (!style.outlineOnly && !art.bitmap.isNull() && !outside(art.bitmap.bounds())) {
-        p.setOpacity(p.opacity() * style.opacity);
+        const qreal bitmapSavedOpacity = p.opacity();
+        p.setOpacity(bitmapSavedOpacity * style.opacity);
         const QImage &bitmapImage = style.colorOverride && style.colorOverride->remapsBitmaps()
             ? overriddenBitmap(art.bitmap.image, *style.colorOverride)
             : art.bitmap.image;
@@ -263,7 +278,7 @@ void Renderer::drawArt(
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             p.drawImage(art.bitmap.bounds(), bitmapImage);
         }
-        p.setOpacity(p.opacity() / std::max(style.opacity, 0.001));
+        p.setOpacity(bitmapSavedOpacity);
     }
 
     if (!style.outlineOnly) {
@@ -286,9 +301,10 @@ void Renderer::drawArt(
                 p.setBrush(b);
             }
             if (style.opacity < 1.0 && !style.tint && p.brush().style() != Qt::SolidPattern) {
-                p.setOpacity(p.opacity() * style.opacity);
+                const qreal savedOpacity = p.opacity();
+                p.setOpacity(savedOpacity * style.opacity);
                 p.drawPath(path);
-                p.setOpacity(p.opacity() / style.opacity);
+                p.setOpacity(savedOpacity);
             } else {
                 p.drawPath(path);
             }
@@ -319,10 +335,11 @@ void Renderer::drawArt(
             if (const Swatch *sw = palettes.resolve(rc.id);
                 sw && sw->type != Swatch::Type::Solid) {
                 QBrush b = sw->brush(outline.boundingRect());
-                p.setOpacity(p.opacity() * style.opacity * s.opacity);
+                const qreal savedOpacity = p.opacity();
+                p.setOpacity(savedOpacity * style.opacity * s.opacity);
                 p.setBrush(b);
                 p.drawPath(outline);
-                p.setOpacity(p.opacity() / std::max(0.001, style.opacity * s.opacity));
+                p.setOpacity(savedOpacity); // Dividing back would zero it for opacity ~ 0
                 continue;
             }
         }
@@ -390,8 +407,11 @@ namespace {
     // changes the colours the layer is drawn with.
     bool hasEnabledEffects(const Layer &l)
     {
-        return std::any_of(l.effects.begin(), l.effects.end(), [](const LayerEffect &e) {
-            return e.enabled && e.type != LayerEffect::Type::ColourOverride;
+        return std::any_of(l.effects.begin(), l.effects.end(), [&l](const LayerEffect &e) {
+            // A cel applies Colour Override while drawing; a group, peg or
+            // adjustment layer remaps its composite (applyLayerEffects).
+            return e.enabled
+                && (e.type != LayerEffect::Type::ColourOverride || l.type != LayerType::Drawing);
         });
     }
 
@@ -428,6 +448,45 @@ namespace {
         ip.drawImage(QPointF(0, 0), m);
     }
 
+    // Blends the adjusted image `adjusted` back towards `before` by `amount`
+    // (the layer's opacity) and its mask, per pixel on premultiplied values: a
+    // linear mix, so semi-transparent pixels do not gain alpha the way a
+    // source-over of the adjusted image would.
+    void mixAdjusted(QImage &adjusted, const QImage &before, double amount, const Layer &adj,
+        int frame, const QTransform &stageToDevice)
+    {
+        amount = std::clamp(amount, 0.0, 1.0);
+        const bool masked = adj.hasActiveMask();
+        if (amount >= 0.999 && !masked)
+            return;
+        if (adjusted.size() != before.size() || adjusted.format() != before.format()
+            || adjusted.format() != QImage::Format_ARGB32_Premultiplied)
+            return;
+        QImage cov;
+        if (masked) {
+            cov = QImage(adjusted.size(), QImage::Format_ARGB32_Premultiplied);
+            cov.setDevicePixelRatio(adjusted.devicePixelRatio());
+            cov.fill(Qt::white);
+            applyMask(cov, *adj.mask,
+                (adj.mask->linked ? adj.worldTransform(frame) : QTransform()) * stageToDevice);
+        }
+        for (int y = 0; y < adjusted.height(); ++y) {
+            QRgb *a = reinterpret_cast<QRgb *>(adjusted.scanLine(y));
+            const QRgb *b = reinterpret_cast<const QRgb *>(before.constScanLine(y));
+            const QRgb *c = masked ? reinterpret_cast<const QRgb *>(cov.constScanLine(y)) : nullptr;
+            for (int x = 0; x < adjusted.width(); ++x) {
+                const double t = amount * (c ? qAlpha(c[x]) / 255.0 : 1.0);
+                auto mix = [&](int from, int to) {
+                    return std::clamp(int(std::lround(from + (to - from) * t)), 0, 255);
+                };
+                const int al = mix(qAlpha(b[x]), qAlpha(a[x]));
+                a[x] = qRgba(std::min(mix(qRed(b[x]), qRed(a[x])), al),
+                    std::min(mix(qGreen(b[x]), qGreen(a[x])), al),
+                    std::min(mix(qBlue(b[x]), qBlue(a[x])), al), al);
+            }
+        }
+    }
+
     // Clipped onto a base drawn with it (Renderer::drawClipGroup).
     bool isClipped(const Layer &l)
     {
@@ -444,10 +503,26 @@ namespace {
         return o.focusLayer && l.uid != o.focusLayer ? o.otherLayersOpacity : 1.0;
     }
 
-    bool hasActiveAdjustment(const Layer &container)
+    // True when the view filter lets any leaf layer at or under `l` through (always
+    // true without a filter). A container whose own effects, mask or blend are
+    // applied on an image that holds none of the chosen layers would apply them
+    // once per layer range of the run cache / bands (Vignette, FilmGrain...).
+    bool filterReaches(const Layer &l, const std::function<bool(const Layer &)> &filter)
+    {
+        if (!filter)
+            return true;
+        if (!l.isContainer())
+            return filter(l);
+        for (const auto &c : l.children)
+            if (filterReaches(*c, filter))
+                return true;
+        return false;
+    }
+
+    bool hasActiveAdjustment(const Layer &container, bool ignoreVisibility = false)
     {
         for (const auto &c : container.children)
-            if (c->visible && c->type == LayerType::Adjustment && hasEnabledEffects(*c)
+            if ((c->visible || ignoreVisibility) && c->type == LayerType::Adjustment && hasEnabledEffects(*c)
                 && !isClipped(*c))
                 return true;
         return false;
@@ -533,6 +608,15 @@ QImage Renderer::renderIsolated(
     return img;
 }
 
+void Renderer::applyLayerMask(
+    QImage &img, const Layer &layer, int frame, const QTransform &stageToDevice)
+{
+    if (!layer.hasActiveMask() || img.isNull())
+        return;
+    applyMask(img, *layer.mask,
+        (layer.mask->linked ? layer.worldTransform(frame) : QTransform()) * stageToDevice);
+}
+
 void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene &scene, int frame,
     const Options &options, const QTransform &stageToDevice, QPainter::RenderHints hints,
     double ppu)
@@ -578,6 +662,19 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
             applyMatteTone(image, matteImg, e, ppu, matte->worldOpacity(frame));
             continue;
         }
+        if (e.type == LayerEffect::Type::ColourOverride) {
+            // Cels apply their overrides while drawing (ColorOverrideMap::of); a
+            // group, peg or adjustment layer remaps the colours of its composite.
+            if (owner.type != LayerType::Drawing) {
+                ColorOverrideMap map;
+                map.addEffect(e, scene.palettes);
+                if (map.remapsBitmaps() && !image.isNull()) {
+                    const QImage remapped = map.remapBitmap(image);
+                    image = remapped;
+                }
+            }
+            continue;
+        }
         applyEffect(image, e, ppu, frame, &stageToPixel);
     }
 }
@@ -586,7 +683,8 @@ void Renderer::drawClipGroup(QPainter &p, const Scene &scene, const Layer &paren
     int frame, const Options &options, double opacityFactor)
 {
     const Layer &base = *parent.children[baseIndex];
-    if (!base.visible || skippedInOutput(base, options))
+    if (!(base.visible || options.ignoreVisibility)
+        || (skippedInOutput(base, options) && !options.ignoreVisibility))
         return; // A hidden base hides everything clipped to it
     // Clipped layers above the base, bottom to top.
     std::vector<const Layer *> clipped;
@@ -609,7 +707,8 @@ void Renderer::drawClipGroup(QPainter &p, const Scene &scene, const Layer &paren
     const QImage baseImage = group; // Its alpha bounds the whole group
     const double ppu = std::sqrt(std::abs(p.transform().determinant())) * group.devicePixelRatio();
     for (const Layer *c : clipped) {
-        if (!c->visible || skippedInOutput(*c, options))
+        if (!(c->visible || options.ignoreVisibility)
+            || (skippedInOutput(*c, options) && !options.ignoreVisibility))
             continue;
         const double own = c->transform.opacityAt(frame);
         if (own <= 0.001)
@@ -618,27 +717,20 @@ void Renderer::drawClipGroup(QPainter &p, const Scene &scene, const Layer &paren
             // A clipped adjustment layer changes only its base.
             if (!options.applyEffects || !hasEnabledEffects(*c))
                 continue;
+            if (options.filter && !options.filter(*c))
+                continue;
             const QImage before = group;
             applyLayerEffects(group, *c, scene, frame, options, p.transform(), p.renderHints(), ppu);
-            if (own < 0.999) {
-                QImage mixed = before;
-                QPainter mp(&mixed);
-                mp.setOpacity(own);
-                mp.drawImage(QPointF(0, 0), group);
-                mp.end();
-                group = mixed;
-            }
+            mixAdjusted(group, before, own, *c, frame, p.transform());
             restoreAlpha(group, baseImage);
             continue;
         }
         QImage img = renderIsolated(p, scene, *c, frame, options);
         if (img.isNull())
             continue;
-        {
-            QPainter mp(&img);
-            mp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-            mp.drawImage(QPointF(0, 0), baseImage);
-        }
+        // Not clipped by the base's alpha here: the clipped layer covers the base at
+        // full strength and restoreAlpha() below gives the result the base's alpha
+        // (a DestinationIn would scale a semi-transparent base's coverage twice).
         {
             QPainter gp(&group);
             gp.setOpacity(own);
@@ -671,13 +763,16 @@ void Renderer::drawChildren(QPainter &p, const Scene &scene, const Layer &parent
             drawClipGroup(p, scene, parent, i, frame, options, opacityFactor);
             continue;
         }
-        if (child.type != LayerType::Adjustment || !child.visible || !accumulator) {
+        if (child.type != LayerType::Adjustment || !(child.visible || options.ignoreVisibility)
+            || !accumulator) {
             drawLayer(p, scene, child, frame, options, opacityFactor);
             continue;
         }
         // Adjustment layer: its effects apply to everything drawn so far.
         if (!options.applyEffects || !hasEnabledEffects(child))
             continue;
+        if (options.filter && !options.filter(child))
+            continue; // Another range applies it (once)
         const QTransform t = p.transform();
         const QPainter::RenderHints hints = p.renderHints();
         p.end();
@@ -685,15 +780,7 @@ void Renderer::drawChildren(QPainter &p, const Scene &scene, const Layer &parent
         const QImage before = acc;
         const double ppu = std::sqrt(std::abs(t.determinant())) * acc.devicePixelRatio();
         applyLayerEffects(acc, child, scene, frame, options, t, hints, ppu);
-        const double amount = child.worldOpacity(frame) * opacityFactor;
-        if (amount < 0.999) {
-            QImage mixed = before;
-            QPainter mp(&mixed);
-            mp.setOpacity(std::clamp(amount, 0.0, 1.0));
-            mp.drawImage(QPointF(0, 0), acc);
-            mp.end();
-            acc = mixed;
-        }
+        mixAdjusted(acc, before, child.worldOpacity(frame) * opacityFactor, child, frame, t);
         p.begin(&acc);
         p.setRenderHints(hints);
         p.setTransform(t);
@@ -737,8 +824,10 @@ void Renderer::drawContainer(QPainter &p, const Scene &scene, const Layer &layer
     // mode or mask (precomp), or holds adjustment layers.
     const bool ownComp = layer.hasActiveMask()
         || (options.applyEffects && (hasEnabledEffects(layer) || layer.blend != BlendMode::Normal));
-    const bool adjust = options.applyEffects && hasActiveAdjustment(layer);
+    const bool adjust = options.applyEffects && hasActiveAdjustment(layer, options.ignoreVisibility);
     QPaintDevice *device = p.device();
+    if ((ownComp || adjust) && !filterReaches(layer, options.filter))
+        return; // None of the chosen layers is in here
     if ((!ownComp && !adjust) || !canComposite(device)) {
         drawChildren(p, scene, layer, frame, options, opacityFactor, nullptr);
         return;
@@ -773,7 +862,8 @@ void Renderer::drawContainer(QPainter &p, const Scene &scene, const Layer &layer
 void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
     const Options &options, double opacityFactor)
 {
-    if (!layer.visible || skippedInOutput(layer, options))
+    if (!(layer.visible || options.ignoreVisibility)
+        || (skippedInOutput(layer, options) && !options.ignoreVisibility))
         return;
 
     if (layer.isContainer()) {

@@ -63,6 +63,11 @@ void StrokeTool::press(const ToolEvent &e)
         showMessage(error);
         return;
     }
+    if (m_edit.artMode() != ArtMode::Vector) { // Invisible strokes only exist as vectors
+        m_edit.cancel();
+        showMessage(tr("Invisible strokes only exist on vector art layers."));
+        return;
+    }
     m_active = true;
     m_straight = false;
     m_start = snapToEnds(snapToGrid(*document(), e.stagePos));

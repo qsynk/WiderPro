@@ -538,7 +538,7 @@ void EffectsPanel::rebuildGenerator()
                 tr("Edit Generator"), [key, val](Layer &x) { x.generator.params[key] = val; },
                 QStringLiteral("gen-%1").arg(key));
         });
-    form->setEnabled(!l->locked);
+    form->setEnabled(!l->isEffectivelyLocked());
     m_generatorLayout->addWidget(form);
 }
 
@@ -618,7 +618,7 @@ void EffectsPanel::rebuildEffects()
         }
         m_stack->addCard(card);
     }
-    m_stack->setEnabled(!l->locked);
+    m_stack->setEnabled(!l->isEffectivelyLocked());
     m_effectsLayout->addWidget(m_stack);
 }
 
@@ -627,7 +627,7 @@ void EffectsPanel::addEffect(LayerEffect::Type type)
     if (!m_doc)
         return;
     Layer *l = layer();
-    if (l && l->locked)
+    if (l && l->isEffectivelyLocked())
         return;
     const QString text = tr("Add %1 Effect").arg(LayerEffect::typeName(type));
     // With no layer selected, the new adjustment layer and the effect are one undo step.

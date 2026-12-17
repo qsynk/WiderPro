@@ -125,16 +125,33 @@ private slots:
     {
         Document doc;
         wptest::useVectorArt(doc);
+        const QString name = doc.createDrawing(doc.currentLayer()->uid, 0);
+        doc.exposeDrawing(doc.currentLayer()->uid, 0, 5, name);
+        doc.setCurrentFrame(0);
         doc.modifyTransform(doc.currentLayer()->uid, QStringLiteral("t"),
             [](LayerTransform &t) {
                 t.channel(Channel::ScaleX).setValue(0, 0.0, false);
                 t.channel(Channel::ScaleY).setValue(0, 0.0, false);
+            });
+        // A zero-scale layer cannot map the pointer to drawing space: the edit is
+        // refused (audit v2 P1.25) and stageScale() stays positive.
+        {
+            DrawingEdit edit(&doc);
+            QVERIFY(!edit.begin());
+            QVERIFY(edit.stageScale() > 0);
+        }
+        // A tiny but invertible scale is accepted and reports that scale, finite and positive.
+        doc.modifyTransform(doc.currentLayer()->uid, QStringLiteral("t"),
+            [](LayerTransform &t) {
+                t.channel(Channel::ScaleX).setValue(0, 0.001, false);
+                t.channel(Channel::ScaleY).setValue(0, 0.001, false);
             });
         DrawingEdit edit(&doc);
         QVERIFY(edit.begin());
         const double s = edit.stageScale();
         QVERIFY(s > 0);
         QVERIFY(std::isfinite(30.0 / s));
+        QVERIFY(std::abs(s - 0.001) < 1e-4);
         edit.cancel();
     }
 

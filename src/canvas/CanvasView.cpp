@@ -48,7 +48,10 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     connect(&m_flipTimer, &QTimer::timeout, this, [this]() { flipAdvance(1); });
     connect(doc, &Document::currentFrameChanged, this, [this]() { stopFlip(); });
     connect(doc, &Document::currentLayerChanged, this, [this]() { stopFlip(); });
-    connect(doc, &Document::documentReset, this, [this]() { stopFlip(); });
+    connect(doc, &Document::documentReset, this, [this]() {
+        stopFlip();
+        Renderer::clearThreadCaches();
+    });
 
     auto dirty = [this]() { invalidate(); };
     connect(doc, &Document::sceneChanged, this, &CanvasView::onSceneChanged);
@@ -371,22 +374,24 @@ bool CanvasView::canSplitAround(const Layer *layer) const
     };
     bool reached = false;
     bool blocked = false;
-    std::function<void(const Layer &)> walk = [&](const Layer &parent) {
+    // `hidden`: an ancestor is invisible. Hidden layers draw nothing but must
+    // still be walked so `reached` is set when the current layer is hidden.
+    std::function<void(const Layer &, bool)> walk = [&](const Layer &parent, bool hidden) {
         for (auto it = parent.children.rbegin(); it != parent.children.rend() && !blocked; ++it) {
             const Layer &l = **it;
-            if (!l.visible)
-                continue;
             if (l.isContainer()) {
-                walk(l);
+                walk(l, hidden || !l.visible);
                 continue;
             }
             if (&l == layer)
                 reached = true;
+            if (hidden || !l.visible)
+                continue;
             if (reached && blendsWithBackdrop(&l))
                 blocked = true;
         }
     };
-    walk(*m_doc->scene().root);
+    walk(*m_doc->scene().root, false);
     return !blocked;
 }
 
@@ -429,7 +434,7 @@ std::function<bool(const Layer &)> CanvasView::soloFilter() const
     const Layer *solo = m_doc->scene().findLayer(soloUid);
     if (!solo)
         return {};
-    return [solo](const Layer &l) { return &l == solo || solo->isAncestorOf(&l); };
+    return [solo](const Layer &l) { return solo->soloIncludes(&l); };
 }
 
 QImage CanvasView::renderDirect() const
@@ -592,7 +597,8 @@ void CanvasView::renderScene()
     // the split (see canSplitAround).
     if (m_split && !m_dirty && !viewChangedSinceLastRender && current
         && m_splitLayer == current->uid && m_below.size() == px
-        && current->blend == BlendMode::Normal && !m_doc->onionSkin().allLayers
+        && current->blend == BlendMode::Normal && !current->clipToBelow && !current->isClipBase()
+        && current->isEffectivelyVisible() && !m_doc->onionSkin().allLayers
         && !treeReadsOtherLayers(*scene.root)) {
         ensure(m_current);
         m_current.fill(Qt::transparent);

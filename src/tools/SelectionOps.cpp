@@ -75,14 +75,24 @@ QImage renderReferScene(
     switch (refer) {
     case Refer::Editing:
         o.filter = [current](const Layer &l) {
-            return current && (&l == current || current->isAncestorOf(&l));
+            return current && current->soloIncludes(&l);
         };
         break;
     case Refer::AllVisible:
-        o.filter = [](const Layer &l) { return !l.draft; };
+        o.filter = [](const Layer &l) {
+            for (const Layer *a = &l; a; a = a->parent) // A draft group hides its children too
+                if (a->draft)
+                    return false;
+            return true;
+        };
         break;
     case Refer::Reference:
-        o.filter = [](const Layer &l) { return l.reference; };
+        o.filter = [](const Layer &l) {
+            for (const Layer *a = &l; a; a = a->parent) // A reference group marks its children
+                if (a->reference)
+                    return true;
+            return false;
+        };
         break;
     }
     QPainter p(&img);
@@ -262,7 +272,7 @@ bool featherSelection(Document &doc, double radius)
 bool maskFromSelection(Document &doc)
 {
     Layer *l = doc.currentLayer();
-    if (!l || !doc.hasSelection())
+    if (!l || !doc.hasSelection() || l->isEffectivelyLocked())
         return false;
     LayerMask m;
     m.outsideVisible = false; // Hide all: the marks are what shows

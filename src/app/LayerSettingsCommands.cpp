@@ -32,6 +32,7 @@ bool isDrawing(const wp::AppContext &c)
 
 void toggle(const wp::AppContext &c, const QString &text, bool wp::Layer::*flag)
 {
+    // Flags are layer metadata, not content: allowed on locked layers.
     if (wp::Layer *l = current(c))
         c.doc->modifyLayer(l->uid, text, [flag](wp::Layer &x) { x.*flag = !(x.*flag); });
 }
@@ -39,7 +40,7 @@ void toggle(const wp::AppContext &c, const QString &text, bool wp::Layer::*flag)
 void addMask(const wp::AppContext &c, bool visible)
 {
     wp::Layer *l = current(c);
-    if (!l || l->mask)
+    if (!l || l->mask || l->isEffectivelyLocked())
         return;
     c.doc->modifyLayer(l->uid, QObject::tr("Add Layer Mask"), [visible](wp::Layer &x) {
         wp::LayerMask m;
@@ -52,7 +53,7 @@ void addMask(const wp::AppContext &c, bool visible)
 void editMask(const wp::AppContext &c, const QString &text, const std::function<void(wp::LayerMask &)> &fn)
 {
     wp::Layer *l = current(c);
-    if (!l || !l->mask)
+    if (!l || !l->mask || l->isEffectivelyLocked())
         return;
     c.doc->modifyLayer(l->uid, text, [&fn](wp::Layer &x) {
         if (x.mask)
@@ -117,7 +118,7 @@ WP_REGISTER_COMMAND({ "layer.invertMask", QT_TRANSLATE_NOOP("wp::Commands", "Inv
 WP_REGISTER_COMMAND({ "layer.deleteMask", QT_TRANSLATE_NOOP("wp::Commands", "Delete Layer Mask"),
     "Layer/Mask", 436, {},
     [](const wp::AppContext &c) {
-        if (wp::Layer *l = current(c)) {
+        if (wp::Layer *l = current(c); l && !l->isEffectivelyLocked()) {
             c.doc->setEditingMask(false);
             c.doc->modifyLayer(l->uid, QObject::tr("Delete Layer Mask"), [](wp::Layer &x) { x.mask.reset(); });
         }

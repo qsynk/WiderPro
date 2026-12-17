@@ -39,6 +39,7 @@ struct ParamSpec {
     double max = 1;
     int decimals = 0;
     QStringList choices;
+    bool choicesAreKeys = false; // true: choices are untranslated keys stored as strings
 };
 
 enum class LayerType {
@@ -280,6 +281,10 @@ public:
     const Layer *clipBase() const;
     // True when the sibling directly above is clipped onto this layer.
     bool isClipBase() const;
+    // True when `l` must be drawn to show this layer on its own (solo, "refer
+    // to the editing layer"): the layer itself, anything inside it, and the
+    // other members of its clip group (its base and the layers clipped to it).
+    bool soloIncludes(const Layer *l) const;
     bool hasActiveMask() const { return mask && mask->enabled; }
 };
 

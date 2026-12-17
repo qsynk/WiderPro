@@ -44,8 +44,19 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
         m_layer = l->uid;
         m_name.clear();
         m_before.reset();
-        m_toStage = l->mask->linked ? l->worldTransform(frame) : QTransform();
-        m_toLocal = m_toStage.inverted();
+        const QTransform maskStage = l->mask->linked ? l->worldTransform(frame) : QTransform();
+        bool maskInvertible = false;
+        const QTransform maskLocal = maskStage.inverted(&maskInvertible);
+        if (!maskInvertible) {
+            m_maskBefore.reset();
+            m_maskMode = false;
+            if (error)
+                *error = QCoreApplication::translate(
+                    "wp::DrawingEdit", "The layer's transform is scaled to zero here.");
+            return false;
+        }
+        m_toStage = maskStage;
+        m_toLocal = maskLocal;
         m_active = true;
         return true;
     }
@@ -61,6 +72,17 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
             *error
                 = QCoreApplication::translate("wp::DrawingEdit", "The sub-layer \"%1\" is locked.")
                       .arg(def->name);
+        return false;
+    }
+    // A degenerate (zero-scale) transform cannot map the pointer to drawing space:
+    // brushes would be inflated by 1e6 or more.
+    bool invertible = false;
+    const QTransform worldNow = l->worldTransform(frame);
+    const QTransform inverse = worldNow.inverted(&invertible);
+    if (!invertible) {
+        if (error)
+            *error = QCoreApplication::translate(
+                "wp::DrawingEdit", "The layer's transform is scaled to zero here.");
         return false;
     }
     Drawing *d = l->drawingAt(frame);
@@ -91,8 +113,8 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     m_layer = l->uid;
     m_name = d->name;
     m_before = *d;
-    m_toStage = l->worldTransform(frame);
-    m_toLocal = m_toStage.inverted();
+    m_toStage = worldNow;
+    m_toLocal = inverse;
     m_active = true;
     return true;
 }

@@ -125,6 +125,7 @@ CanvasBar::CanvasBar(Document *doc, CanvasView *canvas, QWidget *parent)
 
     connect(m_canvas, &CanvasView::viewChanged, this, &CanvasBar::refresh);
     connect(m_doc, &Document::currentArtLayerChanged, this, &CanvasBar::refresh);
+    connect(m_doc, &Document::currentSubLayerChanged, this, &CanvasBar::refresh);
     connect(m_doc, &Document::currentLayerChanged, this, &CanvasBar::refresh);
     connect(m_doc, &Document::layersChanged, this, &CanvasBar::refresh);
     connect(m_doc, &Document::layerChanged, this, &CanvasBar::refresh);
@@ -165,7 +166,9 @@ void CanvasBar::refresh()
     for (int i = 0; i < 4; ++i)
         if (m_art[i]) {
             QSignalBlocker b(m_art[i]);
-            m_art[i]->setChecked(ArtLayer(i) == m_doc->currentArtLayer());
+            // A sub-layer is its own drawing target: no art layer button is "on".
+            m_art[i]->setChecked(
+                !m_doc->currentSubLayer() && ArtLayer(i) == m_doc->currentArtLayer());
         }
     {
         QSignalBlocker b1(m_onion), b2(m_lightTable), b3(m_grid), b4(m_mirror);
@@ -187,7 +190,11 @@ void CanvasBar::refresh()
         if (l->isDrawingLayer()) {
             const QString cell = l->drawingNameAt(m_doc->currentFrame());
             layerText += cell.isEmpty() ? tr("  ·  empty cell") : tr("  ·  drawing %1").arg(cell);
-            const ArtMode mode = l->artMode[size_t(int(m_doc->currentArtLayer()))];
+            const SubLayerDef *sub = l->subLayer(m_doc->currentSubLayer());
+            if (sub)
+                layerText += tr("  ·  sub-layer %1").arg(sub->name);
+            const ArtMode mode
+                = sub ? sub->mode : l->artMode[size_t(int(m_doc->currentArtLayer()))];
             layerText += mode == ArtMode::Bitmap ? tr("  ·  bitmap") : tr("  ·  vector");
         }
     }

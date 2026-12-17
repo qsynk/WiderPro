@@ -131,10 +131,10 @@ bool ShapeTool::commitShape(const ShapeGeometry &shape)
             shape.closed, shape.smooth);
         ArtContent &art = edit.art();
         if (fill)
-            paintops::paintPathIntoBitmap(art, path, c);
+            paintops::paintPathIntoBitmap(art, path, c, edit.maskInvertsPaint());
         if (!invisible) {
             QPen pen(Qt::black, s.width / scale, Qt::SolidLine, capOf(s.cap), joinOf(s.join));
-            paintops::strokePathIntoBitmap(art, path, pen, c, s.drawBehind);
+            paintops::strokePathIntoBitmap(art, path, pen, c, s.drawBehind, edit.maskInvertsPaint());
         }
         edit.touch();
         edit.commit(text);
