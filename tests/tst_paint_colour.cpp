@@ -5,7 +5,7 @@
 #include "render/brush/RasterBrushStroke.h"
 #include "tools/inkpaint/GradientOps.h"
 #include "widgets/colour/ColourEditor.h"
-#include "widgets/colour/ColourWheel.h"
+#include "widgets/colour/EditorWheel.h"
 
 #include <QComboBox>
 #include <QSettings>
@@ -64,19 +64,19 @@ private slots:
     }
     void wheel()
     {
-        ColourWheel wheel;
+        EditorWheel wheel;
         wheel.resize(200, 200);
         wheel.setColor(QColor(255, 0, 0, 140));
-        wheel.setHarmony(ColourWheel::Harmony::Triad);
+        wheel.setHarmony(EditorWheel::Harmony::Triad);
         QCOMPARE(wheel.hues(), QVector<double>({ 0, 120, 240 }));
         wheel.setHsl(true);
         QCOMPARE(wheel.color().rgba(), QColor(255, 0, 0, 140).rgba());
-        wheel.setMask(ColourWheel::Mask::Warm);
+        wheel.setMask(EditorWheel::Mask::Warm);
         QVERIFY(!wheel.permitted(180, .8, .3));
         QTest::mouseClick(&wheel, Qt::LeftButton, { }, QPoint(100, 184));
         QVERIFY(wheel.permitted(wheel.hues().first(), 1, .5));
         QCOMPARE(wheel.color().alpha(), 140);
-        wheel.setMask(ColourWheel::Mask::Pastel);
+        wheel.setMask(EditorWheel::Mask::Pastel);
         QTest::mouseClick(&wheel, Qt::LeftButton, { }, QPoint(148, 148));
         QVERIFY(wheel.color().hslSaturationF() <= .551);
         QVERIFY(wheel.color().lightnessF() >= .719);
@@ -93,7 +93,7 @@ private slots:
         auto *box = editor.findChild<QComboBox *>("colourPickerMode");
         QVERIFY(box);
         box->setCurrentIndex(2);
-        auto *wheel = editor.findChild<ColourWheel *>();
+        auto *wheel = editor.findChild<EditorWheel *>();
         QVERIFY(wheel);
         QSignalSpy finish(&editor, &ColourEditor::interactionFinished);
         QTest::keyClick(wheel, Qt::Key_Right, Qt::ShiftModifier);

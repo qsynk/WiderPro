@@ -2,7 +2,7 @@
 
 #include "app/Theme.h"
 #include "widgets/colour/ColourWidgets.h"
-#include "widgets/colour/ColourWheel.h"
+#include "widgets/colour/EditorWheel.h"
 
 #include <QSettings>
 #include <QStackedWidget>
@@ -116,7 +116,7 @@ ColourEditor::ColourEditor(QWidget *parent)
     m_picker = new HsvPicker(stack);
     m_picker->setMinimumHeight(110);
     stack->addWidget(m_picker);
-    m_wheel = new ColourWheel(stack);
+    m_wheel = new EditorWheel(stack);
     stack->addWidget(m_wheel);
     root->addWidget(stack, 1);
     auto *wheelOptions = new QWidget(this);
@@ -146,16 +146,16 @@ ColourEditor::ColourEditor(QWidget *parent)
     changeMode(pickerMode->currentIndex());
     connect(pickerMode, &QComboBox::currentIndexChanged, this, changeMode);
     connect(harmony, &QComboBox::currentIndexChanged, this, [this](int i) {
-        m_wheel->setHarmony(ColourWheel::Harmony(i));
+        m_wheel->setHarmony(EditorWheel::Harmony(i));
         QSettings().setValue("colour/harmony", i);
     });
     connect(mask, &QComboBox::currentIndexChanged, this, [this](int i) {
-        m_wheel->setMask(ColourWheel::Mask(i));
+        m_wheel->setMask(EditorWheel::Mask(i));
         QSettings().setValue("colour/gamut", i);
     });
     harmony->setCurrentIndex(std::clamp(settings.value("colour/harmony").toInt(), 0, 5));
     mask->setCurrentIndex(std::clamp(settings.value("colour/gamut").toInt(), 0, 4));
-    connect(m_wheel, &ColourWheel::picked, this, &ColourEditor::editedColor);
+    connect(m_wheel, &EditorWheel::picked, this, &ColourEditor::editedColor);
     m_history = new ColourHistory(this);
     root->addWidget(m_history);
     connect(m_history, &ColourHistory::chosen, this, &ColourEditor::setColor);

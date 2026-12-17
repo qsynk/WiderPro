@@ -1,4 +1,4 @@
-#include "widgets/colour/ColourWheel.h"
+#include "widgets/colour/EditorWheel.h"
 
 #include "widgets/colour/ColourWidgets.h"
 
@@ -33,7 +33,7 @@ namespace {
     constexpr int historyLimit = 20;
 }
 
-ColourWheel::ColourWheel(QWidget *parent)
+EditorWheel::EditorWheel(QWidget *parent)
     : QWidget(parent)
 {
     setMinimumSize(115, 115);
@@ -43,7 +43,7 @@ ColourWheel::ColourWheel(QWidget *parent)
                   "to choose saturation and value or lightness."));
 }
 
-void ColourWheel::setColor(QColor c)
+void EditorWheel::setColor(QColor c)
 {
     if (!c.isValid())
         return;
@@ -55,7 +55,7 @@ void ColourWheel::setColor(QColor c)
     m_alpha = c.alphaF();
     update();
 }
-void ColourWheel::setHsl(bool on)
+void EditorWheel::setHsl(bool on)
 {
     if (m_hsl == on)
         return;
@@ -64,29 +64,29 @@ void ColourWheel::setHsl(bool on)
     m_cache = { };
     setColor(before);
 }
-void ColourWheel::setMask(Mask mask)
+void EditorWheel::setMask(Mask mask)
 {
     m_mask = mask;
     m_cache = { };
     update();
 }
-void ColourWheel::setHarmony(Harmony harmony)
+void EditorWheel::setHarmony(Harmony harmony)
 {
     m_harmony = harmony;
     update();
 }
-QColor ColourWheel::at(double h, double s, double v) const
+QColor EditorWheel::at(double h, double s, double v) const
 {
     return m_hsl ? QColor::fromHslF(normalized(h) / 360, s, v)
                  : QColor::fromHsvF(normalized(h) / 360, s, v);
 }
-QColor ColourWheel::color() const
+QColor EditorWheel::color() const
 {
     auto result = at(m_h, m_s, m_v);
     result.setAlphaF(m_alpha);
     return result;
 }
-QVector<double> ColourWheel::hues() const
+QVector<double> EditorWheel::hues() const
 {
     QVector<double> offsets { 0 };
     switch (m_harmony) {
@@ -112,7 +112,7 @@ QVector<double> ColourWheel::hues() const
         h = normalized(m_h + h);
     return offsets;
 }
-bool ColourWheel::permitted(double h, double s, double v) const
+bool EditorWheel::permitted(double h, double s, double v) const
 {
     const auto angle = normalized(h);
     switch (m_mask) {
@@ -128,7 +128,7 @@ bool ColourWheel::permitted(double h, double s, double v) const
         return true;
     }
 }
-void ColourWheel::applyMask()
+void EditorWheel::applyMask()
 {
     m_h = normalized(m_h);
     if (m_mask == Mask::Muted)
@@ -142,16 +142,16 @@ void ColourWheel::applyMask()
         m_h = distance(90) < distance(300) ? 90 : 300;
     }
 }
-double ColourWheel::radius() const
+double EditorWheel::radius() const
 {
     return std::max(1., std::min(width(), height()) * .5 - 4);
 }
-QRectF ColourWheel::square() const
+QRectF EditorWheel::square() const
 {
     const double half = radius() * .52;
     return { width() * .5 - half, height() * .5 - half, half * 2, half * 2 };
 }
-void ColourWheel::paintEvent(QPaintEvent *)
+void EditorWheel::paintEvent(QPaintEvent *)
 {
     const QPointF centre(width() * .5, height() * .5);
     const auto box = square();
@@ -202,7 +202,7 @@ void ColourWheel::paintEvent(QPaintEvent *)
         marker(centre + onRing(markers[i], r * .89), i == 0 ? 6 : 3.5);
     marker({ box.left() + box.width() * m_s, box.bottom() - box.height() * m_v }, 4);
 }
-void ColourWheel::choose(QPointF pos, bool finished)
+void EditorWheel::choose(QPointF pos, bool finished)
 {
     if (m_drag == Drag::Idle)
         return;
@@ -219,7 +219,7 @@ void ColourWheel::choose(QPointF pos, bool finished)
     update();
     emit picked(color(), finished);
 }
-void ColourWheel::mousePressEvent(QMouseEvent *e)
+void EditorWheel::mousePressEvent(QMouseEvent *e)
 {
     if (e->button() != Qt::LeftButton)
         return;
@@ -231,16 +231,16 @@ void ColourWheel::mousePressEvent(QMouseEvent *e)
         m_drag = Drag::Hue;
     choose(pos, false);
 }
-void ColourWheel::mouseMoveEvent(QMouseEvent *e)
+void EditorWheel::mouseMoveEvent(QMouseEvent *e)
 {
     choose(e->position(), false);
 }
-void ColourWheel::mouseReleaseEvent(QMouseEvent *e)
+void EditorWheel::mouseReleaseEvent(QMouseEvent *e)
 {
     if (e->button() == Qt::LeftButton)
         choose(e->position(), true);
 }
-void ColourWheel::keyPressEvent(QKeyEvent *e)
+void EditorWheel::keyPressEvent(QKeyEvent *e)
 {
     const int step = e->modifiers().testFlag(Qt::ShiftModifier) ? 10 : 1;
     switch (e->key()) {

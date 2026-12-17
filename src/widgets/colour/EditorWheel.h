@@ -6,12 +6,12 @@
 #include <QWidget>
 
 namespace wp {
-class ColourWheel final : public QWidget {
+class EditorWheel final : public QWidget {
     Q_OBJECT
 public:
     enum class Harmony { Single, Complementary, Analogous, Split, Triad, Tetrad };
     enum class Mask { None, Warm, Cool, Muted, Pastel };
-    explicit ColourWheel(QWidget *parent = nullptr);
+    explicit EditorWheel(QWidget *parent = nullptr);
     QSize sizeHint() const override { return { 200, 180 }; }
     void setColor(QColor color);
     void setHsl(bool on);
