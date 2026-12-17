@@ -26,6 +26,9 @@ LayerProps LayerProps::from(const Layer &l)
     p.lockAlpha = l.lockAlpha;
     p.reference = l.reference;
     p.draft = l.draft;
+    p.selectionStore = l.selectionStore;
+    p.selectionOutside = l.selectionOutside;
+    p.correction = l.correction;
     return p;
 }
 
@@ -50,6 +53,9 @@ void LayerProps::applyTo(Layer &l) const
     l.lockAlpha = lockAlpha;
     l.reference = reference;
     l.draft = draft;
+    l.selectionStore = selectionStore;
+    l.selectionOutside = selectionOutside;
+    l.correction = correction;
 }
 
 AddLayerCommand::AddLayerCommand(

@@ -110,7 +110,7 @@ QVector<RawFrame> rawFrames(const QJsonObject &trackObj)
 
 QByteArray write(const Scene &scene)
 {
-    const QVector<Layer *> cols = scene.drawingLayers();
+    const QVector<Layer *> cols = scene.outputDrawingLayers();
     const int duration = scene.frameCount;
 
     QJsonArray celTracks;

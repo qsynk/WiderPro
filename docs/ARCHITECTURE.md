@@ -141,6 +141,23 @@ under it. Both are changed only through `Document::modifyLayer` (undoable); the
 commands live in `app/LayerSettingsCommands.cpp` (`layer.addMask`,
 `layer.editMask`, `layer.invertMask`, `layer.clipToBelow`, ...).
 
+## Merging, selection layers and correction layers
+
+* **Merge** (`render/MergeLayers.h`, Layer > Merge): renders the source layers
+  through `Renderer::drawLayer` (filter = the sources) once per distinct
+  combination of exposed drawings (per frame when a transform is animated)
+  into bitmap art of the target layer's Line art layer, one undo macro each.
+  The target's opacity, mask and effects are baked in and reset.
+* **Selection layers**: `Layer::selectionStore` drawing layers (hidden, never
+  rendered, saved) hold a selection as bitmap alpha in stage coordinates
+  (`core/SelectionLayers.h`).
+* **Correction layers**: `Layer::correction` (`CorrectionInfo`: role, author,
+  colour, date). Tinted on the canvas, skipped by output renders unless
+  `Renderer::Options::includeCorrections` (`core/CorrectionLayers.h`).
+* **Mesh Transformation** (`geom/MeshWarp.h`, `tools/MeshWarpOps.h`), vector
+  magnet / post correction (`geom/VectorMagnet.h`) and Adjust Line Width
+  (`geom/LineWidth.h`) keep their maths in `geom/` so tests need no canvas.
+
 ## Colours, palettes, art layers
 
 Art never stores RGB: strokes and fills hold a `ColorId`; the colour comes from

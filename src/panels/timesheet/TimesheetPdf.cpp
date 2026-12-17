@@ -54,7 +54,7 @@ PageLayout computeLayout(const Scene &scene)
     l.celsPerPage = std::max(1, usable / kCelW);
     const int maxRows = std::max(1, (l.pageH - kMargin - (kMargin + kInfoH + kHeaderH)) / kMinRowH);
     l.rowsPerPage = std::clamp(scene.timesheet.framesPerSheet / 2, 1, maxRows);
-    const int cels = int(scene.drawingLayers().size());
+    const int cels = int(scene.outputDrawingLayers().size());
     l.pagesAcross = std::max(1, (cels + l.celsPerPage - 1) / l.celsPerPage);
     l.pagesDown = std::max(1, (scene.frameCount + l.rowsPerPage - 1) / l.rowsPerPage);
     return l;
@@ -104,7 +104,7 @@ bool exportTimesheetPdf(const Scene &scene, const QString &path, QString *error)
 
     const PageLayout L = computeLayout(scene);
     const SheetColors colors = printColors();
-    const QVector<Layer *> cels = scene.drawingLayers();
+    const QVector<Layer *> cels = scene.outputDrawingLayers();
     const int fps = std::max(1, int(std::lround(scene.fps)));
     const int totalPages = L.pagesAcross * L.pagesDown;
 

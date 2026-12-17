@@ -7,6 +7,7 @@
 #include "core/BrushLibrary.h"
 #include "geom/BrushVectorStroke.h"
 #include "geom/StrokeGeometry.h"
+#include "geom/VectorMagnet.h"
 #include "guides/GuideMath.h"
 #include "tools/StayInside.h"
 #include "tools/ToolManager.h"
@@ -341,6 +342,15 @@ void BrushTool::finishVector()
         s.pos = m_edit.toLocal(s.pos);
     VectorStroke stroke = geom::buildBrushVectorStroke(
         m_strokePreset, local, document()->currentColor(), 1.0 / std::max(1e-6, m_edit.stageScale()));
+    if (m_settings.snapEnds || m_settings.postCorrection) {
+        geom::MagnetSettings magnet;
+        magnet.snapEnds = m_settings.snapEnds;
+        magnet.snapRadius = m_settings.snapRadius;
+        magnet.postCorrection = m_settings.postCorrection;
+        magnet.correctionStrength = m_settings.postStrength;
+        geom::applyMagnet(stroke.points, m_edit.art().strokes, magnet,
+            canvas() ? std::max(1e-6, canvas()->viewScale()) : 1.0, m_edit.stageScale());
+    }
 
     QVector<VectorStroke> strokes { stroke };
     // Symmetry guides: mirrored copies (mirror in stage space).
@@ -467,6 +477,20 @@ QWidget *BrushTool::createOptionsWidget(QWidget *parent)
             m_settings.stayInsideRefer = i;
             notifyOptions();
         });
+    f->addSection(tr("Vector magnet"));
+    f->addCheck(tr("Snap ends to lines"), m_settings.snapEnds,
+        [this](bool v) { m_settings.snapEnds = v; notifyOptions(); },
+        tr("Vector art: the start and end of the stroke snap to the nearest point of nearby "
+           "strokes of the same art layer."));
+    f->addSlider(
+        tr("Snap radius"), 1, 60, m_settings.snapRadius, 0,
+        [this](double v) { m_settings.snapRadius = v; notifyOptions(); }, tr(" px"));
+    f->addCheck(tr("Post correction"), m_settings.postCorrection,
+        [this](bool v) { m_settings.postCorrection = v; notifyOptions(); },
+        tr("Vector art: simplify and smooth the finished stroke."));
+    f->addSlider(
+        tr("Correction strength"), 0, 100, m_settings.postStrength * 100, 0,
+        [this](double v) { m_settings.postStrength = v / 100.0; notifyOptions(); }, tr(" %"));
     f->addStretch();
     return f;
 }
@@ -557,6 +581,17 @@ QWidget *BrushTool::createOptionsBar(QWidget *parent)
         },
         nullptr, w));
     h->addWidget(makeBarSeparator(w));
+    h->addWidget(bar::toggle(w, QStringLiteral("tools/close-gap"),
+        tr("Snap ends to lines (vector magnet)"), m_settings.snapEnds, [this](bool on) {
+            m_settings.snapEnds = on;
+            notifyOptions();
+        }));
+    h->addWidget(bar::toggle(w, QStringLiteral("tools/smooth-editor"),
+        tr("Post correction (simplify and smooth)"), m_settings.postCorrection, [this](bool on) {
+            m_settings.postCorrection = on;
+            notifyOptions();
+        }));
+    h->addWidget(makeBarSeparator(w));
     auto *edit = new QToolButton(w);
     edit->setText(tr("Brush Settings..."));
     edit->setToolTip(tr("Open the brush editor for this preset"));
@@ -570,6 +605,10 @@ void BrushTool::saveSettings(QSettings &s) const
     s.setValue("drawBehind", m_settings.drawBehind);
     s.setValue("stayInside", m_settings.stayInside);
     s.setValue("stayInsideRefer", m_settings.stayInsideRefer);
+    s.setValue("snapEnds", m_settings.snapEnds);
+    s.setValue("snapRadius", m_settings.snapRadius);
+    s.setValue("postCorrection", m_settings.postCorrection);
+    s.setValue("postStrength", m_settings.postStrength);
 }
 
 void BrushTool::loadSettings(QSettings &s)
@@ -578,6 +617,10 @@ void BrushTool::loadSettings(QSettings &s)
     m_settings.stayInside = s.value("stayInside", m_settings.stayInside).toBool();
     m_settings.stayInsideRefer
         = std::clamp(s.value("stayInsideRefer", m_settings.stayInsideRefer).toInt(), 0, 1);
+    m_settings.snapEnds = s.value("snapEnds", m_settings.snapEnds).toBool();
+    m_settings.snapRadius = std::clamp(s.value("snapRadius", m_settings.snapRadius).toDouble(), 1.0, 60.0);
+    m_settings.postCorrection = s.value("postCorrection", m_settings.postCorrection).toBool();
+    m_settings.postStrength = std::clamp(s.value("postStrength", m_settings.postStrength).toDouble(), 0.0, 1.0);
 }
 
 } // namespace wp

@@ -5,6 +5,7 @@
 #include "core/Types.h"
 
 #include <QColor>
+#include <QDate>
 #include <QMap>
 #include <QPainter>
 #include <QStringList>
@@ -191,6 +192,26 @@ struct InbetweenChart {
     QVector<double> ticks; // Positions of in-betweens, 0..1
 };
 
+// Director correction layer (G182): marks a drawing layer as a correction
+// (retake notes drawn over the animation) by a named reviewer. Drawn in its
+// colour on the canvas, left out of output renders unless asked.
+struct CorrectionInfo {
+    enum class Role {
+        AnimationDirector,
+        EpisodeDirector,
+        ChiefAnimator,
+        Custom, // `customRole` names it
+    }; // Saved as integers: append only
+    Role role = Role::AnimationDirector;
+    QString customRole;
+    QString author;
+    QColor color = QColor(230, 40, 40);
+    QDate date; // Invalid = unset
+
+    static QString roleName(Role r);
+    QString roleLabel() const; // Custom role text or the role name
+};
+
 class Layer {
 public:
     explicit Layer(LayerType type = LayerType::Drawing, const QString &name = {});
@@ -221,6 +242,12 @@ public:
     // Fill, magic wand and anti-overflow read the lines of reference layers.
     bool reference = false;
     bool draft = false; // Shown while working; left out of exports and fills
+    // Hidden drawing layer that stores a saved selection (G12): its bitmap
+    // alpha is the selection, in stage coordinates. Never rendered.
+    bool selectionStore = false;
+    bool selectionOutside = false; // The saved selection also covers everything outside its bitmap
+    // Director correction layer (G182); null = an ordinary layer.
+    std::optional<CorrectionInfo> correction;
 
     // --- Drawing layers --------------------------------------------------
     // New drawing layers are raster (bitmap) by default. Projects saved before
