@@ -60,6 +60,7 @@ void StrokeTool::press(const ToolEvent &e)
     m_edit.setDocument(document());
     QString error;
     m_edit.setWrapPadding(true);
+    m_edit.setExtendOnDraw(true);
     if (!m_edit.begin(&error)) {
         showMessage(error);
         return;

@@ -2,6 +2,9 @@
 #include "panels/timeline/TimelinePanel.h"
 
 #include "app/ActionManager.h"
+#include "panels/CelPreview.h"
+#include <QHelpEvent>
+#include <QToolTip>
 #include "app/PlaybackController.h"
 #include "app/Theme.h"
 
@@ -1368,6 +1371,15 @@ void TimelineView::wheelEvent(QWheelEvent *e)
 
 bool TimelineView::event(QEvent *e)
 {
+    if (e->type() == QEvent::ToolTip && m_doc) {
+        const auto *help = static_cast<QHelpEvent *>(e);
+        int row, frame;
+        if (cellAt(help->pos(), &row, &frame)) {
+            const auto text = celPreview(m_doc->scene(), layerAtRow(row), frame);
+            QToolTip::showText(help->globalPos(), text, this);
+            return true;
+        }
+    }
     if (e->type() == QEvent::ShortcutOverride) {
         const auto *ke = static_cast<QKeyEvent *>(e);
         const int k = ke->key();

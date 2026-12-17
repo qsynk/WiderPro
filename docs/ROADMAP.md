@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 37 | 21 | 40 |
+| Medium | 98 | 33 | 17 | 48 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 67 | 54 | 85 |
+| All | 206 | 63 | 50 | 93 |
 
 ### High priority (47)
 
@@ -200,18 +200,18 @@ files (G7). G75 and G199 remain deferred.
 | G98 | Change image resolution (resample all art) | CSP | ✅ | Proportional resampling of the active timeline covers bitmap and vector art, masks, unused cels, sub-layers, pivots and animation curves. Cancellable with one undo step. |
 | G99 | Change canvas size with an anchor point, and crop to selection | CSP | ✅ | Nine anchors and crop to a bounded selection, with off-canvas art retained and camera-aware positioning. |
 | G100 | Monochrome layer expression and aliased pen (no anti-aliasing) | CSP, SAI | ✅ | Layer > Monochrome thresholds coverage and brightness to transparent, black or white before effects. The source art stays editable in colour. The brush engine also supports aliased pen tips. |
-| G101 | Fix the current cel while browsing other cels | CSP | ⬜ | Start from the current frame state and the canvas drawing lookup. |
+| G101 | Fix the current cel while browsing other cels | CSP | ✅ | Pin Current Cel in Scrub Frames holds the selected drawing while other layers advance. Changing tools releases the view-only pin. |
 | G102 | Per-cel light table (pin chosen layers, files or frames as references for one drawing) | CSP | 🔶 | Global light table exists, opacity only; no per-cel pinned references. |
-| G103 | Time stretch a range of cels, and change total frames or fps with retiming | CSP, OpenToonz | 🔶 | Total frames and fps can be changed, and per-cel exposure steps exist; no stretching. |
+| G103 | Time stretch a range of cels, and change total frames or fps with retiming | CSP, OpenToonz | ✅ | Timeline → Stretch Cells shifts later cels and notes on selected columns. Retime Timeline scales exposures, layer and camera keys, shake range, notes and dialogue with optional duration preservation when changing fps. Reducing frames can drop exposures and merge keys. |
 | G104 | Several timelines in one file | CSP | ✅ | Manage Timelines creates, duplicates, renames, switches and removes independent timelines. Projects and packages keep them all. |
-| G105 | Camera path display with field guides on every frame | CSP | 🔶 | Per-layer motion path exists; no camera path or grids on every frame. |
+| G105 | Camera path display with field guides on every frame | CSP | ✅ | View → Camera Path and Fields overlays the camera centre path, key labels, framing and crosshairs for every distinct pose, with the current field highlighted. Geometry is cached until a camera or scene settings change. |
 | G106 | Erase on all layers at once | CSP | ✅ | Eraser > Apply to > All visible layers at this frame. Normal, lasso and segment erasing use each exposed drawing’s transform. Skips locked and hidden layers, respects solo and bitmap alpha locks, and commits one undo step. Use Erase all art layers to include all four art planes. |
 | G129 | Onion skin that shows the neighbouring cut's last and first frames | TVPaint 12.1 | ⬜ | Start from the onion skin drawing code, once there is a multi-cut model. |
 | G130 | Onion skin that ignores peg and camera moves | Callipeg | 🔶 | Onion skins follow peg and camera moves; no option to ignore them. |
-| G131 | Drawing in an empty frame extends the previous exposure | Callipeg | 🔶 | Manual hold exists; no auto-extend when drawing in an empty frame. |
-| G132 | Split every exposure at its middle, ready for in-betweens | TVPaint | ⬜ | Start from the exposure setter and the in-between chart model. |
-| G133 | Split a held frame into two drawings | Procreate Dreams | ⬜ | Start from the duplicate-drawing command and the exposure macro grouping. |
-| G134 | Layer picker (click art on the canvas to select its layer) | TVPaint | ⬜ | Start from the canvas press handler and layer hit testing. |
+| G131 | Drawing in an empty frame extends the previous exposure | Callipeg | ✅ | Optional Extend Previous Cel When Drawing fills gaps for Brush, Pencil, Stroke and Shape. The previous drawing is edited in place. Cancel restores the gap and redo history. Undo reverses the hold and edit together. |
+| G132 | Split every exposure at its middle, ready for in-betweens | TVPaint | ✅ | Split Holds at Midpoints creates independent in-between copies for the second half of each complete selected hold, or across all frames of selected columns. Skips blanks and locked layers. |
+| G133 | Split a held frame into two drawings | Procreate Dreams | ✅ | Split Hold at Playhead duplicates the active held drawing from the playhead to the end of that hold, leaving later exposures intact. |
+| G134 | Layer picker (click art on the canvas to select its layer) | TVPaint | ✅ | Layer Picker tests rendered drawing pixels in stack order, accounting for transforms, visibility, solo and masks. Alt-click cycles through overlapping drawings. Effect halos are ignored. |
 | G135 | Texture that follows a colour zone as it moves | TVPaint | ⬜ | Start from the paper texture effect and the brush texture image. |
 | G136 | Light shading from volume and an animated light source | Harmony | ⬜ | Start from the per-pixel effects pass and a new volume or light input. |
 | G137 | Pencil-line texture that moves during holds | Harmony | 🔶 | Static brush and paper grain exist; nothing animates across holds. |
@@ -223,7 +223,7 @@ files (G7). G75 and G199 remain deferred.
 | G143 | Autopaint lines (a colour line takes its area's colour) | OpenToonz | ⬜ | Start from the fill area sampling and the stroke colour model. |
 | G144 | Visible in view but not rendered, per layer, and per-layer colour filter | OpenToonz | 🔶 | Rough and Notes sub-layers are visible but not output; no per-layer colour filter. |
 | G145 | Camera capture line test (webcam or DSLR into cells) | OpenToonz, Tahoma2D | ⬜ | Start from the image import path and timesheet cell model. |
-| G146 | Scrub frames by dragging in the canvas, cell preview tooltips | Tahoma2D | 🔶 | Timeline ruler scrub exists; no canvas drag-to-scrub or cell previews. |
+| G146 | Scrub frames by dragging in the canvas, cell preview tooltips | Tahoma2D | ✅ | Scrub Frames provides horizontal canvas scrubbing, Shift for finer steps and Esc to restore. Timeline and Xsheet tooltips show a thumbnail, drawing name and held frame range. |
 | G147 | Open Cel Animation (OCA) import and export | Callipeg, Krita, Tahoma2D | ⬜ | Start from the XDTS exchange writer as a template for a new module. |
 | G148 | Time offset per layer (fixed frame, ping-pong, reverse) without editing exposures | Blender Grease Pencil | 🔶 | Ping-pong and cycles exist but rewrite exposures; no per-layer time offset. |
 | G149 | Stroke modifiers: build (draw-on), noise (line boil), thickness, dash | Blender Grease Pencil | ✅ | Stroke Modifiers applies draw-on, line boil, thickness and dash/gap lengths without changing the original points. Settings persist in the project. |

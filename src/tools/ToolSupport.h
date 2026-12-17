@@ -33,6 +33,8 @@ public:
     // edited bitmap with neighbouring tiles and commit() folds it back. Other
     // tools (select, text, close gap...) edit the plain tile.
     void setWrapPadding(bool on) { m_wrapPad = on; }
+    // Opt in only for drawing tools. Other edits must not modify an earlier cel.
+    void setExtendOnDraw(bool on) { m_extendOnDraw = on; }
     // Starts editing the drawing at the current frame on the current layer.
     bool begin(QString *error = nullptr, bool createIfEmpty = true);
     bool isActive() const { return m_active; }
@@ -79,6 +81,9 @@ private:
     void enforceAlphaLock();
     void foldWrap();
     static constexpr int kWrapMargin = 256; // Padding of the edited bitmap on wrap-around layers
+    bool m_extendOnDraw = false;
+    int m_extendFrom = -1;
+    void restoreGap();
     bool m_wrapPad = false;
     QRectF m_wrapTile; // Non-null while editing a wrap-around layer
     void enforceSelection();

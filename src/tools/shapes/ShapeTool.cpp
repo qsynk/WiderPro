@@ -98,6 +98,7 @@ bool ShapeTool::commitShape(const ShapeGeometry &shape)
     DrawingEdit edit(doc);
     QString error;
     edit.setWrapPadding(true);
+    edit.setExtendOnDraw(true);
     if (!edit.begin(&error)) {
         showMessage(error);
         return false;

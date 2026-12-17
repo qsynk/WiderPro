@@ -459,7 +459,7 @@ QString Layer::nextDrawingName() const
         if (ok)
             highest = std::max(highest, n);
     }
-    QString candidate = QString::number(highest + 1);
+    QString candidate = QString::number(qint64(highest) + 1);
     while (drawings.count(candidate))
         candidate += QLatin1Char('_');
     return candidate;

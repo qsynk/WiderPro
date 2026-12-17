@@ -1,6 +1,7 @@
 #include "tools/ToolSupport.h"
 
 #include "render/AlphaLock.h"
+#include "core/CelTiming.h"
 #include "core/Selection.h"
 #include "core/WrapTile.h"
 
@@ -50,6 +51,7 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     m_subLayer = m_doc->currentSubLayer();
     m_maskMode = false;
     m_createdCell = false;
+    m_extendFrom = -1;
     m_clippedLive = false;
     m_wrapTile = QRectF();
     if (m_doc->editingMask() && l->mask) {
@@ -101,6 +103,20 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
         return false;
     }
     Drawing *d = l->drawingAt(frame);
+    if (!d && createIfEmpty && m_extendOnDraw && frame > 0 && frame < l->exposure.size()
+        && l->exposure[frame].isEmpty() && timing::extendOnDraw()) {
+        int previous = frame - 1;
+        while (previous >= 0 && l->exposure[previous].isEmpty())
+            --previous;
+        if (previous >= 0 && (d = l->drawingAt(previous))) {
+            // Keep a live preview without touching the undo stack until commit.
+            m_extendFrom = previous + 1;
+            m_createdFrame = frame;
+            for (int f = m_extendFrom; f <= frame; ++f)
+                l->exposure[f] = d->name;
+            m_doc->notifyExposureChanged(l->uid);
+        }
+    }
     m_createdCell = false;
     if (!d) {
         if (!createIfEmpty || !m_doc->viewOptions().autoCreateDrawing) {
@@ -356,6 +372,19 @@ void DrawingEdit::touch()
         m_doc->notifyDrawingChanged(m_layer, m_name);
 }
 
+void DrawingEdit::restoreGap()
+{
+    if (m_extendFrom < 0)
+        return;
+    if (Layer *l = layer()) {
+        for (int f = m_extendFrom; f <= m_createdFrame && f < l->exposure.size(); ++f)
+            if (l->exposure[f] == m_name)
+                l->exposure[f].clear();
+        m_doc->notifyExposureChanged(m_layer);
+    }
+    m_extendFrom = -1;
+}
+
 void DrawingEdit::removeCreatedCell()
 {
     Layer *l = layer();
@@ -414,7 +443,15 @@ void DrawingEdit::commit(const QString &text)
         m_doc->endMacro();
         return;
     }
+    const bool extended = m_extendFrom >= 0;
+    if (extended) {
+        restoreGap();
+        m_doc->beginMacro(text);
+        m_doc->extendExposure(m_layer, m_createdFrame);
+    }
     m_doc->commitDrawing(m_layer, m_name, m_before, text);
+    if (extended)
+        m_doc->endMacro();
 }
 
 void DrawingEdit::abandon()
@@ -422,6 +459,7 @@ void DrawingEdit::abandon()
     if (!m_active)
         return;
     m_active = false;
+    restoreGap();
     m_before.reset();
     m_maskMode = false;
     m_maskBefore.reset();
@@ -449,6 +487,7 @@ void DrawingEdit::cancel()
         removeCreatedCell();
     } else if (Layer *l = layer(); l && m_before) {
         l->drawings[m_name] = *m_before;
+        restoreGap();
     }
     m_doc->notifyDrawingChanged(m_layer, m_name);
 }

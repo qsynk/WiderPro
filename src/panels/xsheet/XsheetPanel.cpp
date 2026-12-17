@@ -3,6 +3,9 @@
 #include "panels/xsheet/XsheetPanel.h"
 
 #include "app/ActionManager.h"
+#include "panels/CelPreview.h"
+#include <QHelpEvent>
+#include <QToolTip>
 #include "app/Theme.h"
 #include "core/CellOps.h"
 #include "core/Document.h"
@@ -51,6 +54,7 @@ XsheetPanel::XsheetPanel(const AppContext &ctx, QWidget *parent)
     : QAbstractScrollArea(parent)
     , m_doc(ctx.doc)
 {
+    viewport()->installEventFilter(this);
     setFrameShape(QFrame::NoFrame);
     setFocusPolicy(Qt::StrongFocus);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -400,6 +404,13 @@ bool XsheetPanel::event(QEvent *e)
 
 bool XsheetPanel::eventFilter(QObject *watched, QEvent *e)
 {
+    if (watched == viewport() && e->type() == QEvent::ToolTip && m_doc) {
+        const auto *help = static_cast<QHelpEvent *>(e);
+        const Hit hit = hitTest(help->pos());
+        const auto text = celPreview(m_doc->scene(), columns().value(hit.column), hit.row);
+        QToolTip::showText(help->globalPos(), text, viewport());
+        return true;
+    }
     if (watched == m_editor && m_editor) {
         if (e->type() == QEvent::KeyPress) {
             const int k = static_cast<QKeyEvent *>(e)->key();

@@ -27,6 +27,29 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
   at this frame**. The path preview commits on release. Hidden and locked
   layers are skipped. Edits to a held drawing affect all its exposures.
 
+## Timing and reviewing animation
+
+- Drag horizontally with **Scrub Frames** to browse the cut. Start with
+  Shift held for finer steps. Esc returns to the starting frame. **Pin Current
+  Cel** holds one layer's drawing in view while the others advance. Changing
+  tools releases the pin. Hover over a cell in the Timeline or Xsheet for
+  its thumbnail and frame range.
+- **Layer Picker** selects the frontmost drawing at the pointer. Alt-click
+  to cycle through overlapping drawings. For camera blocking, turn on
+  **View → Camera Path and Fields** to see the path and framing across the cut.
+- **Timeline → Split Hold at Playhead** makes an independent copy for the
+  rest of a hold. **Split Holds at Midpoints** marks the new copies as
+  in-betweens. It processes complete holds in your selection, or the full
+  selected columns when no frame range is selected.
+- **Extend Previous Cel When Drawing** is off by default. Enable it to fill
+  gaps when using Brush, Pencil, Stroke or Shape. The stroke changes the
+  previous drawing and **all its exposures**. Undo restores the gap and art.
+- **Stretch Cells** changes the length of a selected range and shifts later
+  cells on unlocked drawing layers. **Retime Timeline** scales the whole
+  active timeline, including locked layers, dialogue, notes and camera keys.
+  To change fps without changing the duration, tick **Keep duration**.
+  Shortening can drop exposures and combine keys. Undo restores the original.
+
 ## Working with vector lines
 
 - With **Pencil**, enable **Smart Shape** under Tool Properties. Hold still

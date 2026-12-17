@@ -1,5 +1,7 @@
 #include "render/LayerBlend.h"
 #include "canvas/CanvasView.h"
+#include "canvas/CameraPath.h"
+#include "tools/CelNavigation.h"
 #include "core/EffectParams.h"
 
 #include "app/Preferences.h"
@@ -57,7 +59,9 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     auto dirty = [this]() { invalidate(); };
     connect(doc, &Document::sceneChanged, this, &CanvasView::onSceneChanged);
     connect(doc, &Document::currentFrameChanged, this, [this]() {
-        cancelGesture();
+        // Scrubbing changes the playhead as part of its own drag.
+        if (!tool() || tool()->id() != QLatin1String("scrub"))
+            cancelGesture();
         // Not invalidate(): the frame cache stays valid across frames.
         m_dirty = true;
         m_frameChanged = true;
@@ -421,6 +425,11 @@ Renderer::Options CanvasView::renderOptions() const
     }
     base.frameOverrideLayer = m_overrideLayer;
     base.frameOverride = m_overrideFrame;
+    if (!m_overrideLayer) {
+        const auto pin = pinnedCel(tool());
+        base.frameOverrideLayer = pin.layer;
+        base.frameOverride = pin.frame;
+    }
     return base;
 }
 
@@ -731,6 +740,7 @@ void CanvasView::paintCameraFrame(QPainter &p)
     p.setPen(border);
     p.setBrush(Qt::NoBrush);
     p.drawPolygon(cam);
+    paintCameraPath(*this, p);
 
     if (view.showSafeAreas) {
         QPen safe(QColor(80, 160, 255, 140), 1, Qt::DashLine);
@@ -792,7 +802,7 @@ void CanvasView::paintGrid(QPainter &p)
 
 void CanvasView::paintEvent(QPaintEvent *)
 {
-    const bool overridden = m_overrideLayer != 0;
+    const bool overridden = m_overrideLayer != 0 || pinnedCel(tool()).layer != 0;
     if (overridden) {
         const QImage shown = renderDirect();
         QPainter op(this);
@@ -800,6 +810,8 @@ void CanvasView::paintEvent(QPaintEvent *)
         op.setRenderHint(QPainter::Antialiasing, true);
         paintCameraFrame(op);
         paintGrid(op);
+        if (!m_overrideLayer && tool())
+            tool()->paintOverlay(op, *this);
         return;
     }
     // While the view moves, show the cached images moved along with it
