@@ -564,7 +564,9 @@ SelectionMask outsideFromComplement(const SelectionMask &c, const SelectionMask 
 {
     if (c.isEmpty()) {
         SelectionMask all;
-        all.alpha = QImage(1, 1, QImage::Format_Alpha8);
+        // Keep the extent of `like` so outline() still frames the whole area.
+        all.alpha = QImage(std::max(1, like.alpha.width()), std::max(1, like.alpha.height()),
+            QImage::Format_Alpha8);
         all.alpha.fill(255);
         all.origin = like.origin;
         all.scale = like.scale;

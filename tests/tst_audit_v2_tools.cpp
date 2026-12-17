@@ -167,6 +167,10 @@ private slots:
         const int edge = v(soft, -1, 5);
         QVERIFY(edge > 0 && edge < 255);
 
+        // ...and Select All keeps its full-image outline then, not a 1x1 box.
+        const QRectF ob = inv.grown(50).outline().boundingRect();
+        QCOMPARE(ob, QRectF(-20, -20, 60, 60));
+
         // A hole that grows until nothing is selected inside... stays selected outside.
         QCOMPARE(v(inv.grown(50), 5, 5), 255);
         QCOMPARE(v(inv.grown(50), 1000, 1000), 255);
@@ -298,6 +302,40 @@ private slots:
         s.pos = QPointF(40, 5);
         s2.add(s);
         s2.end();
+    }
+
+    void dabCapUsesSpacingNotRemainder()
+    {
+        // A segment that leaves a near-zero distance to the next dab must not
+        // make the following ordinary segment look like a 20000-dab jump.
+        BitmapCanvas canvas;
+        canvas.image = QImage(40, 20, QImage::Format_ARGB32_Premultiplied);
+        canvas.image.fill(Qt::transparent);
+        canvas.scale = 1.0;
+        BrushPreset p = BrushPreset::defaultPen();
+        p.size = 4;
+        p.spacing = 1.0;
+        p.tip.hardness = 1.0;
+        p.flow = 1.0;
+        p.opacity = 1.0;
+        p.sizeDynamic = BrushDynamic();
+        p.opacityDynamic = BrushDynamic();
+        p.flowDynamic = BrushDynamic();
+        RasterBrushStroke stroke(p, Qt::black, 1.0);
+        PenSample s;
+        s.pos = QPointF(0, 10);
+        s.pressure = 1.0f;
+        stroke.begin(canvas, s);
+        const double first = 4.0 - 1e-6; // Leaves a ~1e-6 remainder
+        s.pos = QPointF(first, 10);
+        stroke.add(s);
+        s.pos = QPointF(first + 3.0, 10);
+        stroke.add(s);
+        stroke.end();
+        // The dab due right after the first segment covers x in 2..6; pixel 3
+        // is reached by no other dab.
+        const QPointF px = canvas.toPixel(QPointF(3.5, 10.5));
+        QVERIFY(qAlpha(canvas.image.pixel(int(std::floor(px.x())), int(std::floor(px.y())))) > 0);
     }
 
     void smudgeClipDoesNotDecayEarlierWork()

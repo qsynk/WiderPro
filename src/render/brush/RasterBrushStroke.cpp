@@ -111,6 +111,7 @@ struct RasterBrushStroke::Impl {
     // Path state
     PenSample last;
     double toNext = 0.0; // Drawing units until the next dab
+    double spacing = 0.0; // Distance between dabs as last assigned by placeDab
     double distance = 0.0; // Stage px
     double speed = 0.0; // Stage px / s, smoothed
     double dirValue = 0.0; // 0..1 stroke direction
@@ -783,7 +784,8 @@ struct RasterBrushStroke::Impl {
         }
         dab(d, pos, jitteredColor());
         const double sizeUnits = std::max(d.size * units, 0.0);
-        toNext = std::max(sizeUnits * std::max(0.005, preset.spacing), 0.35 * canvas->scale);
+        spacing = std::max(sizeUnits * std::max(0.005, preset.spacing), 0.35 * canvas->scale);
+        toNext = spacing;
     }
 };
 
@@ -852,6 +854,7 @@ void RasterBrushStroke::begin(BitmapCanvas &canvas, const PenSample &first)
     d->refOrigin = canvas.origin;
     d->shift = QPoint(0, 0);
     d->toNext = 0.0;
+    d->spacing = 0.0;
     d->placeDab(first, QPointF());
 }
 
@@ -877,7 +880,8 @@ void RasterBrushStroke::add(const PenSample &sample)
     // A single segment cannot sensibly hold millions of dabs (a jump across
     // the canvas): skip the middle and paint only the last stretch.
     constexpr double kMaxDabsPerSegment = 20000.0;
-    const double step = std::max(d->toNext, 1e-9);
+    // Bound by the real dab spacing, not the (possibly tiny) remainder to the next dab.
+    const double step = std::max(d->spacing, 1e-9);
     if (length / step > kMaxDabsPerSegment) {
         s = length - kMaxDabsPerSegment * step;
         d->distance += s / d->units;
