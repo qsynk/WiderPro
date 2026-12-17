@@ -2,7 +2,9 @@
 
 #include "app/Preferences.h"
 #include "io/exr/ExrWriter.h"
+#include "io/export/AtomicFile.h"
 #include "io/export/GifEncoder.h"
+#include "io/export/TgaWriter.h"
 #include "io/export/TiffWriter.h"
 #include "io/psd/PsdScene.h"
 #include "render/Renderer.h"
@@ -91,6 +93,10 @@ QString exportFormatName(ExportFormat f)
         return tr("OpenEXR sequence (half float, RGBA)");
     case ExportFormat::PsdSequence:
         return tr("Layered PSD per frame");
+    case ExportFormat::TgaSequence:
+        return tr("TGA sequence (32-bit, alpha)");
+    case ExportFormat::CelSequence:
+        return tr("Cels per layer (numbered files)");
     }
     return {};
 }
@@ -109,6 +115,10 @@ QString exportFormatExtension(ExportFormat f)
         return QStringLiteral("exr");
     case ExportFormat::PsdSequence:
         return QStringLiteral("psd");
+    case ExportFormat::TgaSequence:
+        return QStringLiteral("tga");
+    case ExportFormat::CelSequence:
+        return QStringLiteral("png");
     case ExportFormat::SingleJpeg:
         return QStringLiteral("jpg");
     case ExportFormat::Gif:
@@ -134,14 +144,75 @@ bool exportFormatSupportsAlpha(ExportFormat f)
     return f == ExportFormat::PngSequence || f == ExportFormat::SinglePng || f == ExportFormat::Gif
         || f == ExportFormat::SpriteSheet || f == ExportFormat::VideoMov
         || f == ExportFormat::PngSequence16 || f == ExportFormat::TiffSequence16
-        || f == ExportFormat::ExrSequence;
+        || f == ExportFormat::ExrSequence || f == ExportFormat::TgaSequence
+        || f == ExportFormat::CelSequence;
 }
 
 bool exportFormatIsSequence(ExportFormat f)
 {
     return f == ExportFormat::PngSequence || f == ExportFormat::PngSequence16
         || f == ExportFormat::TiffSequence16 || f == ExportFormat::ExrSequence
-        || f == ExportFormat::PsdSequence;
+        || f == ExportFormat::PsdSequence || f == ExportFormat::TgaSequence;
+}
+
+bool exportFormatIsFrameFile(ExportFormat f)
+{
+    return exportFormatIsSequence(f);
+}
+
+QImage renderExportFrame(const Scene &scene, const ExportSettings &s, int frame)
+{
+    const bool alpha = s.transparent && exportFormatSupportsAlpha(s.format);
+    const QSize size = exportSize(scene, s.scale, exportFormatIsVideo(s.format));
+    QImage img = Renderer::renderFrame(scene, frame, s.scale, alpha);
+    return fitToSize(img, size, alpha ? QColor(Qt::transparent) : scene.backgroundColor);
+}
+
+bool writeSequenceFrame(const Scene &scene, const ExportSettings &s, int f, const QString &file,
+    QString *error)
+{
+    const bool alpha = s.transparent && exportFormatSupportsAlpha(s.format);
+    QString err;
+    bool ok = false;
+    switch (s.format) {
+    case ExportFormat::PsdSequence:
+        ok = exportLayeredPsd(scene, f, s.psd16 ? 16 : 8, false, s.scale, file, &err);
+        break;
+    case ExportFormat::PngSequence16:
+    case ExportFormat::TiffSequence16:
+    case ExportFormat::ExrSequence: {
+        QImage img = renderFrame16(scene, f, s.scale, alpha);
+        if (img.isNull()) {
+            err = tr("Could not render frame %1.").arg(f + 1);
+        } else if (s.format == ExportFormat::PngSequence16) {
+            if (!alpha)
+                img = img.convertToFormat(QImage::Format_RGBX64);
+            ok = img.save(file, "PNG");
+        } else if (s.format == ExportFormat::TiffSequence16) {
+            ok = writeTiff16(img, file, alpha, s.tiffLzw, &err);
+        } else {
+            ExrOptions eo;
+            eo.compression = s.exrZip ? ExrCompression::Zip : ExrCompression::None;
+            ok = writeExr(img, file, eo, &err);
+        }
+        break;
+    }
+    case ExportFormat::TgaSequence: {
+        const QImage img = Renderer::renderFrame(scene, f, s.scale, alpha);
+        ok = writeTga(img, file, s.tgaRle, true, &err);
+        break;
+    }
+    case ExportFormat::PngSequence:
+        ok = Renderer::renderFrame(scene, f, s.scale, alpha)
+                 .save(file, "PNG");
+        break;
+    default:
+        err = tr("Unknown export format.");
+        break;
+    }
+    if (!ok && error)
+        *error = err.isEmpty() ? tr("Could not write %1").arg(QDir::toNativeSeparators(file)) : err;
+    return ok;
 }
 
 QImage renderFrame16(const Scene &scene, int frame, double scale, bool transparent)
@@ -455,46 +526,31 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
     };
 
     switch (s.format) {
+    case ExportFormat::CelSequence: {
+        CelExportOptions co = s.cel;
+        co.from = first;
+        co.to = last;
+        co.scale = s.scale;
+        co.alpha = s.transparent;
+        // `path` names the output folder (a trailing file extension is ignored).
+        const bool ok = exportCels(scene, co, stripExtension(s.path), progress, nullptr, error, cancelled);
+        return ok;
+    }
     case ExportFormat::PngSequence16:
     case ExportFormat::TiffSequence16:
     case ExportFormat::ExrSequence:
-    case ExportFormat::PsdSequence: {
+    case ExportFormat::PsdSequence:
+    case ExportFormat::TgaSequence:
+    case ExportFormat::PngSequence:
         for (int f = first; f <= last; ++f) {
             const QString file = sequenceFileName(s.path, f, ext);
             QString err;
-            bool ok = false;
-            if (s.format == ExportFormat::PsdSequence) {
-                ok = exportLayeredPsd(scene, f, s.psd16 ? 16 : 8, false, s.scale, file, &err);
-            } else {
-                QImage img = renderFrame16(scene, f, s.scale, alpha);
-                if (img.isNull()) {
-                    err = tr("Could not render frame %1.").arg(f + 1);
-                } else if (s.format == ExportFormat::PngSequence16) {
-                    if (!alpha)
-                        img = img.convertToFormat(QImage::Format_RGBX64);
-                    ok = img.save(file, "PNG");
-                } else if (s.format == ExportFormat::TiffSequence16) {
-                    ok = writeTiff16(img, file, alpha, s.tiffLzw, &err);
-                } else {
-                    ExrOptions eo;
-                    eo.compression = s.exrZip ? ExrCompression::Zip : ExrCompression::None;
-                    ok = writeExr(img, file, eo, &err);
-                }
-            }
+            const bool ok = writeFileAtomic(file,
+                [&](const QString &tmp) { return writeSequenceFrame(scene, s, f, tmp, &err); });
             if (!ok)
                 return fail(err.isEmpty()
                         ? tr("Could not write %1").arg(QDir::toNativeSeparators(file))
                         : err);
-            if (!report(f - first + 1))
-                return false;
-        }
-        return true;
-    }
-    case ExportFormat::PngSequence:
-        for (int f = first; f <= last; ++f) {
-            const QString file = sequenceFileName(s.path, f, ext);
-            if (!render(f).save(file, "PNG"))
-                return fail(tr("Could not write %1").arg(QDir::toNativeSeparators(file)));
             if (!report(f - first + 1))
                 return false;
         }
