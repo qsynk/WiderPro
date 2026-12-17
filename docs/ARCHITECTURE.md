@@ -133,6 +133,19 @@ anchor displacements move the top-level layers and stage-space masks once.
 Resolution changes prepare the scaled art before committing one undo macro.
 The temporary bitmap budget is 512 MiB. Cancellation discards the prepared art.
 
+## Vector stroke editing and rendering
+
+`geom/VectorLines` fits freehand geometry, joins endpoints, edits sections
+and evaluates non-destructive stroke modifiers. Selection commands use the
+Select tool's art slots, including the active sub-layer, and one `DrawingEdit`
+per operation. Redraw previews leave the drawing unchanged until release.
+
+`DrawingStyle` carries the exposure frame into the renderer. For animated
+strokes, age is measured from `Layer::exposureStart`. Line boil uses a
+deterministic seed derived from the stroke ID and age. Animated strokes skip
+the static layer run cache. Unmodified strokes keep the outline cache.
+Standalone thumbnails show the completed line without motion.
+
 ## Selection area
 
 `Document::selection()` is a raster `SelectionMask` (`core/Selection.h`, stage

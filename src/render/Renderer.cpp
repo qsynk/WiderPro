@@ -8,6 +8,7 @@
 #include "core/EffectParams.h"
 
 #include "geom/StrokeGeometry.h"
+#include "geom/VectorLines.h"
 #include "render/Effects.h"
 #include "render/fx/FxUtil.h"
 #include "render/Generators.h"
@@ -131,7 +132,8 @@ namespace {
         // Half the width plus as much again for miter joins; smoothing stays
         // within a third of a segment of the points (Catmull-Rom handles).
         const double pad
-            = 1.0 * std::max<double>(s.width, s.minWidth) + std::sqrt(longest) * 0.5 + 1.0;
+            = s.modifiers.thickness * std::max<double>(s.width, s.minWidth)
+            + std::sqrt(longest) * 0.5 + 1.0 + 3 * s.modifiers.boil;
         return QRectF(QPointF(minX - pad, minY - pad), QPointF(maxX + pad, maxY + pad));
     }
 
@@ -503,6 +505,7 @@ void Renderer::drawArt(
         }
     }
 
+    int age = -1;
     for (qsizetype i = 0; i < art.strokes.size() && !style.skipStrokes; ++i) {
         const VectorStroke &s = art.strokes[i];
         if (bounds && outside(bounds->strokes[i]))
@@ -518,7 +521,12 @@ void Renderer::drawArt(
             }
             continue;
         }
-        const QPainterPath &outline = cachedOutline(s);
+        if (s.modifiers.animated() && age < 0 && style.timingLayer && style.frame >= 0)
+            age = style.frame - style.timingLayer->exposureStart(style.frame);
+        QPainterPath modified;
+        if (s.modifiers.enabled())
+            modified = geom::modifiedOutline(s, age);
+        const QPainterPath &outline = s.modifiers.enabled() ? modified : cachedOutline(s);
         if (outside(outline.controlPointRect())) // Exact box, cached per outline
             continue;
         const Resolved rc = resolveColor(s.color);
@@ -587,6 +595,7 @@ void Renderer::drawCel(QPainter &p, const Layer &layer, const Drawing &drawing,
     }
     for (int i = 0; i < kArtLayerCount; ++i) {
         DrawingStyle s = style;
+        s.timingLayer = &layer;
         if (focusArt && ArtLayer(i) != *focusArt)
             s.opacity *= 0.35;
         if (style.artVisible[size_t(i)])
@@ -809,6 +818,8 @@ QImage Renderer::renderIsolated(
             lp.setRenderHints(p.renderHints());
             lp.setTransform(layerToDevice);
             DrawingStyle style;
+            style.frame = options.frameOverrideLayer == layer.uid && options.frameOverride >= 0
+                ? options.frameOverride : frame;
             style.showInvisible = options.showInvisible;
             if (layer.correction && !options.output)
                 style.tint = layer.correction->color;
@@ -1171,6 +1182,8 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
         = layer.monochrome || hasEffects || layer.blend != BlendMode::Normal || layer.hasActiveMask();
     if (!needsOffscreen || !canComposite(p.device())) {
         DrawingStyle style;
+        style.frame = options.frameOverrideLayer == layer.uid && options.frameOverride >= 0
+            ? options.frameOverride : frame;
         style.showInvisible = options.showInvisible;
         if (layer.correction && !options.output)
             style.tint = layer.correction->color;
@@ -1273,6 +1286,7 @@ void Renderer::drawOnionSkins(
         const double fade = count > 0 ? 1.0 - double(skin.distance - 1) / double(count) : 1.0;
         const QVector<double> &perOffset = skin.before ? s.previousOpacities : s.nextOpacities;
         DrawingStyle style;
+        style.frame = skin.frame;
         if (skin.distance - 1 < perOffset.size())
             style.opacity = std::clamp(perOffset[skin.distance - 1], 0.0, 1.0);
         else

@@ -36,6 +36,9 @@ struct DrawingStyle {
     // this tile (drawing coordinates), each copy clipped to its own cell. Set
     // for the canvas only; output rendering never tiles.
     QRectF wrapTile;
+    // For animated line modifiers. Standalone thumbnails show the finished line.
+    const Layer *timingLayer = nullptr;
+    int frame = -1;
 };
 
 class Renderer {

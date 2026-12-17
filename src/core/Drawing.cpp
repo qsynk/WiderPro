@@ -18,7 +18,7 @@ QRectF VectorStroke::bounds() const
         minY = std::min(minY, p.pos.y());
         maxY = std::max(maxY, p.pos.y());
     }
-    const double r = std::max(0.5, double(width) * 0.5);
+    const double r = std::max(0.5, width * modifiers.thickness * 0.5) + modifiers.boil;
     return QRectF(QPointF(minX - r, minY - r), QPointF(maxX + r, maxY + r));
 }
 

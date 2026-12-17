@@ -58,6 +58,18 @@ namespace {
         for (const LayerEffect &e : leaf.effects)
             if (e.enabled && effectChangesOverTime(e))
                 return false;
+        // A held cel can animate internally without changing its exposure.
+        auto animated = [](const ArtContent &art) {
+            return std::any_of(art.strokes.cbegin(), art.strokes.cend(),
+                [](const VectorStroke &s) { return s.modifiers.animated(); });
+        };
+        for (const auto &[name, d] : leaf.drawings) {
+            if (std::any_of(d.art.begin(), d.art.end(), animated))
+                return false;
+            for (const auto &[uid, art] : d.subArt)
+                if (animated(art))
+                    return false;
+        }
         // Few cel changes over the cut, each cel held long enough that its
         // cached run is reused (each stretch gets its own cached image; a
         // one-frame blink would cost a whole run re-render twice).

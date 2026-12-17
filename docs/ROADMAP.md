@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 45 | 29 | 24 |
+| Medium | 98 | 43 | 24 | 31 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 75 | 62 | 69 |
+| All | 206 | 73 | 57 | 76 |
 
 ### High priority (47)
 
@@ -166,12 +166,12 @@ files (G7). G75 and G199 remain deferred.
 | G16 | Puppet warp | CSP | ✅ | Puppet Warp uses movable pins, a rigid moving least squares mesh, a pose preview and a single commit on the current bitmap or vector art layer. |
 | G21 | Colour mixing ink: blend, running colour, smear, amount and density of paint, perceptual mixing | CSP | 🔶 | Smudge picks colour from the canvas and carries it; no paint reservoir or density. |
 | G22 | Gradient tool on bitmap or selection (linear, circle, freeform, dithering) | CSP | ⬜ | Start from the generator gradient maths and the colour swatch gradient. |
-| G23 | Smart Shape (hold to straighten a stroke into a line, curve or ellipse) | CSP | 🔶 | Shift-drag straight lines and line, rectangle and ellipse shapes exist; no shape recognition. |
+| G23 | Smart Shape (hold to straighten a stroke into a line, curve or ellipse) | CSP | ✅ | Optional Pencil Smart Shape fits lines, quadratic curves and ellipses after a short hold, with a preview on bitmap and vector art. |
 | G24 | Clip Studio .sut and .sutg brush import | CSP | ⬜ | Start from the Adobe ABR brush importer, using the same tip and sample decoding. |
-| G31 | Redraw vector line and redraw line width | CSP | ⬜ | Start from the smooth editor brush and the snapshot redraw pattern. |
-| G32 | Simplify vector line | CSP | 🔶 | Simplify exists only inside the smooth brush; no selection-based Simplify command. |
-| G33 | Connect vector lines | CSP | 🔶 | Close gap and connect-ends exist; merging two selected existing strokes does not. |
-| G34 | Change brush, size or colour of existing vector lines | CSP | 🔶 | Repaint recolours the stroke under the cursor; no per-stroke brush or width edit. |
+| G31 | Redraw vector line and redraw line width | CSP | ✅ | Redraw Vector Line replaces a traced section of an open vector stroke or changes its pressure profile, with a preview and undo. |
+| G32 | Simplify vector line | CSP | ✅ | Drawing → Vector Lines → Simplify Vector Line reduces selected stroke points at a chosen tolerance. |
+| G33 | Connect vector lines | CSP | ✅ | Connect Vector Lines joins two selected open lines on the same art layer at their closest ends. The first stroke supplies the style. |
+| G34 | Change brush, size or colour of existing vector lines | CSP | ✅ | Change Vector Line Style applies vector brush presets, width or the active colour to selected lines. |
 | G40 | Gradient map, Binarization and Reverse gradient (invert) adjustments | CSP | ⬜ | Start from the posterise lookup table and the effect defaults. |
 | G41 | Colour wheel ring (HSV and HLS) | CSP | 🔶 | Only an HSV square and hue strip exist; no hue ring or HLS model. |
 | G42 | Colour history | CSP | ⬜ | Start from the colour editor's colour-change hook and the palette panel. |
@@ -226,9 +226,9 @@ files (G7). G75 and G199 remain deferred.
 | G146 | Scrub frames by dragging in the canvas, cell preview tooltips | Tahoma2D | 🔶 | Timeline ruler scrub exists; no canvas drag-to-scrub or cell previews. |
 | G147 | Open Cel Animation (OCA) import and export | Callipeg, Krita, Tahoma2D | ⬜ | Start from the XDTS exchange writer as a template for a new module. |
 | G148 | Time offset per layer (fixed frame, ping-pong, reverse) without editing exposures | Blender Grease Pencil | 🔶 | Ping-pong and cycles exist but rewrite exposures; no per-layer time offset. |
-| G149 | Stroke modifiers: build (draw-on), noise (line boil), thickness, dash | Blender Grease Pencil | 🔶 | Taper and per-dab build-up exist; no draw-on build, noise or dash modifiers. |
+| G149 | Stroke modifiers: build (draw-on), noise (line boil), thickness, dash | Blender Grease Pencil | ✅ | Stroke Modifiers applies draw-on, line boil, thickness and dash/gap lengths without changing the original points. Settings persist in the project. |
 | G150 | Fill gap closing with visible helper lines, and fill outside | Blender Grease Pencil | 🔶 | Close gap and snap to stroke ends exist; no visible helper lines or fill-outside. |
-| G151 | Smart line boil on held drawings | Moho Pro 14 | ⬜ | Start from the per-frame render pass keyed on hold length. |
+| G151 | Smart line boil on held drawings | Moho Pro 14 | ✅ | Deterministic line boil varies held strokes at a chosen frame interval and restarts with each exposure. The run cache skips these layers. |
 | G152 | Liquid shapes (live blending of soft shapes) | Moho Pro 14 | ⬜ | Start from the shape tool model and the renderer, with a new blend. |
 | G153 | Performance recording (drag live, recorded as keys) | Procreate Dreams, Moho | ⬜ | Start from the layer transform keying and the transform tool sampling loop. |
 | G154 | Link to production trackers (publish previews and status to Kitsu or ShotGrid) | Kitsu | ⬜ | Start from the export writers for previews, plus a new network module. |

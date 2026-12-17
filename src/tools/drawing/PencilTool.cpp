@@ -3,6 +3,7 @@
 #include "canvas/CanvasView.h"
 #include "geom/StrokeGeometry.h"
 #include "geom/VectorMagnet.h"
+#include "geom/VectorLines.h"
 #include "guides/GuideMath.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
@@ -69,6 +70,7 @@ QVariantMap PencilTool::toVariant() const
     m[QStringLiteral("stabilizerMode")] = m_settings.stabilizerMode;
     m[QStringLiteral("stabilizerAmount")] = m_settings.stabilizerAmount;
     m[QStringLiteral("lineBuilding")] = m_settings.lineBuilding;
+    m[QStringLiteral("smartShape")] = m_settings.smartShape;
     m[QStringLiteral("drawBehind")] = m_settings.drawBehind;
     m[QStringLiteral("traceLine")] = m_settings.traceLine;
     m[QStringLiteral("stayInside")] = m_settings.stayInside;
@@ -95,6 +97,7 @@ void PencilTool::fromVariant(const QVariantMap &m)
     s.stabilizerAmount = std::clamp(
         m.value(QStringLiteral("stabilizerAmount"), s.stabilizerAmount).toDouble(), 0.0, 1.0);
     s.lineBuilding = m.value(QStringLiteral("lineBuilding"), s.lineBuilding).toBool();
+    s.smartShape = m.value(QStringLiteral("smartShape"), s.smartShape).toBool();
     s.drawBehind = m.value(QStringLiteral("drawBehind"), s.drawBehind).toBool();
     s.traceLine = std::clamp(m.value(QStringLiteral("traceLine"), s.traceLine).toInt(), 0, 3);
     s.stayInside = m.value(QStringLiteral("stayInside"), s.stayInside).toBool();
@@ -142,7 +145,23 @@ QVector<StrokePoint> PencilTool::effectivePoints() const
 {
     if (m_straight)
         return { m_start, m_straightEnd };
-    return m_stagePoints;
+    return m_shape.isEmpty() ? m_stagePoints : m_shape;
+}
+
+void PencilTool::recognizeShape()
+{
+    if (!m_active || m_straight || !m_settings.smartShape)
+        return;
+    auto points = m_stagePoints;
+    const auto last = m_stabilizer.lastRaw();
+    if (!points.isEmpty() && points.last().pos != last.pos)
+        points.append(last);
+    m_shape = geom::smartShape(points);
+    if (m_shape.isEmpty())
+        return;
+    if (m_bitmap)
+        redrawBitmap();
+    requestRepaint();
 }
 
 void PencilTool::press(const ToolEvent &e)
@@ -164,6 +183,14 @@ void PencilTool::press(const ToolEvent &e)
     }
     m_bitmap = m_edit.artMode() == ArtMode::Bitmap;
     m_active = true;
+    m_pointer = e.stagePos;
+    m_shape.clear();
+    if (!m_shapeTimer) {
+        m_shapeTimer = new QTimer(this);
+        m_shapeTimer->setSingleShot(true);
+        m_shapeTimer->setInterval(550);
+        connect(m_shapeTimer, &QTimer::timeout, this, &PencilTool::recognizeShape);
+    }
     m_straight = false;
     m_stagePoints.clear();
 
@@ -191,6 +218,19 @@ void PencilTool::move(const ToolEvent &e)
 {
     if (!m_active)
         return;
+    // Tiny tablet position changes must not keep resetting the hold timer.
+    if (m_settings.smartShape && (m_shapeTimer->isActive() || !m_shape.isEmpty())
+        && !e.modifiers.testFlag(Qt::ShiftModifier)
+        && QLineF(m_pointer, e.stagePos).length() * (canvas() ? canvas()->viewScale() : 1.) < 1.5)
+        return;
+    m_pointer = e.stagePos;
+    if (!m_shape.isEmpty()) {
+        m_shape.clear();
+        if (m_bitmap)
+            redrawBitmap();
+    }
+    if (m_settings.smartShape)
+        m_shapeTimer->start();
     StrokePoint p;
     p.pos = e.stagePos;
     if (document()->viewOptions().alignWithGuides)
@@ -214,11 +254,19 @@ void PencilTool::move(const ToolEvent &e)
     addPoints(m_stabilizer.add(p));
 }
 
-void PencilTool::release(const ToolEvent &)
+void PencilTool::release(const ToolEvent &e)
 {
     if (!m_active)
         return;
-    if (!m_straight)
+    if (m_pointer != e.stagePos && m_shape.isEmpty()) {
+        ToolEvent last = e;
+        if (last.pressure <= 0)
+            last.pressure = m_stabilizer.lastRaw().pressure;
+        if (m_straight)
+            last.modifiers |= Qt::ShiftModifier;
+        move(last);
+    }
+    if (!m_straight && m_shape.isEmpty())
         addPoints(m_stabilizer.finish());
     m_active = false;
     if (m_bitmap)
@@ -226,6 +274,8 @@ void PencilTool::release(const ToolEvent &)
     else
         finishVector();
     m_stagePoints.clear();
+    m_shape.clear();
+    m_shapeTimer->stop();
     m_snapshot = BitmapCanvas();
     m_straight = false;
     requestRepaint();
@@ -238,6 +288,8 @@ void PencilTool::cancel()
     m_active = false;
     m_edit.cancel();
     m_stagePoints.clear();
+    m_shape.clear();
+    m_shapeTimer->stop();
     m_snapshot = BitmapCanvas();
     m_straight = false;
     requestRepaint();
@@ -396,7 +448,7 @@ void PencilTool::finishVector()
         m_edit.cancel();
         return;
     }
-    const bool straight = m_straight;
+    const bool straight = m_straight || !m_shape.isEmpty();
     QVector<StrokePoint> local;
     local.reserve(stage.size());
     for (const StrokePoint &p : stage) {
@@ -422,7 +474,11 @@ void PencilTool::finishVector()
     ArtContent &art = m_edit.art();
     const QVector<QTransform> mirrors = guides::symmetryTransforms(document()->scene().guides);
     VectorStroke stroke = makeStroke(local);
-    if (mirrors.isEmpty() && !m_settings.drawBehind && mergeWithExisting(art, stroke)) {
+    if (!m_shape.isEmpty() && local.size() > 3 && local.first().pos == local.last().pos) {
+        stroke.closed = true;
+        stroke.points.removeLast();
+    }
+    if (!stroke.closed && mirrors.isEmpty() && !m_settings.drawBehind && mergeWithExisting(art, stroke)) {
         m_edit.commit(tr("Pencil Line"));
         return;
     }
@@ -524,6 +580,9 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
     f->addCombo(tr("Join"), { tr("Round"), tr("Miter"), tr("Bevel") }, m_settings.join,
         [this](int i) { m_settings.join = i; notifyOptions(); });
     f->addSection(tr("Smoothing"));
+    f->addCheck(tr("Smart Shape"), m_settings.smartShape,
+        [this](bool on) { m_settings.smartShape = on; notifyOptions(); });
+    f->addNote(tr("Hold the pen still for half a second to fit a line, curve or ellipse."));
     f->addCombo(tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") },
         m_settings.stabilizerMode, [this](int i) { m_settings.stabilizerMode = i; notifyOptions(); });
     f->addSlider(

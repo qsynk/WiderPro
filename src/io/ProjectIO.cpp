@@ -139,6 +139,11 @@ namespace {
             { "color", idToString(s.color) }, { "width", round3(s.width) },
             { "minWidth", round3(s.minWidth) }, { "cap", int(s.cap) }, { "join", int(s.join) },
             { "pts", pts } };
+        const auto &m = s.modifiers;
+        if (m.enabled())
+            o["modifiers"] = QJsonObject { { "buildFrames", m.buildFrames }, { "boil", m.boil },
+                { "boilStep", m.boilStep }, { "thickness", m.thickness }, { "dash", m.dash },
+                { "gap", m.gap } };
         if (s.closed)
             o["closed"] = true;
         if (!s.smooth)
@@ -163,6 +168,15 @@ namespace {
         s.closed = o.value("closed").toBool(false);
         s.smooth = o.value("smooth").toBool(true);
         s.opacity = float(o.value("opacity").toDouble(1.0));
+        if (o.contains("modifiers")) {
+            const auto m = o.value("modifiers").toObject();
+            s.modifiers.buildFrames = std::clamp(m.value("buildFrames").toInt(), 0, 100000);
+            s.modifiers.boil = std::clamp(m.value("boil").toDouble(), 0., 65536.);
+            s.modifiers.boilStep = std::clamp(m.value("boilStep").toInt(2), 1, 240);
+            s.modifiers.thickness = std::clamp(m.value("thickness").toDouble(1), 0.01, 20.);
+            s.modifiers.dash = std::clamp(m.value("dash").toDouble(), 0., 1.e6);
+            s.modifiers.gap = std::clamp(m.value("gap").toDouble(), 0., 1.e6);
+        }
         const QJsonArray pts = o.value("pts").toArray();
         s.points.reserve(pts.size() / 5);
         for (int i = 0; i + 4 < pts.size(); i += 5) {

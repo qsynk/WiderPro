@@ -59,6 +59,9 @@ namespace {
         for (auto &fill : art.fills)
             fill.path = xf.map(fill.path);
         for (auto &stroke : art.strokes) {
+            stroke.modifiers.boil *= factor;
+            stroke.modifiers.dash *= factor;
+            stroke.modifiers.gap *= factor;
             stroke.width *= factor;
             stroke.minWidth *= factor;
             for (auto &pt : stroke.points)

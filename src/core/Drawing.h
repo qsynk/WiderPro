@@ -27,6 +27,19 @@ enum class StrokeType {
     Invisible, // Zero-width paint boundary (Stroke / Close Gap tools); never rendered
 };
 
+// Non-destructive vector styling. Time is relative to the start of a held cel.
+struct StrokeModifiers {
+    int buildFrames = 0;
+    double boil = 0;
+    int boilStep = 2;
+    double thickness = 1;
+    double dash = 0;
+    double gap = 0;
+
+    bool animated() const { return buildFrames > 1 || boil > 0; }
+    bool enabled() const { return animated() || thickness != 1 || (dash > 0 && gap > 0); }
+};
+
 struct VectorStroke {
     Uid uid = 0;
     StrokeType type = StrokeType::Brush;
@@ -39,6 +52,7 @@ struct VectorStroke {
     Qt::PenCapStyle cap = Qt::RoundCap;
     Qt::PenJoinStyle join = Qt::RoundJoin;
     float opacity = 1.0f;
+    StrokeModifiers modifiers;
 
     QRectF bounds() const; // Includes half the width
     bool isValid() const { return !points.isEmpty(); }

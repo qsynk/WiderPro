@@ -27,6 +27,21 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
   at this frame**. The path preview commits on release. Hidden and locked
   layers are skipped. Edits to a held drawing affect all its exposures.
 
+## Working with vector lines
+
+- With **Pencil**, enable **Smart Shape** under Tool Properties. Hold still
+  for about half a second to fit a line, quadratic curve or ellipse. Continue
+  drawing to return to the freehand path. The option also works on bitmap art.
+- Use **Redraw Vector Line** on an open line. Trace the part you want to
+  replace. Switch to **Redraw width** to adjust pressure along that section.
+- Use **Select** to pick vector strokes, then open **Drawing → Vector Lines**
+  to simplify, change brush, width or colour, or connect two open strokes.
+  Connecting uses the nearest ends and keeps the first stroke's style.
+- **Stroke Modifiers** applies editable thickness, dashes, draw-on timing and
+  line boil. Draw-on and boil restart at each exposure. The first frame
+  keeps the original line position. Set the interval to 2 to change on twos.
+  **Reset Modifiers** restores the underlying stroke.
+
 ## Selecting and reshaping artwork
 
 - Press **Q** for Quick Mask. Paint the red selection with the Selection Pen,

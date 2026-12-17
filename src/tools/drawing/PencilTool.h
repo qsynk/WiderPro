@@ -26,6 +26,7 @@ public:
         int stabilizerMode = 1; // Stabilizer::Mode
         double stabilizerAmount = 0.2;
         bool lineBuilding = true;
+        bool smartShape = false;
         bool drawBehind = false;
         bool stayInside = false; // Bitmap: do not paint outside the closed area under the stroke start
         int stayInsideRefer = 0; // stayinside::Refer
@@ -94,6 +95,10 @@ private:
     Settings m_settings;
     DrawingEdit m_edit;
     QTimer *m_notifyTimer = nullptr;
+    QTimer *m_shapeTimer = nullptr;
+    QVector<StrokePoint> m_shape;
+    QPointF m_pointer;
+    void recognizeShape();
     Stabilizer m_stabilizer;
     QVector<StrokePoint> m_stagePoints; // Freehand points (stage coordinates)
     stayinside::Region m_overflow; // Anti-overflow region of the running bitmap stroke
