@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "io/clip/ClipScene.h"
 
 #include "app/ActionManager.h"
 #include "app/CommandRegistry.h"
@@ -812,6 +813,26 @@ bool MainWindow::openFile(const QString &path)
         showStatus(tr("Opened package %1").arg(QFileInfo(path).fileName()));
         return true;
     }
+    if (path.endsWith(QStringLiteral(".clip"), Qt::CaseInsensitive)) {
+        // A Clip Studio document opens as a new, untitled scene.
+        io::ClipImportReport report;
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        std::unique_ptr<Scene> scene = io::sceneFromClipFile(path, &report, &error);
+        QApplication::restoreOverrideCursor();
+        if (!scene) {
+            QMessageBox::warning(this, tr("Open Clip Studio Document"),
+                tr("Could not open %1.\n%2").arg(QFileInfo(path).fileName(), error));
+            return false;
+        }
+        m_playback->stop();
+        m_doc->resetScene(std::move(scene));
+        Preferences::instance()->setLastDirectory(QFileInfo(path).absolutePath());
+        showStatus(tr("Opened %1 (%2 layers, %3 notes)")
+                       .arg(QFileInfo(path).fileName())
+                       .arg(report.layers)
+                       .arg(report.warnings.size()));
+        return true;
+    }
     // Offer the autosave if it is newer than the file.
     QString source = path;
     const QString backup = path + QStringLiteral(".autosave");
@@ -845,7 +866,7 @@ void MainWindow::openDialog()
         return;
     const QString path = QFileDialog::getOpenFileName(this, tr("Open Scene"),
         Preferences::instance()->lastDirectory(),
-        tr("WiderPro Scenes (*.%1 *.wpkg);;All Files (*)").arg(io::kProjectExtension));
+        tr("WiderPro Scenes (*.%1 *.wpkg *.clip);;Clip Studio Documents (*.clip);;All Files (*)").arg(io::kProjectExtension));
     if (!path.isEmpty())
         openFile(path);
 }

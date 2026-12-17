@@ -93,10 +93,10 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
-| High | 47 | 15 | 8 | 24 |
+| High | 47 | 14 | 9 | 24 |
 | Medium | 98 | 57 | 37 | 4 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 102 | 74 | 30 |
+| All | 206 | 101 | 75 | 30 |
 
 ### High priority (47)
 
@@ -119,7 +119,7 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G54 | Radial and spin blur | CSP | ✅ | Radial Blur and Spin Blur layer effects (stage-space centre, capped samples). |
 | G67 | Video import as a reference or rotoscope track (Create new from movie) | CSP | ⬜ | Start from the still-image import path and the existing ffmpeg setting. |
 | G68 | Export cels per layer as numbered files (A0001.png) and PaintMan output | CSP | 🔶 | Numbered per-frame sequences exist; no per-layer cel numbering or PaintMan output. |
-| G82 | Clip Studio .clip import | CSP | ⬜ | Start from the PSD layered import and its single undo step. |
+| G82 | Clip Studio .clip import | CSP | 🔶 | src/io/clip: CSFCHUNK container + embedded SQLite (Qt6::Sql), layer tree, name/visibility/opacity/blend/clip/lock/draft/reference, raster tiles to bitmap layers, placeholders for text/vector/filter/3D, TimeLine range and fps; File > Import and File > Open (new scene); one undo step. Tested on synthetic files only; masks, animation cels and colour-type (palette/mono) layers not mapped. |
 | G83 | TGA sequence export | CSP | ⬜ | Start from the export writers and the export format list. |
 | G88 | Merge down, merge selected, merge visible and flatten | CSP | ⬜ | Start from the document macro and undo hooks and the compositing path. |
 | G89 | Selection from layer (Ctrl-click a thumbnail; add, subtract or intersect) | CSP | ✅ | Selection menu commands and Ctrl(+Shift / Alt) click on a layer's icon or thumbnail. |
