@@ -194,6 +194,8 @@ public:
     void modifyTimesheet(const QString &text, const std::function<void(Timesheet &)> &fn,
         const QString &mergeKey = {});
     void setCutInfo(const CutInfo &info);
+    // The colour model sheet of the project (undoable; an empty image removes it).
+    void setColourModel(const ColourModel &model);
 
     // --- Sub-layers (cel layers) ----------------------------------------------
     Uid addSubLayer(
@@ -238,6 +240,7 @@ signals:
     void editingMaskChanged(bool on);
     void timesheetChanged();
     void cutInfoChanged();
+    void colourModelChanged();
     void currentColorChanged(wp::ColorId color);
     void viewOptionsChanged();
     void onionSkinChanged();

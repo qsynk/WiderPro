@@ -708,6 +708,9 @@ QJsonObject sceneToJson(const Scene &scene)
         sceneObj["timesheet"]
             = QJsonObject { { "dialogue", dialogue }, { "camera", mapToJson(ts.cameraNotes) },
                   { "memos", mapToJson(ts.memos) }, { "framesPerSheet", ts.framesPerSheet } };
+        if (!scene.colourModel.isEmpty())
+            sceneObj["colourModel"] = QJsonObject { { "name", scene.colourModel.name },
+                { "png", imageToBase64(scene.colourModel.image) } };
         const CutInfo &c = scene.cut;
         sceneObj["cut"] = QJsonObject { { "title", c.title }, { "episode", c.episode },
             { "part", c.part }, { "scene", c.scene }, { "cut", c.cut }, { "artist", c.artist },
@@ -776,6 +779,11 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
         scene->timesheet.memos = mapFromJson(ts.value("memos").toObject());
         scene->timesheet.framesPerSheet
             = std::clamp(ts.value("framesPerSheet").toInt(144), 24, 1000);
+        const QJsonObject cm = s.value("colourModel").toObject();
+        if (!cm.isEmpty()) {
+            scene->colourModel.image = imageFromBase64(cm.value("png").toString());
+            scene->colourModel.name = cm.value("name").toString();
+        }
         const QJsonObject c = s.value("cut").toObject();
         scene->cut.title = c.value("title").toString();
         scene->cut.episode = c.value("episode").toString();

@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QVector>
 #include <QWidget>
 
+class QAction;
 class QComboBox;
 class QLabel;
 class QToolButton;
@@ -33,6 +35,8 @@ private:
     QToolButton *m_lightTable = nullptr;
     QToolButton *m_grid = nullptr;
     QToolButton *m_mirror = nullptr;
+    QToolButton *m_check = nullptr;
+    QVector<QAction *> m_checkActions; // One per CheckView value after None
     QComboBox *m_zoom = nullptr;
     QLabel *m_rotation = nullptr;
     QLabel *m_layerLabel = nullptr;

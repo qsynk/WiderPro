@@ -213,6 +213,178 @@ namespace {
 
 } // namespace
 
+QColor Renderer::checkFillColour(int index, int salt)
+{
+    const double golden = 0.6180339887498949;
+    double hue = std::fmod(double(index) * golden + double(salt) * 0.37, 1.0);
+    if (hue < 0)
+        hue += 1.0;
+    static const double values[3] = { 0.95, 0.72, 0.85 };
+    return QColor::fromHsvF(hue, 0.8, values[((index % 3) + 3) % 3]);
+}
+
+namespace {
+
+// Every distinct colour of an image in its own flat colour (alpha kept).
+QImage flatColoured(const QImage &src, int salt)
+{
+    QImage img = src.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb *row = reinterpret_cast<QRgb *>(img.scanLine(y));
+        for (int x = 0; x < img.width(); ++x) {
+            const int a = qAlpha(row[x]);
+            if (!a)
+                continue;
+            const QRgb u = qUnpremultiply(row[x]);
+            const quint32 h = (quint32(qRed(u)) * 73856093u) ^ (quint32(qGreen(u)) * 19349663u)
+                ^ (quint32(qBlue(u)) * 83492791u);
+            const QColor c = Renderer::checkFillColour(int(h % 4096u), salt);
+            row[x] = qPremultiply(qRgba(c.red(), c.green(), c.blue(), a));
+        }
+    }
+    return img;
+}
+
+bool isCheckDrawingMode(CheckView v)
+{
+    return v == CheckView::Gap || v == CheckView::Fill || v == CheckView::Ink
+        || v == CheckView::Paint;
+}
+
+// Ink art layers hold lines (Line, Overlay); the others hold paint.
+bool isInkArtLayer(int i)
+{
+    return ArtLayer(i) == ArtLayer::Line || ArtLayer(i) == ArtLayer::Overlay;
+}
+
+// Draws a cel for a check view: Ink (strokes and line bitmaps in one colour),
+// Paint (fills and paint bitmaps), Fill (each fill flat, distinct), Gap (normal
+// picture; the gaps are marked afterwards).
+void drawCheckCel(QPainter &p, const Layer &layer, const Drawing &drawing,
+    const PaletteList &palettes, CheckView view)
+{
+    for (int i = 0; i < kArtLayerCount; ++i) {
+        DrawingStyle s;
+        const bool ink = isInkArtLayer(i);
+        switch (view) {
+        case CheckView::Ink:
+            s.tint = Renderer::checkInkColour();
+            s.skipFills = true;
+            s.skipBitmap = !ink;
+            break;
+        case CheckView::Paint:
+            s.skipStrokes = true;
+            s.skipBitmap = ink;
+            break;
+        case CheckView::Fill:
+            s.skipStrokes = true;
+            s.skipBitmap = ink;
+            s.flatFills = true;
+            s.flatSalt = i;
+            break;
+        default:
+            break;
+        }
+        Renderer::drawArt(p, drawing.art[size_t(i)], palettes, s);
+        for (const SubLayerDef &def : layer.subLayers) {
+            if (int(def.anchor) != i || !def.visible || def.role == SubLayerDef::Role::Notes)
+                continue;
+            auto it = drawing.subArt.find(def.uid);
+            if (it == drawing.subArt.end() || it->second.isEmpty())
+                continue;
+            DrawingStyle ss = s;
+            ss.opacity *= std::clamp(def.opacity, 0.0, 1.0);
+            ss.flatSalt = s.flatSalt + 8 + int(def.uid % 64);
+            Renderer::drawArt(p, it->second, palettes, ss);
+        }
+    }
+}
+
+} // namespace
+
+int Renderer::markEnclosedGaps(QImage &image, bool highlight)
+{
+    if (image.isNull())
+        return 0;
+    if (image.format() != QImage::Format_ARGB32_Premultiplied)
+        image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const qint64 w = image.width();
+    const qint64 h = image.height();
+    constexpr int kOpaque = 8;
+    std::vector<uint8_t> outside(size_t(w * h), 0);
+    auto clear = [&](qint64 x, qint64 y) {
+        return qAlpha(reinterpret_cast<const QRgb *>(image.constScanLine(int(y)))[x]) < kOpaque;
+    };
+    std::vector<int64_t> stack;
+    auto seed = [&](qint64 x, qint64 y) {
+        const size_t i = size_t(y * w + x);
+        if (!outside[i] && clear(x, y)) {
+            outside[i] = 1;
+            stack.push_back(int64_t(i));
+        }
+    };
+    for (qint64 x = 0; x < w; ++x) {
+        seed(x, 0);
+        seed(x, h - 1);
+    }
+    for (qint64 y = 0; y < h; ++y) {
+        seed(0, y);
+        seed(w - 1, y);
+    }
+    while (!stack.empty()) {
+        const int64_t i = stack.back();
+        stack.pop_back();
+        const qint64 x = i % w;
+        const qint64 y = i / w;
+        if (x > 0)
+            seed(x - 1, y);
+        if (x + 1 < w)
+            seed(x + 1, y);
+        if (y > 0)
+            seed(x, y - 1);
+        if (y + 1 < h)
+            seed(x, y + 1);
+    }
+    int count = 0;
+    const QRgb mark = qPremultiply(checkGapColour().rgba());
+    for (qint64 y = 0; y < h; ++y) {
+        QRgb *row = reinterpret_cast<QRgb *>(image.scanLine(int(y)));
+        for (qint64 x = 0; x < w; ++x) {
+            if (outside[size_t(y * w + x)] || qAlpha(row[x]) >= kOpaque)
+                continue;
+            ++count;
+            if (highlight)
+                row[x] = mark;
+        }
+    }
+    return count;
+}
+
+void Renderer::paintCheckBackground(
+    QPainter &p, const QPolygonF &area, CheckView view, const QColor &sceneBackground)
+{
+    p.save();
+    p.setPen(Qt::NoPen);
+    if (view == CheckView::BlackBackground) {
+        p.setBrush(Qt::black);
+    } else if (view == CheckView::Transparency) {
+        QImage tile(16, 16, QImage::Format_RGB32);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x)
+                tile.setPixel(x, y, ((x / 8 + y / 8) % 2) ? qRgb(150, 150, 150) : qRgb(215, 215, 215));
+        QBrush b(tile);
+        bool ok = false;
+        const QTransform inv = p.transform().inverted(&ok);
+        if (ok)
+            b.setTransform(inv);
+        p.setBrush(b);
+    } else {
+        p.setBrush(sceneBackground);
+    }
+    p.drawPolygon(area);
+    p.restore();
+}
+
 void Renderer::clearThreadCaches()
 {
     g_threadCacheGeneration.fetch_add(1, std::memory_order_relaxed);
@@ -270,10 +442,15 @@ void Renderer::drawArt(
     p.save();
     p.setPen(Qt::NoPen);
 
-    if (!style.outlineOnly && !art.bitmap.isNull() && !outside(art.bitmap.bounds())) {
+    if (!style.outlineOnly && !style.skipBitmap && !art.bitmap.isNull()
+        && !outside(art.bitmap.bounds())) {
         const qreal bitmapSavedOpacity = p.opacity();
         p.setOpacity(bitmapSavedOpacity * style.opacity);
-        const QImage &bitmapImage = style.colorOverride && style.colorOverride->remapsBitmaps()
+        QImage flatImage;
+        if (style.flatFills)
+            flatImage = flatColoured(art.bitmap.image, style.flatSalt);
+        const QImage &bitmapImage = style.flatFills ? flatImage
+            : style.colorOverride && style.colorOverride->remapsBitmaps()
             ? overriddenBitmap(art.bitmap.image, *style.colorOverride)
             : art.bitmap.image;
         if (style.tint) {
@@ -290,7 +467,7 @@ void Renderer::drawArt(
         p.setOpacity(bitmapSavedOpacity);
     }
 
-    if (!style.outlineOnly) {
+    if (!style.outlineOnly && !style.skipFills) {
         for (qsizetype i = 0; i < art.fills.size(); ++i) {
             const FillRegion &fill = art.fills[i];
             if (bounds && outside(bounds->fills[i]))
@@ -298,7 +475,9 @@ void Renderer::drawArt(
             const QPainterPath &path = bandSafePath(fill.path);
             if (outside(path.controlPointRect())) // Exact box, cached per copy
                 continue;
-            if (style.tint)
+            if (style.flatFills)
+                p.setBrush(withAlpha(checkFillColour(int(i), style.flatSalt), style.opacity));
+            else if (style.tint)
                 p.setBrush(withAlpha(*style.tint, style.opacity));
             else {
                 const Resolved rc = resolveColor(fill.color);
@@ -320,7 +499,7 @@ void Renderer::drawArt(
         }
     }
 
-    for (qsizetype i = 0; i < art.strokes.size(); ++i) {
+    for (qsizetype i = 0; i < art.strokes.size() && !style.skipStrokes; ++i) {
         const VectorStroke &s = art.strokes[i];
         if (bounds && outside(bounds->strokes[i]))
             continue;
@@ -601,9 +780,15 @@ QImage Renderer::renderIsolated(
                     style.colorOverride = &overrides;
             }
             const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
-            drawCel(lp, layer, *drawing, scene.palettes, style, options.output,
-                options.includeRoughs, isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
+            if (isCheckDrawingMode(options.checkView))
+                drawCheckCel(lp, layer, *drawing, scene.palettes, options.checkView);
+            else
+                drawCel(lp, layer, *drawing, scene.palettes, style, options.output,
+                    options.includeRoughs,
+                    isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
         }
+        if (options.checkView == CheckView::Gap)
+            markEnclosedGaps(img, true);
         if (options.applyEffects) {
             const double ppu = transformScale(layerToDevice) * dpr;
             applyLayerEffects(img, layer, scene, frame, options, stageToDevice, p.renderHints(), ppu);
@@ -896,6 +1081,20 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     if (opacity <= 0.001)
         return;
 
+    if (isCheckDrawingMode(options.checkView) && canComposite(p.device())) {
+        // Check views draw each layer alone, without effects or blend modes.
+        Options o = options;
+        o.applyEffects = false;
+        const QImage img = renderIsolated(p, scene, layer, frame, o);
+        if (img.isNull())
+            return;
+        p.save();
+        p.resetTransform();
+        p.setOpacity(p.opacity() * opacity);
+        p.drawImage(QPointF(0, 0), img);
+        p.restore();
+        return;
+    }
     const bool hasEffects = options.applyEffects && hasEnabledEffects(layer);
     const bool needsOffscreen
         = hasEffects || layer.blend != BlendMode::Normal || layer.hasActiveMask();
@@ -932,8 +1131,13 @@ void Renderer::drawStage(QPainter &p, const Scene &scene, int frame, const Optio
 {
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
-    if (options.drawBackground)
-        p.fillRect(scene.cameraRect(), scene.backgroundColor);
+    if (options.drawBackground) {
+        if (options.checkView == CheckView::None)
+            p.fillRect(scene.cameraRect(), scene.backgroundColor);
+        else
+            paintCheckBackground(p, QPolygonF(scene.cameraRect()), options.checkView,
+                scene.backgroundColor);
+    }
     drawLayer(p, scene, *scene.root, frame, options);
     p.restore();
 }
@@ -1066,6 +1270,10 @@ namespace {
 
 bool Renderer::canRenderInBands(const Scene &scene, const Options &options)
 {
+    // Check views flatten each layer through an offscreen image (the gap check
+    // reads whole images), so they keep the serial path.
+    if (options.checkView != CheckView::None)
+        return false;
     return scene.root && bandSafe(*scene.root, options);
 }
 

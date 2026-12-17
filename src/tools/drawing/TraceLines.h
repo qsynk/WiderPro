@@ -12,6 +12,10 @@ struct Colours {
     ColorId byIndex(int i) const { return i == 1 ? red : i == 2 ? blue : i == 3 ? green : 0; }
 };
 
+// Colour of trace swatch `index` (0 red, 1 blue, 2 green): the palette's
+// "Trace ..." swatch when it exists, else the default the swatch is created with.
+QColor traceColour(const PaletteList &palettes, int index);
+
 // Adds the swatches "Trace Red", "Trace Blue" and "Trace Green" to the first
 // palette when missing (one undo step) and returns their ids.
 Colours ensureSwatches(Document *doc);

@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QToolButton>
 
 #include <algorithm>
@@ -75,6 +76,33 @@ CanvasBar::CanvasBar(Document *doc, CanvasView *canvas, QWidget *parent)
     h->addWidget(m_onion);
     h->addWidget(m_lightTable);
     h->addWidget(m_grid);
+    // Paint check views (G123): one button with the modes in a menu.
+    m_check = makeToggle(QStringLiteral("actions/check-view"), tr("Check Views"));
+    m_check->setPopupMode(QToolButton::InstantPopup);
+    m_check->setCheckable(false);
+    auto *checkMenu = new QMenu(m_check);
+    struct Mode {
+        CheckView view;
+        const char *label;
+    };
+    const Mode modes[] = { { CheckView::Gap, QT_TR_NOOP("Gap Check") },
+        { CheckView::Fill, QT_TR_NOOP("Fill Check") }, { CheckView::Ink, QT_TR_NOOP("Ink Check") },
+        { CheckView::Paint, QT_TR_NOOP("Paint Check") },
+        { CheckView::Transparency, QT_TR_NOOP("Transparency Check") },
+        { CheckView::BlackBackground, QT_TR_NOOP("Black Background") } };
+    for (const Mode &m : modes) {
+        QAction *a = checkMenu->addAction(tr(m.label));
+        a->setCheckable(true);
+        a->setData(int(m.view));
+        connect(a, &QAction::triggered, this, [this, view = m.view](bool on) {
+            ViewOptions v = m_doc->viewOptions();
+            v.checkView = on ? view : CheckView::None;
+            m_doc->setViewOptions(v);
+        });
+        m_checkActions.push_back(a);
+    }
+    m_check->setMenu(checkMenu);
+    h->addWidget(m_check);
     h->addStretch(1);
 
     m_rotation = new QLabel(this);
@@ -176,6 +204,8 @@ void CanvasBar::refresh()
         m_lightTable->setChecked(m_doc->viewOptions().lightTable);
         m_grid->setChecked(m_doc->viewOptions().showGrid);
         m_mirror->setChecked(m_canvas->isMirrored());
+        for (QAction *a : m_checkActions)
+            a->setChecked(a->data().toInt() == int(m_doc->viewOptions().checkView));
     }
     if (!m_zoom->lineEdit()->hasFocus())
         m_zoom->setEditText(QStringLiteral("%1%").arg(std::lround(m_canvas->zoom() * 100)));

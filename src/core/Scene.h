@@ -7,6 +7,7 @@
 #include "core/Timesheet.h"
 
 #include <QColor>
+#include <QImage>
 #include <QRectF>
 #include <QVector>
 
@@ -28,6 +29,14 @@ struct CameraShake {
     int startFrame = 0;
     int endFrame = -1; // -1 = until the end
     double decay = 0.0; // 0 = constant; > 0 fades out towards endFrame
+};
+
+// Colour model / colour designation sheet shown by the Colour Model panel
+// (G124); stored in the project.
+struct ColourModel {
+    QImage image;
+    QString name;
+    bool isEmpty() const { return image.isNull(); }
 };
 
 class Scene {
@@ -52,6 +61,7 @@ public:
     QVector<Guide> guides;
     Timesheet timesheet;
     CutInfo cut;
+    ColourModel colourModel;
 
     // Camera transform at `frame` including camera shake (camera-local -> stage).
     QTransform cameraMatrixAt(double frame) const;
