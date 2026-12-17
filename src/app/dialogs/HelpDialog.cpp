@@ -123,7 +123,7 @@ QString HelpDialog::buildHtml()
 
     html += section(tr("Layer masks and clipping"),
         QStringLiteral("<p>%1</p>")
-            .arg(tr("<b>Layer > Mask > Add Layer Mask</b> (reveal all or hide all) hides parts of a "
+            .arg(tr("<b>Layer > Mask > Add Layer Mask (Reveal All)</b> or <b>(Hide All)</b> hides parts of a "
                     "layer without erasing it. While the mask is being edited, the brush "
                     "reveals and the eraser hides. A mask can be disabled, inverted, unlinked "
                     "from the layer's movement or deleted. <b>Clip to Layer Below</b> limits a "
