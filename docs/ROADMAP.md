@@ -93,10 +93,10 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
-| High | 47 | 15 | 8 | 24 |
+| High | 47 | 11 | 7 | 29 |
 | Medium | 98 | 57 | 37 | 4 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 102 | 74 | 30 |
+| All | 206 | 98 | 73 | 35 |
 
 ### High priority (47)
 
@@ -117,10 +117,10 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G38 | Convert brightness to opacity | CSP | ✅ | Drawing > Clean Up > Convert Brightness to Opacity (threshold, keep colour or current colour; current drawing or cell range, one undo step). |
 | G39 | Tone curve, Levels and Colour balance adjustments | CSP | ✅ | Tone Curve, Levels and Colour Balance layer effects (curve ParamSpec edited with the response-curve editor); render/Effects.cpp, tests/tst_effects_csp.cpp. |
 | G54 | Radial and spin blur | CSP | ✅ | Radial Blur and Spin Blur layer effects (stage-space centre, capped samples). |
-| G67 | Video import as a reference or rotoscope track (Create new from movie) | CSP | ⬜ | Start from the still-image import path and the existing ffmpeg setting. |
-| G68 | Export cels per layer as numbered files (A0001.png) and PaintMan output | CSP | 🔶 | Numbered per-frame sequences exist; no per-layer cel numbering or PaintMan output. |
+| G67 | Video import as a reference or rotoscope track (Create new from movie) | CSP | ✅ | File > Import > Video as Reference Layer and New Scene from Movie: ffmpeg raw RGBA pipe on a worker (progress, cancel), scene-fps nearest frame, range, every Nth frame, reference+draft layer, one undo step. |
+| G68 | Export cels per layer as numbered files (A0001.png) and PaintMan output | CSP | ✅ | Export > Cels per layer: A0001 naming per drawing or exposure hold, PNG/TGA/TIFF(16-bit), alpha, camera or drawing-bounds crop, flat/folder/PaintMan layouts, timing.csv and XDTS. |
 | G82 | Clip Studio .clip import | CSP | ⬜ | Start from the PSD layered import and its single undo step. |
-| G83 | TGA sequence export | CSP | ⬜ | Start from the export writers and the export format list. |
+| G83 | TGA sequence export | CSP | ✅ | TGA sequence export (32-bit BGRA straight alpha, optional RLE), reader for round trips; also used by cels. |
 | G88 | Merge down, merge selected, merge visible and flatten | CSP | ⬜ | Start from the document macro and undo hooks and the compositing path. |
 | G89 | Selection from layer (Ctrl-click a thumbnail; add, subtract or intersect) | CSP | ✅ | Selection menu commands and Ctrl(+Shift / Alt) click on a layer's icon or thumbnail. |
 | G113 | Flipping and rolling preview: flip a range at a set speed, roll previous, current and next drawings, scrub by dragging, never moving the playhead | Harmony, CSP, Pencil2D | ✅ | Flip (Ctrl+Alt+F) and Roll (Ctrl+Alt+Shift+R) overlay in CanvasView over a neighbourhood or the cell-selection range, loop/ping-pong at scene fps, keys 1-3 and drag scrub for roll; playhead and Document untouched (`core/FlipSequence`). |
@@ -142,12 +142,12 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G159 | Wrap-around (seamless tiling) canvas | Krita | ⬜ | Start from the renderer's composite and the canvas paint path. |
 | G160 | Shortcut presets that copy CSP, SAI, Harmony, TVPaint and Photoshop | Krita 5.2, forums | 🔶 | Custom shortcut editing and import/export exist; no CSP, SAI or other keymap presets. |
 | G182 | Correction layers for the animation director and episode director, each with author, colour and date, switchable | Japanese studio interview | ⬜ | Start from the Notes layer kind and add author, colour and date fields. |
-| G183 | Studio spec checker: validate a cut against a studio preset before hand-off | ITmedia on anime studios | ⬜ | Start from the scene presets, scene settings dialog and cut info. |
-| G184 | Review package: line test, timesheet and notes in one bundle with approve or retake per cut | ITmedia on anime studios | ⬜ | Start from the package manifest writer and the timesheet PDF. |
+| G183 | Studio spec checker: validate a cut against a studio preset before hand-off | ITmedia on anime studios | 🔶 | Scene > Studio Spec Check: JSON presets (TV, Web), canvas/fps/frames/names/empty cels/hidden/draft/palette/cut fields/line gaps, Go to buttons, gate before export and review. Gap check is a heuristic on open line ends; hidden rule means hidden but not draft. |
+| G184 | Review package: line test, timesheet and notes in one bundle with approve or retake per cut | ITmedia on anime studios | ✅ | File > Review Package (folder or zip): line test, timesheet PDF, XDTS, notes.md, review.json; File > Import > Review Result marks retakes in one undo step. |
 | G185 | Episode and cut manager: many cuts in one project, render the episode in one step | r/ClipStudio, Callipeg | ⬜ | Start from the package format, which could hold several scenes. |
 | G186 | Apply an effect, adjustment or transform to a selected frame range at once | Clip Studio ASK, Krita bug 373305 | ✅ | Timeline > Apply Filter to Cels... and Transform Cels... (one undo step over the distinct drawings of the cell selection). |
 | G187 | Ripple timeline: drag a cel's edge and later cels shift; switch off automatic exposure filling | Clip Studio ASK, Harmony and OpenToonz forums | 🔶 | Dragging a hold's end edge in the timeline ripples later cels (Ctrl: all layers, `Document::rippleCel`, scene grows when needed); "New Drawings Overwrite Following Cells" switch (`ViewOptions::overwriteCells`) inserts instead. Xsheet edge drag not done. |
-| G188 | Long export in the background, in chunks, resumable, never crashing the editor | r/ClipStudio | 🔶 | Export runs on the UI thread; no background, chunking or resume. |
+| G188 | Long export in the background, in chunks, resumable, never crashing the editor | r/ClipStudio | ✅ | Export runs on a worker from a scene snapshot in chunks with status-bar progress and cancel; .part+rename, sidecar resume; video via a frame cache. Resume key is the file/session, not a content hash. |
 | G189 | Fills stay interactive on complex frames; heavy fills run in the background | Toon Boom forum, Procreate Dreams review | ✅ | Paint, Speedfill and clean-up commands run on a worker thread (`fillops::AsyncQueue`) and apply as one undo step; later clicks queue in order, Esc drops them, a fill is dropped if the document changed meanwhile. The "Stopped early" time budget is gone. |
 
 ### Medium priority (98)

@@ -2,7 +2,10 @@
 
 #include "app/CommandRegistry.h"
 #include "app/Preferences.h"
+#include "app/StatusTask.h"
 #include "core/Document.h"
+#include "io/export/BackgroundExport.h"
+#include "io/spec/SpecCheckDialog.h"
 #include "io/export/ExportWriters.h"
 #include "widgets/OptionsForm.h"
 
@@ -12,6 +15,7 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -21,6 +25,7 @@
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QProgressDialog>
+#include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QUrl>
@@ -56,7 +61,8 @@ public:
                 ExportFormat::SingleJpeg, ExportFormat::Gif, ExportFormat::SpriteSheet,
                 ExportFormat::VideoMp4, ExportFormat::VideoMov, ExportFormat::VideoWebm,
                 ExportFormat::PngSequence16, ExportFormat::TiffSequence16,
-                ExportFormat::ExrSequence, ExportFormat::PsdSequence };
+                ExportFormat::ExrSequence, ExportFormat::PsdSequence, ExportFormat::TgaSequence,
+                ExportFormat::CelSequence };
         QStringList names;
         for (ExportFormat f : m_formats)
             names << io::exportFormatName(f);
@@ -147,6 +153,31 @@ public:
         m_psdDepth = form->addCombo(tr("Layered PSD depth"), { tr("8 bit"), tr("16 bit") },
             prefs->value(QStringLiteral("export/psd16"), true).toBool() ? 1 : 0, [](int) {});
 
+        m_tgaRle = form->addCheck(tr("TGA: run-length compression"),
+            prefs->value(QStringLiteral("export/tgaRle"), false).toBool(), [](bool) {},
+            tr("Smaller files for flat colour; 32-bit with alpha either way."));
+        const io::CelExportOptions cel = savedCelOptions();
+        m_celFormat = form->addCombo(tr("Cels: file format"),
+            { tr("PNG"), tr("TGA (32-bit)"), tr("TIFF (16-bit)") }, int(cel.format), [](int) {});
+        m_celNaming = form->addCombo(tr("Cels: one file per"),
+            { tr("Drawing (A0001)"), tr("Exposure hold (by start frame)") }, int(cel.naming),
+            [](int) {});
+        m_celCrop = form->addCombo(tr("Cels: image area"),
+            { tr("Camera frame"), tr("Drawing bounds") }, int(cel.crop), [](int) {});
+        m_celLayout = form->addCombo(tr("Cels: layout"),
+            { tr("Flat folder"), tr("Folder per layer"), tr("PaintMan (folder per layer + timing)") },
+            int(cel.layout), [](int) {});
+        m_celXdts = form->addCheck(tr("Cels: also write the timesheet (XDTS)"), cel.writeXdts,
+            [](bool) {}, tr("A timing.csv is written with the cels. For cels the file name picks the output folder."));
+
+        form->addSection(tr("Process"));
+        m_background = form->addCheck(tr("Export in the background"),
+            prefs->value(QStringLiteral("export/background"), true).toBool(), [](bool) {},
+            tr("Keeps the editor usable. An interrupted export resumes where it stopped."));
+        m_specCheck = form->addCheck(tr("Check the studio spec first"),
+            prefs->value(QStringLiteral("spec/checkBeforeExport"), false).toBool(), [](bool) {},
+            tr("Runs the chosen spec preset (Scene > Studio Spec Check) before exporting."));
+
         form->addSection(tr("Output"));
         auto *pathRow = new QWidget(this);
         auto *ph = new QHBoxLayout(pathRow);
@@ -200,8 +231,35 @@ public:
         s.tiffLzw = m_tiffLzw->isChecked();
         s.exrZip = m_exrZip->isChecked();
         s.psd16 = m_psdDepth->currentIndex() == 1;
+        s.tgaRle = m_tgaRle->isChecked();
+        s.cel = celOptions();
+        s.contentKey = contentKey();
         s.path = m_path->text().trimmed();
         return s;
+    }
+
+    bool background() const { return m_background->isChecked(); }
+    bool specCheck() const { return m_specCheck->isChecked(); }
+
+    io::CelExportOptions celOptions() const
+    {
+        io::CelExportOptions c;
+        c.format = io::CelFileFormat(m_celFormat->currentIndex());
+        c.naming = io::CelNaming(m_celNaming->currentIndex());
+        c.crop = io::CelCrop(m_celCrop->currentIndex());
+        c.layout = io::CelLayout(m_celLayout->currentIndex());
+        c.writeXdts = m_celXdts->isChecked();
+        c.tgaRle = m_tgaRle->isChecked();
+        return c;
+    }
+
+    // Identifies the scene content for resuming an interrupted background export.
+    QString contentKey() const
+    {
+        if (!m_doc->filePath().isEmpty() && !m_doc->isModified())
+            return m_doc->filePath() + QLatin1Char('@')
+                + QString::number(QFileInfo(m_doc->filePath()).lastModified().toMSecsSinceEpoch());
+        return QStringLiteral("session:") + QString::number(m_doc->editSerial());
     }
 
     void accept() override
@@ -226,7 +284,8 @@ public:
         QString probe = s.path;
         if (io::exportFormatIsSequence(f))
             probe = io::sequenceFileName(s.path, s.from, ext);
-        if (QFileInfo::exists(probe)) {
+        const bool resumable = io::exportResumeStatus(m_doc->scene(), s).available;
+        if (f != ExportFormat::CelSequence && !resumable && QFileInfo::exists(probe)) {
             const auto r = QMessageBox::question(this, windowTitle(),
                 tr("\"%1\" already exists. Replace it?").arg(QFileInfo(probe).fileName()));
             if (r != QMessageBox::Yes)
@@ -244,6 +303,14 @@ public:
         prefs->setValue(QStringLiteral("export/tiffLzw"), m_tiffLzw->isChecked());
         prefs->setValue(QStringLiteral("export/exrZip"), m_exrZip->isChecked());
         prefs->setValue(QStringLiteral("export/psd16"), m_psdDepth->currentIndex() == 1);
+        prefs->setValue(QStringLiteral("export/tgaRle"), m_tgaRle->isChecked());
+        prefs->setValue(QStringLiteral("export/background"), m_background->isChecked());
+        prefs->setValue(QStringLiteral("spec/checkBeforeExport"), m_specCheck->isChecked());
+        prefs->setValue(QStringLiteral("export/celFormat"), m_celFormat->currentIndex());
+        prefs->setValue(QStringLiteral("export/celNaming"), m_celNaming->currentIndex());
+        prefs->setValue(QStringLiteral("export/celCrop"), m_celCrop->currentIndex());
+        prefs->setValue(QStringLiteral("export/celLayout"), m_celLayout->currentIndex());
+        prefs->setValue(QStringLiteral("export/celXdts"), m_celXdts->isChecked());
         prefs->setValue(QStringLiteral("export/dir"), QFileInfo(s.path).absolutePath());
         QDialog::accept();
     }
@@ -252,6 +319,18 @@ private:
     ExportFormat currentFormat() const
     {
         return m_formats.value(m_format->currentIndex(), ExportFormat::PngSequence);
+    }
+
+    static io::CelExportOptions savedCelOptions()
+    {
+        Preferences *prefs = Preferences::instance();
+        io::CelExportOptions c;
+        c.format = io::CelFileFormat(std::clamp(prefs->value(QStringLiteral("export/celFormat"), 0).toInt(), 0, 2));
+        c.naming = io::CelNaming(std::clamp(prefs->value(QStringLiteral("export/celNaming"), 0).toInt(), 0, 1));
+        c.crop = io::CelCrop(std::clamp(prefs->value(QStringLiteral("export/celCrop"), 0).toInt(), 0, 1));
+        c.layout = io::CelLayout(std::clamp(prefs->value(QStringLiteral("export/celLayout"), 1).toInt(), 0, 2));
+        c.writeXdts = prefs->value(QStringLiteral("export/celXdts"), false).toBool();
+        return c;
     }
 
     QString baseName() const
@@ -303,6 +382,12 @@ private:
         m_tiffLzw->setEnabled(f == ExportFormat::TiffSequence16);
         m_exrZip->setEnabled(f == ExportFormat::ExrSequence);
         m_psdDepth->setEnabled(f == ExportFormat::PsdSequence);
+        m_tgaRle->setEnabled(f == ExportFormat::TgaSequence || f == ExportFormat::CelSequence);
+        const bool cels = f == ExportFormat::CelSequence;
+        for (QWidget *w : { static_cast<QWidget *>(m_celFormat), static_cast<QWidget *>(m_celNaming),
+                 static_cast<QWidget *>(m_celCrop), static_cast<QWidget *>(m_celLayout),
+                 static_cast<QWidget *>(m_celXdts) })
+            w->setEnabled(cels);
     }
 
     void updateSize()
@@ -341,8 +426,65 @@ private:
     QCheckBox *m_tiffLzw = nullptr;
     QCheckBox *m_exrZip = nullptr;
     QComboBox *m_psdDepth = nullptr;
+    QCheckBox *m_tgaRle = nullptr;
+    QComboBox *m_celFormat = nullptr;
+    QComboBox *m_celNaming = nullptr;
+    QComboBox *m_celCrop = nullptr;
+    QComboBox *m_celLayout = nullptr;
+    QCheckBox *m_celXdts = nullptr;
+    QCheckBox *m_background = nullptr;
+    QCheckBox *m_specCheck = nullptr;
     QLineEdit *m_path = nullptr;
 };
+
+QPointer<io::ExportJob> g_activeJob;
+
+// Starts the export on a worker thread (from a snapshot of the scene) with a progress
+// indicator and Cancel in the status bar.
+void runBackgroundExport(const AppContext &ctx, const io::ExportSettings &s)
+{
+    QWidget *parent = ctx.window;
+    if (g_activeJob && g_activeJob->isRunning()) {
+        QMessageBox::information(parent, QObject::tr("Export"),
+            QObject::tr("Another export is still running. Wait for it or cancel it first."));
+        return;
+    }
+    bool resume = true;
+    const io::ResumeStatus rs = io::exportResumeStatus(ctx.doc->scene(), s);
+    if (rs.available) {
+        QMessageBox box(QMessageBox::Question, QObject::tr("Export"),
+            QObject::tr("An earlier export of this scene stopped after %1 of %2 frames.")
+                .arg(rs.done)
+                .arg(rs.total),
+            QMessageBox::NoButton, parent);
+        QAbstractButton *resumeBtn = box.addButton(QObject::tr("Resume"), QMessageBox::AcceptRole);
+        QAbstractButton *restartBtn = box.addButton(QObject::tr("Start Over"), QMessageBox::ActionRole);
+        box.addButton(QMessageBox::Cancel);
+        box.exec();
+        if (box.clickedButton() == restartBtn)
+            resume = false;
+        else if (box.clickedButton() != resumeBtn)
+            return;
+    }
+    auto *job = new io::ExportJob(ctx.doc->scene(), s, resume, parent);
+    g_activeJob = job;
+    auto *task = new StatusTask(ctx.window, QObject::tr("Exporting..."), [job]() { job->cancel(); });
+    QObject::connect(job, &io::ExportJob::progress, task,
+        [task](int done, int total) { task->setProgress(done, total); });
+    QObject::connect(job, &io::ExportJob::finished, parent,
+        [job, task, parent, path = s.path](bool ok, bool cancelled, const QString &error) {
+            if (cancelled)
+                task->finish(QObject::tr("Export cancelled. Run it again to resume."));
+            else if (ok)
+                task->finish(QObject::tr("Export finished: %1").arg(QFileInfo(path).fileName()));
+            else {
+                task->finish(QObject::tr("Export failed."));
+                QMessageBox::warning(parent, QObject::tr("Export"), error);
+            }
+            job->deleteLater();
+        });
+    job->start();
+}
 
 void runExport(const AppContext &ctx, bool frameOnly)
 {
@@ -353,6 +495,13 @@ void runExport(const AppContext &ctx, bool frameOnly)
     if (dlg.exec() != QDialog::Accepted)
         return;
     const io::ExportSettings s = dlg.settings();
+    if (dlg.specCheck() && !specGateAllows(ctx.doc, parent))
+        return;
+
+    if (dlg.background() && !frameOnly) {
+        runBackgroundExport(ctx, s);
+        return;
+    }
 
     QProgressDialog progress(QObject::tr("Exporting..."), QObject::tr("Cancel"), 0,
         std::max(1, s.to - s.from + 1), parent);

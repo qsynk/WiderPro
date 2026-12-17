@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Scene.h"
+#include "io/export/CelExport.h"
 
 #include <QImage>
 #include <QJsonObject>
@@ -29,6 +30,8 @@ enum class ExportFormat {
     TiffSequence16, // 16-bit TIFF sequence (LZW optional)
     ExrSequence, // OpenEXR half-float RGBA sequence
     PsdSequence, // Layered PSD per frame
+    TgaSequence, // 32-bit TGA with alpha, RLE optional
+    CelSequence, // Numbered cels per layer (CelExport.h); `path` names the output folder
 };
 
 QString exportFormatName(ExportFormat f);
@@ -62,6 +65,11 @@ struct ExportSettings {
     bool tiffLzw = true; // TIFF 16-bit: LZW with predictor
     bool exrZip = true; // OpenEXR: ZIP compression (otherwise uncompressed)
     bool psd16 = true; // Layered PSD: 16 bits per channel (otherwise 8)
+    bool tgaRle = false; // TGA: run-length encoding
+    CelExportOptions cel; // CelSequence
+    // Identifies the scene content for resumable background exports (the sidecar is only
+    // reused when this and the settings match); empty = settings only.
+    QString contentKey;
     QString path; // Output file (sequences: the base name's file, e.g. dir/name.png)
 };
 
@@ -120,6 +128,17 @@ private:
     std::unique_ptr<QProcess> m_proc;
     QString m_error;
 };
+
+// Rendered frame as exported: transparent when `s.transparent` and the format has alpha, padded
+// to the (even, for video) export size.
+QImage renderExportFrame(const Scene &scene, const ExportSettings &s, int frame);
+
+// Writes frame `frame` of an image-sequence format (PNG, 16-bit PNG, TIFF, EXR, PSD, TGA) to
+// `file` exactly. False with *error on failure.
+bool writeSequenceFrame(const Scene &scene, const ExportSettings &s, int frame, const QString &file,
+    QString *error);
+// The sequence formats writeSequenceFrame() handles.
+bool exportFormatIsFrameFile(ExportFormat f);
 
 // Renders and writes everything described by `s`. Returns false on error
 // (message in *error) or cancel (*cancelled set, error empty).
