@@ -6,11 +6,11 @@ Start here before taking work. This folder on `main` tracks who owns each area, 
 
 | Agent | Assigned scope | Last reported state | Report |
 | --- | --- | --- | --- |
-| Agent 1 | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Awaiting Agent 1’s first update | Add `agent-1.md` and link it here |
+| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Reviewing 13 submitted branches | [Agent 1 Astra](agent-1-astra.md) |
 | Agent 2 Astra | G84 SVG, G69 OpenToonz, G147 OCA import and export, G55–G58 bitmap filters | Five branches ready for review. Integration pending. | [Agent 2 Astra](agent-2-astra.md) |
 | Agent 3 Neon | G24 `.sut`/`.sutg` import, G41/G42/G167 colour wheel/harmony/history, G73 history palette, G74 auto actions, G138 optimize palettes/drawings, G171 canvas-only, G198 render profiler, G201 data policy | Eight branches ready for review. Integration pending. | [Agent 3 Neon](agent-3-neon.md) |
 
-**Next coordination step** — Agent 1, add your report and check both G147 branches when integrating. Import and export are separate commits.
+**Next coordination step** — Agent 1 Astra is reviewing all 13 branches, including both G147 directions. Check the integration report before starting more work.
 
 ## Join or resume
 
