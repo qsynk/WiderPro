@@ -618,6 +618,14 @@ namespace {
         return p;
     }
 
+    // A choice whose values are stored as the (untranslated) strings themselves.
+    ParamSpec choiceKeys(const char *key, const char *label, const QStringList &choices)
+    {
+        ParamSpec p = choice(key, label, choices);
+        p.choicesAreKeys = true;
+        return p;
+    }
+
 } // namespace
 
 QVector<LayerEffect::Type> LayerEffect::allTypes()
@@ -746,7 +754,7 @@ QVector<ParamSpec> GeneratorSettings::paramSpecs(Type t)
             num("intensity", "Intensity", 0, 2, 2), num("speed", "Speed", 0, 10, 2),
             num("seed", "Seed", 0, 9999, 0) };
     case Type::Particles:
-        return { choice("preset", "Preset",
+        return { choiceKeys("preset", "Preset",
                      { QStringLiteral("sparkles"), QStringLiteral("dust"), QStringLiteral("snow"),
                          QStringLiteral("rain"), QStringLiteral("fireworks"),
                          QStringLiteral("petals") }),
@@ -755,7 +763,7 @@ QVector<ParamSpec> GeneratorSettings::paramSpecs(Type t)
             num("seed", "Seed", 0, 9999, 0), num("spread", "Spread", 0, 4, 2),
             num("gravity", "Gravity", -5, 5, 2) };
     case Type::SpeedLines:
-        return { choice("mode", "Mode", { QStringLiteral("radial"), QStringLiteral("parallel") }),
+        return { choiceKeys("mode", "Mode", { QStringLiteral("radial"), QStringLiteral("parallel") }),
             num("count", "Count", 1, 600, 0), col("color", "Colour"),
             num("centerX", "Centre X", -4000, 4000, 0), num("centerY", "Centre Y", -4000, 4000, 0),
             num("innerRadius", "Inner radius", 0, 4000, 0),

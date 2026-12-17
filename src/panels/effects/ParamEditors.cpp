@@ -184,15 +184,12 @@ void addEffectParamEditors(OptionsForm *form, const QVector<ParamSpec> &specs,
         case ParamSpec::Kind::Choice: {
             const QVariant cur = values.value(key);
             const QStringList choices = spec.choices;
-            // The choices are translated display strings: never store one (the
-            // renderer matches the untranslated keys). A string value that is not
-            // one of them (a legacy key such as "highlight") becomes an index as
-            // soon as it is edited.
+            // Effect choices are translated display strings: never store one (the
+            // renderer reads an index). Generator choices are untranslated keys that
+            // the renderer compares as strings, so those are stored as the key.
             int curIndex = -1;
-            bool exactKey = false; // Generators store their (untranslated) choice keys
             if (cur.typeId() == QMetaType::QString) {
                 curIndex = int(choices.indexOf(cur.toString()));
-                exactKey = curIndex >= 0;
                 if (curIndex < 0)
                     for (int i = 0; i < choices.size(); ++i)
                         if (choices[i].startsWith(cur.toString(), Qt::CaseInsensitive)) {
@@ -200,7 +197,7 @@ void addEffectParamEditors(OptionsForm *form, const QVector<ParamSpec> &specs,
                             break;
                         }
             }
-            const bool asIndex = !exactKey;
+            const bool asIndex = !spec.choicesAreKeys;
             QStringList shown;
             for (const QString &c : choices)
                 shown << (c.isEmpty() ? c : c.left(1).toUpper() + c.mid(1));

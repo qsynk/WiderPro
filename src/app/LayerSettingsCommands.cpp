@@ -32,7 +32,8 @@ bool isDrawing(const wp::AppContext &c)
 
 void toggle(const wp::AppContext &c, const QString &text, bool wp::Layer::*flag)
 {
-    if (wp::Layer *l = current(c); l && !l->isEffectivelyLocked())
+    // Flags are layer metadata, not content: allowed on locked layers.
+    if (wp::Layer *l = current(c))
         c.doc->modifyLayer(l->uid, text, [flag](wp::Layer &x) { x.*flag = !(x.*flag); });
 }
 

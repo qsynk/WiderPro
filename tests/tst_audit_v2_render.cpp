@@ -1,5 +1,6 @@
 // Regression tests for the v2 audit: rendering, caches, masks and the layer model.
 #include "TestSupport.h"
+#include "app/CommandRegistry.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "core/EffectParams.h"
@@ -7,7 +8,9 @@
 #include "io/psd/PsdScene.h"
 #include "render/ColorOverride.h"
 #include "render/Renderer.h"
+#include "panels/effects/ParamEditors.h"
 #include "tools/SelectionOps.h"
+#include "widgets/OptionsForm.h"
 #include "tools/inkpaint/PaintOps.h"
 #include "tools/ToolRegistry.h"
 #include "tools/ToolSupport.h"
@@ -15,6 +18,7 @@
 #include "tools/select/EditTools.h"
 #include "tools/select/SelectTool.h"
 
+#include <QComboBox>
 #include <QPainter>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -80,6 +84,68 @@ class TstAuditV2Render : public QObject {
     Q_OBJECT
 private slots:
     // --- P0.3 -------------------------------------------------------------
+    void flagCommandsWorkOnLockedLayers()
+    {
+        std::unique_ptr<Document> doc(newDoc());
+        Layer *l = doc->currentLayer();
+        l->locked = true;
+        AppContext ctx;
+        ctx.doc = doc.get();
+        for (const char *id : { "layer.reference", "layer.draft" }) {
+            const CommandInfo *cmd = nullptr;
+            const QVector<CommandInfo> cmds = CommandRegistry::commands();
+            for (const CommandInfo &c : cmds)
+                if (c.id == QLatin1String(id))
+                    cmd = &c;
+            QVERIFY(cmd);
+            const bool before = (QLatin1String(id) == QLatin1String("layer.reference")) ? l->reference : l->draft;
+            cmd->run(ctx);
+            l = doc->currentLayer();
+            const bool after = (QLatin1String(id) == QLatin1String("layer.reference")) ? l->reference : l->draft;
+            QVERIFY2(before != after, id);
+        }
+    }
+
+    void generatorChoiceEditorsStoreKeysAndEffectChoicesStoreIndices()
+    {
+        Document doc;
+        {
+            // Generator choices are untranslated keys the renderer compares as strings:
+            // a missing or exact stored value must be written back as the key.
+            const auto specs = GeneratorSettings::paramSpecs(GeneratorSettings::Type::SpeedLines);
+            QVariantMap edits;
+            OptionsForm form;
+            addEffectParamEditors(&form, specs, {}, &doc,
+                [&](const QString &k, const QVariant &v) { edits[k] = v; });
+            const auto combos = form.findChildren<QComboBox *>();
+            QVERIFY(!combos.isEmpty());
+            combos.first()->setCurrentIndex(1);
+            QCOMPARE(edits.value("mode").typeId(), int(QMetaType::QString));
+            QCOMPARE(edits.value("mode").toString(), QStringLiteral("parallel"));
+        }
+        {
+            // An effect whose stored string equals a (translated) display choice still
+            // gets an index written, never the display string.
+            const auto lens = LayerEffect::paramSpecs(LayerEffect::Type::MatteTone);
+            const ParamSpec *choiceSpec = nullptr;
+            for (const ParamSpec &sp : lens)
+                if (sp.kind == ParamSpec::Kind::Choice)
+                    choiceSpec = &sp;
+            QVERIFY(choiceSpec);
+            QVariantMap values;
+            values[choiceSpec->key] = choiceSpec->choices.first();
+            QVariantMap edits;
+            OptionsForm form;
+            addEffectParamEditors(&form, { *choiceSpec }, values, &doc,
+                [&](const QString &k, const QVariant &v) { edits[k] = v; });
+            const auto combos = form.findChildren<QComboBox *>();
+            QVERIFY(!combos.isEmpty());
+            combos.first()->setCurrentIndex(1);
+            QCOMPARE(edits.value(choiceSpec->key).typeId(), int(QMetaType::Int));
+            QCOMPARE(edits.value(choiceSpec->key).toInt(), 1);
+        }
+    }
+
     void selectAndPerspectiveToolsSurviveMaskMode()
     {
         std::unique_ptr<Document> doc(newDoc());
@@ -87,14 +153,22 @@ private slots:
         Layer *l = doc->currentLayer();
         const QString name = doc->createDrawing(l->uid, 0);
         doc->exposeDrawing(l->uid, 0, 5, name);
-        Layer *group = doc->addLayer(LayerType::Group);
-        group->mask = LayerMask();
-        group->mask->fill(true);
-        doc->setCurrentLayer(group->uid);
-        doc->setEditingMask(true);
-        QVERIFY(doc->editingMask());
-        ToolEvent e;
-        e.stagePos = e.viewPos = QPointF(5, 5);
+        doc->setCurrentFrame(0);
+        {
+            Drawing d = *l->drawingAt(0);
+            VectorStroke s;
+            s.uid = newUid();
+            s.type = StrokeType::Pencil;
+            s.width = s.minWidth = 2.0f;
+            s.smooth = false;
+            for (const QPointF &p : { QPointF(10, 10), QPointF(30, 10), QPointF(30, 30), QPointF(10, 30) }) {
+                StrokePoint sp;
+                sp.pos = p;
+                s.points.push_back(sp);
+            }
+            d.layer(ArtLayer::Line).strokes.push_back(s);
+            doc->setDrawing(l->uid, d, QStringLiteral("setup"));
+        }
         // Mask editing on a vector layer: the edit has no drawing to copy.
         l->mask = LayerMask();
         l->mask->fill(true);
@@ -102,25 +176,47 @@ private slots:
         doc->setEditingMask(true);
         QVERIFY(doc->editingMask());
         {
-            SelectTool t;
-            t.setContext(doc.get(), nullptr, nullptr);
-            t.activate();
-            // A handle press would start the transform: go straight to it.
             DrawingEdit edit(doc.get());
             QVERIFY(edit.begin());
             QVERIFY(edit.isMaskEdit());
             QVERIFY(!edit.drawing()); // The state the tools used to dereference
             edit.cancel();
-            t.press(e);
-            t.release(e);
+        }
+        auto ev = [](const QPointF &p) {
+            ToolEvent e;
+            e.stagePos = e.viewPos = p;
+            return e;
+        };
+        const int undoBefore = doc->undoStack()->count();
+        {
+            // Pressing on the stroke selects it and starts a move drag
+            // (SelectTool::beginTransformDrag), which used to dereference the null drawing.
+            SelectTool t;
+            t.setContext(doc.get(), nullptr, nullptr);
+            t.activate();
+            t.press(ev({ 10, 20 }));
+            t.move(ev({ 14, 24 }));
+            t.release(ev({ 14, 24 }));
         }
         {
+            // Dragging a cage corner (PerspectiveTool::press).
             PerspectiveTool t;
             t.setContext(doc.get(), nullptr, nullptr);
             t.activate();
-            t.press(e);
-            t.release(e);
+            t.press(ev({ 10, 10 }));
+            t.move(ev({ 14, 14 }));
+            t.release(ev({ 14, 14 }));
         }
+        {
+            // Grabbing a contour point (ContourEditorTool::press).
+            ContourEditorTool t;
+            t.setContext(doc.get(), nullptr, nullptr);
+            t.activate();
+            t.press(ev({ 10, 10 }));
+            t.move(ev({ 14, 14 }));
+            t.release(ev({ 14, 14 }));
+        }
+        QCOMPARE(doc->undoStack()->count(), undoBefore);
     }
 
     // --- P0.9 (first part): masks on every layer type --------------------------

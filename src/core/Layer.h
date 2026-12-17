@@ -39,6 +39,7 @@ struct ParamSpec {
     double max = 1;
     int decimals = 0;
     QStringList choices;
+    bool choicesAreKeys = false; // true: choices are untranslated keys stored as strings
 };
 
 enum class LayerType {
