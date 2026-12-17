@@ -446,8 +446,9 @@ int opacityByte(double o)
 void emitLayer(const Scene &scene, const Layer &layer, int frame, double scale,
     QVector<psd::PsdLayer> *out)
 {
-    if (layer.draft)
-        return; // Drafts are not part of the output (see Renderer skippedInOutput)
+    if (layer.draft || layer.selectionStore
+        || (layer.correction && !Scene::includeCorrectionsInOutput()))
+        return; // Not part of the output (see Renderer skippedInOutput)
     if (layer.isContainer()) {
         psd::PsdLayer end;
         end.kind = psd::LayerKind::GroupEnd;

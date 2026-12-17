@@ -63,7 +63,15 @@ public:
     // Depth-first, front to back, as shown in the timeline. Skips children of
     // collapsed containers when visibleRowsOnly is set.
     QVector<Layer *> layersInOrder(bool visibleRowsOnly = false) const;
+    // Drawing layers with cels; selection stores (G12) are not cel columns.
     QVector<Layer *> drawingLayers() const;
+    // The drawing layers that belong in exports of the cel list (XDTS, timesheet
+    // PDF): without director corrections unless they are switched into output.
+    QVector<Layer *> outputDrawingLayers() const;
+    // Process-wide switch: director correction layers (G182) go into output
+    // renders and exports (default off).
+    static bool includeCorrectionsInOutput();
+    static void setIncludeCorrectionsInOutput(bool on);
     void forEachLayer(const std::function<void(Layer *)> &fn) const;
 
     void setFrameCount(int count);

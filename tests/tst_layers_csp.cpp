@@ -11,6 +11,9 @@
 #include "geom/LineWidth.h"
 #include "geom/MeshWarp.h"
 #include "geom/VectorMagnet.h"
+#include "io/psd/PsdScene.h"
+#include "io/xdts/Xdts.h"
+#include "panels/timesheet/TimesheetPdf.h"
 #include "io/ProjectIO.h"
 #include "render/MergeLayers.h"
 #include "render/Renderer.h"
@@ -406,16 +409,19 @@ private slots:
     {
         Document doc;
         smallCamera(doc);
-        Layer *l = bitmapLayer(doc, QRect(0, 0, 40, 40), QColor(255, 0, 0));
+        Layer *l = bitmapLayer(doc, QRect(0, 0, 40, 40), QColor(255, 255, 255));
         BitmapCanvas &bc = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
         for (int y = 0; y < 40; ++y)
-            for (int x = 20; x < 40; ++x)
-                bc.image.setPixelColor(x, y, QColor(0, 0, 255));
+            for (int x = 0; x < 40; ++x)
+                bc.image.setPixelColor(x, y, (x / 2) % 2 ? QColor(0, 0, 255) : QColor(255, 0, 0));
         doc.setCurrentLayer(l->uid);
         doc.setCurrentArtLayer(ArtLayer::Line);
-        // Select the left half only (stage 0..20).
+        // A triangle (0,0) (0,40) (20,40): its bounding box (the grid) also holds pixels outside it.
         QPainterPath path;
-        path.addRect(QRectF(0, 0, 20, 40));
+        path.moveTo(0, 0);
+        path.lineTo(0, 40);
+        path.lineTo(20, 40);
+        path.closeSubpath();
         doc.setSelection(SelectionMask::fromPath(path, false), QStringLiteral("sel"));
         const QImage before = frame(doc);
 
@@ -423,22 +429,24 @@ private slots:
         tool.setContext(&doc, nullptr, nullptr);
         tool.setGridSize(2, 1);
         tool.activate();
-        QCOMPARE(tool.grid().rect, QRectF(0, 0, 20, 40)); // The grid covers the selection
-        tool.press(ev(10.2, 20.2)); // The middle top/bottom point of the 2 x 1 grid is at (10, 0) and (10, 40)
-        tool.release(ev(10.2, 20.2));
-        tool.cancel();
-        tool.refreshGrid();
-        // Move the top middle point down-right inside the selection.
-        tool.press(ev(10, 0));
-        tool.move(ev(14, 6));
-        tool.release(ev(14, 6));
+        const QRectF box = tool.grid().rect;
+        QVERIFY(box.left() < 1 && box.right() > 19 && box.top() < 2 && box.bottom() > 39); // Covers the selection bounds
+        tool.press(ev(10, box.top())); // Top middle grid point
+        tool.move(ev(16, 8));
+        tool.release(ev(16, 8));
         QVERIFY(tool.commit());
         const QImage after = frame(doc);
-        // Right half (outside the selection) is untouched.
-        for (int y = 0; y < 40; y += 5)
-            for (int x = 20; x < 40; x += 5)
-                QCOMPARE(at(after, x, y), at(before, x, y));
-        QVERIFY(maxDiff(after, before) > 0); // And something inside changed
+        // Outside the triangle (inside the grid box or beyond it): untouched.
+        int changedInside = 0;
+        for (int y = 0; y < 40; ++y)
+            for (int x = 0; x < 40; ++x) {
+                const bool outside = x > y / 2.0 + 1.5; // Right of the hypotenuse x = y / 2
+                if (outside)
+                    QCOMPARE(at(after, x, y), at(before, x, y));
+                else if (x < y / 2.0 - 1.5 && at(after, x, y) != at(before, x, y))
+                    ++changedInside;
+            }
+        QVERIFY2(changedInside > 20, "pixels inside the selection were warped");
     }
 
     // --- G20 -------------------------------------------------------------------------
@@ -878,6 +886,235 @@ private slots:
         Q_UNUSED(a)
         Q_UNUSED(c)
         QCOMPARE(CanvasView::cacheMismatches(), before);
+    }
+
+    // --- Review fixes ------------------------------------------------------------------
+
+    void mergeInsideGroupsKeepsTheLookExact()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *group = doc.addLayer(LayerType::Group);
+        Layer *lower = doc.addLayer(LayerType::Drawing, QString(), group->uid, 0);
+        Layer *upper = doc.addLayer(LayerType::Drawing, QString(), group->uid, 0);
+        bitmapLayer(doc, QRect(-60, -30, 80, 60), QColor(200, 30, 30), 0, -1, QString(), lower);
+        bitmapLayer(doc, QRect(-20, -10, 80, 50), QColor(20, 40, 220), 0, -1, QString(), upper);
+        doc.notifyLayersChanged();
+        // A group at 50 % gives its opacity to each child, so the baked art would show it twice:
+        // refused, nothing changes.
+        doc.modifyLayer(group->uid, QStringLiteral("opacity"),
+            [](Layer &l) { l.transform.channel(Channel::Opacity).setBaseValue(50); });
+        const QImage half = frame(doc);
+        const int steps = doc.undoStack()->index();
+        QVERIFY(!merge::mergeDown(doc, upper->uid).isEmpty());
+        QCOMPARE(doc.undoStack()->index(), steps);
+        QCOMPARE(maxDiff(frame(doc), half), 0);
+        // At 100 % the merge inside the group is exact.
+        doc.modifyLayer(group->uid, QStringLiteral("opacity"),
+            [](Layer &l) { l.transform.channel(Channel::Opacity).setBaseValue(100); });
+        const QImage before = frame(doc);
+        QCOMPARE(merge::mergeDown(doc, upper->uid), QString());
+        QVERIFY(maxDiff(frame(doc), before) <= 2);
+        // A source inside a 50 % group merged into a root layer bakes the group's opacity once.
+        doc.undoStack()->undo();
+        doc.modifyLayer(group->uid, QStringLiteral("opacity"),
+            [](Layer &l) { l.transform.channel(Channel::Opacity).setBaseValue(50); });
+        doc.removeLayer(lower->uid); // Leaves the 50 % group with the upper layer only
+        Layer *root = bitmapLayer(doc, QRect(-80, -40, 100, 60), QColor(10, 200, 10));
+        doc.moveLayer(root->uid, doc.scene().root->uid, int(doc.scene().root->children.size()) - 1);
+        const QImage mixed = frame(doc);
+        QCOMPARE(merge::mergeSelected(doc, { root->uid, upper->uid }), QString());
+        QVERIFY2(maxDiff(frame(doc), mixed) <= 3, "the group opacity is baked once");
+    }
+
+    void mergeBakesBlendMaskAndEffectsLikeTheComposite()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *lower = bitmapLayer(doc, QRect(-60, -30, 80, 60), QColor(200, 130, 30));
+        Layer *upper = bitmapLayer(doc, QRect(-20, -10, 80, 50), QColor(60, 140, 220));
+        doc.modifyLayer(upper->uid, QStringLiteral("look"), [](Layer &l) {
+            l.blend = BlendMode::Multiply;
+            l.mask = LayerMask();
+            l.mask->fill(true);
+            // Hide the left part of the layer through the mask.
+            QImage m(40, 50, QImage::Format_ARGB32_Premultiplied);
+            m.fill(Qt::black); // Painted pixels hide a reveal-all mask
+            l.mask->art.bitmap.image = m;
+            l.mask->art.bitmap.origin = QPointF(-20, -10);
+            l.mask->art.bitmap.scale = 1.0;
+            LayerEffect e = LayerEffect::create(LayerEffect::Type::Tint);
+            e.params[QStringLiteral("color")] = QColor(255, 0, 0);
+            e.params[QStringLiteral("amount")] = 0.4;
+            l.effects.push_back(e);
+        });
+        const QImage before = frame(doc);
+        QCOMPARE(merge::mergeDown(doc, upper->uid), QString());
+        QVERIFY2(maxDiff(frame(doc), before) <= 3, "blend, mask and effect are baked");
+        QVERIFY(!doc.layer(lower->uid)->mask);
+        QVERIFY(doc.layer(lower->uid)->effects.isEmpty());
+    }
+
+    void mergeRefusesHiddenDraftAndCorrectionLayers()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *a = bitmapLayer(doc, QRect(-60, -30, 60, 60), QColor(255, 0, 0));
+        Layer *b = bitmapLayer(doc, QRect(-30, -30, 60, 60), QColor(0, 255, 0));
+        const int steps = doc.undoStack()->index();
+        doc.modifyLayer(b->uid, QStringLiteral("hide"), [](Layer &l) { l.visible = false; });
+        QVERIFY(!merge::mergeDown(doc, b->uid).isEmpty()); // Hidden upper layer
+        doc.undoStack()->undo();
+        doc.modifyLayer(a->uid, QStringLiteral("hide"), [](Layer &l) { l.visible = false; });
+        QVERIFY(!merge::mergeDown(doc, b->uid).isEmpty()); // Hidden target
+        doc.undoStack()->undo();
+        doc.modifyLayer(b->uid, QStringLiteral("draft"), [](Layer &l) { l.draft = true; });
+        QVERIFY(!merge::mergeDown(doc, b->uid).isEmpty());
+        QVERIFY(!merge::mergeSelected(doc, { a->uid, b->uid }).isEmpty());
+        doc.undoStack()->undo();
+        doc.modifyLayer(b->uid, QStringLiteral("corr"), [](Layer &l) { l.correction = CorrectionInfo(); });
+        QVERIFY(!merge::mergeDown(doc, b->uid).isEmpty());
+        QVERIFY(doc.layer(b->uid) && doc.layer(a->uid));
+        doc.undoStack()->undo();
+        QCOMPARE(doc.undoStack()->index(), steps); // Refusals added no undo entries
+    }
+
+    void flattenLeavesDraftsAndCorrectionsOutOfTheArt()
+    {
+        Document doc;
+        smallCamera(doc);
+        bitmapLayer(doc, QRect(-30, -20, 60, 40), QColor(0, 0, 255));
+        Layer *corr = bitmapLayer(doc, QRect(-10, -10, 20, 20), QColor(0, 255, 0));
+        Layer *draft = bitmapLayer(doc, QRect(20, 10, 10, 10), QColor(255, 255, 0));
+        CorrectionInfo info;
+        info.color = QColor(255, 0, 0);
+        doc.modifyLayer(corr->uid, QStringLiteral("corr"), [info](Layer &l) { l.correction = info; });
+        doc.modifyLayer(draft->uid, QStringLiteral("draft"), [](Layer &l) { l.draft = true; });
+        Layer *store = selectionlayer::save(doc); // May be null without a selection
+        Q_UNUSED(store)
+        const QImage before = frame(doc);
+        QCOMPARE(at(before, 0, 0), QColor(0, 0, 255));
+        QCOMPARE(merge::flatten(doc), QString());
+        QVERIFY(doc.layer(corr->uid) && doc.layer(corr->uid)->correction); // Kept, still a correction
+        QVERIFY(doc.layer(draft->uid) && doc.layer(draft->uid)->draft);
+        QCOMPARE(at(frame(doc), 0, 0), QColor(0, 0, 255)); // The correction is not in the art
+        QCOMPARE(at(frame(doc), 25, 15), at(before, 25, 15));
+        // Flatten left (flattened + correction + draft) behind.
+        int ordinary = 0;
+        for (const Layer *l : doc.scene().layersInOrder())
+            if (l->isDrawingLayer() && !l->draft && !l->correction)
+                ++ordinary;
+        QCOMPARE(ordinary, 1);
+    }
+
+    void mergeKeepsRetakeFlags()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *lower = bitmapLayer(doc, QRect(-60, -30, 60, 60), QColor(255, 0, 0));
+        Layer *upper = bitmapLayer(doc, QRect(-30, -30, 60, 60), QColor(0, 255, 0));
+        const QString name = lower->drawingNameAt(0);
+        doc.setDrawingRetake(lower->uid, name, true, 2);
+        QCOMPARE(merge::mergeDown(doc, upper->uid), QString());
+        const Drawing *d = doc.layer(lower->uid)->findDrawing(lower->drawingNameAt(0));
+        QVERIFY(d);
+        QVERIFY(d->retake);
+        QCOMPARE(d->retakeRound, 2);
+    }
+
+    void mergeCancelAndRepaintsNeverSeeTheBakeState()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *a = bitmapLayer(doc, QRect(-60, -30, 60, 60), QColor(255, 0, 0));
+        Layer *b = bitmapLayer(doc, QRect(-30, -30, 60, 60), QColor(0, 255, 0));
+        // Two distinct combinations so that the callback runs between renders.
+        bitmapLayer(doc, QRect(-30, -30, 60, 60), QColor(0, 200, 0), 5, 9, QStringLiteral("x"), b);
+        doc.modifyLayer(a->uid, QStringLiteral("look"), [](Layer &l) { l.blend = BlendMode::Multiply; });
+        doc.modifyLayer(b->uid, QStringLiteral("look"), [](Layer &l) { l.clipToBelow = true; });
+        const QImage before = frame(doc);
+        const int steps = doc.undoStack()->index();
+        int calls = 0;
+        const QString r = merge::mergeDown(doc, b->uid, [&](int, int) {
+            ++calls;
+            // Layer state is the real one whenever the callback (event processing) runs.
+            if (doc.layer(a->uid)->blend != BlendMode::Multiply || !doc.layer(b->uid)->clipToBelow)
+                return false;
+            return calls < 2; // Cancel on the second call
+        });
+        QVERIFY(calls >= 2);
+        QVERIFY(!r.isEmpty());
+        QCOMPARE(doc.undoStack()->index(), steps);
+        QCOMPARE(doc.layer(a->uid)->blend, BlendMode::Multiply);
+        QVERIFY(doc.layer(b->uid)->clipToBelow);
+        QVERIFY(doc.layer(a->uid)->visible);
+        QCOMPARE(maxDiff(frame(doc), before), 0);
+    }
+
+    void mergeStopsWhenTheDocumentChangesMidway()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *a = bitmapLayer(doc, QRect(-60, -30, 60, 60), QColor(255, 0, 0));
+        Layer *b = bitmapLayer(doc, QRect(-30, -30, 60, 60), QColor(0, 255, 0));
+        bitmapLayer(doc, QRect(-30, -30, 60, 60), QColor(0, 200, 0), 5, 9, QStringLiteral("x"), b);
+        const int layers = layerCount(doc);
+        bool edited = false;
+        const QString r = merge::mergeDown(doc, b->uid, [&](int, int) {
+            if (!edited) {
+                edited = true;
+                return true;
+            }
+            doc.removeLayer(a->uid); // An edit slipped in
+            return true;
+        });
+        QVERIFY(!r.isEmpty());
+        QCOMPARE(layerCount(doc), layers - 1); // Only the edit; nothing merged
+        QVERIFY(doc.layer(b->uid));
+    }
+
+    void correctionsAndSelectionStoresStayOutOfExports()
+    {
+        Document doc;
+        smallCamera(doc);
+        Layer *art = bitmapLayer(doc, QRect(-30, -20, 60, 40), QColor(0, 0, 255));
+        Layer *corr = bitmapLayer(doc, QRect(-10, -10, 20, 20), QColor(0, 255, 0));
+        art->name = QStringLiteral("ArtLayerAA");
+        corr->name = QStringLiteral("CorrLayerBB");
+        CorrectionInfo info;
+        info.color = QColor(255, 0, 0);
+        doc.modifyLayer(corr->uid, QStringLiteral("corr"), [info](Layer &l) { l.correction = info; });
+        QPainterPath path;
+        path.addRect(QRectF(0, 0, 20, 20));
+        doc.setSelection(SelectionMask::fromPath(path, false), QStringLiteral("sel"));
+        Layer *store = selectionlayer::save(doc);
+        QVERIFY(store && store->selectionStore);
+        store->name = QStringLiteral("StoreLayerCC");
+
+        for (const Layer *l : doc.scene().drawingLayers())
+            QVERIFY(!l->selectionStore);
+        const QVector<Layer *> out = doc.scene().outputDrawingLayers();
+        QVERIFY(out.contains(art));
+        QVERIFY(!out.contains(corr));
+
+        const QByteArray xd = xdts::write(doc.scene());
+        QVERIFY(xd.contains("ArtLayerAA"));
+        QVERIFY(!xd.contains("CorrLayerBB"));
+        QVERIFY(!xd.contains("StoreLayerCC"));
+
+        QString names;
+        for (const io::psd::PsdLayer &pl : io::buildLayeredFrame(doc.scene(), 0, 8).layers)
+            names += pl.name + QLatin1Char('|');
+        QVERIFY(names.contains(QStringLiteral("ArtLayerAA")));
+        QVERIFY(!names.contains(QStringLiteral("CorrLayerBB")));
+        QVERIFY(!names.contains(QStringLiteral("StoreLayerCC")));
+
+        // Switched into output, the correction is exported (and rendered) again.
+        Scene::setIncludeCorrectionsInOutput(true);
+        auto reset = qScopeGuard([] { Scene::setIncludeCorrectionsInOutput(false); });
+        QVERIFY(doc.scene().outputDrawingLayers().contains(corr));
+        QVERIFY(xdts::write(doc.scene()).contains("CorrLayerBB"));
+        QCOMPARE(at(frame(doc), 0, 0), QColor(0, 255, 0));
     }
 };
 

@@ -20,32 +20,42 @@ QString tr(const char *text)
 }
 
 constexpr int kMaxMergePixels = 8192;
+// All combinations are held (and then copied into the undo stack) at once.
+constexpr qint64 kMaxMergeBytes = qint64(768) * 1024 * 1024;
 
 // Temporarily clears the properties of a layer that would keep it out of (or
-// distort) a merge render, and puts them back on destruction.
+// distort) a merge render. apply() sets them for one render and restore()
+// puts them back at once, so nothing else (repaints during the progress
+// callback) ever sees the changed state.
 class RenderGuard {
 public:
-    void neutralise(Layer *l, bool asTarget)
+    void add(Layer *l, bool asTarget)
     {
-        m_saved.push_back({ l, l->visible, l->blend, l->clipToBelow, l->draft, l->correction });
-        l->draft = false;
-        l->correction.reset();
-        if (asTarget) {
-            l->visible = true;
-            l->blend = BlendMode::Normal;
-            l->clipToBelow = false;
-        }
+        m_saved.push_back({ l, l->visible, l->blend, l->clipToBelow, asTarget });
     }
-    ~RenderGuard()
+    void apply()
     {
+        for (const Saved &s : m_saved) {
+            if (!s.asTarget)
+                continue;
+            s.layer->visible = true;
+            s.layer->blend = BlendMode::Normal;
+            s.layer->clipToBelow = false;
+        }
+        m_applied = true;
+    }
+    void restore()
+    {
+        if (!m_applied)
+            return;
         for (const Saved &s : m_saved) {
             s.layer->visible = s.visible;
             s.layer->blend = s.blend;
             s.layer->clipToBelow = s.clip;
-            s.layer->draft = s.draft;
-            s.layer->correction = s.correction;
         }
+        m_applied = false;
     }
+    ~RenderGuard() { restore(); }
 
 private:
     struct Saved {
@@ -53,10 +63,10 @@ private:
         bool visible;
         BlendMode blend;
         bool clip;
-        bool draft;
-        std::optional<CorrectionInfo> correction;
+        bool asTarget;
     };
     std::vector<Saved> m_saved;
+    bool m_applied = false;
 };
 
 bool animatedChain(const Layer *l)
@@ -79,6 +89,18 @@ bool hasContainerLook(const Layer *l)
                 return true;
     }
     return false;
+}
+
+// Non-root ancestors of `l` whose opacity is not a constant 100.
+std::vector<Layer *> opacityAncestors(const Layer *l)
+{
+    std::vector<Layer *> out;
+    for (Layer *p = l->parent; p && p->parent; p = p->parent) {
+        const AnimatedValue &o = p->transform.channel(Channel::Opacity);
+        if (o.isAnimated() || o.baseValue() != 100.0)
+            out.push_back(p);
+    }
+    return out;
 }
 
 QRect contentRect(const QImage &img)
@@ -122,8 +144,10 @@ struct Job {
 // system the art is stored in (null = stage).
 bool bake(Document &doc, const Job &job, const Layer *space, const Progress &progress,
     QVector<QString> &exposure, std::vector<Combo> &combos, const std::set<QString> &reserved,
-    bool &cancelled)
+    QString &failure)
 {
+    const quint64 serial = doc.editSerial();
+    qint64 budget = 0;
     Scene &scene = doc.scene();
     const int frames = scene.frameCount;
     exposure = QVector<QString>(frames);
@@ -168,20 +192,28 @@ bool bake(Document &doc, const Job &job, const Layer *space, const Progress &pro
 
     RenderGuard guard;
     for (Layer *s : job.sources)
-        guard.neutralise(s, s == job.target);
+        guard.add(s, s == job.target);
 
     int done = 0;
     for (Combo &c : combos) {
+        // The callback runs with every layer in its real state; the document must
+        // not have been edited meanwhile (the job holds layer pointers).
         if (progress && !progress(done++, int(combos.size()))) {
-            cancelled = true;
+            failure = tr("Merge cancelled.");
+            return false;
+        }
+        if (doc.editSerial() != serial) {
+            failure = tr("The document changed during the merge; nothing was merged.");
             return false;
         }
         const int f = c.firstFrame;
         const QTransform world = space ? space->worldTransform(f) : QTransform();
         bool invertible = false;
         const QTransform toLocal = world.inverted(&invertible);
-        if (!invertible)
+        if (!invertible) {
+            failure = tr("The merge could not be rendered.");
             return false;
+        }
 
         QRectF stageRect;
         double scale = 1.0;
@@ -222,9 +254,12 @@ bool bake(Document &doc, const Job &job, const Layer *space, const Progress &pro
             Renderer::Options opt;
             opt.drawBackground = false;
             opt.output = true;
+            opt.includeCorrections = false;
             if (!job.wholeScene)
                 opt.filter = [&drawn](const Layer &l) { return drawn.count(&l) > 0; };
+            guard.apply();
             Renderer::drawLayer(p, scene, *scene.root, f, opt);
+            guard.restore();
         }
         const QRect content = contentRect(img);
         if (!content.isEmpty()) {
@@ -232,6 +267,12 @@ bool bake(Document &doc, const Job &job, const Layer *space, const Progress &pro
             bc.image = img.copy(content);
             bc.origin = QPointF(local.left() + content.x() * scale, local.top() + content.y() * scale);
             bc.scale = scale;
+            budget += qint64(bc.image.sizeInBytes());
+            if (budget > kMaxMergeBytes) {
+                failure = tr("The merged art is too large to hold in memory. Merge fewer layers or "
+                             "frames at a time.");
+                return false;
+            }
             c.drawing.art[int(ArtLayer::Line)].bitmap = bc;
         }
     }
@@ -259,6 +300,8 @@ bool bake(Document &doc, const Job &job, const Layer *space, const Progress &pro
             if (const Drawing *old = job.target->findDrawing(n)) {
                 c.drawing.pivot = old->pivot;
                 c.drawing.mark = old->mark;
+                c.drawing.retake = old->retake;
+                c.drawing.retakeRound = old->retakeRound;
             }
         }
     }
@@ -297,6 +340,27 @@ QString run(Document &doc, const Job &job, const Progress &progress)
     if (job.target && hasContainerLook(job.target))
         return tr("The layer sits in a group with effects, a mask or a blend mode; merging would "
                   "apply them twice.");
+    // Children of a group each get the group's opacity (they are not composited as a
+    // unit first), so baked art would get it a second time where it is displayed.
+    if (job.target && !opacityAncestors(job.target).empty())
+        return tr("The layer sits in a group with an opacity below 100; merging would apply it "
+                  "twice. Set the group's opacity to 100 first.");
+    if (!job.wholeScene)
+        for (const Layer *l : job.sources)
+            if (!l->isEffectivelyVisible())
+                return tr("A layer to merge is hidden. Show it first (the merged art would stay "
+                          "hidden or be lost).");
+    if (job.target) {
+        // Drawings that are not exposed are not rendered, so vector art there would
+        // be lost when the layer switches to bitmap art.
+        if (job.target->artMode[int(ArtLayer::Line)] == ArtMode::Vector) {
+            std::set<QString> exposed(job.target->exposure.begin(), job.target->exposure.end());
+            for (const auto &kv : job.target->drawings)
+                if (!exposed.count(kv.first) && !kv.second.layer(ArtLayer::Line).isEmpty())
+                    return tr("The target layer has vector drawings that are not exposed on any "
+                              "frame. Expose or delete them first.");
+        }
+    }
 
     std::set<QString> reserved;
     if (job.target)
@@ -305,9 +369,9 @@ QString run(Document &doc, const Job &job, const Progress &progress)
 
     QVector<QString> exposure;
     std::vector<Combo> combos;
-    bool cancelled = false;
-    if (!bake(doc, job, job.target, progress, exposure, combos, reserved, cancelled))
-        return cancelled ? tr("Merge cancelled.") : tr("The merge could not be rendered.");
+    QString failure;
+    if (!bake(doc, job, job.target, progress, exposure, combos, reserved, failure))
+        return failure.isEmpty() ? tr("The merge could not be rendered.") : failure;
     if (combos.empty())
         return tr("The layers have no drawings to merge.");
 
@@ -348,6 +412,35 @@ bool candidate(const Layer &l)
     return l.isDrawingLayer() && !l.selectionStore && !l.draft && !l.correction;
 }
 
+bool excluded(const Layer &l)
+{
+    return l.selectionStore || l.draft || l.correction;
+}
+
+bool holdsExcluded(const Layer &l)
+{
+    if (excluded(l))
+        return true;
+    for (const auto &c : l.children)
+        if (holdsExcluded(*c))
+            return true;
+    return false;
+}
+
+// Flatten deletes everything it baked; selection stores, drafts and corrections
+// are not part of the output, so they stay (with the groups that hold them).
+void collectRemovable(const Layer &parent, std::vector<Layer *> &out)
+{
+    for (const auto &c : parent.children) {
+        if (excluded(*c))
+            continue;
+        if (c->isContainer() && holdsExcluded(*c))
+            collectRemovable(*c, out);
+        else
+            out.push_back(c.get());
+    }
+}
+
 Layer *lowest(Document &doc, const std::vector<Layer *> &layers)
 {
     Layer *best = nullptr;
@@ -368,7 +461,7 @@ std::vector<Layer *> resolve(Document &doc, const QVector<Uid> &uids)
     std::vector<Layer *> out;
     for (Uid u : uids)
         if (Layer *l = doc.layer(u);
-            l && l->isDrawingLayer() && !l->selectionStore
+            l && candidate(*l)
             && std::find(out.begin(), out.end(), l) == out.end())
             out.push_back(l);
     return out;
@@ -394,8 +487,9 @@ QString mergeDown(Document &doc, Uid uid, const Progress &progress)
     if (idx + 1 >= int(upper->parent->children.size()))
         return tr("There is no layer below to merge into.");
     Layer *lower = upper->parent->children[size_t(idx + 1)].get();
-    if (!lower->isDrawingLayer() || lower->selectionStore)
-        return tr("The layer below is not a drawing layer.");
+    if (!candidate(*lower) || !candidate(*upper))
+        return tr("Draft, correction and selection layers are not merged. The layer below must "
+                  "be an ordinary drawing layer.");
     Job job;
     job.sources = { upper, lower };
     job.target = lower;
@@ -448,7 +542,7 @@ QString flatten(Document &doc, const Progress &progress)
 {
     std::vector<Layer *> drawing;
     for (Layer *l : doc.scene().layersInOrder())
-        if (l->isDrawingLayer() && !l->selectionStore)
+        if (candidate(*l))
             drawing.push_back(l);
     if (drawing.empty())
         return tr("There are no drawing layers to flatten.");
@@ -458,9 +552,7 @@ QString flatten(Document &doc, const Progress &progress)
     job.newParent = doc.scene().root->uid;
     job.newIndex = 0;
     job.newName = tr("Flattened");
-    for (const auto &c : doc.scene().root->children) // Children go with their group
-        if (!c->selectionStore)
-            job.remove.push_back(c.get());
+    collectRemovable(*doc.scene().root, job.remove);
     job.text = tr("Flatten Image");
     return run(doc, job, progress);
 }

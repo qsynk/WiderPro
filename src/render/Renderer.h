@@ -42,7 +42,7 @@ public:
         bool output = false;
         bool includeRoughs = false;
         // Output renders leave director correction layers out (G182) unless set.
-        bool includeCorrections = false;
+        bool includeCorrections = Scene::includeCorrectionsInOutput();
         // Render the layer even when it is hidden (matte layers are usually hidden).
         bool ignoreVisibility = false;
         // Optional filter: return false to skip a drawing layer.

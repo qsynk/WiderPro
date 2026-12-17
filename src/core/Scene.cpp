@@ -3,6 +3,8 @@
 #include <QCoreApplication>
 #include <QSet>
 
+#include <atomic>
+
 #include <cmath>
 
 namespace wp {
@@ -100,7 +102,30 @@ QVector<Layer *> Scene::drawingLayers() const
 {
     QVector<Layer *> out;
     for (Layer *l : layersInOrder())
-        if (l->isDrawingLayer())
+        if (l->isDrawingLayer() && !l->selectionStore)
+            out.push_back(l);
+    return out;
+}
+
+namespace {
+std::atomic<bool> g_includeCorrections { false };
+}
+
+bool Scene::includeCorrectionsInOutput()
+{
+    return g_includeCorrections.load();
+}
+
+void Scene::setIncludeCorrectionsInOutput(bool on)
+{
+    g_includeCorrections.store(on);
+}
+
+QVector<Layer *> Scene::outputDrawingLayers() const
+{
+    QVector<Layer *> out;
+    for (Layer *l : drawingLayers())
+        if (!l->correction || includeCorrectionsInOutput())
             out.push_back(l);
     return out;
 }

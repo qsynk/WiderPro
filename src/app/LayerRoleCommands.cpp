@@ -48,7 +48,10 @@ void runMerge(const AppContext &c, const std::function<QString(const wp::merge::
     auto dlg = std::make_unique<QProgressDialog>(
         QObject::tr("Merging layers..."), QObject::tr("Cancel"), 0, 100, c.window);
     dlg->setWindowModality(Qt::WindowModal);
-    dlg->setMinimumDuration(500);
+    // Modal from the first moment (no input window in which the layers could be
+    // edited or the document replaced); the merge also stops if the document changes.
+    dlg->setMinimumDuration(0);
+    dlg->show();
     QProgressDialog *d = dlg.get();
     const QString error = fn([d](int done, int total) {
         d->setMaximum(std::max(1, total));
@@ -228,6 +231,13 @@ void filterByAuthor(const AppContext &c)
 
 WP_REGISTER_COMMAND({ "layer.newCorrection", QT_TRANSLATE_NOOP("wp::Commands", "New Correction Layer..."),
     "Layer/Corrections", 650, {}, newCorrection, [](const AppContext &c) { return c.doc != nullptr; } })
+
+WP_REGISTER_COMMAND({ "layer.includeCorrectionsInOutput",
+    QT_TRANSLATE_NOOP("wp::Commands", "Include Corrections in Output"), "Layer/Corrections", 654, {},
+    [](const AppContext &) {
+        wp::Scene::setIncludeCorrectionsInOutput(!wp::Scene::includeCorrectionsInOutput());
+    },
+    {}, [](const AppContext &) { return wp::Scene::includeCorrectionsInOutput(); } })
 
 WP_REGISTER_COMMAND({ "layer.showCorrections", QT_TRANSLATE_NOOP("wp::Commands", "Show All Corrections"),
     "Layer/Corrections", 651, {}, [](const AppContext &c) { wp::corrections::setVisible(*c.doc, true); },

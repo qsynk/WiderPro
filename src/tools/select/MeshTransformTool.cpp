@@ -212,9 +212,12 @@ bool MeshTransformTool::commit()
         return false;
     m_editing = false;
     m_point = -1;
-    if (m_grid.isIdentity() || !meshwarp::apply(m_edit, m_origArt, m_grid, m_sampling, 1)) {
+    const bool identity = m_grid.isIdentity();
+    if (identity || !meshwarp::apply(m_edit, m_origArt, m_grid, m_sampling, 1)) {
         m_edit.cancel();
         refreshGrid();
+        if (!identity)
+            showMessage(tr("The warped art would be too large; move the points less far."));
         return false;
     }
     m_edit.commit(tr("Mesh Transformation"));
