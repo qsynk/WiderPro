@@ -2,6 +2,7 @@
 
 #include "canvas/CanvasView.h"
 #include "geom/StrokeGeometry.h"
+#include "geom/VectorMagnet.h"
 #include "guides/GuideMath.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
@@ -72,6 +73,10 @@ QVariantMap PencilTool::toVariant() const
     m[QStringLiteral("traceLine")] = m_settings.traceLine;
     m[QStringLiteral("stayInside")] = m_settings.stayInside;
     m[QStringLiteral("stayInsideRefer")] = m_settings.stayInsideRefer;
+    m[QStringLiteral("snapEnds")] = m_settings.snapEnds;
+    m[QStringLiteral("snapRadius")] = m_settings.snapRadius;
+    m[QStringLiteral("postCorrection")] = m_settings.postCorrection;
+    m[QStringLiteral("postStrength")] = m_settings.postStrength;
     return m;
 }
 
@@ -94,6 +99,10 @@ void PencilTool::fromVariant(const QVariantMap &m)
     s.traceLine = std::clamp(m.value(QStringLiteral("traceLine"), s.traceLine).toInt(), 0, 3);
     s.stayInside = m.value(QStringLiteral("stayInside"), s.stayInside).toBool();
     s.stayInsideRefer = std::clamp(m.value(QStringLiteral("stayInsideRefer"), s.stayInsideRefer).toInt(), 0, 1);
+    s.snapEnds = m.value(QStringLiteral("snapEnds"), s.snapEnds).toBool();
+    s.snapRadius = std::clamp(m.value(QStringLiteral("snapRadius"), s.snapRadius).toDouble(), 1.0, 60.0);
+    s.postCorrection = m.value(QStringLiteral("postCorrection"), s.postCorrection).toBool();
+    s.postStrength = std::clamp(m.value(QStringLiteral("postStrength"), s.postStrength).toDouble(), 0.0, 1.0);
 }
 
 ColorId PencilTool::strokeColor() const
@@ -398,6 +407,16 @@ void PencilTool::finishVector()
         local = geom::smoothPoints(local, m_settings.smoothing, 2);
         local = geom::simplifyPoints(local, 0.15 / std::max(0.05, m_edit.stageScale()));
     }
+    {
+        geom::MagnetSettings magnet;
+        magnet.snapEnds = m_settings.snapEnds;
+        magnet.snapRadius = m_settings.snapRadius;
+        magnet.postCorrection = m_settings.postCorrection && !straight;
+        magnet.correctionStrength = m_settings.postStrength;
+        if (magnet.snapEnds || magnet.postCorrection)
+            geom::applyMagnet(local, m_edit.art().strokes, magnet,
+                canvas() ? std::max(1e-6, canvas()->viewScale()) : 1.0, m_edit.stageScale());
+    }
 
     ArtContent &art = m_edit.art();
     const QVector<QTransform> mirrors = guides::symmetryTransforms(document()->scene().guides);
@@ -512,6 +531,20 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
     f->addSlider(
         tr("Smooth stroke"), 0, 100, m_settings.smoothing * 100, 0,
         [this](double v) { m_settings.smoothing = v / 100.0; notifyOptions(); }, tr(" %"));
+    f->addSection(tr("Vector magnet"));
+    f->addCheck(tr("Snap ends to lines"), m_settings.snapEnds,
+        [this](bool v) { m_settings.snapEnds = v; notifyOptions(); },
+        tr("Vector art: the start and end of the stroke snap to the nearest point of nearby "
+           "strokes of the same art layer."));
+    f->addSlider(
+        tr("Snap radius"), 1, 60, m_settings.snapRadius, 0,
+        [this](double v) { m_settings.snapRadius = v; notifyOptions(); }, tr(" px"));
+    f->addCheck(tr("Post correction"), m_settings.postCorrection,
+        [this](bool v) { m_settings.postCorrection = v; notifyOptions(); },
+        tr("Vector art: simplify and smooth the finished stroke."));
+    f->addSlider(
+        tr("Correction strength"), 0, 100, m_settings.postStrength * 100, 0,
+        [this](double v) { m_settings.postStrength = v / 100.0; notifyOptions(); }, tr(" %"));
     f->addSection(tr("Colour trace"));
     f->addCombo(tr("Trace line"),
         { tr("Off"), tr("Red (highlight)"), tr("Blue (shadow)"), tr("Green (secondary)") },
@@ -579,6 +612,21 @@ QWidget *PencilTool::createOptionsBar(QWidget *parent)
         h->addWidget(makeBarCombo(tr("Lines from"), { tr("Reference"), tr("Other layers") },
             m_settings.stayInsideRefer,
             [this](int i) { m_settings.stayInsideRefer = i; notifyOptions(); }, nullptr, w));
+    }
+    h->addWidget(makeBarSeparator(w));
+    {
+        auto *snap = makeBarButton(QStringLiteral("tools/close-gap"),
+            tr("Snap ends to lines (vector magnet)"), true, w);
+        snap->setChecked(m_settings.snapEnds);
+        connect(snap, &QToolButton::toggled, this,
+            [this](bool on) { m_settings.snapEnds = on; notifyOptions(); });
+        h->addWidget(snap);
+        auto *post = makeBarButton(QStringLiteral("tools/smooth-editor"),
+            tr("Post correction (simplify and smooth)"), true, w);
+        post->setChecked(m_settings.postCorrection);
+        connect(post, &QToolButton::toggled, this,
+            [this](bool on) { m_settings.postCorrection = on; notifyOptions(); });
+        h->addWidget(post);
     }
     h->addWidget(makeBarSeparator(w));
     h->addWidget(makeBarCombo(

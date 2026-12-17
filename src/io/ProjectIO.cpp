@@ -441,6 +441,16 @@ QJsonObject layerToJson(const Layer &l)
         o["reference"] = true;
     if (l.draft)
         o["draft"] = true;
+    if (l.selectionStore)
+        o["selectionStore"] = true;
+    if (l.selectionOutside)
+        o["selectionOutside"] = true;
+    if (l.correction) {
+        const CorrectionInfo &c = *l.correction;
+        o["correction"] = QJsonObject { { "role", int(c.role) }, { "customRole", c.customRole },
+            { "author", c.author }, { "color", colorToString(c.color) },
+            { "date", c.date.isValid() ? c.date.toString(Qt::ISODate) : QString() } };
+    }
     if (l.mask)
         o["mask"] = QJsonObject { { "art", artToJson(l.mask->art) },
             { "enabled", l.mask->enabled }, { "linked", l.mask->linked },
@@ -530,6 +540,21 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
     l->lockAlpha = o.value("lockAlpha").toBool(false);
     l->reference = o.value("reference").toBool(false);
     l->draft = o.value("draft").toBool(false);
+    l->selectionStore = o.value("selectionStore").toBool(false);
+    l->selectionOutside = o.value("selectionOutside").toBool(false);
+    if (o.contains("correction")) {
+        const QJsonObject co = o.value("correction").toObject();
+        CorrectionInfo c;
+        c.role = CorrectionInfo::Role(std::clamp(
+            co.value("role").toInt(), 0, int(CorrectionInfo::Role::Custom)));
+        c.customRole = co.value("customRole").toString().left(200);
+        c.author = co.value("author").toString().left(200);
+        const QColor col = colorFromString(co.value("color").toString());
+        if (col.isValid())
+            c.color = col;
+        c.date = QDate::fromString(co.value("date").toString(), Qt::ISODate);
+        l->correction = c;
+    }
     if (o.contains("mask")) {
         const QJsonObject mo = o.value("mask").toObject();
         LayerMask m;

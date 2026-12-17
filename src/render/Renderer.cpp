@@ -504,7 +504,8 @@ namespace {
 
     bool skippedInOutput(const Layer &l, const Renderer::Options &o)
     {
-        return o.output && l.draft;
+        // Selection stores never draw; drafts and director corrections stay out of output.
+        return l.selectionStore || (o.output && (l.draft || (l.correction && !o.includeCorrections)));
     }
 
     double focusFactor(const Layer &l, const Renderer::Options &o)
@@ -594,6 +595,8 @@ QImage Renderer::renderIsolated(
             lp.setTransform(layerToDevice);
             DrawingStyle style;
             style.showInvisible = options.showInvisible;
+            if (layer.correction && !options.output)
+                style.tint = layer.correction->color;
             ColorOverrideMap overrides;
             if (options.applyEffects) {
                 overrides = ColorOverrideMap::of(layer, scene.palettes);
@@ -902,6 +905,8 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     if (!needsOffscreen || !canComposite(p.device())) {
         DrawingStyle style;
         style.showInvisible = options.showInvisible;
+        if (layer.correction && !options.output)
+            style.tint = layer.correction->color;
         ColorOverrideMap overrides;
         if (options.applyEffects) {
             overrides = ColorOverrideMap::of(layer, scene.palettes);
@@ -1023,7 +1028,7 @@ namespace {
     {
         if (!layer.visible)
             return true;
-        if (options.output && layer.draft)
+        if (layer.selectionStore || (options.output && (layer.draft || (layer.correction && !options.includeCorrections))))
             return true; // Not drawn
         // Masks and clip groups composite through offscreen images.
         if (layer.hasActiveMask() || layer.clipToBelow || layer.isClipBase())

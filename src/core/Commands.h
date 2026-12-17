@@ -81,6 +81,9 @@ struct LayerProps {
     bool lockAlpha = false;
     bool reference = false;
     bool draft = false;
+    bool selectionStore = false;
+    bool selectionOutside = false;
+    std::optional<CorrectionInfo> correction;
 
     static LayerProps from(const Layer &l);
     void applyTo(Layer &l) const;

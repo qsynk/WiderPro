@@ -24,6 +24,10 @@ public:
         bool drawBehind = false; // New vector strokes go under existing art
         bool stayInside = false; // Bitmap: do not paint outside the closed area under the stroke start
         int stayInsideRefer = 0; // stayinside::Refer: reference layers / all other visible layers
+        bool snapEnds = false; // Vector: stroke ends snap to nearby lines (G20)
+        double snapRadius = 10.0; // Screen pixels
+        bool postCorrection = false; // Vector: simplify and smooth the finished stroke
+        double postStrength = 0.5;
     };
 
     BrushTool();

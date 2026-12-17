@@ -29,6 +29,10 @@ public:
         bool drawBehind = false;
         bool stayInside = false; // Bitmap: do not paint outside the closed area under the stroke start
         int stayInsideRefer = 0; // stayinside::Refer
+        bool snapEnds = false; // Vector: stroke ends snap to nearby lines (G20)
+        double snapRadius = 10.0; // Screen pixels
+        bool postCorrection = false; // Vector: simplify and smooth the finished stroke
+        double postStrength = 0.5;
         int traceLine = 0; // 0 off, 1 red (highlight), 2 blue (shadow), 3 green (secondary)
     };
 

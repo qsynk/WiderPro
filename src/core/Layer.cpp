@@ -495,6 +495,9 @@ std::unique_ptr<Layer> cloneTree(const Layer &src, bool newUids, QHash<Uid, Uid>
     c->lockAlpha = src.lockAlpha;
     c->reference = src.reference;
     c->draft = src.draft;
+    c->selectionStore = src.selectionStore;
+    c->selectionOutside = src.selectionOutside;
+    c->correction = src.correction;
     c->drawings = src.drawings;
     c->exposure = src.exposure;
     c->subLayers = src.subLayers;
@@ -545,6 +548,26 @@ SubLayerDef *Layer::subLayer(Uid id)
         if (d.uid == id)
             return &d;
     return nullptr;
+}
+
+QString CorrectionInfo::roleName(Role r)
+{
+    switch (r) {
+    case Role::AnimationDirector:
+        return QCoreApplication::translate("wp", "Animation Director");
+    case Role::EpisodeDirector:
+        return QCoreApplication::translate("wp", "Episode Director");
+    case Role::ChiefAnimator:
+        return QCoreApplication::translate("wp", "Chief Animator");
+    case Role::Custom:
+        return QCoreApplication::translate("wp", "Custom");
+    }
+    return {};
+}
+
+QString CorrectionInfo::roleLabel() const
+{
+    return role == Role::Custom && !customRole.isEmpty() ? customRole : roleName(role);
 }
 
 QString SubLayerDef::roleName(Role r)
