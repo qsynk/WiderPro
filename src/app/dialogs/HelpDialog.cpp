@@ -101,6 +101,34 @@ QString HelpDialog::buildHtml()
                    "drawings after the fact."),
                 tr("Shape tools (line, rectangle, ellipse, polyline) draw clean geometry.")));
 
+    html += section(tr("Brushes panel"),
+        QStringLiteral("<p>%1</p>")
+            .arg(tr("The <b>Brushes</b> panel (left of the canvas) lists the presets of the "
+                    "current tool as a row of group buttons and a list with a stroke preview. "
+                    "Click a preset to use it; double-click to edit its tip, spacing, pressure "
+                    "and texture settings.")));
+
+    html += section(tr("Navigator"),
+        QStringLiteral("<p>%1</p>")
+            .arg(tr("The <b>Navigator</b> shows the whole canvas with a frame for the visible "
+                    "part. Click or drag in it to move the view, and use its sliders and "
+                    "buttons to zoom, rotate, reset the rotation and flip the view.")));
+
+    html += section(tr("Selection"),
+        QStringLiteral("<p>%1</p>")
+            .arg(tr("The <b>Selection</b> menu works on the selection area: select all, deselect, "
+                    "invert, grow, shrink and feather it, or build it from a layer's pixels "
+                    "(replace, add, subtract or intersect). Bitmap tools only paint inside the "
+                    "selection. <b>Convert Selection to Layer Mask</b> turns it into a mask.")));
+
+    html += section(tr("Layer masks and clipping"),
+        QStringLiteral("<p>%1</p>")
+            .arg(tr("<b>Layer > Mask > Add Layer Mask (Reveal All)</b> or <b>(Hide All)</b> hides parts of a "
+                    "layer without erasing it. While the mask is being edited, the brush "
+                    "reveals and the eraser hides. A mask can be disabled, inverted, unlinked "
+                    "from the layer's movement or deleted. <b>Clip to Layer Below</b> limits a "
+                    "layer to the pixels of the layer under it.")));
+
     html += section(tr("Ink and paint"),
         QStringLiteral("<p>%1</p>")
             .arg(tr("Strokes and fills store palette colour ids, not RGB. Change a swatch and "

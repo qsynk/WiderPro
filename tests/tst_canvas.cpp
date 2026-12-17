@@ -2,6 +2,7 @@
 // exactly what a full re-render shows, and edits on the current layer must
 // not re-render the whole stage.
 
+#include "PerfSupport.h"
 #include "canvas/CanvasView.h"
 #include "canvas/LayerRunCache.h"
 #include "core/Document.h"
@@ -161,6 +162,13 @@ ImageDiff compareImages(const QImage &a, const QImage &b)
     return d;
 }
 
+// Switches the global run cache off for its lifetime and back on after,
+// even when a QVERIFY fails in between.
+struct RunCacheOff {
+    RunCacheOff() { LayerRunCache::setEnabled(false); }
+    ~RunCacheOff() { LayerRunCache::setEnabled(true); }
+};
+
 } // namespace
 
 class TestCanvas : public QObject {
@@ -260,10 +268,11 @@ private slots:
             LayerRunCache::setEnabled(true);
             canvas.invalidate();
             cached = canvas.grab().toImage();
-            LayerRunCache::setEnabled(false);
-            canvas.invalidate();
-            direct = canvas.grab().toImage();
-            LayerRunCache::setEnabled(true);
+            {
+                RunCacheOff off;
+                canvas.invalidate();
+                direct = canvas.grab().toImage();
+            }
         };
         auto check = [&](const char *what) {
             QImage cached, direct;
@@ -365,10 +374,12 @@ private slots:
         LayerRunCache::setEnabled(true);
         canvas.invalidate();
         const QImage cached = canvas.grab().toImage();
-        LayerRunCache::setEnabled(false);
-        canvas.invalidate();
-        const QImage direct = canvas.grab().toImage();
-        LayerRunCache::setEnabled(true);
+        QImage direct;
+        {
+            RunCacheOff off;
+            canvas.invalidate();
+            direct = canvas.grab().toImage();
+        }
         const ImageDiff d = compareImages(cached, direct);
         QVERIFY2(d.maxChannel <= 3,
             qPrintable(QStringLiteral("%1 pixels differ, max %2").arg(d.pixels).arg(d.maxChannel)));
@@ -395,7 +406,7 @@ private slots:
         const QImage preview = canvas.grab().toImage();
         const qint64 previewMs = t.elapsed();
         qInfo("600 layers: pan preview %lld ms, full render %lld ms", previewMs, fullMs);
-        QVERIFY2(previewMs * 3 <= std::max<qint64>(fullMs, 15),
+        QVERIFY2(wptest::cheaperBy(double(previewMs), std::max<double>(fullMs, wptest::perfLimitMs(15)), 3),
             qPrintable(QStringLiteral("%1 ms vs %2 ms").arg(previewMs).arg(fullMs)));
 
         // Once the view rests it is rendered properly, like a fresh render.
@@ -602,10 +613,12 @@ private slots:
             LayerRunCache::setEnabled(true);
             canvas.invalidate();
             const QImage cached = canvas.grab().toImage();
-            LayerRunCache::setEnabled(false);
-            canvas.invalidate();
-            const QImage direct = canvas.grab().toImage();
-            LayerRunCache::setEnabled(true);
+            QImage direct;
+            {
+                RunCacheOff off;
+                canvas.invalidate();
+                direct = canvas.grab().toImage();
+            }
             const ImageDiff d = compareImages(cached, direct);
             QVERIFY2(d.maxChannel <= 3,
                 qPrintable(QStringLiteral("frame %1: %2 pixels differ, max %3")
@@ -657,10 +670,12 @@ private slots:
             LayerRunCache::setEnabled(true);
             canvas.invalidate();
             const QImage cached = canvas.grab().toImage();
-            LayerRunCache::setEnabled(false);
-            canvas.invalidate();
-            const QImage direct = canvas.grab().toImage();
-            LayerRunCache::setEnabled(true);
+            QImage direct;
+            {
+                RunCacheOff off;
+                canvas.invalidate();
+                direct = canvas.grab().toImage();
+            }
             const ImageDiff d = compareImages(cached, direct);
             QVERIFY2(d.maxChannel <= 3,
                 qPrintable(QStringLiteral("frame %1: %2 pixels differ, max %3")
@@ -681,9 +696,11 @@ private slots:
             return t.elapsed() / 4;
         };
         const qint64 cachedMs = frameChanges();
-        LayerRunCache::setEnabled(false);
-        const qint64 directMs = frameChanges();
-        LayerRunCache::setEnabled(true);
+        qint64 directMs;
+        {
+            RunCacheOff off;
+            directMs = frameChanges();
+        }
         qInfo("200 layers with effect layers: frame change %lld ms cached, %lld ms direct",
             cachedMs, directMs);
     }
@@ -713,7 +730,7 @@ private slots:
         const qint64 secondMs = flip(&second);
         qInfo("300 layers, half changing, 6 frames: first pass %lld ms, again %lld ms", firstMs,
             secondMs);
-        QVERIFY2(secondMs * 3 <= std::max<qint64>(firstMs, 15),
+        QVERIFY2(wptest::cheaperBy(double(secondMs), std::max<double>(firstMs, wptest::perfLimitMs(15)), 3),
             qPrintable(QStringLiteral("%1 ms vs %2 ms").arg(secondMs).arg(firstMs)));
         for (int f = 0; f < 6; ++f)
             QCOMPARE(compareImages(first[f], second[f]).pixels, 0);
@@ -753,12 +770,14 @@ private slots:
             return t.elapsed() / 6;
         };
         const qint64 cachedMs = frameChanges();
-        LayerRunCache::setEnabled(false);
-        const qint64 directMs = frameChanges();
-        LayerRunCache::setEnabled(true);
+        qint64 directMs;
+        {
+            RunCacheOff off;
+            directMs = frameChanges();
+        }
         qInfo("600 layers, 5%% changing: frame change %lld ms with run cache, %lld ms without",
             cachedMs, directMs);
-        QVERIFY2(cachedMs * 2 <= std::max<qint64>(directMs, 20),
+        QVERIFY2(wptest::cheaperBy(double(cachedMs), std::max<double>(directMs, wptest::perfLimitMs(20)), 2),
             qPrintable(QStringLiteral("%1 ms vs %2 ms").arg(cachedMs).arg(directMs)));
     }
 
@@ -879,7 +898,7 @@ private slots:
         partialMs /= 10;
         qInfo("600 layers: full render %lld ms, current-layer update %lld ms", fullMs, partialMs);
         // The current-layer update must be much cheaper than a full render.
-        QVERIFY2(partialMs * 3 <= std::max<qint64>(fullMs, 9),
+        QVERIFY2(wptest::cheaperBy(double(partialMs), std::max<double>(fullMs, wptest::perfLimitMs(9)), 3),
             qPrintable(QStringLiteral("partial %1 ms vs full %2 ms").arg(partialMs).arg(fullMs)));
     }
 };

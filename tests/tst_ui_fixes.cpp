@@ -10,6 +10,7 @@
 #include "widgets/colour/SwatchView.h"
 
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QListWidget>
 #include <QMenuBar>
@@ -18,6 +19,7 @@
 #include <QTest>
 #include <QToolButton>
 #include <QUndoStack>
+#include <memory>
 
 using namespace wp;
 
@@ -34,10 +36,14 @@ bool overrideAccepted(QWidget *w, int key, Qt::KeyboardModifiers mods)
 class TstUiFixes : public QObject {
     Q_OBJECT
 
+private:
+    std::unique_ptr<QTemporaryDir> m_settingsDir; // Freed with the test object
+
 private slots:
     void initTestCase()
     {
-        auto *dir = new QTemporaryDir; // lives for the whole run
+        m_settingsDir.reset(new QTemporaryDir);
+        auto *dir = m_settingsDir.get();
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir->path());
     }
 
@@ -99,8 +105,13 @@ private slots:
         const int f0 = doc.currentFrame();
         QVERIFY(f0 > 3);
         pb.setSpeed(4.0);
+        QElapsedTimer waited;
+        waited.start();
         QTest::qWait(60);
-        QVERIFY2(doc.currentFrame() < f0 + 25, qPrintable(QString::number(doc.currentFrame())));
+        // Frames that may legitimately pass at 4x in the time actually waited
+        // (qWait can overshoot a lot on a loaded machine), plus the old margin.
+        const int allowed = int(waited.elapsed() * 24.0 * 4.0 / 1000.0) + 25;
+        QVERIFY2(doc.currentFrame() < f0 + allowed, qPrintable(QString::number(doc.currentFrame())));
         QVERIFY(doc.currentFrame() >= f0);
         pb.stop();
     }
