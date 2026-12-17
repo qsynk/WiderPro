@@ -454,6 +454,8 @@ bool AutoActionStore::isRecordableCommand(const QString &commandId)
     static const QStringList kExcluded = {
         QStringLiteral("edit.undo"),
         QStringLiteral("edit.redo"),
+        QStringLiteral("timeline.manage"),
+        QStringLiteral("file.saveIncremental"),
         QStringLiteral("file.new"),
         QStringLiteral("file.open"),
         QStringLiteral("file.save"),
@@ -575,12 +577,23 @@ int AutoActionStore::play(const AutoAction &action, const AppContext &ctx, QStri
         return nullptr;
     };
 
-    if (ctx.doc)
-        ctx.doc->beginMacro(tr("Auto Action: %1").arg(action.name));
+    bool started = false;
+    const auto start = [&] {
+        if (ctx.doc && !started) {
+            ctx.doc->beginMacro(tr("Auto Action: %1").arg(action.name));
+            started = true;
+        }
+    };
 
     for (const AutoActionStep &step : action.steps) {
         if (!step.enabled)
             continue;
+        // Imported JSON and manually added steps bypass the recorder.
+        if (!isRecordableCommand(step.commandId)) {
+            if (errors)
+                *errors << tr("Skipped excluded command %1.").arg(step.commandId);
+            continue;
+        }
         if (const CommandInfo *cmd = findCommand(step.commandId)) {
             if (cmd->enabled && !cmd->enabled(ctx)) {
                 if (errors)
@@ -589,6 +602,7 @@ int AutoActionStore::play(const AutoAction &action, const AppContext &ctx, QStri
                 continue;
             }
             if (cmd->run) {
+                start();
                 cmd->run(ctx);
                 ++executed;
             }
@@ -596,6 +610,7 @@ int AutoActionStore::play(const AutoAction &action, const AppContext &ctx, QStri
         }
         if (QAction *a = ActionManager::instance()->action(step.commandId)) {
             if (a->isEnabled()) {
+                start();
                 a->trigger();
                 ++executed;
             } else if (errors) {
@@ -608,7 +623,7 @@ int AutoActionStore::play(const AutoAction &action, const AppContext &ctx, QStri
             *errors << tr("Command \"%1\" was not found.").arg(step.commandId);
     }
 
-    if (ctx.doc)
+    if (started)
         ctx.doc->endMacro();
     if (auto *mw = qobject_cast<MainWindow *>(ctx.window))
         mw->updateAllMenuStates();

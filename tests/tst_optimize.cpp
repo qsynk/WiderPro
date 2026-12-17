@@ -46,6 +46,17 @@ class TstOptimize : public QObject {
     Q_OBJECT
 
 private slots:
+    void preservesModifiersAndReferences()
+    {
+        const auto a = makeVectorDrawing("a", 1);
+        auto b = a;
+        b.layer(ArtLayer::Line).strokes.first().modifiers.thickness = 2;
+        QVERIFY(!drawingsAreIdentical(a, b));
+        b = a;
+        b.references.append(CelReference { "ref", QImage(2, 2, QImage::Format_RGB32) });
+        QVERIFY(!drawingsAreIdentical(a, b));
+    }
+
     void removesUnusedAndMergesDuplicateSwatchesWithRemap()
     {
         Document doc;

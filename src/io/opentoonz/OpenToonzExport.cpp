@@ -121,7 +121,7 @@ QString io::exportOpenToonz(
         for (int f = 0; f < s.frameCount; ++f) {
             if (progress && !progress((id - 1) * s.frameCount + f, total))
                 return QObject::tr("Cancelled");
-            const bool drawing = l->drawingAt(f);
+            const bool drawing = l->drawingAt(l->sourceFrame(f));
             // Explicit transparent exposures preserve gaps in readers with
             // implicit holds, and also preserve the last row of the scene.
             QImage img(s.width, s.height, QImage::Format_ARGB32_Premultiplied);

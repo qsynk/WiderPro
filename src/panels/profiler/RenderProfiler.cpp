@@ -96,7 +96,7 @@ FrameProfile profileFrame(const Scene &scene, int frame, double scale)
         lp.blocksParallelBands = layerBlocksParallelBands(*layer);
 
         if (layer->isDrawingLayer()) {
-            if (const Drawing *d = layer->drawingAt(frame)) {
+            if (const Drawing *d = layer->drawingAt(layer->sourceFrame(frame))) {
                 for (int i = 0; i < kArtLayerCount; ++i)
                     countArtComplexity(d->art[i], &lp.strokes, &lp.fills, &lp.bitmapPixels);
                 for (const auto &[subUid, art] : d->subArt) {

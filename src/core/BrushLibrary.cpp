@@ -1,4 +1,5 @@
 #include "core/BrushLibrary.h"
+#include "io/brushes/SutReader.h"
 #include "io/brushes/AbrReader.h"
 
 #include <QCoreApplication>
@@ -397,15 +398,18 @@ bool BrushLibrary::exportPreset(const QString &id, const QString &path, QString 
 
 QStringList BrushLibrary::importFilters()
 {
-    return { QCoreApplication::translate("wp::Brush", "Brushes (*.wpbrush *.abr *.png *.jpg *.jpeg *.bmp *.tif *.tiff)"),
+    return { QCoreApplication::translate("wp::Brush", "Brushes (*.wpbrush *.abr *.sut *.sutg *.png *.jpg *.jpeg *.bmp *.tif *.tiff)"),
         QCoreApplication::translate("wp::Brush", "WiderPro brush (*.wpbrush)"),
         QCoreApplication::translate("wp::Brush", "Photoshop brushes (*.abr)"),
+        QCoreApplication::translate("wp::Brush", "Clip Studio brushes (*.sut *.sutg)"),
         QCoreApplication::translate("wp::Brush", "Image as brush tip (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)") };
 }
 
 QStringList BrushLibrary::importFile(const QString &path, QString *error)
 {
     const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix == QLatin1String("sut") || suffix == QLatin1String("sutg"))
+        return importSutFile(path, this, nullptr, error);
     if (suffix == QLatin1String("wpbrush")) {
         QFile f(path);
         if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024 * 1024) {

@@ -59,6 +59,11 @@ private slots:
         QVERIFY(!io::exportSvg(s, 0, tmp.path()).isEmpty());
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), bytes);
+        file.close();
+        l->exposure.last().clear();
+        l->playback.mode = CelPlayback::Mode::Reverse;
+        QVERIFY(!io::exportSvg(s, 0, path).isEmpty());
+        QVERIFY(io::exportSvg(s, s.frameCount - 1, path).isEmpty());
     }
 };
 QTEST_MAIN(SvgTest)

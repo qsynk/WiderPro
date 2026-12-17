@@ -46,6 +46,14 @@ namespace {
 
     bool strokesEqual(const VectorStroke &a, const VectorStroke &b)
     {
+        const auto &x = a.modifiers;
+        const auto &y = b.modifiers;
+        // Animated strokes restart at exposure boundaries. Combining two
+        // identical adjacent cels could change their build or boil timing.
+        if (x.animated() || y.animated() || x.buildFrames != y.buildFrames || x.boil != y.boil
+            || x.boilStep != y.boilStep || x.thickness != y.thickness || x.dash != y.dash
+            || x.gap != y.gap)
+            return false;
         if (a.type != b.type || a.color != b.color || !near(a.width, b.width)
             || !near(a.minWidth, b.minWidth) || a.closed != b.closed || a.smooth != b.smooth
             || a.cap != b.cap || a.join != b.join || !near(a.opacity, b.opacity)
@@ -334,11 +342,18 @@ namespace {
                     }
                 }
 
+                // Chart anchors remain meaningful even outside the current exposures.
+                QSet<QString> anchors;
+                for (const auto &chart : layer->charts) {
+                    anchors.insert(chart.fromDrawing);
+                    anchors.insert(chart.toDrawing);
+                }
+
                 // Step A: Unused drawings (never exposed on the layer's timeline).
                 QSet<QString> removedNames;
                 if (options.removeUnusedDrawings) {
                     for (const QString &name : layer->drawingNames()) {
-                        if (!exposed.contains(name)) {
+                        if (!exposed.contains(name) && !anchors.contains(name)) {
                             lp.unusedDeletes.push_back(name);
                             removedNames.insert(name);
                         }
@@ -358,6 +373,8 @@ namespace {
 
                     QVector<QString> kept;
                     for (const QString &name : candidates) {
+                        if (anchors.contains(name))
+                            continue;
                         const Drawing &d = layer->drawings.at(name);
                         QString canonical;
                         for (const QString &k : kept) {
@@ -413,6 +430,15 @@ namespace {
 
 bool drawingsAreIdentical(const Drawing &a, const Drawing &b)
 {
+    if (a.references.size() != b.references.size())
+        return false;
+    for (int i = 0; i < a.references.size(); ++i) {
+        const auto &x = a.references[i];
+        const auto &y = b.references[i];
+        if (x.label != y.label || x.visible != y.visible || x.opacity != y.opacity
+            || x.image != y.image)
+            return false;
+    }
     if (a.mark != b.mark || a.retake != b.retake || a.retakeRound != b.retakeRound
         || !nearPt(a.pivot, b.pivot))
         return false;

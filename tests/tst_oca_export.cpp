@@ -1,5 +1,7 @@
 #include "core/Document.h"
 #include "io/oca/OcaExport.h"
+#include "io/oca/OcaImport.h"
+#include "render/Renderer.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -55,6 +57,26 @@ private slots:
         QCOMPARE(img.pixelColor(41, 21).alpha(), 0);
         if (qEnvironmentVariableIsSet("WP_DUMP_DIR"))
             QVERIFY(io::exportOca(s, qEnvironmentVariable("WP_DUMP_DIR") + "/Shot.oca").isEmpty());
+        // Re-import the exported package through the independent import command.
+        io::OcaImport imported;
+        err = io::readOca(file.fileName(), imported);
+        QVERIFY2(err.isEmpty(), qPrintable(err));
+        QCOMPARE(imported.duration, 5);
+        QVERIFY(!imported.layers.empty());
+        auto *ink = imported.layers.front().get();
+        QCOMPARE(ink->name, l->name);
+        QVERIFY(!ink->visible);
+        QCOMPARE(ink->drawingAt(0), ink->drawingAt(1));
+        QVERIFY(!ink->drawingAt(2));
+        ink->visible = true;
+        Document restored;
+        QVERIFY(io::applyOca(restored, std::move(imported), false));
+        QCOMPARE(restored.scene().frameCount, 5);
+        const auto result = Renderer::renderFrame(restored.scene(), 4, 1., true);
+        QCOMPARE(result.pixelColor(51, 21), QColor(Qt::red));
+        QCOMPARE(result.pixelColor(41, 21).alpha(), 0);
+        restored.undoStack()->undo();
+        QCOMPARE(restored.scene().frameCount, 48);
         s.width = 0;
         QVERIFY(!io::exportOca(s, tmp.filePath("invalid")).isEmpty());
     }

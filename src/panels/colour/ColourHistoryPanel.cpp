@@ -256,6 +256,10 @@ ColourHistoryPanel::ColourHistoryPanel(const AppContext &ctx, QWidget *parent)
         });
     }
 
+    connect(Preferences::instance(), &Preferences::changed, this, [this](const QString &key) {
+        if (key == QLatin1String(kHistoryPrefKey))
+            loadFromPreferences();
+    });
     loadFromPreferences();
     updateHeader();
 }

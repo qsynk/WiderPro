@@ -105,7 +105,7 @@ QString io::exportOca(
         for (int f = 0; f < s.frameCount; ++f) {
             if (progress && !progress(stack.size() * s.frameCount + f, total))
                 return QObject::tr("Cancelled");
-            const auto *d = l->drawingAt(f);
+            const auto *d = l->drawingAt(l->sourceFrame(f));
             QImage image;
             if (d) {
                 image = QImage(s.width, s.height, QImage::Format_ARGB32_Premultiplied);
@@ -119,7 +119,7 @@ QString io::exportOca(
             }
             // A held drawing may move. Only combine consecutive identical frames
             // of the same exposure after applying camera and animation channels.
-            if (f && l->drawingAt(f - 1) == d && previous == image) {
+            if (f && l->drawingAt(l->sourceFrame(f - 1)) == d && previous == image) {
                 auto run = frames.last().toObject();
                 run["duration"] = run["duration"].toInt() + 1;
                 frames[frames.size() - 1] = run;

@@ -15,6 +15,21 @@ class TstAutoActions : public QObject {
     Q_OBJECT
 
 private slots:
+    void excludedStepsCannotReplay()
+    {
+        Document doc;
+        AppContext ctx;
+        ctx.doc = &doc;
+        AutoActionStore store;
+        AutoAction action;
+        action.steps.append({ "edit.undo", "Undo", true });
+        action.steps.append({ "timeline.manage", "Manage", true });
+        QStringList errors;
+        QCOMPARE(store.play(action, ctx, &errors), 0);
+        QCOMPARE(errors.size(), 2);
+        QCOMPARE(doc.undoStack()->count(), 0);
+    }
+
     void recordAndReplaySingleUndoStep()
     {
         QTemporaryDir dir;

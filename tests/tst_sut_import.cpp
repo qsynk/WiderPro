@@ -453,6 +453,8 @@ private slots:
                     ++painted;
         QVERIFY2(painted > 200, "Imported .sut brush did not paint expected pixels");
 
+        QCOMPARE(BrushLibrary::instance()->importFile(sutPath, &err).size(), 1);
+        QVERIFY(BrushLibrary::importFilters().first().contains("*.sutg"));
         BrushLibrary::instance()->setUserFolder(prevFolder);
     }
 

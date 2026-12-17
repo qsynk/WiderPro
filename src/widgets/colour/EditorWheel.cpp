@@ -8,7 +8,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QSettings>
+#include "app/Preferences.h"
 
 #include <algorithm>
 #include <cmath>
@@ -272,14 +272,23 @@ ColourHistory::ColourHistory(QWidget *parent)
     setMinimumWidth(120);
     setAccessibleName(tr("Colour history"));
     setToolTip(tr("Recent colours. Click to reuse a colour or right-click to clear."));
-    const auto values = QSettings().value("colour/history").toStringList();
-    for (const auto &v : values) {
-        const QColor c(v);
-        if (c.isValid() && !m_colours.contains(c))
-            m_colours.append(c);
-        if (m_colours.size() == historyLimit)
-            break;
-    }
+    auto reload = [this] {
+        m_colours.clear();
+        const auto values = Preferences::instance()->value("colour/history").toStringList();
+        for (const auto &v : values) {
+            const QColor c(v);
+            if (c.isValid() && !m_colours.contains(c))
+                m_colours.append(c);
+            if (m_colours.size() == historyLimit)
+                break;
+        }
+        update();
+    };
+    connect(Preferences::instance(), &Preferences::changed, this, [reload](const QString &key) {
+        if (key == QLatin1String("colour/history"))
+            reload();
+    });
+    reload();
 }
 void ColourHistory::remember(QColor color)
 {
@@ -299,7 +308,14 @@ void ColourHistory::persist()
     QStringList values;
     for (const auto &c : std::as_const(m_colours))
         values << c.name(QColor::HexArgb);
-    QSettings().setValue("colour/history", values);
+    // The compact row only displays the first 20 entries of the dock's history.
+    if (!values.isEmpty()) {
+        const auto previous = Preferences::instance()->value("colour/history").toStringList();
+        for (const auto &entry : previous)
+            if (values.size() < 64 && !values.contains(entry))
+                values.append(entry);
+    }
+    Preferences::instance()->setValue("colour/history", values);
     update();
 }
 void ColourHistory::clear()

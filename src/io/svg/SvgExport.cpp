@@ -39,11 +39,13 @@ QString io::exportSvg(
         for (auto *p = l; p; p = p->parent)
             omit |= p->draft || p->selectionStore
                 || (p->correction && !Scene::includeCorrectionsInOutput());
-        auto *d = l->drawingAt(frame);
+        const int source = l->sourceFrame(frame);
+        auto *d = l->drawingAt(source);
         if (omit || !d || l->worldOpacity(frame) <= 0)
             continue;
         DrawingStyle style;
         style.skipBitmap = true;
+        style.frame = source;
         style.opacity = l->worldOpacity(frame);
         painter.setTransform(l->worldTransform(frame) * s.cameraToOutput(frame));
         Renderer::drawCel(painter, *l, *d, s.palettes, style, true);

@@ -1,4 +1,6 @@
 #include "core/BrushPreset.h"
+#include "panels/colour/ColourHistoryPanel.h"
+#include "panels/PanelRegistry.h"
 #include "io/ProjectIO.h"
 #include "render/Effects.h"
 #include "render/PaintMath.h"
@@ -46,6 +48,10 @@ private slots:
     void colourHistory()
     {
         ColourHistory a;
+        Document doc;
+        AppContext context;
+        context.doc = &doc;
+        ColourHistoryPanel panel(context);
         a.clear();
         a.remember(Qt::blue);
         const QColor swatch(30, 60, 110, 128);
@@ -59,7 +65,11 @@ private slots:
         QTest::mouseClick(&b, Qt::LeftButton, { }, QPoint(4, 5));
         QCOMPARE(chosen.size(), 1);
         QCOMPARE(chosen.first().first().value<QColor>(), QColor(Qt::blue));
+        QCOMPARE(panel.colors(), a.colours());
+        panel.recordColor(Qt::green);
+        QCOMPARE(b.colours().first(), QColor(Qt::green));
         b.clear();
+        QVERIFY(panel.colors().isEmpty());
         QVERIFY(ColourHistory().colours().isEmpty());
     }
     void wheel()
