@@ -86,6 +86,10 @@ struct EpisodeRenderSettings {
     ExportFormat format = ExportFormat::VideoMp4;
     double scale = 1.0;
     QString output;
+    // Optional: frame count and fps of every cut (parallel to the episode's cuts,
+    // e.g. from inspectCut). When complete and valid the render skips its own
+    // measuring pass and loads each cut only once.
+    QVector<EpisodeCutInfo> known;
 };
 
 struct EpisodeRenderResult {

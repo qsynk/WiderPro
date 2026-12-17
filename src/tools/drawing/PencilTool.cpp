@@ -148,6 +148,7 @@ void PencilTool::press(const ToolEvent &e)
     m_edit.setDocument(document());
     prepareTraceLayer();
     QString error;
+    m_edit.setWrapPadding(true);
     if (!m_edit.begin(&error)) {
         showMessage(error);
         return;

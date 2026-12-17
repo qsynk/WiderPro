@@ -321,18 +321,37 @@ EpisodeRenderResult renderEpisode(const Episode &ep, const QString &episodeDir,
     if (settings.mode == EpisodeRenderSettings::Mode::OneVideo && !video)
         return fail(tr("Rendering the whole episode to one file needs a video format."));
 
-    // Pass 1: frame counts (loading every cut once) for exact progress.
+    // Pass 1: frame counts and rates for exact progress. Skipped when the caller
+    // already measured every cut (each cut is then loaded only once, below).
     QVector<int> frames;
+    QVector<double> rates;
     int total = 0;
+    bool haveKnown = settings.known.size() == ep.cuts.size();
+    for (int i = 0; haveKnown && i < settings.known.size(); ++i)
+        haveKnown = settings.known[i].ok && settings.known[i].frames > 0 && settings.known[i].fps > 0;
     for (int i = 0; i < ep.cuts.size(); ++i) {
-        const QString path = resolveCutPath(episodeDir, ep.cuts[i].file);
-        QString err;
-        const std::unique_ptr<Scene> s = loadScene(path, &err);
-        if (!s)
-            return fail(tr("Cut %1: %2").arg(ep.cuts[i].cutNumber, err));
-        frames.push_back(s->frameCount);
-        total += s->frameCount;
+        if (haveKnown) {
+            frames.push_back(settings.known[i].frames);
+            rates.push_back(settings.known[i].fps);
+        } else {
+            const QString path = resolveCutPath(episodeDir, ep.cuts[i].file);
+            QString err;
+            const std::unique_ptr<Scene> s = loadScene(path, &err);
+            if (!s)
+                return fail(tr("Cut %1: %2").arg(ep.cuts[i].cutNumber, err));
+            frames.push_back(s->frameCount);
+            rates.push_back(s->fps > 0 ? s->fps : 24.0);
+        }
     }
+    // One video: the first cut's rate is the video's rate; a cut with another
+    // rate keeps its running time by repeating or skipping frames.
+    auto outFrames = [&](int i) {
+        if (settings.mode != EpisodeRenderSettings::Mode::OneVideo || i == 0)
+            return frames[i];
+        return std::max(1, int(std::lround(double(frames[i]) * rates[0] / rates[i])));
+    };
+    for (int i = 0; i < ep.cuts.size(); ++i)
+        total += outFrames(i);
 
     int done = 0;
     auto report = [&]() {
@@ -406,7 +425,9 @@ EpisodeRenderResult renderEpisode(const Episode &ep, const QString &episodeDir,
             if (!pipe.start(ffmpeg, ffmpegArguments(settings.format, size, s->fps, settings.output)))
                 return fail(pipe.error());
         }
-        for (int f = 0; f < s->frameCount; ++f) {
+        const int count = s->frameCount > 0 ? outFrames(i) : 0;
+        for (int k = 0; k < count; ++k) {
+            const int f = std::min(s->frameCount - 1, int(double(k) * rates[i] / rates[0]));
             const QImage img = letterbox(Renderer::renderFrame(*s, f, settings.scale, false), size, bg);
             if (!pipe.writeFrame(img)) {
                 const QString msg = pipe.error();

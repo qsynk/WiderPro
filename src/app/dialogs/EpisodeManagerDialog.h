@@ -3,6 +3,7 @@
 #include "io/episode/Episode.h"
 
 #include <QDialog>
+#include <QFuture>
 #include <QImage>
 #include <QVector>
 
@@ -86,6 +87,7 @@ private:
     QTableWidget *m_table = nullptr;
     QPushButton *m_renderBtn = nullptr;
 
+    QVector<QFuture<void>> m_workers; // Every worker started here; the destructor joins them
     std::atomic<bool> m_cancel { false };
     bool m_rendering = false;
     io::EpisodeRenderResult m_lastRender;

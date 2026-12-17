@@ -232,6 +232,7 @@ bool EraserTool::eraseSegmentAt(const QPointF &stagePos)
         return false;
     m_edit.setDocument(document());
     QString error;
+    m_edit.setWrapPadding(true);
     if (!m_edit.begin(&error, false)) {
         showMessage(error);
         return false;
@@ -288,6 +289,7 @@ bool EraserTool::eraseLasso(const QVector<QPointF> &stagePoints)
         return false;
     m_edit.setDocument(document());
     QString error;
+    m_edit.setWrapPadding(true);
     if (!m_edit.begin(&error, false)) {
         showMessage(error);
         return false;
@@ -379,6 +381,7 @@ void EraserTool::press(const ToolEvent &e)
     }
     m_edit.setDocument(document());
     QString error;
+    m_edit.setWrapPadding(true);
     if (!m_edit.begin(&error, false)) {
         showMessage(error);
         return;

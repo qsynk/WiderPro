@@ -171,10 +171,11 @@ EpisodeManagerDialog::EpisodeManagerDialog(QWidget *parent)
 
 EpisodeManagerDialog::~EpisodeManagerDialog()
 {
+    // Workers post to this object and read m_cancel: join every one of them
+    // (a cancelled render stops within a frame) before any member goes away.
     m_cancel = true;
-    // A running render holds no pointer to the dialog after the lambda copies
-    // what it needs, but wait so the worker is not left writing a file.
-    waitForRender(30000);
+    for (QFuture<void> &f : m_workers)
+        f.waitForFinished();
 }
 
 QString EpisodeManagerDialog::episodeDir() const
@@ -289,8 +290,7 @@ bool EpisodeManagerDialog::removeCut(int index)
     m_episode.cuts.removeAt(index);
     m_infos.removeAt(index);
     markModified();
-    rebuildTable();
-    refreshInfo();
+    rebuildTable(); // The remaining cuts' info is unchanged: no re-inspection
     return true;
 }
 
@@ -364,7 +364,7 @@ void EpisodeManagerDialog::refreshInfo(int index)
         const QString key = m_episode.cuts[i].file;
         ++m_pending;
         QPointer<EpisodeManagerDialog> self(this);
-        (void)QtConcurrent::run([self, file, key]() {
+        m_workers.push_back(QtConcurrent::run([self, file, key]() {
             const io::EpisodeCutInfo info = io::inspectCut(file, kThumb);
             if (!self)
                 return;
@@ -386,7 +386,7 @@ void EpisodeManagerDialog::refreshInfo(int index)
                         self->rebuildTable();
                 },
                 Qt::QueuedConnection);
-        });
+        }));
     }
 }
 
@@ -472,10 +472,16 @@ bool EpisodeManagerDialog::startRender(const io::EpisodeRenderSettings &settings
     m_lastRender = {};
     const io::Episode ep = m_episode; // Snapshot: the worker never reads the dialog's state
     const QString dir = episodeDir();
+    io::EpisodeRenderSettings withInfo = settings;
+    if (m_infos.size() == m_episode.cuts.size() && m_pending == 0) {
+        withInfo.known = m_infos;
+        for (io::EpisodeCutInfo &i : withInfo.known)
+            i.thumbnail = QImage();
+    }
     QPointer<EpisodeManagerDialog> self(this);
     std::atomic<bool> *cancel = &m_cancel;
-    (void)QtConcurrent::run([self, ep, dir, settings, cancel]() {
-        const io::EpisodeRenderResult r = io::renderEpisode(ep, dir, settings,
+    m_workers.push_back(QtConcurrent::run([self, ep, dir, withInfo, cancel]() {
+        const io::EpisodeRenderResult r = io::renderEpisode(ep, dir, withInfo,
             [self, cancel](int done, int total) {
                 if (self)
                     QMetaObject::invokeMethod(self.data(),
@@ -498,7 +504,7 @@ bool EpisodeManagerDialog::startRender(const io::EpisodeRenderSettings &settings
                 emit self->renderFinished(r.ok);
             },
             Qt::QueuedConnection);
-    });
+    }));
     return true;
 }
 

@@ -131,7 +131,7 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     m_toStage = worldNow;
     m_toLocal = inverse;
     m_active = true;
-    m_wrapTile = wrap::tileRect(*l, m_doc->scene());
+    m_wrapTile = m_wrapPad ? wrap::tileRect(*l, m_doc->scene()) : QRectF();
     if (!m_wrapTile.isNull() && artMode() == ArtMode::Bitmap) {
         // Wrap-around layer: edit a copy padded with the neighbouring tiles;
         // commit() folds the changes back into the tile.

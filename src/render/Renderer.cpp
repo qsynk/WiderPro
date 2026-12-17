@@ -387,7 +387,7 @@ void Renderer::drawCel(QPainter &p, const Layer &layer, const Drawing &drawing,
             auto cellRange = [](double lo, double hi, double origin, double size, int &a, int &b) {
                 a = int(std::floor((lo - origin) / size));
                 b = int(std::floor((hi - origin) / size));
-                b = std::min(b, a + 8); // At most 9 cells per axis
+                b = std::min(b, a + 63); // Safety cap: 64 cells per axis (4096 in all)
             };
             int i0, i1, j0, j1;
             cellRange(vis.left(), vis.right(), tile.left(), tile.width(), i0, i1);

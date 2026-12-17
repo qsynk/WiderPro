@@ -222,6 +222,59 @@ private slots:
         QVERIFY(alphaAt(bitmap(), QPointF(edge - 5, 0)) > 10);
     }
 
+    void nonPaintingToolsEditThePlainTileNotAPaddedCopy()
+    {
+        makeWrapDoc(true);
+        const double e = kTile / 2.0;
+        BitmapCanvas &bm = bitmap();
+        bm.scale = 1.0;
+        bm.origin = QPointF(-e, -e);
+        bm.image = QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied);
+        bm.image.fill(QColor(0, 0, 255));
+        // Default (select, text, close gap...): the bitmap is not padded, commit does not fold.
+        DrawingEdit plain(m_doc);
+        QString err;
+        QVERIFY(plain.begin(&err, false));
+        QCOMPARE(bitmap().image.size(), QSize(kTile, kTile));
+        plain.cancel();
+        QCOMPARE(bitmap().image.size(), QSize(kTile, kTile));
+        // Painting tools opt in: padded while editing, folded back exactly on commit and cancel.
+        DrawingEdit paint(m_doc);
+        paint.setWrapPadding(true);
+        QVERIFY(paint.begin(&err, false));
+        QVERIFY(bitmap().image.width() > kTile);
+        paint.cancel();
+        QCOMPARE(bitmap().image.size(), QSize(kTile, kTile));
+        QVERIFY(paint.begin(&err, false));
+        paint.abandon();
+        paint.setWrapPadding(false);
+        QCOMPARE(m_doc->undoStack()->count(), 0);
+    }
+
+    void zoomedFarOutTilesTheWholeViewport()
+    {
+        makeWrapDoc(true);
+        const double e = kTile / 2.0;
+        BitmapCanvas &bm = bitmap();
+        bm.scale = 1.0;
+        bm.origin = QPointF(-e, -e);
+        bm.image = QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied);
+        bm.image.fill(QColor(0, 0, 255));
+        QImage out(400, 400, QImage::Format_ARGB32_Premultiplied);
+        out.fill(Qt::transparent);
+        {
+            QPainter p(&out);
+            p.translate(10, 10);
+            p.scale(0.05, 0.05); // 8000 units across: 40 tiles per axis
+            DrawingStyle st;
+            st.wrapTile = wrap::tileRect(*m_doc->currentLayer(), m_doc->scene());
+            Renderer::drawCel(p, *m_doc->currentLayer(), *drawing(), m_doc->scene().palettes, st,
+                false, false, std::nullopt);
+        }
+        QCOMPARE(out.pixelColor(395, 395).alpha(), 255);
+        QCOMPARE(out.pixelColor(200, 395).alpha(), 255);
+    }
+
     void eraserWrapsAcrossTheEdge()
     {
         makeWrapDoc(true);
@@ -869,6 +922,47 @@ private slots:
         s.mode = io::EpisodeRenderSettings::Mode::OneVideo;
         const io::EpisodeRenderResult nv = io::renderEpisode(ep, dir.path(), s);
         QVERIFY(!nv.ok);
+    }
+
+    void oneVideoKeepsRunningTimeOfAMixedRateCut()
+    {
+        const QString ffmpeg = io::findFfmpeg();
+        if (ffmpeg.isEmpty())
+            QSKIP("ffmpeg not available");
+        QTemporaryDir dir;
+        io::Episode ep;
+        ep.cuts.push_back({ writeCut(dir.path(), "a", 24, 24, 64, 36, Qt::red), "001", "", "" });
+        ep.cuts.push_back({ writeCut(dir.path(), "b", 12, 12, 64, 36, Qt::blue), "002", "", "" });
+        io::EpisodeRenderSettings s;
+        s.mode = io::EpisodeRenderSettings::Mode::OneVideo;
+        s.output = dir.filePath(QStringLiteral("mixed.mp4"));
+        int lastTotal = 0;
+        const io::EpisodeRenderResult r = io::renderEpisode(ep, dir.path(), s, [&](int, int t) {
+            lastTotal = t;
+            return true;
+        });
+        QVERIFY2(r.ok, qPrintable(r.error));
+        // 24 frames at 24 fps (1 s) + 12 frames at 12 fps (1 s) = 48 frames at 24 fps.
+        QCOMPARE(r.framesWritten, 48);
+        QCOMPARE(lastTotal, 48);
+    }
+
+    void removingACutDoesNotReinspectTheOthersAndDestructionJoinsWorkers()
+    {
+        QTemporaryDir dir;
+        EpisodeManagerDialog dlg;
+        dlg.addCut(writeCut(dir.path(), "a", 6, 24, 64, 36, Qt::red));
+        dlg.addCut(writeCut(dir.path(), "b", 7, 24, 64, 36, Qt::blue));
+        QVERIFY(dlg.waitForInfo());
+        QVERIFY(dlg.removeCut(0));
+        QVERIFY(!dlg.infoPending()); // Nothing was started for the remaining cut
+        QCOMPARE(dlg.infos().size(), 1);
+        QCOMPARE(dlg.infos()[0].frames, 7);
+        // A dialog destroyed while an inspect worker is still running joins it.
+        auto *tmp = new EpisodeManagerDialog;
+        tmp->addCut(writeCut(dir.path(), "c", 6, 24, 64, 36, Qt::green));
+        QVERIFY(tmp->infoPending());
+        delete tmp;
     }
 
     void batchRenderOneVideoJoinsAllCutsOnAWorker()
