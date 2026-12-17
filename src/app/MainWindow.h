@@ -53,6 +53,7 @@ public:
     void openDialog();
     bool save();
     bool saveAs();
+    bool saveIncremental();
     bool saveAsPath(const QString &path); // Binds the document to path only if saving succeeds
     static QString untitledAutosavePath();
     bool recoverUntitledAutosave(bool prompt = true); // Offers the autosave of an unsaved scene
@@ -94,6 +95,9 @@ public:
     void autosave();
 
 private:
+    bool writeProject(const QString &path, bool numbered);
+    void clearOwnedAutosave();
+    bool m_ownsUntitledAutosave = false;
     QMenu *menuFor(const QString &path);
 
     Document *m_doc;

@@ -74,6 +74,15 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
 {
     m_undo.clear();
     m_scene = std::move(scene);
+    setFilePath(path);
+    m_undo.setClean();
+    resetEditingState();
+}
+
+void Document::resetEditingState()
+{
+    m_view.soloLayer = 0;
+    m_subLayer = 0;
     m_scene->setFrameCount(m_scene->frameCount);
     if (m_scene->palettes.isEmpty())
         m_scene->palettes.palettes.push_back(Palette::createDefault());
@@ -88,8 +97,6 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
     m_color = 0;
     if (!m_scene->palettes.palettes[0].swatches.isEmpty())
         m_color = m_scene->palettes.palettes[0].swatches[0].id;
-    setFilePath(path);
-    m_undo.setClean();
     ++m_revision;
     m_layerGenerations.clear();
     m_sceneGeneration = nextGeneration();
@@ -483,12 +490,17 @@ QString Document::createDrawing(Uid layerUid, int frame, bool duplicateExposed)
     return name;
 }
 
-void Document::renameDrawing(Uid layerUid, const QString &from, const QString &to)
+void Document::renameDrawing(Uid layerUid, const QString &oldName, const QString &newName)
 {
+    // Arguments can refer to a live link, exposure or drawing we are about to change.
+    const QString from = oldName;
+    const QString to = newName;
     Layer *l = m_scene->findLayer(layerUid);
     if (!l || from == to || to.isEmpty() || !l->findDrawing(from) || l->findDrawing(to))
         return;
     beginMacro(tr("Rename Drawing"));
+    if (l->fileDrawing == from)
+        modifyLayer(layerUid, tr("Rename Linked Drawing"), [to](Layer &x) { x.fileDrawing = to; });
     Drawing renamed = *l->findDrawing(from);
     renamed.name = to;
     setDrawing(layerUid, renamed, tr("Rename Drawing"));
@@ -503,12 +515,18 @@ void Document::renameDrawing(Uid layerUid, const QString &from, const QString &t
     endMacro();
 }
 
-void Document::deleteDrawing(Uid layerUid, const QString &name)
+void Document::deleteDrawing(Uid layerUid, const QString &drawingName)
 {
+    const QString name = drawingName;
     Layer *l = m_scene->findLayer(layerUid);
     if (!l || !l->findDrawing(name))
         return;
     beginMacro(tr("Delete Drawing"));
+    if (l->fileDrawing == name)
+        modifyLayer(layerUid, tr("Remove File Link"), [](Layer &x) {
+            x.fileDrawing.clear();
+            x.fileSource.clear();
+        });
     QVector<QString> exp = l->exposure;
     for (QString &cell : exp)
         if (cell == name)

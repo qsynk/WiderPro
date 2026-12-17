@@ -194,6 +194,10 @@ public:
     void modifyTimesheet(const QString &text, const std::function<void(Timesheet &)> &fn,
         const QString &mergeKey = {});
     void setCutInfo(const CutInfo &info);
+    bool addTimeline(const QString &name, bool duplicate);
+    bool switchTimeline(const QString &name);
+    bool renameTimeline(const QString &name);
+    bool removeTimeline(const QString &name); // Inactive timeline only
     // The colour model sheet of the project (undoable; an empty image removes it).
     void setColourModel(const ColourModel &model);
 
@@ -249,6 +253,8 @@ signals:
 
 private:
     void bump();
+    void activateTimeline(const QString &name);
+    void resetEditingState();
     void ensureValidCurrentLayer();
     void pushExposure(Uid layer, const QVector<QString> &before, const QString &text);
 

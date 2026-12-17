@@ -1,0 +1,134 @@
+#include "core/Commands.h"
+#include "core/Document.h"
+
+namespace wp {
+namespace {
+
+    bool available(const Scene &s, const QString &name)
+    {
+        if (name.isEmpty() || name.size() > 128 || name.contains(QLatin1Char('\n'))
+            || name.contains(QLatin1Char('\r')) || name == s.timelineName)
+            return false;
+        return !s.otherTimelines.contains(name);
+    }
+
+    std::unique_ptr<Scene> newTimeline(const Scene &s, bool duplicate)
+    {
+        auto copy = Scene::createDefault();
+        copy->width = s.width;
+        copy->height = s.height;
+        copy->fps = s.fps;
+        copy->backgroundColor = s.backgroundColor;
+        copy->palettes = s.palettes;
+        copy->cut = s.cut;
+        if (duplicate) {
+            copy->root = s.root->clone(false);
+            copy->camera = s.camera;
+            copy->cameraShake = s.cameraShake;
+            copy->guides = s.guides;
+            copy->timesheet = s.timesheet;
+            copy->colourModel = s.colourModel;
+        }
+        copy->setFrameCount(s.frameCount);
+        return copy;
+    }
+
+} // namespace
+
+// Move entire trees instead of deserialising snapshots. Earlier undo commands
+// can still reference the exact same layer objects when we switch back.
+void Document::activateTimeline(const QString &name)
+{
+    auto &others = m_scene->otherTimelines;
+    auto node = others.extract(name);
+    if (node.empty())
+        return;
+    auto next = std::move(node.mapped());
+    next->otherTimelines = std::move(others);
+    others.clear();
+    next->name = m_scene->name;
+    const auto previous = m_scene->timelineName;
+    next->otherTimelines.emplace(previous, std::move(m_scene));
+    m_scene = std::move(next);
+    resetEditingState();
+    emit timesheetChanged();
+    emit cameraChanged();
+    emit guidesChanged();
+    emit colourModelChanged();
+    emit cutInfoChanged();
+}
+
+bool Document::switchTimeline(const QString &name)
+{
+    if (!m_scene->otherTimelines.contains(name))
+        return false;
+    const auto oldName = m_scene->timelineName;
+    const auto layer = m_currentLayer;
+    const auto frame = m_frame;
+    const auto selection = m_selection;
+    const auto cells = m_cells;
+    auto apply = [this, oldName, layer, frame, selection, cells](const QString &target) {
+        activateTimeline(target);
+        if (target == oldName) {
+            setCurrentLayer(layer);
+            setCurrentFrame(frame);
+            setCellSelection(cells);
+            m_selection = selection;
+            emit selectionChanged();
+        }
+    };
+    m_undo.push(new SnapshotCommand<QString>(tr("Switch Timeline"), oldName, name, apply));
+    return true;
+}
+
+bool Document::addTimeline(const QString &requested, bool duplicate)
+{
+    const auto name = requested.trimmed();
+    if (!available(*m_scene, name))
+        return false;
+    auto created = std::make_shared<std::unique_ptr<Scene>>(newTimeline(*m_scene, duplicate));
+    (*created)->timelineName = name;
+    const QString text = duplicate ? tr("Duplicate Timeline") : tr("New Timeline");
+    beginMacro(text);
+    m_undo.push(new SnapshotCommand<bool>(text, false, true, [this, name, created](bool add) {
+        if (add)
+            m_scene->otherTimelines.emplace(name, std::move(*created));
+        else
+            *created = std::move(m_scene->otherTimelines.extract(name).mapped());
+        notifySceneSettingsChanged();
+    }));
+    switchTimeline(name);
+    endMacro();
+    return true;
+}
+
+bool Document::renameTimeline(const QString &requested)
+{
+    const auto name = requested.trimmed();
+    if (!available(*m_scene, name))
+        return false;
+    m_undo.push(new SnapshotCommand<QString>(
+        tr("Rename Timeline"), m_scene->timelineName, name, [this](const QString &n) {
+            m_scene->timelineName = n;
+            notifySceneSettingsChanged();
+        }));
+    return true;
+}
+
+bool Document::removeTimeline(const QString &name)
+{
+    if (!m_scene->otherTimelines.contains(name))
+        return false;
+    auto removed = std::make_shared<std::unique_ptr<Scene>>();
+    m_undo.push(new SnapshotCommand<bool>(
+        tr("Delete Timeline"), false, true, [this, name, removed](bool remove) {
+            if (remove)
+                *removed = std::move(m_scene->otherTimelines.extract(name).mapped());
+            else
+                m_scene->otherTimelines.emplace(name, std::move(*removed));
+            notifySceneSettingsChanged();
+        }));
+    return true;
+}
+
+} // namespace wp

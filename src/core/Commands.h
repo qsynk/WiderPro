@@ -84,6 +84,9 @@ struct LayerProps {
     bool selectionStore = false;
     bool selectionOutside = false;
     std::optional<CorrectionInfo> correction;
+    QString fileSource;
+    QString fileDrawing;
+    double fileScale = 1.0; // Stage resolution relative to the linked source
     bool monochrome = false;
     bool wrapAround = false;
     int wrapTileWidth = 0;

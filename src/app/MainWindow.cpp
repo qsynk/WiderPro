@@ -26,6 +26,7 @@
 #include "core/Document.h"
 #include "io/package/Package.h"
 #include "io/ProjectIO.h"
+#include "io/FileObjects.h"
 #include "tools/ToolManager.h"
 #include "version.h"
 
@@ -46,6 +47,7 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTemporaryFile>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUndoStack>
@@ -142,6 +144,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_doc, &Document::modifiedChanged, this, &MainWindow::updateTitle);
     connect(m_doc, &Document::filePathChanged, this, &MainWindow::updateTitle);
     connect(m_doc, &Document::documentReset, this, &MainWindow::updateTitle);
+    connect(m_doc, &Document::sceneSettingsChanged, this, &MainWindow::updateTitle);
     // The undo stack is cleared on every new/opened scene: apply the preferred limit then.
     connect(m_doc, &Document::documentReset, this, [this]() {
         if (m_doc->undoStack()->count() == 0)
@@ -769,7 +772,10 @@ void MainWindow::updateTitle()
 {
     const QString path = m_doc->filePath();
     const QString name = path.isEmpty() ? tr("Untitled") : QFileInfo(path).completeBaseName();
-    setWindowTitle(QStringLiteral("%1%2 — WiderPro").arg(name, m_doc->isModified() ? "*" : ""));
+    const auto &scene = m_doc->scene();
+    const auto timeline = scene.otherTimelines.empty() ? QString()
+        : QStringLiteral("  /  ") + scene.timelineName;
+    setWindowTitle(QStringLiteral("%1%2%3 — WiderPro").arg(name, m_doc->isModified() ? "*" : "", timeline));
 }
 
 void MainWindow::updateRecentMenu()
@@ -890,6 +896,15 @@ bool MainWindow::openFile(const QString &path)
     Preferences::instance()->addRecentFile(path);
     Preferences::instance()->setLastDirectory(QFileInfo(path).absolutePath());
     showStatus(tr("Opened %1").arg(QFileInfo(path).fileName()));
+    const auto missing = io::missingFileObjects(m_doc->scene());
+    if (!missing.isEmpty()) {
+        QMessageBox warning(QMessageBox::Warning, tr("Missing Linked Files"),
+            tr("%1 linked file(s) could not be found. The saved artwork is still available. "
+               "Use Layer > File Object > Relink File Object to choose a new source.").arg(missing.size()),
+            QMessageBox::Ok, this);
+        warning.setDetailedText(missing.join(QLatin1Char('\n')));
+        warning.exec();
+    }
     return true;
 }
 
@@ -908,19 +923,70 @@ bool MainWindow::save()
 {
     if (m_doc->filePath().isEmpty())
         return saveAs();
+    return writeProject(m_doc->filePath(), false);
+}
+
+bool MainWindow::saveIncremental()
+{
+    if (m_doc->filePath().isEmpty())
+        return saveAs();
+    return writeProject(io::nextSavePath(m_doc->filePath()), true);
+}
+
+void MainWindow::clearOwnedAutosave()
+{
+    if (m_ownsUntitledAutosave)
+        QFile::remove(untitledAutosavePath());
+    m_ownsUntitledAutosave = false;
+}
+
+bool MainWindow::writeProject(const QString &path, bool numbered)
+{
+    const QFileInfo info(path);
+    const auto oldName = m_doc->scene().name;
+    m_doc->scene().name = info.completeBaseName();
     QString error;
-    m_doc->scene().name = QFileInfo(m_doc->filePath()).completeBaseName();
-    if (!io::saveScene(m_doc->scene(), m_doc->filePath(), &error)) {
-        QMessageBox::warning(
-            this, tr("Save Scene"), tr("Could not save the scene.\n%1").arg(error));
+    bool saved = false;
+    if (numbered) {
+        // Publish the complete file with a non-replacing rename. If another
+        // instance created the same number meanwhile, its file stays intact.
+        QString tmp;
+        {
+            // Destroy the temporary handle before QSaveFile replaces it on Windows.
+            QTemporaryFile staging(info.absolutePath() + QStringLiteral("/.widerpro-XXXXXX"));
+            if (staging.open()) {
+                tmp = staging.fileName();
+                staging.setAutoRemove(false);
+            } else {
+                error = staging.errorString();
+            }
+        }
+        if (!tmp.isEmpty()) {
+            if (io::saveScene(m_doc->scene(), tmp, &error)) {
+                QFile completed(tmp);
+                saved = completed.rename(path);
+                if (!saved)
+                    error = completed.errorString();
+            }
+            if (!saved)
+                QFile::remove(tmp);
+        }
+    } else {
+        saved = io::saveScene(m_doc->scene(), path, &error);
+    }
+    if (!saved) {
+        m_doc->scene().name = oldName;
+        QMessageBox::warning(this, tr("Save Scene"), tr("Could not save the scene.\n%1").arg(error));
         return false;
     }
+    m_doc->setFilePath(path);
     m_doc->markSaved();
-    QFile::remove(m_doc->filePath() + QStringLiteral(".autosave"));
-    QFile::remove(untitledAutosavePath());
-    Preferences::instance()->addRecentFile(m_doc->filePath());
-    WelcomeDialog::saveThumbnail(m_doc->scene(), m_doc->currentFrame(), m_doc->filePath());
-    showStatus(tr("Saved %1").arg(QFileInfo(m_doc->filePath()).fileName()));
+    QFile::remove(path + QStringLiteral(".autosave"));
+    clearOwnedAutosave();
+    Preferences::instance()->addRecentFile(path);
+    Preferences::instance()->setLastDirectory(info.absolutePath());
+    WelcomeDialog::saveThumbnail(m_doc->scene(), m_doc->currentFrame(), path);
+    showStatus(tr("Saved %1").arg(info.fileName()));
     return true;
 }
 
@@ -942,14 +1008,7 @@ bool MainWindow::saveAs()
 
 bool MainWindow::saveAsPath(const QString &path)
 {
-    const QString oldPath = m_doc->filePath();
-    m_doc->setFilePath(path);
-    if (!save()) {
-        m_doc->setFilePath(oldPath);
-        return false;
-    }
-    Preferences::instance()->setLastDirectory(QFileInfo(path).absolutePath());
-    return true;
+    return !path.isEmpty() && writeProject(path, false);
 }
 
 QString MainWindow::untitledAutosavePath()
@@ -978,6 +1037,7 @@ bool MainWindow::recoverUntitledAutosave(bool prompt)
     }
     m_playback->stop();
     m_doc->resetScene(std::move(scene));
+    m_ownsUntitledAutosave = true;
     m_doc->undoStack()->resetClean(); // Recovered content is unsaved
     return true;
 }
@@ -1006,8 +1066,13 @@ void MainWindow::autosave()
         path += QStringLiteral(".autosave");
     }
     QString error;
-    if (io::saveScene(m_doc->scene(), path, &error))
+    if (io::saveScene(m_doc->scene(), path, &error)) {
+        if (m_doc->filePath().isEmpty())
+            m_ownsUntitledAutosave = true;
         showStatus(tr("Autosaved"), 1500);
+    } else {
+        showStatus(tr("Autosave failed. %1").arg(error), 8000);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1051,7 +1116,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return;
     }
     m_playback->stop();
-    QFile::remove(untitledAutosavePath()); // Clean close: nothing left to recover
+    clearOwnedAutosave();
     m_tools->saveSettings();
     Preferences *prefs = Preferences::instance();
     prefs->setValue("window/geometry", saveGeometry());

@@ -27,6 +27,25 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
   at this frame**. The path preview commits on release. Hidden and locked
   layers are skipped. Edits to a held drawing affect all its exposures.
 
+## Managing a project
+
+- **Timeline → Manage Timelines** creates, duplicates, renames and switches
+  timelines. Each has its own artwork, camera and timing. Save keeps every
+  timeline in the project. Export renders the active one.
+- **File → Import → Link Image or Photoshop File** places an image or flattened
+  PSD/PSB on a new layer. Use **Layer → File Object** to reload the source,
+  choose another file or keep the artwork without the link. Reload replaces
+  the linked colour bitmap, including local edits to that bitmap. A saved
+  project retains the last imported pixels even if the source disappears.
+- **Scene → Change Canvas Size** preserves artwork outside the frame. Choose
+  one of nine anchors or use **Crop to Selection**. **Change Image Resolution**
+  scales the active timeline proportionally, including hidden and locked art.
+  Each operation takes one undo step.
+- **Ctrl+Alt+S** saves the next available numbered project, such as
+  `cut_001.wpro`, and continues editing that file. Untitled projects first
+  ask for a filename. If a project fails its integrity check, open a backup
+  or an earlier numbered save.
+
 ## Supported platforms
 
 | Platform | CPU | Package | Built on |

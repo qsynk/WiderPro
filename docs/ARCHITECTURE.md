@@ -113,6 +113,26 @@ Signals to listen to (`Document`): `sceneChanged` (repaint), `layersChanged`
 `currentLayerChanged`, `currentArtLayerChanged`, `currentColorChanged`,
 `viewOptionsChanged`, `onionSkinChanged`, `cellSelectionChanged`.
 
+## Projects and timelines
+
+The active `Scene` owns the inactive scenes in `otherTimelines`. Switching
+moves the scene objects without changing layer addresses. Timeline operations
+are undoable so commands from earlier edits run against the correct tree.
+A duplicate keeps internal IDs for matte and timesheet references. A document
+reset invalidates view caches when switching, even if IDs match.
+
+`ProjectIO` writes version 1 for single timelines and version 2 for multiple
+timelines. The optional SHA-256 field covers compact project JSON with the
+digest field omitted. It detects accidental changes. Older files without a
+digest still load. Local file-object paths are relative to the project folder
+on disk and absolute in memory. Opening a project uses embedded artwork.
+Only an explicit reload or relink reads the source image.
+
+Canvas size and resolution changes operate on the active timeline. Camera-space
+anchor displacements move the top-level layers and stage-space masks once.
+Resolution changes prepare the scaled art before committing one undo macro.
+The temporary bitmap budget is 512 MiB. Cancellation discards the prepared art.
+
 ## Selection area
 
 `Document::selection()` is a raster `SelectionMask` (`core/Selection.h`, stage

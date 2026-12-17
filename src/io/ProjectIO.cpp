@@ -2,7 +2,10 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -96,8 +99,11 @@ namespace {
     {
         QByteArray bytes;
         QBuffer buf(&bytes);
-        buf.open(QIODevice::WriteOnly);
-        img.save(&buf, "PNG");
+        // The reader has the same limits. Never publish an unreadable bitmap.
+        if (img.width() > 32767 || img.height() > 32767
+            || qint64(img.width()) * img.height() > 64LL * 1024 * 1024
+            || !buf.open(QIODevice::WriteOnly) || !img.save(&buf, "PNG"))
+            return {};
         return QString::fromLatin1(bytes.toBase64());
     }
 
@@ -427,6 +433,11 @@ QJsonObject layerToJson(const Layer &l)
         { "visible", l.visible }, { "locked", l.locked }, { "expanded", l.expanded },
         { "shy", l.shy }, { "blend", int(l.blend) },
         { "transform", transformToJson(l.transform) } };
+    if (!l.fileSource.isEmpty()) {
+        o["fileSource"] = l.fileSource;
+        o["fileDrawing"] = l.fileDrawing;
+        o["fileScale"] = l.fileScale;
+    }
     if (l.type == LayerType::Generator)
         o["generator"] = QJsonObject { { "type", int(l.generator.type) },
             { "params", paramsToJson(l.generator.params) } };
@@ -539,6 +550,11 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
     l->visible = o.value("visible").toBool(true);
     l->locked = o.value("locked").toBool(false);
     l->expanded = o.value("expanded").toBool(true);
+    if (l->isDrawingLayer()) {
+        l->fileSource = o.value("fileSource").toString();
+        l->fileDrawing = o.value("fileDrawing").toString();
+        l->fileScale = std::clamp(o.value("fileScale").toDouble(1), 1.0 / 1024, 1024.0);
+    }
     l->shy = o.value("shy").toBool(false);
     const int blend = o.value("blend").toInt();
     const auto last = l->isContainer() ? BlendMode::PassThrough : BlendMode::LighterColor;
@@ -770,7 +786,15 @@ QJsonObject sceneToJson(const Scene &scene)
             { "part", c.part }, { "scene", c.scene }, { "cut", c.cut }, { "artist", c.artist },
             { "memo", c.memo }, { "slate", c.slateOnRenders } };
     }
-    return { { "format", "widerpro" }, { "version", kFormatVersion }, { "scene", sceneObj } };
+    sceneObj["timelineName"] = scene.timelineName;
+    QJsonArray timelines;
+    for (const auto &[name, other] : scene.otherTimelines)
+        timelines.append(sceneToJson(*other).value("scene"));
+    if (!timelines.isEmpty())
+        sceneObj["otherTimelines"] = timelines;
+    // Prevent older readers silently dropping inactive timelines on re-save.
+    return { { "format", "widerpro" }, { "version", timelines.isEmpty() ? 1 : kFormatVersion },
+        { "scene", sceneObj } };
 }
 
 std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
@@ -785,6 +809,26 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     }
     const QJsonObject s = root.value("scene").toObject();
     auto scene = std::make_unique<Scene>();
+    scene->timelineName = s.value("timelineName").toString(scene->timelineName).trimmed();
+    if (scene->timelineName.isEmpty())
+        scene->timelineName = QStringLiteral("Timeline 1");
+    if (s.contains("otherTimelines") && !s.value("otherTimelines").isArray()) {
+        setError(error, tr("The timeline list is damaged."));
+        return nullptr;
+    }
+    for (const auto &v : s.value("otherTimelines").toArray()) {
+        const auto data = v.toObject();
+        const auto name = data.value("timelineName").toString().trimmed();
+        if (name.isEmpty() || name == scene->timelineName || scene->otherTimelines.contains(name)
+            || data.contains("otherTimelines") || !data.value("layers").isArray()) {
+            setError(error, tr("The project has invalid or duplicate timelines."));
+            return nullptr;
+        }
+        auto other = sceneFromJson({ { "format", "widerpro" }, { "scene", data } }, error);
+        if (!other)
+            return nullptr;
+        scene->otherTimelines.emplace(name, std::move(other));
+    }
     scene->name = s.value("name").toString(scene->name);
     scene->width = std::clamp(s.value("width").toInt(1920), 16, 16384);
     scene->height = std::clamp(s.value("height").toInt(1080), 16, 16384);
@@ -854,14 +898,45 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     return scene;
 }
 
+// Check embedded image fields before replacing the previous good file. Avoid
+// walking stroke points, frame lists and arbitrary effect parameters.
+static bool artworkEncoded(const QJsonObject &obj)
+{
+    if (obj.contains("png") && obj.value("png").toString().isEmpty())
+        return false;
+    for (auto key : {"scene", "layer", "colourModel", "mask", "art", "bitmap"}) {
+        const auto v = obj.value(key);
+        if (v.isObject() && !artworkEncoded(v.toObject()))
+            return false;
+    }
+    for (auto key : {"otherTimelines", "layers", "children", "drawings", "art"}) {
+        for (const auto &v : obj.value(key).toArray())
+            if (!artworkEncoded(v.toObject()))
+                return false;
+    }
+    for (const auto &v : obj.value("sub").toObject())
+        if (!artworkEncoded(v.toObject()))
+            return false;
+    return true;
+}
+
 static bool writeJson(const QJsonObject &obj, const QString &path, QString *error)
 {
+    if (!artworkEncoded(obj)) {
+        setError(error, tr("An embedded image is too large or could not be encoded. The file was left unchanged."));
+        return false;
+    }
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         setError(error, file.errorString());
         return false;
     }
-    file.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    const auto bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    if (bytes.isEmpty() || file.write(bytes) != bytes.size()) {
+        setError(error, tr("Could not write the complete file. Check available disk space."));
+        file.cancelWriting();
+        return false;
+    }
     if (!file.commit()) {
         setError(error, file.errorString());
         return false;
@@ -886,9 +961,54 @@ static bool readJson(const QString &path, QJsonObject *out, QString *error)
     return true;
 }
 
+static QString digest(const QJsonObject &obj)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(
+        QJsonDocument(obj).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
+}
+
+// Keep links inside the project folder portable across moves and Save As.
+// Runtime paths stay absolute. Loading never reads the linked artwork.
+static void mapSources(QJsonObject &scene, const QDir &dir, bool saving)
+{
+    auto mapArray = [&](const QString &key) {
+        QJsonArray data = scene.value(key).toArray();
+        bool changed = false;
+        for (qsizetype i = 0; i < data.size(); ++i) {
+            QJsonObject child = data.at(i).toObject();
+            const auto before = child;
+            mapSources(child, dir, saving);
+            if (child != before) {
+                data.replace(i, child);
+                changed = true;
+            }
+        }
+        if (changed)
+            scene.insert(key,data);
+    };
+    mapArray(QStringLiteral("otherTimelines"));
+    mapArray(QStringLiteral("layers"));
+    mapArray(QStringLiteral("children"));
+    const auto path = scene.value("fileSource").toString();
+    if (path.isEmpty())
+        return;
+    if (saving) {
+        const auto rel = dir.relativeFilePath(path);
+        if (!rel.startsWith(QLatin1String("../")))
+            scene["fileSource"] = rel;
+    } else if (QDir::isRelativePath(path)) {
+        scene["fileSource"] = QDir::cleanPath(dir.absoluteFilePath(path));
+    }
+}
+
 bool saveScene(const Scene &scene, const QString &path, QString *error)
 {
-    return writeJson(sceneToJson(scene), path, error);
+    auto project = sceneToJson(scene);
+    auto data = project.value("scene").toObject();
+    mapSources(data, QFileInfo(path).absoluteDir(), true);
+    project["scene"] = data;
+    project["sha256"] = digest(project);
+    return writeJson(project, path, error);
 }
 
 std::unique_ptr<Scene> loadScene(const QString &path, QString *error)
@@ -896,6 +1016,20 @@ std::unique_ptr<Scene> loadScene(const QString &path, QString *error)
     QJsonObject obj;
     if (!readJson(path, &obj, error))
         return nullptr;
+    if (obj.contains("sha256")) {
+        const QString saved = obj.take("sha256").toString();
+        if (saved != digest(obj)) {
+            setError(error, tr("Project integrity check failed. Try a backup or an earlier numbered save."));
+            return nullptr;
+        }
+    }
+    auto data = obj.value("scene").toObject();
+    if (!data.value("layers").isArray()) {
+        setError(error, tr("The project is missing its layer list."));
+        return nullptr;
+    }
+    mapSources(data, QFileInfo(path).absoluteDir(), false);
+    obj["scene"] = data;
     return sceneFromJson(obj, error);
 }
 

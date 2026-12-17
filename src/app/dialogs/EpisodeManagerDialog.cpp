@@ -620,7 +620,7 @@ WP_REGISTER_COMMAND({ "file.episodeManager", QT_TRANSLATE_NOOP("wp::Commands", "
         if (!last.isEmpty() && QFileInfo::exists(last))
             dlg->openEpisode(last);
         QObject::connect(dlg, &EpisodeManagerDialog::openCutRequested, dlg, [ctx](const QString &path) {
-            if (auto *mw = qobject_cast<MainWindow *>(ctx.window))
+            if (auto *mw = qobject_cast<MainWindow *>(ctx.window); mw && mw->maybeSave())
                 mw->openFile(path);
         });
         QObject::connect(dlg, &QDialog::finished, dlg, [dlg]() {

@@ -72,6 +72,9 @@ public:
     // Recomputes handles of keys that have autoTangents set.
     void updateAutoTangents();
 
+    // Affine change of units for the entire curve, including manual handles.
+    void mapValues(double scale, double offset);
+
 private:
     double segmentValue(const Keyframe &a, const Keyframe &b, double frame) const;
 

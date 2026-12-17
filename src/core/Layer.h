@@ -265,6 +265,9 @@ public:
     bool selectionOutside = false; // The saved selection also covers everything outside its bitmap
     // Director correction layer (G182); null = an ordinary layer.
     std::optional<CorrectionInfo> correction;
+    QString fileSource; // External image/PSD with an embedded fallback drawing
+    QString fileDrawing;
+    double fileScale = 1.0; // Stage resolution relative to the linked source
     bool monochrome = false; // Threshold the rendered cel before effects, preserving the artwork.
     // Wrap-around canvas (G159): the layer's bitmap is shown tiled around
     // itself on the canvas and bitmap edits that cross a tile edge wrap to the

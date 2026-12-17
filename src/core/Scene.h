@@ -12,6 +12,7 @@
 #include <QVector>
 
 #include <functional>
+#include <map>
 #include <memory>
 
 namespace wp {
@@ -62,6 +63,11 @@ public:
     Timesheet timesheet;
     CutInfo cut;
     ColourModel colourModel;
+
+    // The active timeline is this scene. Inactive timelines own independent
+    // trees and timing. Only the active scene holds the other timelines.
+    QString timelineName = QStringLiteral("Timeline 1");
+    std::map<QString, std::unique_ptr<Scene>> otherTimelines;
 
     // Camera transform at `frame` including camera shake (camera-local -> stage).
     QTransform cameraMatrixAt(double frame) const;

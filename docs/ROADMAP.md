@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 55 | 30 | 13 |
+| Medium | 98 | 50 | 29 | 19 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 85 | 63 | 58 |
+| All | 206 | 80 | 62 | 64 |
 
 ### High priority (47)
 
@@ -160,7 +160,7 @@ files (G7). G75 and G199 remain deferred.
 |---|---|---|---|---|
 | G5 | Draft layer flag | CSP | ✅ | Per-layer draft flag: shown while working, left out of exports; the wand ignores draft layers. |
 | G6 | About 15 more blend modes: Linear burn, Subtract, Divide, Glow dodge, Add (glow), Vivid, Linear and Pin light, Hard mix, Hue, Saturation, Colour, Brightness, Darker and Lighter colour | CSP | ✅ | 28 drawing blend modes in Layers and Layer Properties. Extended modes use premultiplied compositing with non-separable hue, saturation, colour and brightness. PSD keys round-trip where available. Glow Dodge and Add (Glow) export as Colour Dodge and Linear Dodge. |
-| G7 | File object layer (links an external PSD or image and reloads it) | CSP | ⬜ | Start from the image and PSD import code, plus project save and load. |
+| G7 | File object layer (links an external PSD or image and reloads it) | CSP | ✅ | Link an image or flattened PSD/PSB, reload, relink or detach it. Saved pixels remain available offline. |
 | G13 | Quick mask, selection pen and erase selection | CSP | ⬜ | Start from the pixel selection mask and the erase operations. |
 | G15 | Liquify (push, pinch, expand, twirl) | CSP | ⬜ | Start from the brush dab and smudge engine for displacement. |
 | G16 | Puppet warp | CSP | ⬜ | Start from the contour editor's control points and transform path. |
@@ -197,13 +197,13 @@ files (G7). G75 and G199 remain deferred.
 | G95 | Select colour gamut (every pixel of a picked colour, across layers) | CSP | ⬜ | Start from the flood-fill mask and per-channel colour matching. |
 | G96 | Outline selection (stroke inside, on or outside the edge) | CSP | ⬜ | Start from the selection path boolean operations and a path stroker. |
 | G97 | Convert to drawing colour (recolour every bitmap line of a layer) | CSP | ✅ | Layer > Convert to Drawing Colour recolours bitmap pixels throughout the layer, including unused drawings and unlocked sub-layers, preserving alpha and vector art. |
-| G98 | Change image resolution (resample all art) | CSP | ⬜ | Start from the scene settings undo capture and per-stroke point scaling. |
-| G99 | Change canvas size with an anchor point, and crop to selection | CSP | ⬜ | Start from the scene size dialog and the scene settings undo pattern. |
+| G98 | Change image resolution (resample all art) | CSP | ✅ | Proportional resampling of the active timeline covers bitmap and vector art, masks, unused cels, sub-layers, pivots and animation curves. Cancellable with one undo step. |
+| G99 | Change canvas size with an anchor point, and crop to selection | CSP | ✅ | Nine anchors and crop to a bounded selection, with off-canvas art retained and camera-aware positioning. |
 | G100 | Monochrome layer expression and aliased pen (no anti-aliasing) | CSP, SAI | ✅ | Layer > Monochrome thresholds coverage and brightness to transparent, black or white before effects. The source art stays editable in colour. The brush engine also supports aliased pen tips. |
 | G101 | Fix the current cel while browsing other cels | CSP | ⬜ | Start from the current frame state and the canvas drawing lookup. |
 | G102 | Per-cel light table (pin chosen layers, files or frames as references for one drawing) | CSP | 🔶 | Global light table exists, opacity only; no per-cel pinned references. |
 | G103 | Time stretch a range of cels, and change total frames or fps with retiming | CSP, OpenToonz | 🔶 | Total frames and fps can be changed, and per-cel exposure steps exist; no stretching. |
-| G104 | Several timelines in one file | CSP | ⬜ | Start from the document's single scene, which would become a list. |
+| G104 | Several timelines in one file | CSP | ✅ | Manage Timelines creates, duplicates, renames, switches and removes independent timelines. Projects and packages keep them all. |
 | G105 | Camera path display with field guides on every frame | CSP | 🔶 | Per-layer motion path exists; no camera path or grids on every frame. |
 | G106 | Erase on all layers at once | CSP | ✅ | Eraser > Apply to > All visible layers at this frame. Normal, lasso and segment erasing use each exposed drawing’s transform. Skips locked and hidden layers, respects solo and bitmap alpha locks, and commits one undo step. Use Erase all art layers to include all four art planes. |
 | G129 | Onion skin that shows the neighbouring cut's last and first frames | TVPaint 12.1 | ⬜ | Start from the onion skin drawing code, once there is a multi-cut model. |
@@ -233,7 +233,7 @@ files (G7). G75 and G199 remain deferred.
 | G153 | Performance recording (drag live, recorded as keys) | Procreate Dreams, Moho | ⬜ | Start from the layer transform keying and the transform tool sampling loop. |
 | G154 | Link to production trackers (publish previews and status to Kitsu or ShotGrid) | Kitsu | ⬜ | Start from the export writers for previews, plus a new network module. |
 | G161 | Greyscale value-check view on a second view | Krita | ⬜ | Start from the view options flags and the luma helper for greyscale. |
-| G162 | Incremental save (one key saves _001, _002) | Krita | ⬜ | Start from the Save As path logic and a one-key increment command. |
+| G162 | Incremental save (one key saves _001, _002) | Krita | ✅ | Save Incremental (Ctrl+Alt+S) skips existing numbers and switches to the new project after a successful save. |
 | G163 | Save guide sets to a file and reuse them in other cuts | Krita | ✅ | Guide sets export to a JSON file and import into any cut. |
 | G164 | Guides limited to an area of the canvas | Krita | ⬜ | Start from the guide struct and its export, plus a clip rectangle. |
 | G165 | Colorize mask (flats from colour scribbles on rough bitmap lines) | Krita | ⬜ | Start from bitmap fill and line painting, with the flood-fill region finder. |
@@ -246,7 +246,7 @@ files (G7). G75 and G199 remain deferred.
 | G172 | Content-aware fill | Photoshop | ⬜ | Start from the bitmap fill and its flood-fill mask as the hole region. |
 | G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Frame dropping and a frame cache exist; no cache bar or preview mode. |
 | G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | 🔶 | Per-drawing undo exists, but history is session-only; no restore of one cel's earlier state. |
-| G192 | Save integrity check and missing-file warning | OpenToonz group | 🔶 | CRC checks, dedup and atomic saves exist; no missing-asset warning on open. |
+| G192 | Save integrity check and missing-file warning | OpenToonz group | ✅ | Native saves check embedded image encoding and complete writes. Opening verifies SHA-256 when present and reports missing linked sources across timelines. Packages use ZIP CRCs. |
 | G193 | Adobe Animate .fla/.xfl import | Cartoon Brew | ⬜ | Start from the OpenToonz importer pattern and the zip reader. |
 | G194 | Cycle onion skin (first frame shows the last, for loops) | Krita bug 458862 | ⬜ | Start from the onion skin loop and its frame bounds. |
 | G195 | Onion skin by drawing count, not frame offset | OpenToonz group | ✅ | Onion skin can count drawings rather than frames, with a toggle. |

@@ -122,6 +122,18 @@ bool AnimatedValue::setValue(int frame, double value, bool createKey)
     return false;
 }
 
+void AnimatedValue::mapValues(double scale, double offset)
+{
+    if (scale == 1 && offset == 0)
+        return;
+    m_base = m_base * scale + offset;
+    for (Keyframe &key : m_keys) {
+        key.value = key.value * scale + offset;
+        key.inHandle.ry() *= scale;
+        key.outHandle.ry() *= scale;
+    }
+}
+
 void AnimatedValue::setKey(int frame, double value)
 {
     auto it = m_keys.find(frame);

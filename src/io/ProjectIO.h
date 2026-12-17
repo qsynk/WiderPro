@@ -10,7 +10,7 @@ namespace wp::io {
 
 // Project files (.wpro) are UTF-8 JSON. Ids are stored as hex strings because
 // JSON numbers can't hold 64-bit integers exactly. Bitmaps are embedded PNGs.
-constexpr int kFormatVersion = 1;
+constexpr int kFormatVersion = 2; // Multiple independent timelines
 inline constexpr const char *kProjectExtension = "wpro";
 inline constexpr const char *kTemplateExtension = "wptl";
 inline constexpr const char *kPaletteExtension = "wppl";

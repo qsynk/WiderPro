@@ -128,6 +128,8 @@ WP_REGISTER_COMMAND({ "file.save", QT_TRANSLATE_NOOP("wp::Commands", "&Save"), "
     QKeySequence::Save, [](const AppContext &c) { mw(c)->save(); } })
 WP_REGISTER_COMMAND({ "file.saveAs", QT_TRANSLATE_NOOP("wp::Commands", "Save &As..."), "File", 210,
     keys("Ctrl+Shift+S"), [](const AppContext &c) { mw(c)->saveAs(); } })
+WP_REGISTER_COMMAND({ "file.saveIncremental", QT_TRANSLATE_NOOP("wp::Commands", "Save Incremental"),
+    "File", 220, keys("Ctrl+Alt+S"), [](const AppContext &c) { mw(c)->saveIncremental(); } })
 WP_REGISTER_COMMAND({ "file.quit", QT_TRANSLATE_NOOP("wp::Commands", "&Quit"), "File", 900,
     QKeySequence::Quit, [](const AppContext &c) { c.window->close(); } })
 
