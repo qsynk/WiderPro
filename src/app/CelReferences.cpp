@@ -156,7 +156,7 @@ void paint(QPainter &p, const Document &doc)
         for (const auto &ref : d->references)
             if (ref.visible)
                 draw(ref.image, ref.opacity);
-    if (onion.enabled) {
+    if (onion.enabled && !onion.cycle) {
         auto edge
             = [&](const QImage &img, int distance, int count, const QVector<double> &opacities) {
                   if (distance <= count)

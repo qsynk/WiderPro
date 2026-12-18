@@ -1,6 +1,7 @@
 #include "render/LayerBlend.h"
 #include "render/Renderer.h"
 
+#include "core/OnionSkins.h"
 #include "core/WrapTile.h"
 
 #include "render/AlphaLock.h"
@@ -1277,41 +1278,9 @@ void Renderer::drawStage(QPainter &p, const Scene &scene, int frame, const Optio
 void Renderer::drawOnionSkins(
     QPainter &p, const Scene &scene, const Layer &layer, int frame, const OnionSkinSettings &s)
 {
-    if (!s.enabled || !layer.isDrawingLayer() || !layer.isEffectivelyVisible())
+    const auto skins = onionskin::visibleSkins(layer, frame, s);
+    if (skins.isEmpty())
         return;
-    const QString currentName = layer.drawingNameAt(layer.sourceFrame(frame));
-
-    auto passesFilter = [&](const Drawing *d) { return drawingPassesMarkFilter(*d, s.markFilter); };
-
-    struct Skin {
-        int frame;
-        int distance;
-        bool before;
-    };
-    QVector<Skin> skins;
-    for (int dir : { -1, 1 }) {
-        const int wanted = dir < 0 ? s.previous : s.next;
-        int found = 0;
-        QString last = currentName;
-        for (int f = frame + dir; f >= 0 && f < layer.exposure.size() && found < wanted; f += dir) {
-            const QString name = layer.exposure[layer.sourceFrame(f)];
-            if (s.byDrawings) {
-                if (name.isEmpty() || name == last)
-                    continue;
-                last = name;
-            }
-            const Drawing *d = layer.findDrawing(name);
-            if (!d) {
-                if (!s.byDrawings)
-                    ++found;
-                continue;
-            }
-            if (!passesFilter(d))
-                continue;
-            ++found;
-            skins.push_back({ f, found, dir < 0 });
-        }
-    }
 
     // Drawings in order of first appearance: gives each one a stable key colour.
     QStringList uniqueOrder;
@@ -1321,24 +1290,14 @@ void Renderer::drawOnionSkins(
 
     const QTransform stage = p.transform();
     // Farthest first so nearer skins draw on top.
-    std::sort(skins.begin(), skins.end(),
-        [](const Skin &a, const Skin &b) { return a.distance > b.distance; });
-    for (const Skin &skin : skins) {
-        const int source = layer.sourceFrame(skin.frame);
+    for (auto it = skins.crbegin(); it != skins.crend(); ++it) {
+        const auto &skin = *it;
+        const int source = skin.sourceFrame;
         const Drawing *d = layer.drawingAt(source);
         if (!d)
             continue;
-        const int count = skin.before ? s.previous : s.next;
-        const double fade = count > 0 ? 1.0 - double(skin.distance - 1) / double(count) : 1.0;
-        const QVector<double> &perOffset = skin.before ? s.previousOpacities : s.nextOpacities;
         DrawingStyle style;
-        style.frame = skin.frame;
-        if (skin.distance - 1 < perOffset.size())
-            style.opacity = std::clamp(perOffset[skin.distance - 1], 0.0, 1.0);
-        else
-            style.opacity = std::clamp(s.opacity * fade, 0.05, 1.0);
-        if (style.opacity <= 0.0)
-            continue;
+        style.opacity = skin.opacity;
         if (s.mode == OnionSkinSettings::Mode::KeyColours)
             style.tint = OnionSkinSettings::keyColour(
                 int(uniqueOrder.indexOf(layer.exposure.value(source))));

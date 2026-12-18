@@ -147,66 +147,6 @@ namespace {
 
 } // namespace
 
-QVector<SkinTarget> visibleSkins(
-    const Layer &layer, int frame, const OnionSkinSettings &s)
-{
-    QVector<SkinTarget> skins;
-    if (!s.enabled || !layer.isDrawingLayer() || !layer.isEffectivelyVisible()
-        || layer.selectionStore)
-        return skins;
-
-    const int count = int(layer.exposure.size());
-    if (count <= 0)
-        return skins;
-    const QString currentName = layer.drawingNameAt(layer.sourceFrame(frame));
-
-    for (int dir : { -1, 1 }) {
-        const int wanted = dir < 0 ? s.previous : s.next;
-        if (wanted <= 0)
-            continue;
-        int found = 0;
-        QString last = currentName;
-        for (int f = frame + dir; f >= 0 && f < count && found < wanted; f += dir) {
-            const int src = layer.sourceFrame(f);
-            const QString name = layer.drawingNameAt(src);
-            if (s.byDrawings) {
-                if (name.isEmpty() || name == last)
-                    continue;
-                last = name;
-            }
-            const Drawing *d = layer.findDrawing(name);
-            if (!d) {
-                if (!s.byDrawings)
-                    ++found;
-                continue;
-            }
-            if (!drawingPassesMarkFilter(*d, s.markFilter))
-                continue;
-            ++found;
-            // Match Renderer::drawOnionSkins opacity check so 0-opacity skins are skipped.
-            const QVector<double> &perOffset = dir < 0 ? s.previousOpacities : s.nextOpacities;
-            double op = 0.0;
-            if (found - 1 < perOffset.size()) {
-                op = std::clamp(perOffset[found - 1], 0.0, 1.0);
-            } else {
-                const double fade = 1.0 - double(found - 1) / double(wanted);
-                op = std::clamp(s.opacity * fade, 0.05, 1.0);
-            }
-            if (op <= 0.0)
-                continue;
-            skins.push_back({ layer.uid, f, src, found, dir < 0, name });
-        }
-    }
-
-    // Nearest first; prefer previous skin over next skin at equal distance.
-    std::stable_sort(skins.begin(), skins.end(), [](const SkinTarget &a, const SkinTarget &b) {
-        if (a.distance != b.distance)
-            return a.distance < b.distance;
-        return a.before && !b.before;
-    });
-    return skins;
-}
-
 Sample sampleFillColor(const Document &doc, const QPointF &stage, bool allLayersOverride,
     double viewScale, bool includeStrokes)
 {
@@ -267,6 +207,8 @@ Sample sampleFillColor(const Document &doc, const QPointF &stage, bool allLayers
     }
 
     // Fallback: session-only adjacent cut onion skins (CelReferences::draw).
+    if (onion.cycle)
+        return out;
     if (!onion.previousCut.isNull() && frame + 1 <= onion.previous) {
         const double op = onion.previousOpacities.value(frame, onion.opacity / (frame + 1));
         if (op > 0.0 && sampleCutImage(scene, frame, onion.previousCut, stage, &out))

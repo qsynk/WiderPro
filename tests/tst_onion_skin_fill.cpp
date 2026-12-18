@@ -1,4 +1,6 @@
 #include "core/Document.h"
+#include "render/Renderer.h"
+#include <QPainter>
 #include "io/ProjectIO.h"
 #include "tools/annotate/NoteArt.h"
 #include "tools/inkpaint/DropperTool.h"
@@ -93,6 +95,66 @@ private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
 
     void cleanup() { resetToolSettings(); }
+
+    void cycleWrapsRenderedAndSampledFrames()
+    {
+        Document doc;
+        doc.setSceneSettings(320, 240, 24, 4, Qt::white);
+        auto *layer = doc.currentLayer();
+        QVERIFY(layer);
+        doc.clearCells(layer->uid, 0, 3);
+        const auto name = doc.createDrawing(layer->uid, 3);
+        auto *d = layer->findDrawing(name);
+        QVERIFY(d);
+        layer->artMode[int(ArtLayer::Colour)] = ArtMode::Bitmap;
+        const QColor paint(32, 77, 204);
+        d->layer(ArtLayer::Colour).bitmap = makeBitmapRect(QRect(-8, -8, 16, 16), paint);
+        doc.setCurrentFrame(0);
+        OnionSkinSettings s;
+        s.enabled = true;
+        s.previous = 1;
+        s.next = 0;
+        s.mode = OnionSkinSettings::Mode::Original;
+        s.opacity = 1;
+        auto rendered = [&] {
+            QImage image(40, 40, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter p(&image);
+            p.translate(20, 20);
+            Renderer::drawOnionSkins(p, doc.scene(), *layer, 0, s);
+            p.end();
+            return image.pixelColor(20, 20);
+        };
+        QCOMPARE(rendered().alpha(), 0);
+        s.cycle = true;
+        doc.setOnionSkin(s);
+        QCOMPARE(rendered(), paint);
+        const auto sample = onionskin::sampleFillColor(doc, {});
+        QVERIFY(sample.valid);
+        QCOMPARE(sample.frame, 3);
+        QCOMPARE(sample.color, paint);
+        s.previousOpacities = { 0. };
+        doc.setOnionSkin(s);
+        QCOMPARE(rendered().alpha(), 0);
+        QVERIFY(!onionskin::sampleFillColor(doc, {}).valid);
+        s.previousOpacities.clear();
+        s.next = 10;
+        layer->exposure[2] = name;
+        QCOMPARE(onionskin::visibleSkins(*layer, 0, s).size(), 1);
+        s.byDrawings = false;
+        QCOMPARE(onionskin::visibleSkins(*layer, 0, s).size(), 2);
+        layer->exposure[0] = name;
+        layer->exposure[3].clear();
+        s.previous = 0;
+        const auto forward = onionskin::visibleSkins(*layer, 3, s);
+        QVERIFY(!forward.isEmpty());
+        QCOMPARE(forward.first().frame, 0);
+        s.byDrawings = true;
+        layer->exposure.fill(name);
+        QVERIFY(onionskin::visibleSkins(*layer, 0, s).isEmpty());
+        layer->exposure.resize(1);
+        QVERIFY(onionskin::visibleSkins(*layer, 0, s).isEmpty());
+    }
 
     void dropperPicksUntintedVectorAndBitmapOnionSkin()
     {

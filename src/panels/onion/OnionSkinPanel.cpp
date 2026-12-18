@@ -184,6 +184,11 @@ OnionSkinPanel::OnionSkinPanel(const AppContext &ctx, QWidget *parent)
                 applyOnion([i](OnionSkinSettings &s) { s.byDrawings = i == 0; });
         });
     m_count->setObjectName(QStringLiteral("onionCount"));
+    m_cycle = form->addCheck(tr("Cycle across first and last frames"), o.cycle, [this](bool on) {
+        if (!m_updating)
+            applyOnion([on](OnionSkinSettings &s) { s.cycle = on; });
+    });
+    m_cycle->setObjectName(QStringLiteral("onionCycle"));
     m_opacity = form->addSlider(tr("Opacity"), 0, 100, o.opacity * 100.0, 0,
         [this](double d) {
             if (!m_updating)
@@ -297,6 +302,7 @@ void OnionSkinPanel::refresh()
         m_mode->setCurrentIndex(int(o.mode));
         m_filter->setCurrentIndex(int(o.markFilter));
         m_allLayers->setChecked(o.allLayers);
+        m_cycle->setChecked(o.cycle);
         m_registered->setChecked(o.registered);
         m_lightTable->setChecked(v.lightTable);
     }

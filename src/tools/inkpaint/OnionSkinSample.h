@@ -8,6 +8,7 @@
 // than the translucent wash or key-colour tint shown on screen.
 
 #include "core/Document.h"
+#include "core/OnionSkins.h"
 
 #include <QColor>
 #include <QPointF>
@@ -15,15 +16,6 @@
 #include <QVector>
 
 namespace wp::onionskin {
-
-struct SkinTarget {
-    Uid layerUid = 0;
-    int frame = 0; // Timeline frame where this skin appears
-    int sourceFrame = 0; // Layer::sourceFrame(frame)
-    int distance = 1; // 1 = nearest
-    bool before = true; // Previous vs next
-    QString drawingName;
-};
 
 struct Sample {
     bool valid = false;
@@ -35,12 +27,6 @@ struct Sample {
     int frame = -1; // Timeline frame of the sampled onion skin (-1 for adjacent cut)
     QString drawingName;
 };
-
-// Collects the onion-skinned frames visible for `layer` at `frame`, sorted
-// nearest first (previous before next on equal distance), matching
-// Renderer::drawOnionSkins (byDrawings, markFilter, sourceFrame, per-offset opacity).
-QVector<SkinTarget> visibleSkins(
-    const Layer &layer, int frame, const OnionSkinSettings &settings);
 
 // Samples the original fill colour under `stage` from the active onion skins.
 // - `allLayersOverride`: when true, searches all visible drawing layers even if

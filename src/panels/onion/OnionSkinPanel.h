@@ -80,6 +80,7 @@ private:
     OnionOffsetBars *m_bars = nullptr;
     QComboBox *m_filter = nullptr;
     QCheckBox *m_allLayers = nullptr;
+    QCheckBox *m_cycle = nullptr;
     QCheckBox *m_registered = nullptr;
     QWidget *m_prevColor = nullptr;
     QWidget *m_nextColor = nullptr;

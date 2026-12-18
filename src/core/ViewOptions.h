@@ -24,6 +24,7 @@ struct OnionSkinSettings {
     bool registered = false; // Show neighbouring drawings at the current pose.
     QImage previousCut, nextCut; // Session-only adjacent cut frames
     bool byDrawings = true; // Count unique drawings (skip holds) instead of frames
+    bool cycle = false; // Wrap neighbouring frames across the scene boundary.
     double opacity = 0.5; // Nearest skin; farther ones fade out
     Mode mode = Mode::Wash;
     MarkFilter markFilter = MarkFilter::All;
