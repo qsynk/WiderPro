@@ -30,6 +30,9 @@ public:
     void moveEffect(int from, int to); // `to` = final index
     void setEffectEnabled(int index, bool enabled);
     void setEffectParam(int index, const QString &key, const QVariant &value);
+    void addFilterMask(int index, bool revealAll = false);
+    void setFilterMaskEnabled(int index, bool enabled);
+    void deleteFilterMask(int index);
 
     void rebuild();
 

@@ -38,8 +38,10 @@ void ColorOverrideMap::addEffect(const LayerEffect &e, const PaletteList &palett
 ColorOverrideMap ColorOverrideMap::of(const Layer &layer, const PaletteList &palettes)
 {
     ColorOverrideMap map;
-    for (const LayerEffect &e : layer.effects)
-        map.addEffect(e, palettes);
+    for (const LayerEffect &e : layer.effects) {
+        if (!e.hasActiveMask())
+            map.addEffect(e, palettes);
+    }
     return map;
 }
 

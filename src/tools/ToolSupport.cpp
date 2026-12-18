@@ -50,32 +50,44 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     m_artLayer = m_doc->currentArtLayer();
     m_subLayer = m_doc->currentSubLayer();
     m_maskMode = false;
+    m_effectMaskIndex = -1;
     m_createdCell = false;
     m_extendFrom = -1;
     m_clippedLive = false;
     m_wrapTile = QRectF();
-    if (m_doc->editingMask() && l->mask) {
-        // The mask belongs to the layer, not to a cel: no drawing needed.
-        m_maskMode = true;
-        m_maskBefore = l->mask;
-        m_layer = l->uid;
-        m_name.clear();
-        m_before.reset();
-        const QTransform maskStage = l->mask->linked ? l->worldTransform(frame) : QTransform();
-        bool maskInvertible = false;
-        const QTransform maskLocal = maskStage.inverted(&maskInvertible);
-        if (!maskInvertible) {
-            m_maskBefore.reset();
-            m_maskMode = false;
-            if (error)
-                *error = QCoreApplication::translate(
-                    "wp::DrawingEdit", "The layer's transform is scaled to zero here.");
-            return false;
+    if (m_doc->editingMask()) {
+        const int ei = m_doc->editingEffectMask();
+        LayerMask *targetMask = nullptr;
+        if (ei >= 0 && ei < l->effects.size() && l->effects[ei].mask) {
+            targetMask = &*l->effects[ei].mask;
+            m_effectMaskIndex = ei;
+        } else if (l->mask) {
+            targetMask = &*l->mask;
         }
-        m_toStage = maskStage;
-        m_toLocal = maskLocal;
-        m_active = true;
-        return true;
+        if (targetMask) {
+            // The mask belongs to the layer (or one of its effects), not to a cel: no drawing needed.
+            m_maskMode = true;
+            m_maskBefore = *targetMask;
+            m_layer = l->uid;
+            m_name.clear();
+            m_before.reset();
+            const QTransform maskStage = targetMask->linked ? l->worldTransform(frame) : QTransform();
+            bool maskInvertible = false;
+            const QTransform maskLocal = maskStage.inverted(&maskInvertible);
+            if (!maskInvertible) {
+                m_maskBefore.reset();
+                m_maskMode = false;
+                m_effectMaskIndex = -1;
+                if (error)
+                    *error = QCoreApplication::translate(
+                        "wp::DrawingEdit", "The layer's transform is scaled to zero here.");
+                return false;
+            }
+            m_toStage = maskStage;
+            m_toLocal = maskLocal;
+            m_active = true;
+            return true;
+        }
     }
     if (const SubLayerDef *def = l->subLayer(m_subLayer); def && !def->visible) {
         if (error)
@@ -196,12 +208,25 @@ Drawing *DrawingEdit::drawing() const
     return l ? l->findDrawing(m_name) : nullptr;
 }
 
+LayerMask *DrawingEdit::activeMask() const
+{
+    if (!m_maskMode)
+        return nullptr;
+    Layer *l = layer();
+    if (!l)
+        return nullptr;
+    if (m_effectMaskIndex >= 0 && m_effectMaskIndex < l->effects.size()
+        && l->effects[m_effectMaskIndex].mask)
+        return &*l->effects[m_effectMaskIndex].mask;
+    return l->mask ? &*l->mask : nullptr;
+}
+
 ArtContent &DrawingEdit::art() const
 {
     if (m_maskMode) {
         static ArtContent dummy;
-        Layer *l = layer();
-        return l && l->mask ? l->mask->art : dummy;
+        LayerMask *m = activeMask();
+        return m ? m->art : dummy;
     }
     if (m_subLayer) {
         static ArtContent dummy;
@@ -222,8 +247,8 @@ ArtContent &DrawingEdit::art(ArtLayer a) const
 
 bool DrawingEdit::maskInvertsPaint() const
 {
-    const Layer *l = m_maskMode ? layer() : nullptr;
-    return l && l->mask && l->mask->outsideVisible;
+    const LayerMask *m = activeMask();
+    return m && m->outsideVisible;
 }
 
 bool DrawingEdit::locksAlpha() const
@@ -318,10 +343,9 @@ void DrawingEdit::enforceSelection()
         return;
     const SelectionMask &sel = m_doc->selection();
     if (m_maskMode) {
-        Layer *l = layer();
-        if (l && l->mask)
-            clipBitmapToSelection(l->mask->art.bitmap,
-                m_maskBefore ? &m_maskBefore->art.bitmap : nullptr, sel, m_toStage);
+        if (LayerMask *m = activeMask())
+            clipBitmapToSelection(
+                m->art.bitmap, m_maskBefore ? &m_maskBefore->art.bitmap : nullptr, sel, m_toStage);
         return;
     }
     Layer *l = layer();
@@ -405,7 +429,12 @@ void DrawingEdit::commit(const QString &text)
         enforceSelection();
         m_active = false;
         m_maskMode = false;
-        m_doc->commitMask(m_layer, m_maskBefore, text);
+        const int ei = m_effectMaskIndex;
+        m_effectMaskIndex = -1;
+        if (ei >= 0)
+            m_doc->commitEffectMask(m_layer, ei, m_maskBefore, text);
+        else
+            m_doc->commitMask(m_layer, m_maskBefore, text);
         m_maskBefore.reset();
         return;
     }
@@ -462,6 +491,7 @@ void DrawingEdit::abandon()
     restoreGap();
     m_before.reset();
     m_maskMode = false;
+    m_effectMaskIndex = -1;
     m_maskBefore.reset();
     if (m_createdCell) {
         m_createdCell = false;
@@ -476,8 +506,14 @@ void DrawingEdit::cancel()
     m_active = false;
     if (m_maskMode) {
         m_maskMode = false;
-        if (Layer *l = layer())
-            l->mask = m_maskBefore;
+        const int ei = m_effectMaskIndex;
+        m_effectMaskIndex = -1;
+        if (Layer *l = layer()) {
+            if (ei >= 0 && ei < l->effects.size())
+                l->effects[ei].mask = m_maskBefore;
+            else if (ei < 0)
+                l->mask = m_maskBefore;
+        }
         m_maskBefore.reset();
         m_doc->notifyLayerChanged(m_layer);
         return;

@@ -356,7 +356,13 @@ namespace {
             else
                 params[it.key()] = QJsonValue::fromVariant(it.value());
         }
-        return { { "type", int(e.type) }, { "enabled", e.enabled }, { "params", params } };
+        QJsonObject o { { "type", int(e.type) }, { "enabled", e.enabled }, { "params", params } };
+        if (e.mask) {
+            o["mask"] = QJsonObject { { "art", artToJson(e.mask->art) },
+                { "enabled", e.mask->enabled }, { "linked", e.mask->linked },
+                { "outsideVisible", e.mask->outsideVisible } };
+        }
+        return o;
     }
 
     LayerEffect effectFromJson(const QJsonObject &o)
@@ -371,6 +377,15 @@ namespace {
                     = colorFromString(it.value().toObject().value("color").toString());
             else
                 e.params[it.key()] = it.value().toVariant();
+        }
+        if (o.contains("mask")) {
+            const QJsonObject mo = o.value("mask").toObject();
+            LayerMask m;
+            m.art = artFromJson(mo.value("art").toObject());
+            m.enabled = mo.value("enabled").toBool(true);
+            m.linked = mo.value("linked").toBool(true);
+            m.outsideVisible = mo.value("outsideVisible").toBool(true);
+            e.mask = std::move(m);
         }
         return e;
     }

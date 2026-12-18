@@ -89,6 +89,8 @@ private:
     void enforceSelection();
     bool m_clippedLive = false;
     bool m_maskMode = false;
+    int m_effectMaskIndex = -1; // >= 0 when editing Layer::effects[i].mask (G166)
+    LayerMask *activeMask() const;
     std::optional<LayerMask> m_maskBefore;
     Document *m_doc = nullptr;
     bool m_active = false;

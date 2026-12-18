@@ -1,5 +1,6 @@
 #include "panels/effects/EffectsPanel.h"
 
+#include "app/FilterMaskOps.h"
 #include "app/Theme.h"
 #include "panels/effects/EffectPresets.h"
 #include "panels/effects/ParamEditors.h"
@@ -414,6 +415,7 @@ EffectsPanel::EffectsPanel(const AppContext &ctx, QWidget *parent)
         });
         connect(m_doc, &Document::layersChanged, this, [this]() { scheduleRebuild(); });
         connect(m_doc, &Document::currentLayerChanged, this, [this]() { scheduleRebuild(); });
+        connect(m_doc, &Document::editingMaskChanged, this, [this]() { scheduleRebuild(); });
         connect(m_doc, &Document::documentReset, this, [this]() {
             m_collapsed.clear();
             scheduleRebuild();
@@ -572,11 +574,14 @@ void EffectsPanel::rebuildEffects()
         [this](int from, int to) { moveEffect(from, to); });
     for (int i = 0; i < l->effects.size(); ++i) {
         const LayerEffect &fx = l->effects[i];
+        const bool editingThisMask = m_doc && m_doc->editingEffectMask() == i;
         auto *card = new QFrame;
         card->setObjectName(QStringLiteral("effectCard"));
         card->setStyleSheet(QStringLiteral(
-            "#effectCard { background: %1; border: 1px solid %2; border-radius: 6px; }")
-                                .arg(c.panelAlt.name(), c.border.name()));
+            "#effectCard { background: %1; border: %2px solid %3; border-radius: 6px; }")
+                                .arg(c.panelAlt.name())
+                                .arg(editingThisMask ? 2 : 1)
+                                .arg((editingThisMask ? c.accent : c.border).name()));
         auto *cv = new QVBoxLayout(card);
         cv->setContentsMargins(6, 4, 6, 4);
         cv->setSpacing(2);
@@ -605,6 +610,125 @@ void EffectsPanel::rebuildEffects()
         en->setChecked(fx.enabled);
         connect(en, &QCheckBox::toggled, this, [this, i](bool on) { setEffectEnabled(i, on); });
         hr->addWidget(en, 1);
+
+        if (fx.mask.has_value()) {
+            auto *paintBtn = iconButton(card, QStringLiteral("tools/brush"),
+                editingThisMask ? tr("Finish painting filter mask")
+                                : tr("Paint filter mask coverage"));
+            paintBtn->setObjectName(QStringLiteral("effectMaskPaintBtn"));
+            paintBtn->setCheckable(true);
+            paintBtn->setChecked(editingThisMask);
+            if (editingThisMask) {
+                paintBtn->setStyleSheet(QStringLiteral(
+                    "QToolButton { background: %1; border-radius: 4px; }")
+                                            .arg(c.accent.name()));
+            }
+            connect(paintBtn, &QToolButton::clicked, this, [this, i](bool on) {
+                if (!m_doc)
+                    return;
+                m_doc->setEditingEffectMask(on ? i : -1);
+            });
+            hr->addWidget(paintBtn);
+        }
+
+        const QString maskIcon = fx.hasActiveMask() ? QStringLiteral("effects/mask-active")
+                                                    : QStringLiteral("effects/mask");
+        const QString maskTip = !fx.mask.has_value()
+            ? tr("Filter mask")
+            : (fx.mask->enabled ? tr("Filter mask (active)") : tr("Filter mask (disabled)"));
+        auto *maskBtn = iconButton(card, maskIcon, maskTip);
+        maskBtn->setObjectName(QStringLiteral("effectMaskMenuBtn"));
+        maskBtn->setPopupMode(QToolButton::InstantPopup);
+        auto *maskMenu = new QMenu(maskBtn);
+        connect(maskMenu, &QMenu::aboutToShow, this, [this, maskMenu, i]() {
+            maskMenu->clear();
+            Layer *cl = layer();
+            if (!cl || !m_doc || i < 0 || i >= cl->effects.size())
+                return;
+            const Uid uid = cl->uid;
+            const LayerEffect &curFx = cl->effects[i];
+            if (!curFx.mask.has_value()) {
+                QAction *addPaint = maskMenu->addAction(tr("Add Filter Mask (Paint Area)"));
+                connect(addPaint, &QAction::triggered, this, [this, uid, i]() {
+                    if (m_doc)
+                        wp::addFilterMask(*m_doc, uid, i, false, true);
+                });
+                QAction *addReveal = maskMenu->addAction(tr("Add Filter Mask (Mask Out Area)"));
+                connect(addReveal, &QAction::triggered, this, [this, uid, i]() {
+                    if (m_doc)
+                        wp::addFilterMask(*m_doc, uid, i, true, true);
+                });
+                QAction *addSel = maskMenu->addAction(tr("Add Filter Mask from Selection"));
+                addSel->setEnabled(m_doc->hasSelection());
+                connect(addSel, &QAction::triggered, this, [this, uid, i]() {
+                    if (m_doc)
+                        wp::addFilterMaskFromSelection(*m_doc, uid, i, true);
+                });
+                return;
+            }
+
+            QAction *paintAct = maskMenu->addAction(tr("Paint Filter Mask"));
+            paintAct->setCheckable(true);
+            paintAct->setChecked(m_doc->editingEffectMask() == i);
+            connect(paintAct, &QAction::triggered, this, [this, i](bool on) {
+                if (m_doc)
+                    m_doc->setEditingEffectMask(on ? i : -1);
+            });
+
+            QAction *enAct = maskMenu->addAction(tr("Enable Filter Mask"));
+            enAct->setCheckable(true);
+            enAct->setChecked(curFx.mask->enabled);
+            connect(enAct, &QAction::triggered, this, [this, uid, i](bool on) {
+                if (m_doc)
+                    wp::setFilterMaskEnabled(*m_doc, uid, i, on);
+            });
+
+            QAction *linkAct = maskMenu->addAction(tr("Link Mask to Layer"));
+            linkAct->setCheckable(true);
+            linkAct->setChecked(curFx.mask->linked);
+            connect(linkAct, &QAction::triggered, this, [this, uid, i](bool on) {
+                if (m_doc)
+                    wp::setFilterMaskLinked(*m_doc, uid, i, on);
+            });
+
+            maskMenu->addSeparator();
+
+            QAction *invAct = maskMenu->addAction(tr("Invert Filter Mask"));
+            connect(invAct, &QAction::triggered, this, [this, uid, i]() {
+                if (m_doc)
+                    wp::invertFilterMask(*m_doc, uid, i);
+            });
+
+            QAction *fillAct = maskMenu->addAction(tr("Fill Mask (Full Effect)"));
+            connect(fillAct, &QAction::triggered, this, [this, uid, i]() {
+                if (m_doc)
+                    wp::fillFilterMask(*m_doc, uid, i, true);
+            });
+
+            QAction *clearAct = maskMenu->addAction(tr("Clear Mask (No Effect)"));
+            connect(clearAct, &QAction::triggered, this, [this, uid, i]() {
+                if (m_doc)
+                    wp::fillFilterMask(*m_doc, uid, i, false);
+            });
+
+            QAction *applySelAct = maskMenu->addAction(tr("Apply Selection to Mask"));
+            applySelAct->setEnabled(m_doc->hasSelection());
+            connect(applySelAct, &QAction::triggered, this, [this, uid, i]() {
+                if (m_doc)
+                    wp::applySelectionToFilterMask(*m_doc, uid, i);
+            });
+
+            maskMenu->addSeparator();
+
+            QAction *delMaskAct = maskMenu->addAction(tr("Delete Filter Mask"));
+            connect(delMaskAct, &QAction::triggered, this, [this, uid, i]() {
+                if (m_doc)
+                    wp::deleteFilterMask(*m_doc, uid, i);
+            });
+        });
+        maskBtn->setMenu(maskMenu);
+        hr->addWidget(maskBtn);
+
         auto *del = iconButton(card, QStringLiteral("actions/delete"), tr("Remove effect"));
         connect(del, &QToolButton::clicked, this, [this, i]() { removeEffect(i); });
         hr->addWidget(del);
@@ -649,10 +773,17 @@ void EffectsPanel::removeEffect(int index)
     Layer *l = layer();
     if (!l || index < 0 || index >= l->effects.size())
         return;
+    const int editing = m_doc ? m_doc->editingEffectMask() : -1;
     QVector<bool> &col = m_collapsed[l->uid];
     if (index < col.size())
         col.removeAt(index);
     edit(tr("Remove Effect"), [index](Layer &x) { x.effects.removeAt(index); });
+    if (m_doc && editing >= 0) {
+        if (editing == index)
+            m_doc->setEditingEffectMask(-1);
+        else if (editing > index)
+            m_doc->setEditingEffectMask(editing - 1);
+    }
     scheduleRebuild();
 }
 
@@ -662,10 +793,21 @@ void EffectsPanel::moveEffect(int from, int to)
     if (!l || from < 0 || to < 0 || from >= l->effects.size() || to >= l->effects.size()
         || from == to)
         return;
+    const int editing = m_doc ? m_doc->editingEffectMask() : -1;
+    int nextEditing = editing;
+    if (editing == from)
+        nextEditing = to;
+    else if (from < to && editing > from && editing <= to)
+        nextEditing = editing - 1;
+    else if (to < from && editing >= to && editing < from)
+        nextEditing = editing + 1;
+
     QVector<bool> &col = m_collapsed[l->uid];
     if (from < col.size() && to < col.size())
         col.move(from, to);
     edit(tr("Reorder Effects"), [from, to](Layer &x) { x.effects.move(from, to); });
+    if (m_doc && editing >= 0 && nextEditing != editing)
+        m_doc->setEditingEffectMask(nextEditing);
     scheduleRebuild();
 }
 
@@ -686,6 +828,27 @@ void EffectsPanel::setEffectParam(int index, const QString &key, const QVariant 
     edit(
         tr("Edit Effect"), [index, key, value](Layer &x) { x.effects[index].params[key] = value; },
         QStringLiteral("fx-%1-%2").arg(index).arg(key));
+}
+
+void EffectsPanel::addFilterMask(int index, bool revealAll)
+{
+    Layer *l = layer();
+    if (l && m_doc)
+        wp::addFilterMask(*m_doc, l->uid, index, revealAll, true);
+}
+
+void EffectsPanel::setFilterMaskEnabled(int index, bool enabled)
+{
+    Layer *l = layer();
+    if (l && m_doc)
+        wp::setFilterMaskEnabled(*m_doc, l->uid, index, enabled);
+}
+
+void EffectsPanel::deleteFilterMask(int index)
+{
+    Layer *l = layer();
+    if (l && m_doc)
+        wp::deleteFilterMask(*m_doc, l->uid, index);
 }
 
 WP_REGISTER_PANEL({ "effects", QT_TRANSLATE_NOOP("wp::Panels", "Effects"), Qt::RightDockWidgetArea,
