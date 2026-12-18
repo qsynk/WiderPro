@@ -10,6 +10,10 @@ endforeach()
 # A universal binary cannot use the host machine's SIMD detection for both slices.
 if(APPLE)
     set(WEBP_ENABLE_SIMD OFF)
+    # libwebp 1.6.0 probes -mno-sse2 even with SIMD kernels disabled.
+    # The probe compiles an empty main, but x86_64 requires SSE2 for floating
+    # point returns. Reject the flag in libwebp's secondary compile check.
+    set("FLAG_-mno-sse2" FALSE)
 endif()
 if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
