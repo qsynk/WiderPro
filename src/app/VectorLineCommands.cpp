@@ -259,6 +259,17 @@ namespace {
         step->setRange(1, 240);
         step->setValue(before.boilStep);
         form->addRow(QObject::tr("Change every (frames)"), step);
+        auto *grain = number(form, QObject::tr("Pencil grain (solid lines)"), before.grain * 100,
+            0, 100, QObject::tr("%"));
+        grain->setObjectName("pencilGrain");
+        auto *grainScale = number(form, QObject::tr("Grain size"), before.grainScale * 100,
+            25, 800, QObject::tr("%"));
+        grainScale->setObjectName("grainScale");
+        auto *grainStep = new QSpinBox;
+        grainStep->setObjectName("grainStep");
+        grainStep->setRange(1, 240);
+        grainStep->setValue(before.grainStep);
+        form->addRow(QObject::tr("Change grain every (frames)"), grainStep);
         auto *width = number(
             form, QObject::tr("Thickness"), before.thickness * 100, 1, 2000, QObject::tr("%"));
         auto *dash = number(form, QObject::tr("Dash"), before.dash * scale, 0, 1000, px);
@@ -271,6 +282,9 @@ namespace {
             duration->setValue(0);
             boil->setValue(0);
             step->setValue(2);
+            grain->setValue(0);
+            grainScale->setValue(100);
+            grainStep->setValue(2);
             width->setValue(100);
             dash->setValue(0);
             gap->setValue(0);
@@ -279,7 +293,8 @@ namespace {
             return;
         editLines(c, dlg.windowTitle(), [&](auto &strokes, const auto &indices, double units) {
             const StrokeModifiers m { duration->value(), boil->value() * units, step->value(),
-                width->value() * .01, dash->value() * units, gap->value() * units };
+                width->value() * .01, dash->value() * units, gap->value() * units,
+                grain->value() * .01, grainStep->value(), grainScale->value() * .01 };
             for (int i : indices)
                 strokes[i].modifiers = m;
             return true;

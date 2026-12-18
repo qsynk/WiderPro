@@ -143,7 +143,8 @@ namespace {
         if (m.enabled())
             o["modifiers"] = QJsonObject { { "buildFrames", m.buildFrames }, { "boil", m.boil },
                 { "boilStep", m.boilStep }, { "thickness", m.thickness }, { "dash", m.dash },
-                { "gap", m.gap } };
+                { "gap", m.gap }, { "grain", m.grain }, { "grainStep", m.grainStep },
+                { "grainScale", m.grainScale } };
         if (s.closed)
             o["closed"] = true;
         if (!s.smooth)
@@ -176,6 +177,9 @@ namespace {
             s.modifiers.thickness = std::clamp(m.value("thickness").toDouble(1), 0.01, 20.);
             s.modifiers.dash = std::clamp(m.value("dash").toDouble(), 0., 1.e6);
             s.modifiers.gap = std::clamp(m.value("gap").toDouble(), 0., 1.e6);
+            s.modifiers.grain = std::clamp(m.value("grain").toDouble(), 0., 1.);
+            s.modifiers.grainStep = std::clamp(m.value("grainStep").toInt(2), 1, 240);
+            s.modifiers.grainScale = std::clamp(m.value("grainScale").toDouble(1), .25, 8.);
         }
         const QJsonArray pts = o.value("pts").toArray();
         s.points.reserve(pts.size() / 5);

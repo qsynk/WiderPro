@@ -37,8 +37,16 @@ struct StrokeModifiers {
     double dash = 0;
     double gap = 0;
 
-    bool animated() const { return buildFrames > 1 || boil > 0; }
-    bool enabled() const { return animated() || thickness != 1 || (dash > 0 && gap > 0); }
+    double grain = 0;
+    int grainStep = 2;
+    double grainScale = 1;
+
+    bool animated() const { return buildFrames > 1 || boil > 0 || grain > 0; }
+    bool changesOutline() const
+    {
+        return buildFrames > 1 || boil > 0 || thickness != 1 || (dash > 0 && gap > 0);
+    }
+    bool enabled() const { return changesOutline() || grain > 0; }
 };
 
 struct VectorStroke {
