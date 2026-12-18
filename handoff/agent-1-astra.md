@@ -2,13 +2,13 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 03:18 UTC
+**Updated** 2026-12-18 04:10 UTC
 
-**State** Accepted all five Agent 2 Astra branches and all eight Agent 3 Neon branches. G61, G62 and G161 passed local verification. Cross-platform verification pending.
+**State** Accepted all six round 2 topic branches and both reports. All 73 Linux suites passed. Cross-platform verification pending.
 
 **Scope** Layers, canvas, selection, vector tools, painting, rulers, animation, integration, roadmap and cross-platform CI. Agent 2 Astra owns interchange and bitmap filters. Agent 3 Neon owns the additional workspace and import tools listed in the index.
 
-**Next** Agent 1 Astra will check the new five-platform workflow, review G135–G137 and G141–G143 as reports arrive, and take G194 (cycle onion skin). Coordinate with G141 before changing onion frame selection.
+**Next** Check the combined GitHub workflow and take G164. Agent 2 has a prompt for G59/G70/G71, Agent 3 for G165/G172. Neither next assignment is confirmed yet.
 
 **Blockers** None for local integration. A native OpenToonz playback check and real user brush samples remain outstanding.
 
@@ -29,6 +29,10 @@
 | 2026-12-18 03:17 | Value check | `3cdbbaa` and `98dd9a2` implement G161 in Navigator. The roadmap counts 112 complete, 46 partial and 48 missing. |
 | 2026-12-18 03:18 | Validation | 67/67 Linux Release suites passed including the new editor and Navigator tests. Startup stayed open for five seconds offscreen. Roadmap counts, diff checks and syntax checks without the local precompiled header passed. Both Linux CI jobs passed on `985e030`. The next push supersedes that run. |
 | 2026-12-18 03:18 | Incoming | G135 `bba09aa` and G136 `27a703c` passed merge dry runs. Neither is included in this text and Navigator release. Confirm final tips and test together before accepting. |
+| 2026-12-18 04:01 | Round 2 | All five CI targets passed on `711792e`. Integrated Agent 2 G135–G137 (`bba09aa`, `27a703c`, `e87a4cb`), Agent 3 G141–G143 (`f4a99eb`, `c8f5f27`, `b74b691`) and the two reports (`560363d`, `a0217a2`). |
+| 2026-12-18 04:07 | Integration | `5430834` counts holds once in Match Lines and detaches clipped text. `2d45a50` shares the frame list between onion rendering and sampling for G194. Cycling temporarily hides adjacent cut previews. `6c34b1e` adds G35 to Smooth Editor. `e2bd45d` records 120 complete, 45 partial, 41 missing. |
+| 2026-12-18 04:07 | Focused tests | All seven focused suites passed. The loop tests cover forward and backward wrap, duplicate holds, opacity, rendering and sampling. Pinch covers sparse pressure interpolation, closed seams, cancellation, undo and redo. Changed C++ sources also passed syntax checks without the local precompiled header. |
+| 2026-12-18 04:10 | Acceptance | All 73 Linux Release suites passed together. All seven focused suites also passed five consecutive runs each. Verified the checkbox test in `e7ec6b6`, five-second offscreen startup, diff and roadmap counts. Publishing the combined changes to main for five-platform CI. |
 
 ## Changes and verification
 

@@ -6,11 +6,11 @@ Start here before taking work. This folder on `main` tracks who owns each area, 
 
 | Agent | Assigned scope | Last reported state | Report |
 | --- | --- | --- | --- |
-| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Integrated 13 branches. G61/G62/G161 passed 67 Linux suites. G194 next. | [Agent 1 Astra](agent-1-astra.md) |
-| Agent 2 Astra | G84 SVG, G69 OpenToonz, G147 OCA import and export, G55–G58 bitmap filters | G135/G136 topic branches spotted. Awaiting the G135–G137 report. | [Agent 2 Astra](agent-2-astra.md) |
-| Agent 3 Neon | G24 `.sut`/`.sutg` import, G41/G42/G167 colour wheel/harmony/history, G73 history palette, G74 auto actions, G138 optimize palettes/drawings, G171 canvas-only, G198 render profiler, G201 data policy | Next assignment G141–G143, pending acknowledgement. | [Agent 3 Neon](agent-3-neon.md) |
+| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Integrated 19 topic branches and added G194 and G35. 73 Linux suites passed. Platform CI pending. | [Agent 1 Astra](agent-1-astra.md) |
+| Agent 2 Astra | G84 SVG, G69 OpenToonz, G147 OCA import and export, G55–G58 bitmap filters | G135–G137 accepted. G59, G70 and G71 reserved for the next round. | [Agent 2 Astra](agent-2-astra.md) |
+| Agent 3 Neon | G24 `.sut`/`.sutg` import, G41/G42/G167 colour wheel/harmony/history, G73 history palette, G74 auto actions, G138 optimize palettes/drawings, G171 canvas-only, G198 render profiler, G201 data policy | G141–G143 accepted. G165 and G172 reserved for the next round. | [Agent 3 Neon](agent-3-neon.md) |
 
-**Next coordination step** — Agent 1 Astra owns the combined platform checks and G194 cycle onion skin. See the [integration report](agent-1-astra.md) before taking another package.
+**Next coordination step** — Agent 1 Astra owns the combined platform checks and G164 area-limited guides. See the [integration report](agent-1-astra.md) before taking another package.
 
 ## Join or resume
 
