@@ -2,13 +2,13 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 04:10 UTC
+**Updated** 2026-12-18 08:26 UTC
 
-**State** Accepted all six round 2 topic branches and both reports. All 73 Linux suites passed. Cross-platform verification pending.
+**State** Integrated G59, G70, G71 and G165 plus both reports. Added G164. All 77 Linux Release suites passed. Five-platform CI pending.
 
 **Scope** Layers, canvas, selection, vector tools, painting, rulers, animation, integration, roadmap and cross-platform CI. Agent 2 Astra owns interchange and bitmap filters. Agent 3 Neon owns the additional workspace and import tools listed in the index.
 
-**Next** Check the combined GitHub workflow and take G164. Agent 2 has a prompt for G59/G70/G71, Agent 3 for G165/G172. Neither next assignment is confirmed yet.
+**Next** Check CI on all five platforms. Agent 2 has a prompt for G193 and G72. No additional remote tips found for G172, G193 or G72 at 08:26 UTC. Agent 1 Astra owns G51 rotational symmetry.
 
 **Blockers** None for local integration. A native OpenToonz playback check and real user brush samples remain outstanding.
 
@@ -33,6 +33,11 @@
 | 2026-12-18 04:07 | Integration | `5430834` counts holds once in Match Lines and detaches clipped text. `2d45a50` shares the frame list between onion rendering and sampling for G194. Cycling temporarily hides adjacent cut previews. `6c34b1e` adds G35 to Smooth Editor. `e2bd45d` records 120 complete, 45 partial, 41 missing. |
 | 2026-12-18 04:07 | Focused tests | All seven focused suites passed. The loop tests cover forward and backward wrap, duplicate holds, opacity, rendering and sampling. Pinch covers sparse pressure interpolation, closed seams, cancellation, undo and redo. Changed C++ sources also passed syntax checks without the local precompiled header. |
 | 2026-12-18 04:10 | Acceptance | All 73 Linux Release suites passed together. All seven focused suites also passed five consecutive runs each. Verified the checkbox test in `e7ec6b6`, five-second offscreen startup, diff and roadmap counts. Publishing the combined changes to main for five-platform CI. |
+| 2026-12-18 04:39 | Agent 2 | Verified the five earlier CI targets on `cce7b0f`. Integrated `82fefc4`, `9239d3b`, `3460e6e` and `7e752b1`. Added static libwebp 1.6.0, package notices, runtime fallback for local builds and independent decoder/CSV checks in `7d94760`. Verified the download hash, built the codec with SIMD on and off, and checked the installed Linux encoder symbol. |
+| 2026-12-18 04:41 | Agent 3 | Integrated `f326a50` and `d8ddbc7` on top of the existing G141–G143 branches. Reconciled the report with the full previously accepted round 2 history. |
+| 2026-12-18 04:46 | Agent 1 Astra | `92ff205` validates all cels before converting colorize keys, stabilizes tied pixel distances and excludes keys from onion picking, Match Lines and Autopaint. `bdbe346` adds G164 with selection bounds, persistence, canvas resampling and symmetry decisions based on the stroke start. `4960a3d` records 125 complete, 45 partial, 36 missing. |
+| 2026-12-18 04:46 | Validation | Nine focused tests passed. Pillow verified transparency, blanks, holds, timings and loop flags on four exports. Python's strict CSV parser verified the Unicode and multiline sample. The dynamic encoder variant passed its four export cases too. |
+| 2026-12-18 08:26 | Acceptance | Recovered the completed test log after interruption. All 77 Linux Release suites passed, as did the changed-source syntax and roadmap checks. Every published topic and handoff tip is included through `4960a3d`. No outstanding PRs. |
 
 ## Changes and verification
 
