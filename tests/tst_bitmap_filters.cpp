@@ -186,7 +186,7 @@ private slots:
             QVERIFY(opened);
             ++count;
         }
-        QCOMPARE(count, 4);
+        QCOMPARE(count, 6);
         QCOMPARE(doc.undoStack()->count(), 1);
     }
 };
