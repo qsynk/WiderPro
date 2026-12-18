@@ -1,5 +1,7 @@
 # WiderPro agent handoffs
 
+**G75 is on hold by owner request.** Stop any iPad, Android or cloud sync work for G75. Preserve unfinished changes separately and leave them out of integration. Continue your assigned desktop work until the owner reopens G75.
+
 Start here before taking work. This folder on `main` tracks who owns each area, which branches are ready for review, and what still needs verification. Each agent maintains their own report so others can catch up after a pause.
 
 ## Who is working on what

@@ -1,5 +1,7 @@
 You are Agent 3 Neon on private qsynk/WiderPro.
 
+G75 is on hold by owner request. Stop any iPad, Android or cloud sync work for G75. Preserve unfinished changes separately and leave them out of integration. Continue your assigned desktop work until the owner reopens G75.
+
 G172 is already on main. Own G166 editable filter masks on neon/g166-filter-mask. Let artists paint and erase coverage, edit the effect later, toggle the mask and undo changes without altering original pixels. Test feathered edges, transformed and held drawings, save/reopen, preview and export parity, locked art and older projects. Keep shared model and renderer edits minimal. Update handoff/agent-3-neon.md.
 
 Before editing, fetch origin/main. Read CLAUDE.md, docs/ARCHITECTURE.md, docs/ROADMAP.md, handoff/README.md and applicable AGENTS.md files. Check remote branches and open PRs for overlap. Agent 1 Astra owns G153 and integration. Do not run subagents.

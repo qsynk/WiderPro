@@ -1,5 +1,7 @@
 # WiderPro — project notes for Claude
 
+**G75 is on hold by owner request.** Stop any iPad, Android or cloud sync work for G75. Preserve unfinished changes separately and leave them out of integration. Continue your assigned desktop work until the owner reopens G75.
+
 WiderPro is a C++20 / Qt 6 Widgets 2D/3D animation application aimed at
 studio-quality Japanese anime production (layout → genga → douga → shiage →
 satsuei), traditional hand-drawn animation, 2D+3D hybrid work, compositing and

@@ -63,7 +63,7 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 
 ## Next (in order)
 
-0. Clip Studio parity and studio workflow (206 items, see the phase below):
+0. Clip Studio parity and studio workflow (205 in scope, see the phase below):
    High priority first, then Medium, then Low.
 0b. MCP server, action recording and AI-ready dataset (phase below): WPL
    action language, built-in MCP server, recorder and exact replay, dataset
@@ -78,7 +78,7 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 4. Rigging: deformers, IK, constraints (Chapter 6); vector morphing.
 5. 3D staging and models with Blender's core; storyboard.
 
-## Phase: Clip Studio parity and studio workflow (206 items)
+## Phase: Clip Studio parity and studio workflow (205 in scope)
 
 From the research doc "Clip Studio Paint EX vs WiderPro" (16 Dec 2026): 87 features
 from Clip Studio Paint EX, 25 more from a second pass, 69 from other apps (Harmony,
@@ -89,14 +89,16 @@ reading the source, a second pass trying to refute every "exists" claim).
 Build order: High, then Medium, then Low, each with tests. Ids (G1–G206) follow
 the research doc and are used in commit messages.
 
+**Deferred outside this phase** — G75, iPad and Android versions with cloud sync, is on hold by owner request. No agent is assigned. Keep the ID reserved for a future phase.
+
 Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already there.
 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 8 | 12 | 78 |
+| Medium | 97 | 7 | 12 | 78 |
 | Low | 61 | 23 | 29 | 9 |
-| All | 206 | 31 | 45 | 130 |
+| All | 205 | 30 | 45 | 130 |
 
 ### High priority (47)
 
@@ -150,11 +152,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G188 | Long export in the background, in chunks, resumable, never crashing the editor | r/ClipStudio | ✅ | Export runs on a worker from a scene snapshot in chunks with status-bar progress and cancel; .part+rename, sidecar resume; video via a frame cache. Resume key is the file/session, not a content hash. |
 | G189 | Fills stay interactive on complex frames; heavy fills run in the background | Toon Boom forum, Procreate Dreams review | ✅ | Paint, Speedfill and clean-up commands run on a worker thread (`fillops::AsyncQueue`) and apply as one undo step; later clicks queue in order, Esc drops them, a fill is dropped if the document changed meanwhile. The "Stopped early" time budget is gone. |
 
-### Medium priority (98)
+### Medium priority (97)
 
-The first Medium package covers layers (G6, G91–G94, G97, G100 and G106).
-Next up are canvas and project files, starting with linked images and PSD
-files (G7). G75 and G199 remain deferred.
+G199 remains deferred pending lesson content.
 
 | Id | Feature | From | Now | Notes |
 |---|---|---|---|---|
@@ -187,7 +187,6 @@ files (G7). G75 and G199 remain deferred.
 | G69 | OpenToonz scene export | CSP | 🔶 | OpenToonz export writes a TNZ and raster PNG levels, preserving frame rate, holds, visibility and explicit gaps. Tahoma2D playback was checked. Native OpenToonz playback remains unverified. |
 | G73 | History palette (list of steps, click to jump back) | CSP | ✅ | The History panel displays the undo stack and jumps between states. |
 | G74 | Auto Actions (record and replay commands without code) | CSP | ✅ | Auto Actions records commands, supports editable sets and replays enabled steps in an undo macro. Dialog values are entered again on playback. |
-| G75 | iPad and Android versions with cloud sync | CSP | ⬜ | Start from the project package format as the sync unit. |
 | G84 | SVG export of vector art | CSP | ✅ | Export Frame as SVG writes camera-transformed visible vector fills and stroke outlines for one frame. Bitmaps, masks, blend modes and effects are omitted. |
 | G90 | Merge visible to new layer (keeps the sources) | CSP | ✅ | Merge Visible to New Layer keeps the sources (`merge::mergeVisibleToNewLayer`). |
 | G91 | Transfer to lower layer | CSP | ✅ | Layer > Transfer to Lower Layer composites the exposed cels into the drawing layer directly below. The source stays selected with its timing intact and its exposed drawings cleared. Unexposed drawings stay untouched. One undo step, with the same raster output as Merge Down. |

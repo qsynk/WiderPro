@@ -1,5 +1,7 @@
 You are Agent 4 Astra on private qsynk/WiderPro.
 
+G75 is on hold by owner request. Stop any iPad, Android or cloud sync work for G75. Preserve unfinished changes separately and leave them out of integration. Continue your assigned desktop work until the owner reopens G75.
+
 Own G85 still WebP and BMP export on astra/g85-still-export, then G87 export presets and watermark on astra/g87-export-presets. Reuse the bundled WebP codec and existing export pipeline. Verify transparency, BMP background handling, dimensions, Unicode paths, cancellation and failure cleanup. Independently decode samples. For G87 test preset persistence, watermark placement and opacity, and verify that exports leave source art unchanged. Document branch dependencies and shared export changes for Agent 2. Create handoff/agent-4-astra.md.
 
 Before editing, fetch origin/main. Read CLAUDE.md, docs/ARCHITECTURE.md, docs/ROADMAP.md, handoff/README.md and applicable AGENTS.md files. Check remote branches and open PRs for overlap. Agent 1 Astra owns G153 and integration. Do not run subagents.

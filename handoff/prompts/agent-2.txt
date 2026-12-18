@@ -1,5 +1,7 @@
 You are Agent 2 Astra on private qsynk/WiderPro.
 
+G75 is on hold by owner request. Stop any iPad, Android or cloud sync work for G75. Preserve unfinished changes separately and leave them out of integration. Continue your assigned desktop work until the owner reopens G75.
+
 Own G193 Adobe Animate FLA/XFL import and G72 timelapse recording. Resume existing work on these items if present. Otherwise start separate branches astra/g193-animate-import and astra/g72-timelapse from the latest main.
 
 For import test layered timelines, holds, transforms, asset paths and malformed archives. Never execute embedded scripts. Prevent archive traversal and excessive decompression. Document unsupported formats. For timelapse, make recording opt-in, local and bounded in storage, with cancellation and export. Document any export files shared with Agent 4. Update handoff/agent-2-astra.md.
