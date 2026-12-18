@@ -32,6 +32,8 @@ enum class ExportFormat {
     PsdSequence, // Layered PSD per frame
     TgaSequence, // 32-bit TGA with alpha, RLE optional
     CelSequence, // Numbered cels per layer (CelExport.h); `path` names the output folder
+    Apng,
+    AnimatedWebp,
 };
 
 QString exportFormatName(ExportFormat f);
@@ -59,7 +61,7 @@ struct ExportSettings {
     int to = 0;
     double scale = 1.0; // 1 = 100 %
     bool transparent = false;
-    bool gifLoop = true;
+    bool gifLoop = true; // Shared by GIF, APNG and animated WebP
     bool gifDither = true;
     SpriteSheetOptions sprite;
     bool tiffLzw = true; // TIFF 16-bit: LZW with predictor
