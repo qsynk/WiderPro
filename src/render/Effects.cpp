@@ -1,5 +1,6 @@
 #include "render/Effects.h"
 #include "render/PaintMath.h"
+#include "render/fx/VolumeLight.h"
 
 #include <array>
 
@@ -960,6 +961,8 @@ bool effectChangesOverTime(const LayerEffect &effect)
     case T::MatteTone: // Depends on another layer, which the caches handle (layerReadsOtherLayers)
     case T::ColourOverride:
         return false;
+    case T::VolumeLight:
+        return fx::movingLight(effect);
     case T::FilmGrain:
         return effect.params.value(QStringLiteral("animated"), true).toBool();
     }
@@ -990,6 +993,12 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
     case T::RadialBlur:
     case T::SpinBlur:
         break;
+    case T::VolumeLight:
+        if (!image.isNull()) {
+            ensurePremultiplied(image);
+            fx::volumeLight(image, effect, pixelsPerUnit, frame, stageToPixel);
+        }
+        return true;
     case T::MatteTone:
     case T::ColourOverride:
         return true; // Not image filters: the renderer applies them (needs scene / drawing)
