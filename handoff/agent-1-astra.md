@@ -2,13 +2,13 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 15:45 UTC
+**Updated** 2026-12-18 16:04 UTC
 
-**State** G153 implemented and tested on Linux. All five CI targets passed on `a356e75`, including macOS Universal. New CI pending. Roadmap totals are 130 complete, 45 partial and 31 missing.
+**State** G75 is on hold by owner request and excluded from the 205 in-scope items. G152 and G72 are complete. G193 is partial. All 80 combined Linux Release suites passed. Roadmap totals are 132 complete, 46 partial and 27 missing. Five-platform CI pending.
 
 **Scope** Agent 1 Astra owns animation, integration, roadmap and cross-platform checks. The [index](README.md) contains prompts and assignments for Agents 2, 3 and 4.
 
-**Next** Verify CI and check for external submissions before merging. G193 and G72 are reserved for Agent 2, G166 for Agent 3, G85 and G87 for Agent 4. G152 liquid shapes is available for the next development pass.
+**Next** Check CI and incoming reports. Agent 2 Astra has the G140 scanning prompt. G166 is reserved for Agent 3 Neon. G85 and G87 are reserved for Agent 4 Astra. The G85 patch at `90fe997` applied cleanly in a dry run and awaits handoff.
 
 **Blockers** None for local integration. A native OpenToonz playback check and real user brush samples remain outstanding.
 
@@ -42,6 +42,9 @@
 | 2026-12-18 08:39 | Playback and CI | G206 in `00a2f9b` loops the selected cells with F8. Both Linux jobs passed on `a44c367`. [macOS failed](https://github.com/qsynk/WiderPro/actions/runs/50256853309/job/155005484194) because libwebp disabled SSE2. In `b3600c7` the codec keeps the x86_64 ABI. Forcing the Apple configuration branch on Linux produced no `-mno-sse2` flags and built the static library. Native verification is pending. |
 | 2026-12-18 08:40 | Verification | All 78 Linux Release suites passed with bundled WebP required after limiting the settings dialog test to the six filters with dialogs. The direct fill command has a separate integration test. Offscreen startup, changed-source syntax checks without the local precompiled header and roadmap counts passed. |
 | 2026-12-18 15:45 | Agent 1 Astra | G153 in `fa92828` adds live Transform recording on layers and pegs. Takes require a one-frame transform step and are limited to 600 frames or the scene end. All 78 Linux Release suites passed with WebP required. Verified recording controls, timing, holds, cancellation, limits, animated parent transforms, undo and redo. Offscreen startup, syntax checks without precompiled headers and roadmap counts passed. External prompts are in `a784314`. |
+| 2026-12-18 15:50 | Owner request | Published the G75 hold in `8f8dae2` across project instructions, agent prompts, roadmap and handoff. No published G75 branch or PR found. |
+| 2026-12-18 15:57 | Agent 1 Astra | Added G152 in `86203bc`. Tested vector and bitmap blending, animated separation, project round trip, preview, cancellation and undo. Integrated Agent 2 Astra G193 including `74ba7e4` then `80c43ca`, G72 `39a0551` and handoff `e53237c`. Animate imports supported content as raster cels. Native Adobe projects remain unverified. |
+| 2026-12-18 16:04 | Verification | All five focused suites and all 80 combined Linux Release suites passed with WebP required. Pillow decoded both GIF and APNG timelapses and verified two colours, 100 ms frame durations and looping. Offscreen startup, C++ syntax without the local precompiled header, diff and roadmap checks passed. |
 
 ## Changes and verification
 
