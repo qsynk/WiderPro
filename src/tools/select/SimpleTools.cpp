@@ -1,6 +1,7 @@
 // Cutter, Smooth Editor, Drawing Pivot and Rotate View.
 
 #include "app/Theme.h"
+#include "core/TextSource.h"
 #include "canvas/CanvasView.h"
 #include "geom/StrokeGeometry.h"
 #include "tools/ToolRegistry.h"
@@ -193,10 +194,13 @@ bool CutterTool::cutArea(const QPainterPath &stageArea)
         FillRegion r = f;
         r.uid = newUid();
         r.path = gone;
+        if (!keep.isEmpty())
+            r.textSource = {};
         removed.fills.push_back(r);
         if (keep.elementCount() > 0 && !keep.boundingRect().isEmpty()) {
             FillRegion k = f;
             k.path = keep;
+            k.textSource = {};
             keptFills.push_back(k);
         }
     }
@@ -213,7 +217,7 @@ bool CutterTool::cutArea(const QPainterPath &stageArea)
         stageArt.strokes.push_back(geom::transformedStroke(s, edit.localToStage()));
     for (const FillRegion &f : removed.fills) {
         FillRegion c = f;
-        c.path = edit.localToStage().map(f.path);
+        typeset::transform(c, edit.localToStage());
         stageArt.fills.push_back(c);
     }
     sel::writeClipboardArt(stageArt);

@@ -3,6 +3,7 @@
 #include "core/Types.h"
 
 #include <QImage>
+#include <QJsonObject>
 #include <QPainterPath>
 #include <QPointF>
 #include <QRectF>
@@ -62,6 +63,8 @@ struct FillRegion {
     Uid uid = 0;
     QPainterPath path; // Filled area, drawing-local coordinates
     ColorId color = 0;
+    // Optional editable typesetting source. The path remains the portable render fallback.
+    QJsonObject textSource {};
 };
 
 // Raster art for one art layer. The image is placed at `origin` in drawing

@@ -314,6 +314,7 @@ void ContourEditorTool::applyDrag(const QPointF &stageNow)
         } else if (FillRegion *f = art.findFill(ref.first)) {
             if (ref.second >= 0 && ref.second < f->path.elementCount()) {
                 const QPointF p = elementPos(f->path, ref.second) + delta;
+                f->textSource = {};
                 f->path.setElementPositionAt(ref.second, p.x(), p.y());
             }
         }
@@ -428,6 +429,7 @@ bool ContourEditorTool::deleteSelectedPoints()
                 del.insert(ref.second);
         if (!del.empty()) {
             changed = true;
+            f.textSource = {};
             f.path = removeFillElements(f.path, del);
         }
     }

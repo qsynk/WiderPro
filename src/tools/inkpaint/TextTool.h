@@ -23,6 +23,10 @@ public:
         bool italic = false;
         int align = 0; // 0 left, 1 centre, 2 right
         double lineSpacing = 1.0;
+        bool editable = true;
+        bool vertical = false;
+        bool ruby = false;
+        bool combineDigits = true;
     };
 
     ~TextTool() override;
@@ -34,7 +38,7 @@ public:
     QKeySequence defaultShortcut() const override { return QKeySequence(QStringLiteral("Alt+9")); }
     QString description() const override
     {
-        return tr("Click to type text. Ctrl+Enter commits, Esc cancels.");
+        return tr("Click text to edit or an empty area to type. Ctrl+Enter applies, Esc cancels.");
     }
     QCursor cursor() const override { return Qt::IBeamCursor; }
 
@@ -68,6 +72,8 @@ private:
     Settings m_settings;
     QPointer<QPlainTextEdit> m_editor;
     QPointF m_anchorStage;
+    Uid m_editFill = 0;
+    bool writeText(const QString &text, const QPointF &stagePos, Uid target);
 };
 
 } // namespace wp

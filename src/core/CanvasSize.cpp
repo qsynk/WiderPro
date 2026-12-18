@@ -1,3 +1,4 @@
+#include "core/TextSource.h"
 #include "core/CanvasSize.h"
 
 #include "core/Commands.h"
@@ -57,7 +58,7 @@ namespace {
         xf.translate(offset.x(), offset.y());
         xf.scale(factor, factor);
         for (auto &fill : art.fills)
-            fill.path = xf.map(fill.path);
+            typeset::transform(fill, xf);
         for (auto &stroke : art.strokes) {
             stroke.modifiers.boil *= factor;
             stroke.modifiers.dash *= factor;

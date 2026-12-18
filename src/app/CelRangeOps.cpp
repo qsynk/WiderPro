@@ -1,3 +1,4 @@
+#include "core/TextSource.h"
 #include "app/CelRangeOps.h"
 
 #include "render/Renderer.h"
@@ -182,7 +183,7 @@ void transformArt(ArtContent &art, const QTransform &t)
         s.minWidth = float(s.minWidth * widthScale);
     }
     for (FillRegion &f : art.fills)
-        f.path = t.map(f.path);
+        typeset::transform(f, t);
     BitmapCanvas &b = art.bitmap;
     if (b.isNull() || b.scale <= 0)
         return;

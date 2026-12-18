@@ -97,7 +97,8 @@ namespace {
         if (!bitmapsEqual(a.bitmap, b.bitmap))
             return false;
         for (int i = 0; i < a.fills.size(); ++i) {
-            if (a.fills[i].color != b.fills[i].color
+            if (a.fills[i].textSource != b.fills[i].textSource
+                || a.fills[i].color != b.fills[i].color
                 || !pathsEqual(a.fills[i].path, b.fills[i].path))
                 return false;
         }

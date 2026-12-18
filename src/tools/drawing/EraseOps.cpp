@@ -101,6 +101,7 @@ bool eraseVectorArea(ArtContent &art, const QPainterPath &area, const Filter &fi
         }
         FillRegion nf = f;
         nf.path = f.path.subtracted(area);
+        nf.textSource = {};
         fillsChanged = true;
         const QRectF b = nf.path.boundingRect();
         if (nf.path.isEmpty() || (b.width() < 0.05 && b.height() < 0.05))

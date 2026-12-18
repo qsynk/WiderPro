@@ -1,3 +1,4 @@
+#include "core/TextSource.h"
 #include "tools/select/SelectionSupport.h"
 
 #include "geom/StrokeGeometry.h"
@@ -216,7 +217,7 @@ void transformItems(ArtContent &art, const QSet<Uid> &ids, const QTransform &t)
             s = geom::transformedStroke(s, t);
     for (FillRegion &f : art.fills)
         if (ids.contains(f.uid))
-            f.path = t.map(f.path);
+            typeset::transform(f, t);
 }
 
 void removeItems(ArtContent &art, const QSet<Uid> &ids)
@@ -236,7 +237,7 @@ ArtContent extractItems(const ArtContent &art, const QSet<Uid> &ids, const QTran
         if (!ids.contains(f.uid))
             continue;
         FillRegion c = f;
-        c.path = t.map(f.path);
+        typeset::transform(c, t);
         out.fills.push_back(c);
     }
     for (const VectorStroke &s : art.strokes)
@@ -251,7 +252,7 @@ QSet<Uid> appendItems(ArtContent &art, const ArtContent &items, const QTransform
     for (const FillRegion &f : items.fills) {
         FillRegion c = f;
         c.uid = newUid();
-        c.path = t.map(f.path);
+        typeset::transform(c, t);
         art.fills.push_back(c);
         added.insert(c.uid);
     }

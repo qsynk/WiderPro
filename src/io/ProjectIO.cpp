@@ -195,9 +195,13 @@ namespace {
         QJsonObject o;
         if (!a.fills.isEmpty()) {
             QJsonArray fills;
-            for (const FillRegion &f : a.fills)
-                fills.append(QJsonObject { { "uid", idToString(f.uid) },
-                    { "color", idToString(f.color) }, { "path", pathToJson(f.path) } });
+            for (const FillRegion &f : a.fills) {
+                QJsonObject item { { "uid", idToString(f.uid) },
+                    { "color", idToString(f.color) }, { "path", pathToJson(f.path) } };
+                if (!f.textSource.isEmpty())
+                    item["textSource"] = f.textSource;
+                fills.append(item);
+            }
             o["fills"] = fills;
         }
         if (!a.strokes.isEmpty()) {
@@ -224,6 +228,7 @@ namespace {
                 f.uid = newUid();
             f.color = idFromString(fo.value("color").toString());
             f.path = pathFromJson(fo.value("path").toObject());
+            f.textSource = fo.value("textSource").toObject();
             a.fills.push_back(f);
         }
         for (const QJsonValue &v : o.value("strokes").toArray())

@@ -396,8 +396,10 @@ void warpVector(ArtContent &art, const MeshGrid &grid)
     for (VectorStroke &s : art.strokes)
         for (StrokePoint &p : s.points)
             p.pos = grid.map(p.pos);
-    for (FillRegion &f : art.fills)
+    for (FillRegion &f : art.fills) {
         f.path = warpPath(f.path, grid, maxSeg);
+        f.textSource = {};
+    }
 }
 
 } // namespace wp::geom
