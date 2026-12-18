@@ -2,13 +2,13 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 03:58 UTC
+**Updated** 2026-12-18 04:39 UTC
 
-**State** Ready for review. Three new independent feature branches pushed off `origin/main` (`985e0308a395c338e5f3b41bc10dcb20ccfdf804`) covering `G141`, `G142`, and `G143` (following the prior eight accepted branches integrated in `c498f56` / `985e030`). This handoff update is on its own branch `neon/handoff-g141-g143`; `main`, `handoff/README.md`, and `docs/ROADMAP.md` were left untouched for Agent 1 Astra.
+**State** Ready for review. Four independent pending feature branches pushed: Round 2 (`G141`, `G142`, `G143` off `985e0308a395c338e5f3b41bc10dcb20ccfdf804`) and Round 3 (`G165` Colorize Mask off `711792eeb7441568c8fa3d8732c7bc8fe6d18190`). This handoff update is on its own branch `neon/handoff-g165`; `main`, `handoff/README.md`, and `docs/ROADMAP.md` were left untouched for Agent 1 Astra.
 
-**Scope** Round 2: `G141` (pick fill colour from onion skins), `G142` (match lines: merge a correction line pass into a cel), and `G143` (autopaint lines: automatically colour lines from surrounding areas). Round 1 (already integrated): `G24`, `G41`, `G42`, `G73`, `G74`, `G138`, `G167`, `G171`, `G198`, `G201`.
+**Scope** Round 3: `G165` (Colorize mask: flats from colour scribbles on rough bitmap lines). Round 2 (awaiting integration): `G141`, `G142`, `G143`. Round 1 (already integrated in `c498f56` / `985e030`): `G24`, `G41`, `G42`, `G73`, `G74`, `G138`, `G167`, `G171`, `G198`, `G201`.
 
-**Next** Agent 1 Astra to review and integrate `neon/onion-skin-fill-pick`, `neon/match-lines`, `neon/autopaint-lines`, and `neon/handoff-g141-g143`, reconfigure CMake after merging, run the combined suite, update `handoff/README.md` and `docs/ROADMAP.md`, and run cross-platform CI.
+**Next** Agent 1 Astra to review and integrate `neon/colorize-mask` (and `neon/onion-skin-fill-pick`, `neon/match-lines`, `neon/autopaint-lines`, plus `neon/handoff-g165`), reconfigure CMake after merging, run the combined suite, update `handoff/README.md` and `docs/ROADMAP.md`, and run cross-platform CI.
 
 **Blockers** None.
 
@@ -23,6 +23,34 @@
 | 2026-12-18 03:51 | G142 | Implemented `MatchLinesOps.{h,cpp}` + `MatchLinesCommands.cpp` (`Layer > Corrections > Match Lines (Merge Correction into Cel)...`, order 655) with relative transform mapping across parent pegs, automatic held-cel splitting vs uniform in-place merge, Above/Below placement, `KeepSource`/`CorrectionTint`/`CurrentColour` modes, `SelectionMask` + `lockAlpha` + lock enforcement, and single-macro undo. Fixed semantic bitmap comparison ignoring transparent padding on selection-clipped no-ops. `tst_match_lines` (8/8) + `67/67` CTest passed, 0 warnings. Pushed `neon/match-lines`. |
 | 2026-12-18 03:57 | G143 | Implemented `AutoPaintLines.{h,cpp}` + `AutoPaintLinesCommands.cpp` (`Drawing > Clean Up > Autopaint Lines...`, order 722) supporting vector strokes, `ColourTrace` sub-layers, separated `Line`+`Colour` bitmaps, flat single-layer bitmaps, `Dominant`/`Darker`/`Lighter` pick rules, transformed cross-layer paint sampling, held-cel deduplication, `SelectionMask`, protected swatches, alpha preservation, and single-macro undo. `tst_autopaint_lines` (9/9) + `67/67` CTest passed, 0 warnings. Pushed `neon/autopaint-lines`. |
 | 2026-12-18 03:58 | Round 2 handoff | Updated `handoff/agent-3-neon.md` on `neon/handoff-g141-g143` without touching `main`, `handoff/README.md`, or `docs/ROADMAP.md`. |
+| 2026-12-18 04:08 | Round 3 claimed | Fetched `origin/main` (`711792eeb7441568c8fa3d8732c7bc8fe6d18190`, verified `711792e`), read `CLAUDE.md`, `handoff/README.md`, `handoff/agent-3-neon.md`, and `docs/ROADMAP.md` for `G165`. |
+| 2026-12-18 04:38 | G165 | Implemented Colorize Mask (`SubLayerDef::Role::ColorizeMask`, `ColorizeMaskOps.{h,cpp}`, `ColorizeMaskTool.{h,cpp}`, `ColorizeMaskCommands.cpp`, SVG tool icons). Fixed opaque paper detection to inspect the tight opaque rect inside padded line images. `tst_colorize_mask` (9/9) + `68/68` CTest passed (0 warnings, 123.48 s). Pushed `neon/colorize-mask`. |
+| 2026-12-18 04:39 | Round 3 handoff | Updated `handoff/agent-3-neon.md` on `neon/handoff-g165` without touching `main`, `handoff/README.md`, or `docs/ROADMAP.md`. |
+
+## Round 3 branch for review (G165)
+
+| Work | Branch | Base SHA | Head SHA | Shared files touched |
+| --- | --- | --- | --- | --- |
+| G165 | `neon/colorize-mask` | `711792eeb7441568c8fa3d8732c7bc8fe6d18190` | `f326a501621602941a17dc034539c82fb9ff32df` | `src/core/Layer.{h,cpp}`, `src/io/ProjectIO.cpp`, `src/render/Renderer.cpp`, `src/render/MergeLayers.cpp`, `src/panels/layers/SubLayersWidget.cpp` (+12/-3 lines total) |
+| Handoff | `neon/handoff-g165` | `711792eeb7441568c8fa3d8732c7bc8fe6d18190` | *(this commit)* | `handoff/agent-3-neon.md` only |
+
+### Round 3 changed files (`neon/colorize-mask`)
+
+- **New**: `src/tools/inkpaint/ColorizeMaskOps.{h,cpp}`, `src/tools/inkpaint/ColorizeMaskTool.{h,cpp}`, `src/app/ColorizeMaskCommands.cpp`, `resources/icons/tools/colorize-mask.svg`, `resources/icons/tools/colorize-mask-active.svg`, `tests/tst_colorize_mask.cpp`
+- **Edited (minimal 1–2 line additions for `SubLayerDef::Role::ColorizeMask`)**: `src/core/Layer.h`, `src/core/Layer.cpp`, `src/io/ProjectIO.cpp`, `src/render/Renderer.cpp`, `src/render/MergeLayers.cpp`, `src/panels/layers/SubLayersWidget.cpp`
+
+### Round 3 suggested roadmap wording and limits
+
+- **G165 (Colorize mask: flats from colour scribbles on rough bitmap lines)** — Adds the **Colorize Mask** tool (`colorize-mask`, `InkPaint` order 52, with custom SVG icons) and `Drawing > Colorize Mask` commands (`Add / Edit Colorize Mask`, `Update Colorize Mask`, `Show Colorize Key Strokes`, `Convert Colorize Mask to Colour Art`, orders 730–733). Editable colour key strokes (palette-linked `VectorStroke`s) and transparent background/cutout strokes (`StrokeType::Invisible`, shown as dashed overlays) live on a dedicated `SubLayerDef::Role::ColorizeMask` sub-layer that renders while editing (`output == false`), is excluded from final exports/onion skins/check views (`output == true`), and persists across `.wpro` saves. Updating runs a separable O(W×H) morphological gap-closer + 8-connected multi-label geodesic Dijkstra solver over rough/textured bitmap lines (both transparent-canvas digital roughs and opaque light-paper scanned roughs, including visible `Rough` sub-layers and optional `All visible` / `Reference` layers across transforms), auto-keeping unseeded exterior transparent, tucking flats under rough anti-aliased edges (`edgeGrow`), cleaning speckles, and writing clean trimmed flats to `ArtLayer::Colour.bitmap` as one undo step. Respects held-cel deduplication, `SelectionMask`, `lockAlpha`, locked/hidden/file-linked layers, and locked mask sub-layers.
+- *Limits*: Solver domain caps at 4,096 px per side / 16 MP; `Update` runs synchronously on the UI thread (typical cel bounding boxes solve in ~10–150 ms in Release); gradients on palette swatches flatten to their solid representative colour; generated flats write to `ArtLayer::Colour.bitmap` (vector fill region output is not generated).
+
+### Round 3 validation
+
+- Configured (`cmake -S ... -B ... -G Ninja -DCMAKE_BUILD_TYPE=Release`), built (`cmake --build ... --parallel 4`, GCC 13.3.0 `-std=c++20 -Wall -Wextra`, Qt 6.8.3), and ran sequentially (`ctest --test-dir /home/antigravity/widerpro-build --output-on-failure`, `QT_QPA_PLATFORM=offscreen`):
+  - `tst_colorize_mask`: **9/9 passed** (215 ms) — registration/icons/settings, rough gappy multi-room + transparent cutout + editor vs output render + erase + bake/undo, opaque white paper + `Rough` sub-layer + auto-update atomic undo, held cels deduplication, `SelectionMask` / `lockAlpha` / layer & sub-layer locks, transformed art under parent Peg + transformed Reference line layer, and `.wpro` reopening + live palette swatch update.
+  - Full sequential CTest: **68/68 passed (100%, 0 failed, 0 skipped, 0 warnings, 123.48 s)**.
+
+---
 
 ## Round 2 branches for review (G141–G143)
 
