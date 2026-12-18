@@ -8,14 +8,14 @@ Start here before taking work. This folder on `main` tracks who owns each area, 
 
 | Agent | Assigned scope | Last reported state | Report |
 | --- | --- | --- | --- |
-| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Integrated 23 topic branches. All five platforms passed on `a356e75`. Added G153 performance recording. | [Agent 1 Astra](agent-1-astra.md) |
-| Agent 2 Astra | G84 SVG, G69 OpenToonz, G147 OCA import and export, G55–G58 bitmap filters | G59, G70 and G71 accepted. G193 and G72 reserved for the next round. | [Agent 2 Astra](agent-2-astra.md) |
+| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Added G153 recording and G152 Liquid Shapes. Integrated G193 and G72. G75 is on hold. | [Agent 1 Astra](agent-1-astra.md) |
+| Agent 2 Astra | G140 scanner capture, interchange, bitmap filters and timelapse | G193 and G72 integrated. Native Animate files still need verification. G140 scanning is reserved for Agent 2. | [Agent 2 Astra](agent-2-astra.md) |
 | Agent 3 Neon | G24 `.sut`/`.sutg` import, G41/G42/G167 colour wheel/harmony/history, G73 history palette, G74 auto actions, G138 optimize palettes/drawings, G171 canvas-only, G198 render profiler, G201 data policy | G165 accepted. G172 is on main. G166 is reserved for Agent 3. | [Agent 3 Neon](agent-3-neon.md) |
 | Agent 4 Astra | G85 still WebP and BMP export, G87 export presets and watermark | Reserved for the next round. | Awaiting first handoff |
 
 **Next coordination step** — Agent 1 Astra owns integration and platform checks. These assignments are reserved pending external reports. Check remote branches before starting work.
 
-- [Agent 2 Astra prompt](prompts/agent-2.txt) covers G193 and G72.
+- [Agent 2 Astra prompt](prompts/agent-2.txt) covers G140 scanning into timesheet cells.
 - [Agent 3 Neon prompt](prompts/agent-3.txt) covers G166.
 - [Agent 4 Astra prompt](prompts/agent-4.txt) covers G85 and G87. See the [integration report](agent-1-astra.md) before taking another package.
 

@@ -96,9 +96,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 97 | 7 | 12 | 78 |
-| Low | 61 | 23 | 29 | 9 |
-| All | 205 | 30 | 45 | 130 |
+| Medium | 97 | 5 | 13 | 79 |
+| Low | 61 | 22 | 29 | 10 |
+| All | 205 | 27 | 46 | 132 |
 
 ### High priority (47)
 
@@ -228,7 +228,7 @@ G199 remains deferred pending lesson content.
 | G149 | Stroke modifiers: build (draw-on), noise (line boil), thickness, dash | Blender Grease Pencil | ✅ | Stroke Modifiers applies draw-on, line boil, thickness and dash/gap lengths without changing the original points. Settings persist in the project. |
 | G150 | Fill gap closing with visible helper lines, and fill outside | Blender Grease Pencil | 🔶 | Close gap and snap to stroke ends exist; no visible helper lines or fill-outside. |
 | G151 | Smart line boil on held drawings | Moho Pro 14 | ✅ | Deterministic line boil varies held strokes at a chosen frame interval and restarts with each exposure. The run cache skips these layers. |
-| G152 | Liquid shapes (live blending of soft shapes) | Moho Pro 14 | ⬜ | Start from the shape tool model and the renderer, with a new blend. |
+| G152 | Liquid shapes (live blending of soft shapes) | Moho Pro 14 | ✅ | Layer → Add Effect → Liquid Shapes blends nearby silhouettes on layers or groups. Radius, threshold and edge softness remain editable. Rectangle and ellipse drags preview before release. |
 | G153 | Performance recording (drag live, recorded as keys) | Procreate Dreams, Moho | ✅ | Transform → Record captures timed layer and peg drags at scene FPS. A private preview plays through pauses. Release commits one undo step, Esc discards. Up to 600 frames with transform step 1. Camera and pivot editing excluded. |
 | G154 | Link to production trackers (publish previews and status to Kitsu or ShotGrid) | Kitsu | ⬜ | Start from the export writers for previews, plus a new network module. |
 | G161 | Greyscale value-check view on a second view | Krita | ✅ | Navigator has an independent greyscale value check with Rec. 709 weights. It refreshes during playback and leaves canvas colour, alpha and exports intact. |
@@ -246,7 +246,7 @@ G199 remains deferred pending lesson content.
 | G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Frame dropping and a frame cache exist; no cache bar or preview mode. |
 | G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | 🔶 | Per-drawing undo exists, but history is session-only; no restore of one cel's earlier state. |
 | G192 | Save integrity check and missing-file warning | OpenToonz group | ✅ | Native saves check embedded image encoding and complete writes. Opening verifies SHA-256 when present and reports missing linked sources across timelines. Packages use ZIP CRCs. |
-| G193 | Adobe Animate .fla/.xfl import | Cartoon Brew | ⬜ | Start from the OpenToonz importer pattern and the zip reader. |
+| G193 | Adobe Animate .fla/.xfl import | Cartoon Brew | 🔶 | File → Import → Adobe Animate imports modern ZIP FLA and XFL as layered raster cels with holds, transforms and basic symbols. No legacy binary FLA, text, audio or tween interpolation. Native-project validation pending. |
 | G194 | Cycle onion skin (first frame shows the last, for loops) | Krita bug 458862 | ✅ | Onion Skin → Cycle across first and last frames wraps the scene once, skips duplicate targets and uses the same neighbours for display and colour picking. Adjacent cut previews resume when disabled. |
 | G195 | Onion skin by drawing count, not frame offset | OpenToonz group | ✅ | Onion skin can count drawings rather than frames, with a toggle. |
 | G196 | Setting: drawing on a held exposure edits that drawing, never makes a new one | OpenToonz group | ✅ | Drawing on a held cell edits its drawing; empty cells get new drawings. |
@@ -287,7 +287,7 @@ G199 remains deferred pending lesson content.
 | G66 | Speed and focus line tools as editable strokes | CSP | 🔶 | Speed lines exist as a procedural generator, not editable strokes; no focus lines. |
 | G70 | Animated WebP and APNG export | CSP | ✅ | Export streams lossless RGBA WebP or APNG with per-frame timing, transparency, looping and cancellation. Distribution builds link libwebp statically. See [animated images](ANIMATED-IMAGES.md). |
 | G71 | Exposure sheet as CSV | CSP | ✅ | Timeline → Export Timesheet as CSV writes UTF-8 rows for exposure timing, marks, retakes, dialogue and notes. See [exposure sheet fields](TIMESHEET-CSV.md). |
-| G72 | Timelapse recording | CSP | ⬜ | Start from the canvas repaint hook and the PNG sequence writer. |
+| G72 | Timelapse recording | CSP | ✅ | File → Timelapse Recording captures edits locally on request. Pause, resume, discard and export GIF or APNG. Temporary takes are limited to 1,800 frames, 128 MiB of compressed data and 960 px on the longest side. |
 | G76 | Quick Access palette | CSP | 🔶 | Searchable command palette and radial menu exist; no curated favourites grid. |
 | G77 | Per-tool modifier key settings | CSP | ⬜ | Start from the canvas pointer handler and the preferences storage. |
 | G78 | Information palette with work time | CSP | ⬜ | Start from the panel registration pattern and a persisted per-document timer. |

@@ -260,6 +260,14 @@ The fill works best on small gaps and repeating textures. It cannot reconstruct
 missing objects. Use an unlocked bitmap with alpha unlocked, up to 16 megapixels
 and 32,768 pixels per side. Select at most one megapixel at a time.
 
+## Animate import and timelapse
+
+- **File → Import → Adobe Animate** opens [modern ZIP FLA and XFL projects](docs/ANIMATE-IMPORT.md)
+  as layered raster cels. Review warnings before importing. Scripts never run.
+- **File → Timelapse Recording** starts a [local recording](docs/TIMELAPSE.md)
+  only when you choose **Start recording**. Export to APNG or GIF before
+  changing projects or quitting. The take is temporary.
+
 ## Sharpening and export
 
 - On bitmap art, choose **Drawing → Bitmap Filters → Sharpen** for a small
