@@ -2,13 +2,13 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 08:40 UTC
+**Updated** 2026-12-18 15:45 UTC
 
-**State** Integrated G59, G70, G71 and G165 plus both reports. Added G164, G51, G9, G172 and G206. All 78 Linux Release suites passed. Roadmap totals are 129 complete, 45 partial and 32 missing. Five-platform CI pending.
+**State** G153 implemented and tested on Linux. All five CI targets passed on `a356e75`, including macOS Universal. New CI pending. Roadmap totals are 130 complete, 45 partial and 31 missing.
 
-**Scope** Layers, canvas, selection, vector tools, painting, rulers, animation, integration, roadmap and cross-platform CI. Agent 2 Astra owns interchange and bitmap filters. Agent 3 Neon owns the additional workspace and import tools listed in the index.
+**Scope** Agent 1 Astra owns animation, integration, roadmap and cross-platform checks. The [index](README.md) contains prompts and assignments for Agents 2, 3 and 4.
 
-**Next** Verify all five CI targets, especially macOS Universal. G193 and G72 remain reserved for Agent 2. No outstanding remote branches or open PRs were found. G153 performance recording is available for the next development pass.
+**Next** Verify CI and check for external submissions before merging. G193 and G72 are reserved for Agent 2, G166 for Agent 3, G85 and G87 for Agent 4. G152 liquid shapes is available for the next development pass.
 
 **Blockers** None for local integration. A native OpenToonz playback check and real user brush samples remain outstanding.
 
@@ -41,6 +41,7 @@
 | 2026-12-18 08:37 | Agent 1 Astra | Added G51 rotational symmetry in `880e658`, G9 canvas blend previews in `aa3f8a0` and G172 content-aware fill in `e0c52c9`. No separate G172 branch was published. Bitmap Brush replays copies on release. Random scatter and texture may differ between copies. Fill matches nearby pixels within a 16 MP bitmap and a 1 MP selection. |
 | 2026-12-18 08:39 | Playback and CI | G206 in `00a2f9b` loops the selected cells with F8. Both Linux jobs passed on `a44c367`. [macOS failed](https://github.com/qsynk/WiderPro/actions/runs/50256853309/job/155005484194) because libwebp disabled SSE2. In `b3600c7` the codec keeps the x86_64 ABI. Forcing the Apple configuration branch on Linux produced no `-mno-sse2` flags and built the static library. Native verification is pending. |
 | 2026-12-18 08:40 | Verification | All 78 Linux Release suites passed with bundled WebP required after limiting the settings dialog test to the six filters with dialogs. The direct fill command has a separate integration test. Offscreen startup, changed-source syntax checks without the local precompiled header and roadmap counts passed. |
+| 2026-12-18 15:45 | Agent 1 Astra | G153 in `fa92828` adds live Transform recording on layers and pegs. Takes require a one-frame transform step and are limited to 600 frames or the scene end. All 78 Linux Release suites passed with WebP required. Verified recording controls, timing, holds, cancellation, limits, animated parent transforms, undo and redo. Offscreen startup, syntax checks without precompiled headers and roadmap counts passed. External prompts are in `a784314`. |
 
 ## Changes and verification
 
