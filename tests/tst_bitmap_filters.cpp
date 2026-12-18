@@ -167,7 +167,8 @@ private slots:
         prepare(doc);
         int count = 0;
         for (const auto &cmd : CommandRegistry::commands()) {
-            if (cmd.menu != "Drawing/Bitmap Filters")
+            // Content-aware fill runs directly on the selection (tst_content_fill).
+            if (cmd.menu != "Drawing/Bitmap Filters" || cmd.id == "drawing.contentAwareFill")
                 continue;
             bool opened = false;
             QTimer::singleShot(30, [&] {
