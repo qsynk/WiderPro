@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 18 | 13 | 67 |
-| Low | 61 | 30 | 29 | 2 |
-| All | 206 | 48 | 46 | 112 |
+| Medium | 98 | 12 | 12 | 74 |
+| Low | 61 | 29 | 29 | 3 |
+| All | 206 | 41 | 45 | 120 |
 
 ### High priority (47)
 
@@ -212,15 +212,15 @@ files (G7). G75 and G199 remain deferred.
 | G132 | Split every exposure at its middle, ready for in-betweens | TVPaint | ✅ | Split Holds at Midpoints creates independent in-between copies for the second half of each complete selected hold, or across all frames of selected columns. Skips blanks and locked layers. |
 | G133 | Split a held frame into two drawings | Procreate Dreams | ✅ | Split Hold at Playhead duplicates the active held drawing from the playhead to the end of that hold, leaving later exposures intact. |
 | G134 | Layer picker (click art on the canvas to select its layer) | TVPaint | ✅ | Layer Picker tests rendered drawing pixels in stack order, accounting for transforms, visibility, solo and masks. Alt-click cycles through overlapping drawings. Effect halos are ignored. |
-| G135 | Texture that follows a colour zone as it moves | TVPaint | ⬜ | Start from the paper texture effect and the brush texture image. |
-| G136 | Light shading from volume and an animated light source | Harmony | ⬜ | Start from the per-pixel effects pass and a new volume or light input. |
-| G137 | Pencil-line texture that moves during holds | Harmony | 🔶 | Static brush and paper grain exist; nothing animates across holds. |
+| G135 | Texture that follows a colour zone as it moves | TVPaint | ✅ | Follow colour zone anchors paper, charcoal or canvas grain to each visible connected region of a chosen RGB colour. Clipping and changes of shape can move the centre. |
+| G136 | Light shading from volume and an animated light source | Harmony | ✅ | Volume Light animates a stage-space point light along a straight path over alpha or luminance relief. No cast shadows. |
+| G137 | Pencil-line texture that moves during holds | Harmony | ✅ | Stroke Modifiers → Pencil grain varies the texture of solid-colour vector strokes during holds, with adjustable scale and frame interval. Geometry stays fixed. |
 | G138 | Optimize palettes and drawings (remove unused, merge identical) | Harmony 25 | ✅ | Optimize Palettes and Drawings previews unused and duplicate entries before undoable cleanup. Chart anchors, different reference sets and animated strokes are protected against inappropriate merges. |
 | G139 | Clean-up check view, presets and batch clean-up queue | OpenToonz | 🔶 | Sub-layer presets exist; no clean-up check view or batch queue. |
 | G140 | Scan straight into timesheet cells (TWAIN, feeder, crop box) | OpenToonz, RETAS | ⬜ | Start from the image import path and the timesheet cell model. |
-| G141 | Pick a fill colour from an onion-skinned drawing | OpenToonz | ⬜ | Start from the eyedropper and the onion skin state. |
-| G142 | Match lines (merge a correction line pass into a cel) | OpenToonz | ⬜ | Start from the drawing commit path and the vector stroke model. |
-| G143 | Autopaint lines (a colour line takes its area's colour) | OpenToonz | ⬜ | Start from the fill area sampling and the stroke colour model. |
+| G141 | Pick a fill colour from an onion-skinned drawing | OpenToonz | ✅ | Dropper and Paint can sample original colours from onion skins, including held cels, registered transforms and looped frames. |
+| G142 | Match lines (merge a correction line pass into a cel) | OpenToonz | ✅ | Layer → Corrections → Match Lines merges correction artwork into target cels with transform mapping, selection clipping, optional hold splitting and undo. |
+| G143 | Autopaint lines (a colour line takes its area's colour) | OpenToonz | ✅ | Drawing → Clean Up → Autopaint Lines uses surrounding paint to choose dominant, lighter or darker colours. Vector lines receive one swatch per stroke. |
 | G144 | Visible in view but not rendered, per layer, and per-layer colour filter | OpenToonz | 🔶 | Rough and Notes sub-layers are visible but not output; no per-layer colour filter. |
 | G145 | Camera capture line test (webcam or DSLR into cells) | OpenToonz, Tahoma2D | ⬜ | Start from the image import path and timesheet cell model. |
 | G146 | Scrub frames by dragging in the canvas, cell preview tooltips | Tahoma2D | ✅ | Scrub Frames provides horizontal canvas scrubbing, Shift for finer steps and Esc to restore. Timeline and Xsheet tooltips show a thumbnail, drawing name and held frame range. |
@@ -248,7 +248,7 @@ files (G7). G75 and G199 remain deferred.
 | G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | 🔶 | Per-drawing undo exists, but history is session-only; no restore of one cel's earlier state. |
 | G192 | Save integrity check and missing-file warning | OpenToonz group | ✅ | Native saves check embedded image encoding and complete writes. Opening verifies SHA-256 when present and reports missing linked sources across timelines. Packages use ZIP CRCs. |
 | G193 | Adobe Animate .fla/.xfl import | Cartoon Brew | ⬜ | Start from the OpenToonz importer pattern and the zip reader. |
-| G194 | Cycle onion skin (first frame shows the last, for loops) | Krita bug 458862 | ⬜ | Start from the onion skin loop and its frame bounds. |
+| G194 | Cycle onion skin (first frame shows the last, for loops) | Krita bug 458862 | ✅ | Onion Skin → Cycle across first and last frames wraps the scene once, skips duplicate targets and uses the same neighbours for display and colour picking. Adjacent cut previews resume when disabled. |
 | G195 | Onion skin by drawing count, not frame offset | OpenToonz group | ✅ | Onion skin can count drawings rather than frames, with a toggle. |
 | G196 | Setting: drawing on a held exposure edits that drawing, never makes a new one | OpenToonz group | ✅ | Drawing on a held cell edits its drawing; empty cells get new drawings. |
 | G197 | Selection survives view tools and tool switches; outline visible on dark art | OpenToonz group | 🔶 | Selection outline uses the accent colour only; no dark-aware contrast on dark art. |
@@ -271,7 +271,7 @@ files (G7). G75 and G199 remain deferred.
 | G27 | Decoration ribbon and pattern brushes | CSP | 🔶 | Image-tip decoration presets and imported ABR images exist; no continuous ribbon mode. |
 | G28 | Copy stamp (clone) blender | CSP | ⬜ | Start from the canvas colour sampling used by brush mixing. |
 | G29 | Brush Size palette with preset size buttons | CSP | ✅ | Brush size palette with preset sizes pops up from the size label. |
-| G35 | Pinch vector line | CSP | ⬜ | Start from the smooth brush's radius and falloff pattern. |
+| G35 | Pinch vector line | CSP | ✅ | Smooth Editor → Pinch line bends the nearest vector stroke along its length. Size sets the affected span. Sparse segments gain interpolated pressure and tilt samples. |
 | G43 | Intermediate colour, Approximate colour and Colour mixing palettes | CSP | ⬜ | Start from the palette tint code and the swatch model. |
 | G44 | CMYK and Lab sliders, ICC embed, CMYK preview | CSP | ⬜ | Start from the colour editor's field layout and the export writers. |
 | G45 | Color Match | CSP | ⬜ | Start from the palette operations and the dropper's colour sampling. |

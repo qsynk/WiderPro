@@ -77,6 +77,9 @@ For Japanese text, enable **Vertical (right to left)** and use Enter to start a 
 - With **Pencil**, enable **Smart Shape** under Tool Properties. Hold still
   for about half a second to fit a line, quadratic curve or ellipse. Continue
   drawing to return to the freehand path. The option also works on bitmap art.
+- In **Smooth Editor**, choose **Pinch line** and drag the nearest line.
+  **Size** sets how far the bend extends along the line. The tool adds
+  pressure and tilt samples where a straight segment needs to bend.
 - Use **Redraw Vector Line** on an open line. Trace the part you want to
   replace. Switch to **Redraw width** to adjust pressure along that section.
 - Use **Select** to pick vector strokes, then open **Drawing → Vector Lines**
@@ -85,7 +88,33 @@ For Japanese text, enable **Vertical (right to left)** and use Enter to start a 
 - **Stroke Modifiers** applies editable thickness, dashes, draw-on timing and
   line boil. Draw-on and boil restart at each exposure. The first frame
   keeps the original line position. Set the interval to 2 to change on twos.
-  **Reset Modifiers** restores the underlying stroke.
+  Raise **Pencil grain** to animate texture on solid-colour strokes during
+  holds. Choose a grain size and frame interval. **Reset Modifiers** restores
+  the underlying stroke.
+
+## Looping and colouring cels
+
+- In **Onion Skin**, enable **Cycle across first and last frames** to check
+  a loop. This temporarily replaces adjacent cut previews. Use **Drawings**
+  to skip holds or **Frames** to count each exposure.
+- Shift-click with **Dropper** to sample the original colour through the
+  onion tint. Enable **Pick colour from onion skin** in **Paint** to sample
+  and fill with one click.
+- **Layer → Corrections → Match Lines** merges a correction pass onto
+  exposed cels. Leave hold splitting enabled to keep untouched frames intact.
+  When merging fills, clipped lettering becomes a plain outline.
+- **Drawing → Clean Up → Autopaint Lines** colours lines from nearby paint.
+  Choose the dominant, lighter or darker colour. Split a vector line first
+  if different sections need different colours.
+
+## Texture and lighting
+
+- Choose **Follow colour zone (current colour)** in Effects presets. Adjust
+  the RGB tolerance in Paper Texture. Grain follows the centre of each
+  visible region, which may shift as regions split or leave the frame.
+- Under **Shading**, add **Volume Light**. Choose alpha or luminance for
+  relief and set the start and end positions and frames. The light travels
+  in a straight line and stays at its endpoints outside that range.
 
 ## Painting and tracing
 
