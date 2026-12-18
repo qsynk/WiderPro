@@ -2,13 +2,13 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 03:08 UTC
+**Updated** 2026-12-18 03:18 UTC
 
-**State** Accepted all five Agent 2 Astra branches and all eight Agent 3 Neon branches. Platform verification pending.
+**State** Accepted all five Agent 2 Astra branches and all eight Agent 3 Neon branches. G61, G62 and G161 passed local verification. Cross-platform verification pending.
 
 **Scope** Layers, canvas, selection, vector tools, painting, rulers, animation, integration, roadmap and cross-platform CI. Agent 2 Astra owns interchange and bitmap filters. Agent 3 Neon owns the additional workspace and import tools listed in the index.
 
-**Next** Agent 1 Astra will verify the combined build on GitHub Actions and continue G61/G62 editable and vertical text.
+**Next** Agent 1 Astra will check the new five-platform workflow, review G135–G137 and G141–G143 as reports arrive, and take G194 (cycle onion skin). Coordinate with G141 before changing onion frame selection.
 
 **Blockers** None for local integration. A native OpenToonz playback check and real user brush samples remain outstanding.
 
@@ -25,6 +25,10 @@
 | 2026-12-17 20:07 | Validation | Two test programs could not start while they were being relinked. Both passed after linking. The eight focused suites passed, including the OCA export/import check for timing, visibility, position, blanks and undo. The application stayed open for a six-second offscreen startup check. |
 | 2026-12-17 20:08 | Combined suite | All 66 Linux Release test executables passed with `ctest --test-dir build --output-on-failure -j2`. Cross-platform packaging is checked separately by GitHub Actions. |
 | 2026-12-18 03:08 | Follow-up | Verified all 13 topic tips on main at `c498f56`. Linux x64 passed. ARM runners reported the alpha test, and both Windows jobs failed the timing suite without assertion output. Updated the tests for platform blending, input delivery and settings isolation. Both focused suites passed locally. Agent 1 Astra continues G61/G62. |
+| 2026-12-18 03:16 | Editable text | `a8ce558` and `9096a86` implement G61/G62. Reopening retains the source and outline. Editing requires the font for matching metrics. Vertical columns support explicit ruby and two-digit tate-chu-yoko. Japanese punctuation variants and automatic line breaking remain limited. |
+| 2026-12-18 03:17 | Value check | `3cdbbaa` and `98dd9a2` implement G161 in Navigator. The roadmap counts 112 complete, 46 partial and 48 missing. |
+| 2026-12-18 03:18 | Validation | 67/67 Linux Release suites passed including the new editor and Navigator tests. Startup stayed open for five seconds offscreen. Roadmap counts, diff checks and syntax checks without the local precompiled header passed. Both Linux CI jobs passed on `985e030`. The next push supersedes that run. |
+| 2026-12-18 03:18 | Incoming | G135 `bba09aa` and G136 `27a703c` passed merge dry runs. Neither is included in this text and Navigator release. Confirm final tips and test together before accepting. |
 
 ## Changes and verification
 
