@@ -60,6 +60,10 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
 - **Layer → Cel Playback** loops a range with an offset, freezes one frame,
   reverses or plays ping-pong. Return to Normal to draw on the original cels.
 
+## Checking values while painting
+
+In **Navigator**, turn on **Greyscale value check** to compare light and dark areas while the canvas stays in colour. The preview follows the current camera and frame. Drag in the preview to pan the canvas. This setting only affects Navigator.
+
 ## Editing text
 
 Choose **Text** (Alt+9), click the canvas and type. Press **Ctrl+Enter** to apply or **Esc** to cancel. To revise text, select its layer and art channel, clear any selection and click the lettering with **Text**. Alt-click to start a new object over existing lettering.

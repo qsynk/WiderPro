@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 19 | 13 | 66 |
+| Medium | 98 | 18 | 13 | 67 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 49 | 46 | 111 |
+| All | 206 | 48 | 46 | 112 |
 
 ### High priority (47)
 
@@ -232,7 +232,7 @@ files (G7). G75 and G199 remain deferred.
 | G152 | Liquid shapes (live blending of soft shapes) | Moho Pro 14 | ⬜ | Start from the shape tool model and the renderer, with a new blend. |
 | G153 | Performance recording (drag live, recorded as keys) | Procreate Dreams, Moho | ⬜ | Start from the layer transform keying and the transform tool sampling loop. |
 | G154 | Link to production trackers (publish previews and status to Kitsu or ShotGrid) | Kitsu | ⬜ | Start from the export writers for previews, plus a new network module. |
-| G161 | Greyscale value-check view on a second view | Krita | ⬜ | Start from the view options flags and the luma helper for greyscale. |
+| G161 | Greyscale value-check view on a second view | Krita | ✅ | Navigator has an independent greyscale value check with Rec. 709 weights. It refreshes during playback and leaves canvas colour, alpha and exports intact. |
 | G162 | Incremental save (one key saves _001, _002) | Krita | ✅ | Save Incremental (Ctrl+Alt+S) skips existing numbers and switches to the new project after a successful save. |
 | G163 | Save guide sets to a file and reuse them in other cuts | Krita | ✅ | Guide sets export to a JSON file and import into any cut. |
 | G164 | Guides limited to an area of the canvas | Krita | ⬜ | Start from the guide struct and its export, plus a clip rectangle. |
