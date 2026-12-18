@@ -91,8 +91,9 @@ void Document::resetEditingState()
         m_scene->palettes.palettes.push_back(Palette::createDefault());
     m_frame = 0;
     m_currentLayer = 0;
-    const bool hadEditMask = m_editMask;
+    const bool hadEditMask = m_editMask || m_editEffectMask >= 0;
     m_editMask = false;
+    m_editEffectMask = -1;
     m_cells = CellSelection();
     const bool hadSelection = !m_selection.isEmpty();
     m_selection = SelectionMask();
@@ -144,37 +145,103 @@ void Document::setCurrentLayer(Uid uid)
         m_subLayer = 0;
         emit currentSubLayerChanged(0);
     }
-    if (m_editMask) {
+    if (m_editMask || m_editEffectMask >= 0) {
         m_editMask = false;
+        m_editEffectMask = -1;
         emit editingMaskChanged(false);
     }
     emit currentLayerChanged(uid);
 }
 
-bool Document::editingMask() const
+bool Document::editingLayerMask() const
 {
     const Layer *l = currentLayer();
     return m_editMask && l && l->mask;
 }
 
+int Document::editingEffectMask() const
+{
+    const Layer *l = currentLayer();
+    if (m_editEffectMask >= 0 && l && m_editEffectMask < l->effects.size()
+        && l->effects[m_editEffectMask].mask)
+        return m_editEffectMask;
+    return -1;
+}
+
+bool Document::editingMask() const
+{
+    return editingLayerMask() || editingEffectMask() >= 0;
+}
+
+LayerMask *Document::activeEditedMask() const
+{
+    Layer *l = currentLayer();
+    if (!l)
+        return nullptr;
+    const int ei = editingEffectMask();
+    if (ei >= 0)
+        return &*l->effects[ei].mask;
+    if (m_editMask && l->mask)
+        return &*l->mask;
+    return nullptr;
+}
+
 void Document::setEditingMask(bool on)
 {
     const Layer *l = currentLayer();
-    on = on && l && l->mask;
-    if (on == m_editMask)
+    const bool was = editingMask();
+    if (!on) {
+        if (!m_editMask && m_editEffectMask < 0)
+            return;
+        m_editMask = false;
+        m_editEffectMask = -1;
+        if (was)
+            emit editingMaskChanged(false);
+        emit sceneChanged();
         return;
-    m_editMask = on;
-    emit editingMaskChanged(on);
+    }
+    const bool next = l && l->mask;
+    if (next == m_editMask && m_editEffectMask < 0)
+        return;
+    m_editMask = next;
+    m_editEffectMask = -1;
+    if (editingMask() != was || next)
+        emit editingMaskChanged(editingMask());
     emit sceneChanged(); // The canvas shows the mask while it is edited
+}
+
+void Document::setEditingEffectMask(int effectIndex)
+{
+    const Layer *l = currentLayer();
+    const bool valid = l && effectIndex >= 0 && effectIndex < l->effects.size()
+        && l->effects[effectIndex].mask;
+    const int target = valid ? effectIndex : -1;
+    const bool was = editingMask();
+    if (m_editEffectMask == target && !m_editMask)
+        return;
+    m_editMask = false;
+    m_editEffectMask = target;
+    const bool now = editingMask();
+    if (now != was || target >= 0)
+        emit editingMaskChanged(now);
+    emit sceneChanged();
 }
 
 void Document::syncEditMask()
 {
     const Layer *l = currentLayer();
+    bool changed = false;
     if (m_editMask && !(l && l->mask)) {
         m_editMask = false;
-        emit editingMaskChanged(false);
+        changed = true;
     }
+    if (m_editEffectMask >= 0
+        && !(l && m_editEffectMask < l->effects.size() && l->effects[m_editEffectMask].mask)) {
+        m_editEffectMask = -1;
+        changed = true;
+    }
+    if (changed)
+        emit editingMaskChanged(editingMask());
 }
 
 void Document::ensureValidCurrentLayer()
@@ -183,8 +250,9 @@ void Document::ensureValidCurrentLayer()
         syncEditMask();
         return;
     }
-    if (m_editMask) {
+    if (m_editMask || m_editEffectMask >= 0) {
         m_editMask = false;
+        m_editEffectMask = -1;
         emit editingMaskChanged(false);
     }
     const QVector<Layer *> layers = m_scene->layersInOrder();
@@ -970,6 +1038,23 @@ void Document::commitMask(Uid uid, const std::optional<LayerMask> &before, const
         }
     };
     m_undo.push(new SnapshotCommand<std::optional<LayerMask>>(text, before, l->mask, apply));
+}
+
+void Document::commitEffectMask(
+    Uid uid, int effectIndex, const std::optional<LayerMask> &before, const QString &text)
+{
+    Layer *l = m_scene->findLayer(uid);
+    if (!l || effectIndex < 0 || effectIndex >= l->effects.size())
+        return;
+    auto apply = [this, uid, effectIndex](const std::optional<LayerMask> &state) {
+        if (Layer *layer = m_scene->findLayer(uid);
+            layer && effectIndex >= 0 && effectIndex < layer->effects.size()) {
+            layer->effects[effectIndex].mask = state;
+            notifyLayerChanged(uid);
+        }
+    };
+    m_undo.push(new SnapshotCommand<std::optional<LayerMask>>(
+        text, before, l->effects[effectIndex].mask, apply));
 }
 
 // ---------------------------------------------------------------------------

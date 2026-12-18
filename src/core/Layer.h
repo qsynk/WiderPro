@@ -111,6 +111,28 @@ QPainter::CompositionMode toCompositionMode(BlendMode mode);
 QString blendModeName(BlendMode mode);
 QStringList blendModeNames();
 
+// Layer mask (Clip Studio / Photoshop style), also used as a per-effect
+// filter mask (G166). `outsideVisible` is the mask's base state (reveal all or
+// hide all); the alpha of `art.bitmap` marks where it differs: with a
+// reveal-all mask painted pixels hide the target, with a hide-all mask they
+// reveal it. Growing the bitmap (transparent pixels) therefore never changes
+// what shows. Static over the cut; in the layer's own coordinates when linked
+// (it follows the layer's transform), otherwise in stage coordinates. Edited
+// with the bitmap tools while Document::editingMask() is on: the brush reveals
+// and the eraser hides (DrawingEdit::maskInvertsPaint()).
+struct LayerMask {
+    ArtContent art; // Only the bitmap is used
+    bool enabled = true;
+    bool linked = true;
+    bool outsideVisible = true;
+
+    // Visibility at a point in mask coordinates (0..1).
+    double coverageAt(const QPointF &maskPos) const;
+    // Reveals or hides everything (clears the bitmap).
+    void fill(bool visible);
+    void invert() { outsideVisible = !outsideVisible; }
+};
+
 // A per-layer image effect applied when compositing the layer.
 struct LayerEffect {
     enum class Type {
@@ -149,6 +171,11 @@ struct LayerEffect {
     Type type = Type::Blur;
     bool enabled = true;
     QVariantMap params;
+    // Optional per-effect filter mask (G166): limits where this effect applies
+    // on the layer. Unset = unmasked (full layer, matching older project files).
+    std::optional<LayerMask> mask;
+
+    bool hasActiveMask() const { return mask && mask->enabled; }
 
     static QString typeName(Type t);
     static LayerEffect create(Type t); // With sensible default params
@@ -157,28 +184,6 @@ struct LayerEffect {
     // Effects that act on a rendered image (everything but the two that need
     // the scene or the drawing itself: MatteTone and ColourOverride).
     static bool isImageEffect(Type t);
-};
-
-// Layer mask (Clip Studio / Photoshop style). `outsideVisible` is the mask's
-// base state (reveal all or hide all); the alpha of `art.bitmap` marks where
-// it differs: with a reveal-all mask painted pixels hide the layer, with a
-// hide-all mask they reveal it. Growing the bitmap (transparent pixels)
-// therefore never changes what shows. Static over the cut; in the layer's
-// own coordinates when linked (it follows the layer's transform), otherwise
-// in stage coordinates. Edited with the bitmap tools while
-// Document::editingMask() is on: the brush reveals and the eraser hides
-// (DrawingEdit::maskInvertsPaint()).
-struct LayerMask {
-    ArtContent art; // Only the bitmap is used
-    bool enabled = true;
-    bool linked = true;
-    bool outsideVisible = true;
-
-    // Visibility at a point in mask coordinates (0..1).
-    double coverageAt(const QPointF &maskPos) const;
-    // Reveals or hides everything (clears the bitmap).
-    void fill(bool visible);
-    void invert() { outsideVisible = !outsideVisible; }
 };
 
 // An extra named layer inside every drawing (cel) of a drawing layer, like a

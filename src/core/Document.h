@@ -78,10 +78,14 @@ public:
     // art layer itself). See Layer::subLayers.
     Uid currentSubLayer() const;
     void setCurrentSubLayer(Uid uid);
-    // The bitmap tools paint the current layer's mask instead of its art
-    // (only while the layer has a mask; switching layers turns it off).
+    // The bitmap tools paint the current layer's mask (or a per-effect filter
+    // mask, G166) instead of its art (switching layers turns it off).
     bool editingMask() const;
+    bool editingLayerMask() const;
+    int editingEffectMask() const; // Effect index on currentLayer(), or -1
+    LayerMask *activeEditedMask() const;
     void setEditingMask(bool on);
+    void setEditingEffectMask(int effectIndex);
     ColorId currentColor() const { return m_color; }
     void setCurrentColor(ColorId id);
     const ViewOptions &viewOptions() const { return m_view; }
@@ -170,6 +174,9 @@ public:
     // Records a mask edit made in place (DrawingEdit on a mask): `before` is
     // the mask as it was, the layer's current mask is "after".
     void commitMask(Uid layer, const std::optional<LayerMask> &before, const QString &text);
+    // Records an in-place edit of `layer->effects[effectIndex].mask` (G166).
+    void commitEffectMask(
+        Uid layer, int effectIndex, const std::optional<LayerMask> &before, const QString &text);
 
     // --- Keyframes -------------------------------------------------------------
     // Sets a transform channel at `frame`. Creates a key in animate mode or when
@@ -272,6 +279,7 @@ private:
     ArtLayer m_artLayer = ArtLayer::Line;
     Uid m_subLayer = 0;
     bool m_editMask = false;
+    int m_editEffectMask = -1;
     void syncEditMask(); // Leaves mask editing when the current layer has no mask
     ColorId m_color = 0;
     ViewOptions m_view;

@@ -684,10 +684,11 @@ namespace {
     bool hasEnabledEffects(const Layer &l)
     {
         return std::any_of(l.effects.begin(), l.effects.end(), [&l](const LayerEffect &e) {
-            // A cel applies Colour Override while drawing; a group, peg or
-            // adjustment layer remaps its composite (applyLayerEffects).
+            // A cel applies unmasked Colour Override while drawing; a group, peg,
+            // adjustment layer, or any masked Colour Override runs in applyLayerEffects.
             return e.enabled
-                && (e.type != LayerEffect::Type::ColourOverride || l.type != LayerType::Drawing);
+                && (e.type != LayerEffect::Type::ColourOverride || l.type != LayerType::Drawing
+                    || e.hasActiveMask());
         });
     }
 
@@ -722,6 +723,50 @@ namespace {
         QPainter ip(&img);
         ip.setCompositionMode(QPainter::CompositionMode_DestinationIn);
         ip.drawImage(QPointF(0, 0), m);
+    }
+
+    // Blends `after` (filtered) with `before` (pre-effect) according to a
+    // per-effect filter mask (G166): coverage 0 preserves exact `before`
+    // pixels, coverage 1 keeps exact `after`, and intermediate values blend
+    // linearly in premultiplied RGBA without alpha haloing.
+    void blendWithMask(
+        QImage &after, const QImage &before, const LayerMask &mask, const QTransform &maskToDevice)
+    {
+        if (after.isNull() || before.isNull() || after.size() != before.size())
+            return;
+        if (after.format() != QImage::Format_ARGB32_Premultiplied)
+            after = after.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const QImage src = before.format() == QImage::Format_ARGB32_Premultiplied
+            ? before
+            : before.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+
+        QImage cov(after.size(), QImage::Format_ARGB32_Premultiplied);
+        cov.setDevicePixelRatio(after.devicePixelRatio());
+        cov.fill(Qt::white);
+        applyMask(cov, mask, maskToDevice);
+
+        for (int y = 0; y < after.height(); ++y) {
+            QRgb *a = reinterpret_cast<QRgb *>(after.scanLine(y));
+            const QRgb *b = reinterpret_cast<const QRgb *>(src.constScanLine(y));
+            const QRgb *c = reinterpret_cast<const QRgb *>(cov.constScanLine(y));
+            for (int x = 0; x < after.width(); ++x) {
+                const int ca = qAlpha(c[x]);
+                if (ca == 0) {
+                    a[x] = b[x];
+                    continue;
+                }
+                if (ca == 255)
+                    continue;
+                const double t = ca / 255.0;
+                auto mix = [&](int from, int to) {
+                    return std::clamp(int(std::lround(from + (to - from) * t)), 0, 255);
+                };
+                const int al = mix(qAlpha(b[x]), qAlpha(a[x]));
+                a[x] = qRgba(std::min(mix(qRed(b[x]), qRed(a[x])), al),
+                    std::min(mix(qGreen(b[x]), qGreen(a[x])), al),
+                    std::min(mix(qBlue(b[x]), qBlue(a[x])), al), al);
+            }
+        }
     }
 
     // Blends the adjusted image `adjusted` back towards `before` by `amount`
@@ -920,6 +965,12 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
     for (const LayerEffect &e : owner.effects) {
         if (!e.enabled)
             continue;
+        const bool activeMask = e.hasActiveMask();
+        if (activeMask && !e.mask->outsideVisible && e.mask->art.bitmap.isNull())
+            continue; // Hide-all filter mask with no painted coverage: effect is a no-op
+        const bool needsMaskBlend = activeMask && !e.mask->art.bitmap.isNull();
+        const QImage before = needsMaskBlend ? image : QImage();
+
         if (e.type == LayerEffect::Type::MatteTone) {
             const Uid matteUid = matteLayerOf(e);
             const Layer *matte = matteUid ? scene.findLayer(matteUid) : nullptr;
@@ -951,26 +1002,26 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
             if (matteImg.isNull())
                 continue;
             applyMatteTone(image, matteImg, e, ppu, matte->worldOpacity(frame));
-            continue;
-        }
-        if (e.type == LayerEffect::Type::ColourOverride) {
-            // Cels apply their overrides while drawing (ColorOverrideMap::of); a
-            // group, peg or adjustment layer remaps the colours of its composite.
-            if (owner.type != LayerType::Drawing) {
+        } else if (e.type == LayerEffect::Type::ColourOverride) {
+            // Unmasked Colour Override on Drawing layers ran during drawCel;
+            // groups, pegs, adjustments and masked overrides remap here.
+            if (owner.type != LayerType::Drawing || activeMask) {
                 ColorOverrideMap map;
                 map.addEffect(e, scene.palettes);
-                if (map.remapsBitmaps() && !image.isNull()) {
-                    const QImage remapped = map.remapBitmap(image);
-                    image = remapped;
-                }
+                if (map.remapsBitmaps() && !image.isNull())
+                    image = map.remapBitmap(image);
             }
-            continue;
-        }
-        if (e.type == LayerEffect::Type::PaperTexture && e.params.value("followZone").toBool()) {
+        } else if (e.type == LayerEffect::Type::PaperTexture
+            && e.params.value("followZone").toBool()) {
             const auto localToPixel = owner.worldTransform(frame) * stageToPixel;
             applyEffect(image, e, ppu, frame, &localToPixel);
         } else {
             applyEffect(image, e, ppu, frame, &stageToPixel);
+        }
+
+        if (needsMaskBlend) {
+            blendWithMask(image, before, *e.mask,
+                (e.mask->linked ? owner.worldTransform(frame) : QTransform()) * stageToDevice);
         }
     }
 }
