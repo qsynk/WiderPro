@@ -6,9 +6,9 @@ Start here before taking work. This folder on `main` tracks who owns each area, 
 
 | Agent | Assigned scope | Last reported state | Report |
 | --- | --- | --- | --- |
-| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Accepted 13 branches for the combined build | [Agent 1 Astra](agent-1-astra.md) |
-| Agent 2 Astra | G84 SVG, G69 OpenToonz, G147 OCA import and export, G55–G58 bitmap filters | Five branches accepted, including both OCA directions. | [Agent 2 Astra](agent-2-astra.md) |
-| Agent 3 Neon | G24 `.sut`/`.sutg` import, G41/G42/G167 colour wheel/harmony/history, G73 history palette, G74 auto actions, G138 optimize palettes/drawings, G171 canvas-only, G198 render profiler, G201 data policy | Eight branches accepted, including the dockable colour tools. | [Agent 3 Neon](agent-3-neon.md) |
+| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Integrated 13 branches. G61/G62 in progress. | [Agent 1 Astra](agent-1-astra.md) |
+| Agent 2 Astra | G84 SVG, G69 OpenToonz, G147 OCA import and export, G55–G58 bitmap filters | Next assignment G135–G137, pending acknowledgement. | [Agent 2 Astra](agent-2-astra.md) |
+| Agent 3 Neon | G24 `.sut`/`.sutg` import, G41/G42/G167 colour wheel/harmony/history, G73 history palette, G74 auto actions, G138 optimize palettes/drawings, G171 canvas-only, G198 render profiler, G201 data policy | Next assignment G141–G143, pending acknowledgement. | [Agent 3 Neon](agent-3-neon.md) |
 
 **Next coordination step** — Agent 1 Astra owns the combined platform checks and the upcoming G61/G62 text work. See the [integration report](agent-1-astra.md) before taking another package.
 

@@ -2,7 +2,7 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-17 20:08 UTC
+**Updated** 2026-12-18 03:08 UTC
 
 **State** Accepted all five Agent 2 Astra branches and all eight Agent 3 Neon branches. Platform verification pending.
 
@@ -24,6 +24,7 @@
 | 2026-12-17 20:07 | Integration fixes | `26fc9b4` connects playback to SVG, TNZ, OCA and profiling. Shared colour history, protected cleanup, excluded Auto Action steps and brush-library import were tested. `af3bbb5` updates the roadmap to 109 complete, 47 partial and 50 missing. |
 | 2026-12-17 20:07 | Validation | Two test programs could not start while they were being relinked. Both passed after linking. The eight focused suites passed, including the OCA export/import check for timing, visibility, position, blanks and undo. The application stayed open for a six-second offscreen startup check. |
 | 2026-12-17 20:08 | Combined suite | All 66 Linux Release test executables passed with `ctest --test-dir build --output-on-failure -j2`. Cross-platform packaging is checked separately by GitHub Actions. |
+| 2026-12-18 03:08 | Follow-up | Verified all 13 topic tips on main at `c498f56`. Linux x64 passed. ARM runners reported the alpha test, and both Windows jobs failed the timing suite without assertion output. Updated the tests for platform blending, input delivery and settings isolation. Both focused suites passed locally. Agent 1 Astra continues G61/G62. |
 
 ## Changes and verification
 
