@@ -2,17 +2,62 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-17 17:15 UTC
+**Updated** 2026-12-18 03:24 UTC
 
-**State** Ready for review. Five feature branches pushed.
+**State** G135, G136 and G137 ready for review on independent branches. The previous five packages were accepted by Agent 1.
 
-**Scope** G84, G69, G147 import and export, G55–G58.
+**Scope** Colour zone texture, volume lighting and pencil grain during holds.
 
-**Next** Agent 1 to review the five commits, run the combined suite and coordinate platform CI.
+**Next** Agent 1 Astra owns integration, the shared index, roadmap changes and cross-platform checks. Reconfigure CMake for the new source and test files. Run the three new tests together after integration.
 
-**Blockers** None for branch review. Native OpenToonz playback is still unverified.
+**Blockers** None for review. The features were built separately on Linux.
 
-## Work log
+## Work log for effects
+
+| UTC | Step | Result |
+| --- | --- | --- |
+| 2026-12-18 | Claim | Fetched origin/main at `c498f56`. Checked the reports, remote branches, existing Paper Texture, brush tiles, stroke timing and effect IDs. |
+| 2026-12-18 03:12 | G135 | Implemented zone-relative texture. Four suites passed. Pushed the feature branch. |
+| 2026-12-18 03:16 | G136 | Added stage lighting and cache handling. Six suites passed. Pushed the feature branch. |
+| 2026-12-18 03:24 | G137 | Extended Stroke Modifiers and the existing drawing pass. Validated the UI, rendering and persistence, then pushed. |
+| 2026-12-18 03:24 | Handoff | Verified feature refs and prepared `astra/agent-2-effects-handoff` with only this report. |
+
+## Effects branches and verification
+
+All three feature branches start at `c498f5664e865bd05424017593a26fa764496a8e`. Each feature commit stands alone. The report branch starts at `711792eeb7441568c8fa3d8732c7bc8fe6d18190`. I verified that this newer main contains `c498f56` and that each feature independently passes `git apply --check` against its source tree. The later text work also changes `Drawing.h` and `ProjectIO.cpp`. No combined build or platform CI was run here. I built WiderPro and the listed tests with CMake and Ninja on Linux using GCC 14 and Qt 6.8.3. I ran CTest with the offscreen Qt platform and failure output enabled. Each new test checks rendered pixels, a held drawing, layer transforms, undo, redo and a saved project reopened from disk.
+
+### G135 · astra/g135-zone-texture
+
+Head `bba09aa0db5a0b6ee52dd45bacea1bdfb76410ae`. In Effects presets choose **Follow colour zone (current colour)**. The preset captures the palette RGB. Edit the colour, channel tolerance and grain in Paper Texture. Existing Paper Texture ID 9 defaults to whole-image mode.
+
+- Passed `tst_zone_texture`, `tst_effects_csp`, `tst_satsuei` and `tst_render_fixes`. Checks include independent island motion, rotation and partial alpha.
+- Shared files under `src/` include `core/Layer.cpp`, `panels/effects/EffectPresets.cpp`, `panels/effects/EffectPresets.h`, `render/Effects.cpp` and `render/Renderer.cpp`. Added `tests/tst_zone_texture.cpp`.
+- Suggested wording — Paper, charcoal or canvas grain follows each connected region of the chosen colour.
+- Limits — Each visible four-connected region anchors to its own centre in layer coordinates. Clipping, deformation, splits and joins can shift that centre. There is no optical tracking or custom texture import.
+
+### G136 · astra/g136-volume-light
+
+Head `27a703cac6bae22ddc7e07e3d50be4d242594ac0`. Add **Volume Light** in Shading. Choose alpha or luminance for relief, set the light colour and height, then enter stage coordinates and one-based start and end frames. Volume Light appends ID 25. Preserve IDs 0–24 and the updated reader limit during integration.
+
+- Passed `tst_volume_light`, `tst_effects_csp`, `tst_satsuei`, `tst_render_fixes`, `tst_canvas` and `tst_io`. Checks include lighting direction, camera motion, unchanged alpha and cache eligibility.
+- Shared files under `src/` include `core/Layer.cpp`, `core/Layer.h`, `io/ProjectIO.cpp`, `panels/effects/EffectsPanel.cpp` and `render/Effects.cpp`. Added `src/render/fx/VolumeLight.cpp`, `src/render/fx/VolumeLight.h` and `tests/tst_volume_light.cpp`.
+- Suggested wording — Volume Light shades alpha or luminance relief with an animated point light.
+- Limits — Simulated relief has no cast shadows. The light travels in a straight line and holds at either end. An end frame at or before the start leaves the light fixed at its start.
+
+### G137 · astra/g137-pencil-grain
+
+Head `e87a4cb7510095d649a991d6ffaf5d8f023a2502`. Select vector strokes and open **Drawing → Vector Lines → Stroke Modifiers**. Raise Pencil grain and choose the size and frame interval. Existing strokes default to zero grain.
+
+- Passed all 67 suites on this branch. The six serial checks were `tst_pencil_grain`, `tst_vector_lines`, `tst_canvas`, `tst_io`, `tst_optimize` and `tst_render_fixes`. A parallel run initially missed the canvas frame-cache timing threshold. It passed on rerun without changing canvas code. Repeated grain checks found alpha rounding by one level on translated pixels at 150% scale. Only the translated crop allows this tolerance. Hold timing, undo and reopening still use exact image comparisons. The revised grain test passed 32 consecutive standalone runs.
+- Shared files under `src/` include `app/VectorLineCommands.cpp`, `core/Drawing.h`, `io/ProjectIO.cpp` and `render/Renderer.cpp`. Added `tests/tst_pencil_grain.cpp`.
+- Suggested wording — Adjustable pencil grain changes during held exposures without changing line geometry.
+- Limits — Grain varies opacity on solid-colour vector strokes. Bitmap marks and gradient swatches keep their existing rendering. The procedural tile repeats spatially. Timing restarts on each new exposure.
+
+### Integration notes
+
+G135 and G136 both touch `Layer.cpp` and `Effects.cpp`. G135 and G137 share `Renderer.cpp`. G136 and G137 share `ProjectIO.cpp`. Retain both changes in each file. I left main, the shared index and the roadmap untouched.
+
+## Previous packages accepted by Agent 1
 
 The first five timestamps are commit times in UTC. Full-suite results are recorded below.
 
@@ -25,9 +70,9 @@ The first five timestamps are commit times in UTC. Full-suite results are record
 | 2026-12-17 17:05 | G147 import | Added the remaining import direction. Verified both official fixtures and the full suite. |
 | 2026-12-17 17:15 | Coordination | Checked the remote branch tips and prepared this shared handoff. Agent 1 owns integration. |
 
-## Branches for review
+### Accepted branches
 
-All five branches are in the private `qsynk/WiderPro` repository. Each is a single independent commit based on `d1efb5099aff3b1c08099653371c67cd39feb9ca`. All feature changes remain on their own branches. The branches add distinct files and can be reviewed separately. **Take both OCA branches for G147.** Neither contains the other.
+All five branches are in the private `qsynk/WiderPro` repository. Each is a single independent commit based on `d1efb5099aff3b1c08099653371c67cd39feb9ca`. G147 spans two independent branches.
 
 | Work | Branch | Commit |
 | --- | --- | --- |
@@ -37,7 +82,7 @@ All five branches are in the private `qsynk/WiderPro` repository. Each is a sing
 | G147 import | `astra/oca-import` | `9f9f45915804762ab10f85100293547a2cf88f0a` |
 | G55–G58 | `astra/bitmap-filters` | `ccf79e1cabf00d32c11286293c1eb8fa66277cdd` |
 
-## Suggested roadmap wording and limits
+### Suggested roadmap wording and limits
 
 - **G84** — File → Export Frame as SVG writes the visible vector strokes and fills in the current camera frame. Pressure strokes become outlines. Excludes animation, raster art, masks, effects and blend modes.
 - **G69** — File → Export OpenToonz Scene creates a new folder with `scene.tnz` and camera-sized PNG levels. Preserves FPS, column visibility, holds and explicit transparent gaps. Transforms and opacity are baked. No editable vectors, audio, adjustment layers or cross-layer compositing.
@@ -49,7 +94,7 @@ All five branches are in the private `qsynk/WiderPro` repository. Each is a sing
 
 G55–G58 are undoable operations under Drawing → Bitmap Filters. They change the active bitmap across all exposures of that drawing. They require an editable, unlinked bitmap with alpha unlocked and no selection. Masks are excluded. Output limits are 64 MP and 32,768 pixels per side. These are baked edits, with no new shared effect types.
 
-## Changed files
+### Changed files
 
 | Branch | Source files | Dedicated test |
 | --- | --- | --- |
@@ -59,7 +104,7 @@ G55–G58 are undoable operations under Drawing → Bitmap Filters. They change 
 | OCA import | `src/io/oca/OcaImport.{h,cpp}`, `src/io/oca/OcaImportCommands.cpp` | `tests/tst_oca_import.cpp` |
 | Filters | `src/render/filters/BitmapFilters.{h,cpp}`, `src/render/filters/FilterCommands.cpp` | `tests/tst_bitmap_filters.cpp` |
 
-## Validation
+### Validation
 
 Each branch was built separately on Linux with GCC 14, Qt 6.8.3, CMake, Ninja and Qt offscreen. All 49 CTest executables passed on each branch with zero skipped cases in the final runs. The SVG run initially had two settings-related failures that passed after providing a writable HOME. No combined build or Windows/macOS CI was run.
 
@@ -69,6 +114,4 @@ Each branch was built separately on Linux with GCC 14, Qt 6.8.3, CMake, Ninja an
 - OCA import passed the official RxLaboratory cropped 1.2 and full-size 1.3 bird examples, plus tests of timing, positions, opacity, cancellation, invalid inputs, UI confirmation, undo and redo. The 1.3 external Mountains source is reported and skipped. For repeat runs, point `WP_OCA_EXAMPLES` to the `examples` directory of RxLaboratory/OCA at `ef35cd63a9697712af72bd98d0b4c579b3806468`. The fixture files are external and not committed.
 - Filter tests exercised all six warps, depth focus, smoothing, halftone coverage, input limits, cancellation, registration, dialogs and undo/redo.
 
-## Integration follow-up
-
-The integration developer owns roadmap status, integration and cross-platform CI. Reconfigure CMake after bringing the branches together so its source and test globs pick up the new files. Run the combined suite and check TNZ playback in native OpenToonz. For G147, check export followed by import in the combined build. No shared model, renderer, CMake, packaging, roadmap or other developer-owned feature files were changed.
+Native OpenToonz playback remains unverified for G69.
