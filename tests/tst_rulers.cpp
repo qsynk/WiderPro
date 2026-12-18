@@ -23,6 +23,31 @@ class TestRulers : public QObject {
     }
 private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void guideArea()
+    {
+        Guide g = Guide::create(T::Ruler);
+        g.angle = 0;
+        g.origin = {};
+        g.area = QRectF(-20, -10, 40, 20);
+        QCOMPARE(guides::constrain({ g }, { 0, 0 }, { 10, 4 }), QPointF(10, 0));
+        QCOMPARE(guides::constrain({ g }, { 0, 0 }, { 30, 4 }), QPointF(30, 4));
+        QCOMPARE(guides::constrain({ g }, { 30, 0 }, { 5, 4 }), QPointF(5, 4));
+        QCOMPARE(io::guideFromJson(io::guideToJson(g)).area, g.area);
+        QImage view(100, 100, QImage::Format_ARGB32_Premultiplied);
+        view.fill(Qt::transparent);
+        QPainter painter(&view);
+        guides::paint(painter, { g }, QTransform::fromTranslate(50, 50), view.rect(), false);
+        painter.end();
+        QVERIFY(qAlpha(view.pixel(50, 50)) > 0);
+        QCOMPARE(qAlpha(view.pixel(90, 50)), 0);
+        g.type = T::SymmetryVertical;
+        QCOMPARE(guides::symmetryTransforms({ g }, { 0, 0 }).size(), 1);
+        QVERIFY(guides::symmetryTransforms({ g }, { 100, 0 }).isEmpty());
+        g.type = T::Circle;
+        g.radii = { 100, 100 };
+        QCOMPARE(guides::constrain({ g }, { 0, 0 }, { 5, 4 }), QPointF(5, 4));
+    }
+
     void rotatedFigures()
     {
         Guide g = Guide::create(T::Ellipse);
@@ -106,6 +131,7 @@ private slots:
             auto g = Guide::create(T(i));
             g.origin = { 20, 10 };
             g.radii = { 30, 20 };
+            g.area = QRectF(-200, -100, 400, 200);
             g.angle = 25.;
             if (g.isCurve())
                 g.points.last() = { 123, 25 };
@@ -130,9 +156,11 @@ private slots:
         }
         QVERIFY(canvasSize::resample(doc, 400).isEmpty());
         QCOMPARE(doc.scene().guides.first().radii, QPointF(60, 40));
+        QCOMPARE(doc.scene().guides.first().area, QRectF(-400, -200, 800, 400));
         QCOMPARE(doc.scene().guides.last().points.last(), QPointF(246, 50));
         doc.undoStack()->undo();
         QCOMPARE(doc.scene().guides.last().points.last(), QPointF(123, 25));
+        QCOMPARE(doc.scene().guides.first().area, QRectF(-200, -100, 400, 200));
     }
 };
 QTEST_MAIN(TestRulers)

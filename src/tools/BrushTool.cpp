@@ -369,7 +369,7 @@ void BrushTool::finishVector()
 
     QVector<VectorStroke> strokes { stroke };
     // Symmetry guides: mirrored copies (mirror in stage space).
-    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides)) {
+    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides, m_strokeStartStage)) {
         const QTransform localMirror = m_edit.localToStage() * m * m_edit.stageToLocal();
         VectorStroke copy = geom::transformedStroke(strokes.first(), localMirror);
         copy.uid = newUid();
@@ -398,7 +398,7 @@ void BrushTool::paintOverlay(QPainter &p, const CanvasView &view)
     p.setTransform(view.stageToView(), true);
     const QPainterPath outline = geom::strokeOutline(s);
     p.drawPath(outline);
-    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides))
+    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides, m_strokeStartStage))
         p.drawPath(m.map(outline));
 }
 

@@ -374,6 +374,32 @@ void GuidesPanel::rebuildProperties()
     }
     form->addColor(tr("Colour"), g.color,
         [this](const QColor &c) { modifySelected(tr("Edit Guide"), [c](Guide &x) { x.color = c; }); });
+    form->addSection(tr("Guide area"));
+    auto *limited = form->addCheck(tr("Limit to rectangle"), !g.area.isEmpty(), [this](bool on) {
+        QRectF area;
+        if (on) {
+            area = m_doc->hasSelection() ? m_doc->selection().outline().boundingRect() : QRectF();
+            if (area.isEmpty())
+                area = m_doc->scene().cameraRect();
+        }
+        modifySelected(tr("Set Guide Area"), [area](Guide &x) { x.area = area; });
+        rebuildProperties();
+    });
+    limited->setObjectName(QStringLiteral("limitGuideArea"));
+    if (g.area.isEmpty()) {
+        form->addNote(tr("Use the selection bounds or, with no selection, the camera rectangle."));
+    } else {
+        spin(tr("Area X"), g.area.x(), -big, big, 1, px,
+            [](Guide &x, double v) { x.area.moveLeft(v); });
+        spin(tr("Area Y"), g.area.y(), -big, big, 1, px,
+            [](Guide &x, double v) { x.area.moveTop(v); });
+        spin(tr("Area width"), g.area.width(), .1, big, 1, px,
+            [](Guide &x, double v) { x.area.setWidth(v); });
+        spin(tr("Area height"), g.area.height(), .1, big, 1, px,
+            [](Guide &x, double v) { x.area.setHeight(v); });
+        if (g.isSymmetry())
+            form->addNote(tr("Strokes starting inside the rectangle are mirrored in full."));
+    }
     m_propsLayout->addWidget(form);
 }
 

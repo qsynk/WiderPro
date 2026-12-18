@@ -158,6 +158,8 @@ namespace {
             doc.modifyGuides(text, [&](QVector<Guide> &guides) {
                 for (auto &g : guides) {
                     g.origin = g.origin * factor + delta;
+                    if (!g.area.isEmpty())
+                        g.area = QRectF(g.area.topLeft() * factor + delta, g.area.size() * factor);
                     g.spacing *= factor;
                     g.radii *= factor;
                     for (auto &point : g.points)

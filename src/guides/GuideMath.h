@@ -21,7 +21,7 @@ QPointF constrain(const QVector<Guide> &guides, const QPointF &start, const QPoi
 
 // Mirror transforms (stage space) for the enabled symmetry guides; the
 // identity is not included. Draw tools add a mirrored copy per transform.
-QVector<QTransform> symmetryTransforms(const QVector<Guide> &guides);
+QVector<QTransform> symmetryTransforms(const QVector<Guide> &guides, const QPointF &start);
 
 // Editable handle points of a guide (origin, vanishing points) in stage space.
 QVector<QPointF> handles(const Guide &guide);

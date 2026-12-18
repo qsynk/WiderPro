@@ -2,6 +2,7 @@
 #include "guides/ShapeRulers.h"
 
 #include <QLineF>
+#include <QPainterPath>
 #include <QtMath>
 
 #include <cmath>
@@ -132,6 +133,18 @@ void paint(QPainter &p, const QVector<Guide> &guides, const QTransform &stageToV
     for (const Guide &g : guides) {
         if (!g.enabled)
             continue;
+        p.save();
+        if (!g.area.isEmpty()) {
+            QPainterPath clip;
+            clip.addRect(g.area);
+            const auto boundary = stageToView.map(clip);
+            if (showHandles) {
+                p.setPen(QPen(g.color, 1, Qt::DotLine));
+                p.setBrush(Qt::NoBrush);
+                p.drawPath(boundary);
+            }
+            p.setClipPath(boundary, Qt::IntersectClip);
+        }
         QColor c = g.color;
         c.setAlpha(150);
         QPen pen(c, 1);
@@ -205,6 +218,7 @@ void paint(QPainter &p, const QVector<Guide> &guides, const QTransform &stageToV
             shape::paint(p, g, stageToView, viewRect);
             break;
         }
+        p.restore();
         if (showHandles && !g.locked) {
             p.setBrush(g.color);
             p.setPen(QPen(Qt::white, 1));
@@ -220,8 +234,12 @@ QPointF constrain(const QVector<Guide> &guides, const QPointF &start, const QPoi
     // A path ruler fixes the stroke position as well as its direction.
     // The last enabled path is the topmost one in the overlay.
     for (auto it = guides.crbegin(); it != guides.crend(); ++it)
-        if (it->enabled && it->type >= Guide::Type::Ellipse)
-            return shape::project(*it, start, current);
+        if (it->enabled && it->type >= Guide::Type::Ellipse && it->appliesAt(start)
+            && it->appliesAt(current)) {
+            const auto projected = shape::project(*it, start, current);
+            if (it->appliesAt(projected))
+                return projected;
+        }
 
     const QPointF delta = current - start;
     const double len = std::hypot(delta.x(), delta.y());
@@ -231,11 +249,11 @@ QPointF constrain(const QVector<Guide> &guides, const QPointF &start, const QPoi
     QPointF best;
     double bestScore = -1;
     for (const Guide &g : guides) {
-        if (!g.enabled || g.isSymmetry())
+        if (!g.enabled || g.isSymmetry() || !g.appliesAt(start) || !g.appliesAt(current))
             continue;
         for (const QPointF &d : directions(g, start)) {
             const double s = std::abs(dot(d, want));
-            if (s > bestScore) {
+            if (s > bestScore && g.appliesAt(start + d * dot(delta, d))) {
                 bestScore = s;
                 best = d;
             }
@@ -246,11 +264,11 @@ QPointF constrain(const QVector<Guide> &guides, const QPointF &start, const QPoi
     return start + best * dot(delta, best);
 }
 
-QVector<QTransform> symmetryTransforms(const QVector<Guide> &guides)
+QVector<QTransform> symmetryTransforms(const QVector<Guide> &guides, const QPointF &start)
 {
     QVector<QTransform> out;
     for (const Guide &g : guides) {
-        if (!g.enabled || !g.isSymmetry())
+        if (!g.enabled || !g.isSymmetry() || !g.appliesAt(start))
             continue;
         auto mirror = [&](double axisAngleDeg) {
             // Reflection across a line through origin with the given angle.

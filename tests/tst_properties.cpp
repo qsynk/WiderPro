@@ -191,6 +191,24 @@ private slots:
         QCOMPARE(panel.findChild<QComboBox *>(QStringLiteral("onionCount"))->currentIndex(), 1);
     }
 
+    void guideAreaFromSelection()
+    {
+        Document doc;
+        AppContext ctx;
+        ctx.doc = &doc;
+        GuidesPanel panel(ctx);
+        panel.addGuide(Guide::Type::Ruler);
+        QPainterPath path;
+        path.addRect(QRectF(5, 10, 64, 72));
+        doc.setSelection(SelectionMask::fromPath(path), QStringLiteral("Test"));
+        auto *check = panel.findChild<QCheckBox *>(QStringLiteral("limitGuideArea"));
+        QVERIFY(check && !check->isChecked());
+        check->click();
+        QCOMPARE(doc.scene().guides.last().area, doc.selection().outline().boundingRect());
+        doc.undoStack()->undo();
+        QVERIFY(doc.scene().guides.last().area.isEmpty());
+    }
+
     void guidesPanel()
     {
         Document doc;

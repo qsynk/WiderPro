@@ -139,7 +139,7 @@ void StrokeTool::release(const ToolEvent &)
 
     ArtContent &art = m_edit.art();
     art.strokes.push_back(s);
-    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides)) {
+    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides, m_start)) {
         const QTransform localMirror = m_edit.localToStage() * m * m_edit.stageToLocal();
         VectorStroke copy = geom::transformedStroke(s, localMirror);
         copy.uid = newUid();

@@ -475,7 +475,7 @@ void PencilTool::finishVector()
     }
 
     ArtContent &art = m_edit.art();
-    const QVector<QTransform> mirrors = guides::symmetryTransforms(document()->scene().guides);
+    const QVector<QTransform> mirrors = guides::symmetryTransforms(document()->scene().guides, m_start.pos);
     VectorStroke stroke = makeStroke(local);
     if (!m_shape.isEmpty() && local.size() > 3 && local.first().pos == local.last().pos) {
         stroke.closed = true;
@@ -522,7 +522,7 @@ void PencilTool::paintOverlay(QPainter &p, const CanvasView &view)
     p.setTransform(view.stageToView(), true);
     const QPainterPath outline = geom::strokeOutline(s);
     p.drawPath(outline);
-    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides))
+    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides, m_start.pos))
         p.drawPath(m.map(outline));
     p.restore();
 }

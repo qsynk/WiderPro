@@ -4,6 +4,7 @@
 
 #include <QColor>
 #include <QPointF>
+#include <QRectF>
 #include <QString>
 #include <QVector>
 
@@ -44,6 +45,8 @@ struct Guide {
     // Figure radii and curve points are local to the guide's origin and angle.
     QPointF radii { 200, 120 };
     QVector<QPointF> points;
+    QRectF area; // Stage rectangle. An empty area leaves the guide unrestricted.
+    bool appliesAt(const QPointF &point) const { return area.isEmpty() || area.contains(point); }
     bool isFigure() const { return type >= Type::Ellipse && type <= Type::Rectangle; }
     bool isCurve() const
     {

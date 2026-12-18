@@ -768,6 +768,8 @@ QJsonObject guideToJson(const Guide &g)
         { "angle", g.angle }, { "spacing", g.spacing }, { "horizonY", g.horizonY },
         { "vp1", pointToJson(g.vp1) }, { "vp2", pointToJson(g.vp2) }, { "vp3", pointToJson(g.vp3) },
         { "color", colorToString(g.color) } };
+    if (!g.area.isEmpty())
+        obj["area"] = QJsonArray { g.area.x(), g.area.y(), g.area.width(), g.area.height() };
     if (g.isFigure())
         obj["radii"] = pointToJson(g.radii);
     if (g.isCurve()) {
@@ -787,6 +789,11 @@ Guide guideFromJson(const QJsonObject &o)
         g.uid = uid;
     g.name = o.value("name").toString(g.name);
     g.enabled = o.value("enabled").toBool(true);
+    const auto area = o.value("area").toArray();
+    if (area.size() == 4 && area[2].toDouble() > 0 && area[3].toDouble() > 0)
+        g.area = QRectF(std::clamp(area[0].toDouble(), -1.e6, 1.e6),
+            std::clamp(area[1].toDouble(), -1.e6, 1.e6),
+            std::clamp(area[2].toDouble(), .1, 1.e6), std::clamp(area[3].toDouble(), .1, 1.e6));
     g.locked = o.value("locked").toBool(false);
     g.origin = pointFromJson(o.value("origin"));
     g.angle = o.value("angle").toDouble(g.angle);
