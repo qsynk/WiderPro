@@ -196,6 +196,8 @@ QString LayerEffect::typeName(Type t)
         return QCoreApplication::translate("wp", "Gradient Map");
     case Type::Binarization:
         return QCoreApplication::translate("wp", "Binarization");
+    case Type::VolumeLight:
+        return QCoreApplication::translate("wp", "Volume Light");
     case Type::InvertColours:
         return QCoreApplication::translate("wp", "Invert Colours");
     case Type::Posterize:
@@ -279,6 +281,12 @@ LayerEffect LayerEffect::create(Type t)
         break;
     case Type::Binarization:
         e.params = { { "threshold", 128 } };
+        break;
+    case Type::VolumeLight:
+        e.params = { { "volume", 0 }, { "radius", 24.0 }, { "depth", 32.0 },
+            { "strength", .8 }, { "lightColor", QColor(Qt::white) }, { "lightZ", 240.0 },
+            { "fromX", -400.0 }, { "fromY", -180.0 }, { "toX", 400.0 }, { "toY", -180.0 },
+            { "startFrame", 1 }, { "endFrame", 48 } };
         break;
     case Type::InvertColours:
         e.params = { { "amount", 1.0 } };
@@ -714,7 +722,7 @@ namespace {
 QVector<LayerEffect::Type> LayerEffect::allTypes()
 {
     QVector<Type> out;
-    for (int i = 0; i <= int(Type::InvertColours); ++i)
+    for (int i = 0; i <= int(Type::VolumeLight); ++i)
         out << Type(i);
     return out;
 }
@@ -773,6 +781,17 @@ QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
         return { col("shadow", "Shadows"), col("highlight", "Highlights") };
     case Type::Binarization:
         return { num("threshold", "Threshold", 0, 255, 0) };
+    case Type::VolumeLight:
+        return { choice("volume", "Height from", { trp("Alpha"), trp("Luminance") }),
+            num("radius", "Roundness (px)", 0, 400, 1), num("depth", "Relief height", 0, 1000, 1),
+            num("strength", "Strength", 0, 1, 2), col("lightColor", "Light colour"),
+            num("lightZ", "Light height", 1, 10000, 1),
+            num("startFrame", "Start frame", 1, 100000, 0),
+            num("fromX", "Start X (stage)", -50000, 50000, 1),
+            num("fromY", "Start Y (stage)", -50000, 50000, 1),
+            num("endFrame", "End frame", 1, 100000, 0),
+            num("toX", "End X (stage)", -50000, 50000, 1),
+            num("toY", "End Y (stage)", -50000, 50000, 1) };
     case Type::InvertColours:
         return { num("amount", "Amount", 0, 1, 2) };
     case Type::Posterize:

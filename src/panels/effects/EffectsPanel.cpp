@@ -250,7 +250,7 @@ EffectsPanel::EffectsPanel(const AppContext &ctx, QWidget *parent)
         { QT_TR_NOOP("Colour"),
             { T::ToneCurve, T::Levels, T::ColorBalance, T::ColorAdjust, T::ColorGrade,
                 T::Tint, T::GradientMap, T::Binarization, T::InvertColours } },
-        { QT_TR_NOOP("Shading"), { T::MatteTone, T::ColourOverride } },
+        { QT_TR_NOOP("Shading"), { T::MatteTone, T::ColourOverride, T::VolumeLight } },
         { QT_TR_NOOP("Stylize"), { T::Outline, T::Posterize, T::DropShadow } },
         { QT_TR_NOOP("Film"),
             { T::FilmGrain, T::Vignette, T::PaperTexture, T::ChromaticAberration } },

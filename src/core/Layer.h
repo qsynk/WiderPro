@@ -144,6 +144,7 @@ struct LayerEffect {
         GradientMap, // Shadows and highlights mapped by luminance
         Binarization,
         InvertColours,
+        VolumeLight = 25, // Stage-space point light over alpha or luminance relief
     };
     Type type = Type::Blur;
     bool enabled = true;
