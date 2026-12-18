@@ -18,7 +18,8 @@ namespace filters {
         Lines,
         Tones,
         Sharpen,
-        Unsharp
+        Unsharp,
+        ContentAware
     };
     struct Settings {
         Kind kind = Kind::Lens;

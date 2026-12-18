@@ -1,4 +1,5 @@
 #include "BitmapFilters.h"
+#include "ContentFill.h"
 #include "app/CommandRegistry.h"
 #include "core/Document.h"
 
@@ -48,10 +49,14 @@ QString checkTarget(const Document &d, Kind kind)
     if (d.editingMask() || l->selectionStore || (l->lockAlpha && !sharpening(kind))
         || !l->fileSource.isEmpty())
         return QObject::tr("Choose an editable, unlinked bitmap with alpha unlocked.");
-    if (d.hasSelection() && !sharpening(kind))
+    if (kind == Kind::ContentAware && !d.hasSelection())
+        return QObject::tr("Select the part of the bitmap to replace.");
+    if (d.hasSelection() && !sharpening(kind) && kind != Kind::ContentAware)
         return QObject::tr("Deselect first. This filter processes the entire bitmap.");
     if (auto sub = d.currentSubLayer()) {
         auto *def = l->subLayer(sub);
+        if (def && def->editorOnly() && kind == Kind::ContentAware)
+            return QObject::tr("Choose an art sub-layer.");
         if (!def || !def->visible || def->locked)
             return QObject::tr("Choose a visible, unlocked sub-layer.");
     }
@@ -63,7 +68,7 @@ QString checkTarget(const Document &d, Kind kind)
 bool apply(Document &d, const Result &r, const QString &label, Kind kind)
 {
     if (!r.error.isEmpty() || r.pixels.isNull() || !checkTarget(d, kind).isEmpty()
-        || (sharpening(kind) && r.factor != 1) || r.factor < 1 || r.factor > 4
+        || ((sharpening(kind) || kind == Kind::ContentAware) && r.factor != 1) || r.factor < 1 || r.factor > 4
         || r.pixels.size() != target(d)->image.size() * r.factor)
         return false;
     Drawing copy = *d.currentDrawing();
@@ -234,14 +239,19 @@ namespace {
         auto sub = doc.currentSubLayer();
         auto art = doc.currentArtLayer();
         auto frame = doc.currentFrame();
-        auto src = target(doc)->image;
+        const auto &bitmap = *target(doc);
+        auto src = bitmap.image;
+        const auto selection = doc.selection();
+        const auto pixelToStage = QTransform::fromScale(bitmap.scale, bitmap.scale)
+            * QTransform::fromTranslate(bitmap.origin.x(), bitmap.origin.y())
+            * doc.currentLayer()->worldTransform(frame);
         Settings settings;
         settings.kind = kind;
         if (sharpening(kind)) {
             settings.radius = 2;
             settings.threshold = 0;
         }
-        if (!configure(ctx.window, title, src, settings))
+        if (kind != K::ContentAware && !configure(ctx.window, title, src, settings))
             return;
         std::atomic_bool cancel { false };
         QFutureWatcher<Result> watcher;
@@ -252,7 +262,11 @@ namespace {
         QObject::connect(&bar, &QProgressDialog::canceled, &loop, [&] { cancel.store(true); });
         QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
         bar.show();
-        watcher.setFuture(QtConcurrent::run([&] { return process(src, settings, &cancel); }));
+        QObject::connect(&doc, &Document::selectionChanged, &loop, [&] { cancel.store(true); });
+        watcher.setFuture(QtConcurrent::run([&] {
+            return kind == K::ContentAware ? contentFill(src, selection, pixelToStage, &cancel)
+                                           : process(src, settings, &cancel);
+        }));
         if (!watcher.isFinished())
             loop.exec();
         watcher.waitForFinished();
@@ -286,6 +300,11 @@ WP_REGISTER_COMMAND(
     { "drawing.photoLines", QT_TRANSLATE_NOOP("wp::Commands", "Photo Lines and Tones..."),
         "Drawing/Bitmap Filters", 540, { }, [](const AppContext &c) {
             filters::run(c, filters::Kind::Lines, QObject::tr("Photo Lines and Tones"));
+        } })
+WP_REGISTER_COMMAND(
+    { "drawing.contentAwareFill", QT_TRANSLATE_NOOP("wp::Commands", "Content-Aware Fill"),
+        "Drawing/Bitmap Filters", 570, { }, [](const AppContext &c) {
+            filters::run(c, filters::Kind::ContentAware, QObject::tr("Content-Aware Fill"));
         } })
 WP_REGISTER_COMMAND({ "drawing.sharpen", QT_TRANSLATE_NOOP("wp::Commands", "Sharpen..."),
     "Drawing/Bitmap Filters", 550, { },
