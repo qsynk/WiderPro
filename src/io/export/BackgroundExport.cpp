@@ -29,11 +29,6 @@ QString tr(const char *s)
     return QCoreApplication::translate("wp::io::BackgroundExport", s);
 }
 
-bool isSingleFormat(ExportFormat f)
-{
-    return f == ExportFormat::SinglePng || f == ExportFormat::SingleJpeg;
-}
-
 // Formats whose frames are independent files that can be skipped on resume.
 bool isFrameFileFormat(ExportFormat f)
 {
@@ -142,7 +137,7 @@ int exportFrameTotal(const Scene &scene, const ExportSettings &s)
 {
     const int maxFrame = std::max(0, scene.frameCount - 1);
     const int first = std::clamp(s.from, 0, maxFrame);
-    if (isSingleFormat(s.format))
+    if (exportFormatIsSingle(s.format))
         return 1;
     return std::clamp(s.to, first, maxFrame) - first + 1;
 }
@@ -151,7 +146,7 @@ QString exportFingerprint(const Scene &scene, const ExportSettings &s)
 {
     const int maxFrame = std::max(0, scene.frameCount - 1);
     const int first = std::clamp(s.from, 0, maxFrame);
-    const int last = isSingleFormat(s.format) ? first : std::clamp(s.to, first, maxFrame);
+    const int last = exportFormatIsSingle(s.format) ? first : std::clamp(s.to, first, maxFrame);
     const QStringList parts {
         QString::number(int(s.format)),
         QString::number(s.scale, 'f', 6),

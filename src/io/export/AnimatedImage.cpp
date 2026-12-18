@@ -131,6 +131,20 @@ bool AnimatedImage::pngFrame(const QImage &rgba)
     }
     return wrote;
 }
+bool writeStillWebp(QIODevice &file, const QImage &image)
+{
+    if (!animatedWebpAvailable())
+        return false;
+    const QImage rgba = image.convertToFormat(QImage::Format_RGBA8888);
+    if (rgba.isNull())
+        return false;
+    uchar *raw = nullptr;
+    const size_t size = codec().encode(
+        rgba.constBits(), rgba.width(), rgba.height(), int(rgba.bytesPerLine()), &raw);
+    std::unique_ptr<uchar, WebP::Free> buffer(raw, codec().release);
+    return raw && size && file.write(reinterpret_cast<const char *>(raw), qint64(size)) == qint64(size);
+}
+
 bool AnimatedImage::webpFrame(const QImage &rgba)
 {
     if (!animatedWebpAvailable())

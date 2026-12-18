@@ -56,7 +56,7 @@ QRect opaqueBounds(const QImage &src)
 
 QImage fitToSize(const QImage &img, const QSize &size, const QColor &bg)
 {
-    if (img.size() == size)
+    if (img.isNull() || img.size() == size)
         return img;
     QImage out(size, QImage::Format_ARGB32_Premultiplied);
     out.fill(bg);
@@ -67,6 +67,12 @@ QImage fitToSize(const QImage &img, const QSize &size, const QColor &bg)
 
 } // namespace
 
+bool exportFormatIsSingle(ExportFormat f)
+{
+    return f == ExportFormat::SinglePng || f == ExportFormat::SingleJpeg
+        || f == ExportFormat::SingleWebp || f == ExportFormat::SingleBmp;
+}
+
 QString exportFormatName(ExportFormat f)
 {
     switch (f) {
@@ -76,6 +82,10 @@ QString exportFormatName(ExportFormat f)
         return tr("Single frame (PNG)");
     case ExportFormat::SingleJpeg:
         return tr("Single frame (JPEG)");
+    case ExportFormat::SingleWebp:
+        return tr("Single frame (lossless WebP)");
+    case ExportFormat::SingleBmp:
+        return tr("Single frame (BMP)");
     case ExportFormat::AnimatedWebp:
         return tr("Animated WebP (lossless)");
     case ExportFormat::Apng:
@@ -126,6 +136,9 @@ QString exportFormatExtension(ExportFormat f)
         return QStringLiteral("png");
     case ExportFormat::SingleJpeg:
         return QStringLiteral("jpg");
+    case ExportFormat::SingleBmp:
+        return QStringLiteral("bmp");
+    case ExportFormat::SingleWebp:
     case ExportFormat::AnimatedWebp:
         return QStringLiteral("webp");
     case ExportFormat::Apng:
@@ -151,7 +164,7 @@ bool exportFormatIsVideo(ExportFormat f)
 bool exportFormatSupportsAlpha(ExportFormat f)
 {
     return f == ExportFormat::PngSequence || f == ExportFormat::SinglePng || f == ExportFormat::Gif
-        || f == ExportFormat::AnimatedWebp || f == ExportFormat::Apng
+        || f == ExportFormat::SingleWebp || f == ExportFormat::AnimatedWebp || f == ExportFormat::Apng
         || f == ExportFormat::SpriteSheet || f == ExportFormat::VideoMov
         || f == ExportFormat::PngSequence16 || f == ExportFormat::TiffSequence16
         || f == ExportFormat::ExrSequence || f == ExportFormat::TgaSequence
@@ -499,6 +512,8 @@ void FfmpegPipe::abort()
 bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &progress,
     QString *error, bool *cancelled)
 {
+    if (error)
+        error->clear();
     auto fail = [&](const QString &msg) {
         if (error)
             *error = msg;
@@ -509,7 +524,16 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
     if (s.path.isEmpty())
         return fail(tr("Choose an output file first."));
 
-    const bool single = s.format == ExportFormat::SinglePng || s.format == ExportFormat::SingleJpeg;
+    const bool single = exportFormatIsSingle(s.format);
+    if (s.format == ExportFormat::SingleWebp || s.format == ExportFormat::SingleBmp) {
+        const int limit = s.format == ExportFormat::SingleWebp ? 16383 : 32768;
+        if (!std::isfinite(s.scale) || s.scale <= 0 || scene.width < 1 || scene.height < 1
+            || scene.width * s.scale > limit || scene.height * s.scale > limit
+            || scene.width * s.scale * scene.height * s.scale > 64000000)
+            return fail(tr("Check the image dimensions (up to 64 MP)."));
+        if (s.format == ExportFormat::SingleWebp && !animatedWebpAvailable())
+            return fail(tr("WebP requires libwebp."));
+    }
     const int first = std::clamp(s.from, 0, std::max(0, scene.frameCount - 1));
     const int last = single ? first : std::clamp(s.to, first, std::max(0, scene.frameCount - 1));
     const int total = last - first + 1;
@@ -578,15 +602,23 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
         }
         return true;
     case ExportFormat::SinglePng:
-    case ExportFormat::SingleJpeg: {
-        const QImage img = render(first);
-        const bool ok = s.format == ExportFormat::SinglePng ? img.save(s.path, "PNG")
-                                                           : img.convertToFormat(QImage::Format_RGB32)
-                                                                 .save(s.path, "JPG", 95);
+    case ExportFormat::SingleJpeg:
+    case ExportFormat::SingleWebp:
+    case ExportFormat::SingleBmp: {
+        QSaveFile file(s.path);
+        if (!file.open(QIODevice::WriteOnly))
+            return fail(file.errorString());
+        QImage img = render(first);
+        if (!exportFormatSupportsAlpha(s.format))
+            img = img.convertToFormat(QImage::Format_RGB32);
+        const bool ok = s.format == ExportFormat::SingleWebp
+            ? writeStillWebp(file, img)
+            : img.save(&file, ext.toLatin1().constData(), s.format == ExportFormat::SingleJpeg ? 95 : -1);
         if (!ok)
             return fail(tr("Could not write %1").arg(QDir::toNativeSeparators(s.path)));
-        report(1);
-        return true;
+        if (!report(1))
+            return false;
+        return file.commit() || fail(file.errorString());
     }
     case ExportFormat::Apng:
     case ExportFormat::AnimatedWebp: {
