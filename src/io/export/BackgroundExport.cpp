@@ -147,7 +147,7 @@ QString exportFingerprint(const Scene &scene, const ExportSettings &s)
     const int maxFrame = std::max(0, scene.frameCount - 1);
     const int first = std::clamp(s.from, 0, maxFrame);
     const int last = exportFormatIsSingle(s.format) ? first : std::clamp(s.to, first, maxFrame);
-    const QStringList parts {
+    QStringList parts {
         QString::number(int(s.format)),
         QString::number(s.scale, 'f', 6),
         QString::number(s.transparent),
@@ -163,6 +163,10 @@ QString exportFingerprint(const Scene &scene, const ExportSettings &s)
         QDir::cleanPath(QFileInfo(s.path).absoluteFilePath()),
         s.contentKey,
     };
+    if (!s.watermark.text.trimmed().isEmpty() && s.watermark.opacity > 0) {
+        parts << QString::number(int(s.watermark.position)) << QString::number(s.watermark.opacity)
+              << s.watermark.color.name() << s.watermark.text;
+    }
     return QString::fromLatin1(
         QCryptographicHash::hash(parts.join(QLatin1Char('|')).toUtf8(), QCryptographicHash::Sha1)
             .toHex());
