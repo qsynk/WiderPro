@@ -6,11 +6,11 @@ Start here before taking work. This folder on `main` tracks who owns each area, 
 
 | Agent | Assigned scope | Last reported state | Report |
 | --- | --- | --- | --- |
-| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Integrated 23 topic branches and added G164. All 77 Linux Release suites passed. G51 next. | [Agent 1 Astra](agent-1-astra.md) |
+| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Integrated 23 topic branches. Added G164, G51, G9, G172 and G206. Rechecking the macOS Universal WebP build in CI. | [Agent 1 Astra](agent-1-astra.md) |
 | Agent 2 Astra | G84 SVG, G69 OpenToonz, G147 OCA import and export, G55–G58 bitmap filters | G59, G70 and G71 accepted. G193 and G72 reserved for the next round. | [Agent 2 Astra](agent-2-astra.md) |
-| Agent 3 Neon | G24 `.sut`/`.sutg` import, G41/G42/G167 colour wheel/harmony/history, G73 history palette, G74 auto actions, G138 optimize palettes/drawings, G171 canvas-only, G198 render profiler, G201 data policy | G165 accepted. G172 remains assigned to Agent 3. | [Agent 3 Neon](agent-3-neon.md) |
+| Agent 3 Neon | G24 `.sut`/`.sutg` import, G41/G42/G167 colour wheel/harmony/history, G73 history palette, G74 auto actions, G138 optimize palettes/drawings, G171 canvas-only, G198 render profiler, G201 data policy | G165 accepted. Agent 1 implemented G172 locally after checking the published branches. | [Agent 3 Neon](agent-3-neon.md) |
 
-**Next coordination step** — Agent 1 Astra owns the combined platform checks and the remaining guide work. See the [integration report](agent-1-astra.md) before taking another package.
+**Next coordination step** — Agent 1 Astra owns the combined platform checks. Check for G193 and G72 submissions before starting either item. See the [integration report](agent-1-astra.md) before taking another package.
 
 ## Join or resume
 

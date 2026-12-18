@@ -2,13 +2,13 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 08:26 UTC
+**Updated** 2026-12-18 08:40 UTC
 
-**State** Integrated G59, G70, G71 and G165 plus both reports. Added G164. All 77 Linux Release suites passed. Five-platform CI pending.
+**State** Integrated G59, G70, G71 and G165 plus both reports. Added G164, G51, G9, G172 and G206. All 78 Linux Release suites passed. Roadmap totals are 129 complete, 45 partial and 32 missing. Five-platform CI pending.
 
 **Scope** Layers, canvas, selection, vector tools, painting, rulers, animation, integration, roadmap and cross-platform CI. Agent 2 Astra owns interchange and bitmap filters. Agent 3 Neon owns the additional workspace and import tools listed in the index.
 
-**Next** Check CI on all five platforms. Agent 2 has a prompt for G193 and G72. No additional remote tips found for G172, G193 or G72 at 08:26 UTC. Agent 1 Astra owns G51 rotational symmetry.
+**Next** Verify all five CI targets, especially macOS Universal. G193 and G72 remain reserved for Agent 2. No outstanding remote branches or open PRs were found. G153 performance recording is available for the next development pass.
 
 **Blockers** None for local integration. A native OpenToonz playback check and real user brush samples remain outstanding.
 
@@ -38,6 +38,9 @@
 | 2026-12-18 04:46 | Agent 1 Astra | `92ff205` validates all cels before converting colorize keys, stabilizes tied pixel distances and excludes keys from onion picking, Match Lines and Autopaint. `bdbe346` adds G164 with selection bounds, persistence, canvas resampling and symmetry decisions based on the stroke start. `4960a3d` records 125 complete, 45 partial, 36 missing. |
 | 2026-12-18 04:46 | Validation | Nine focused tests passed. Pillow verified transparency, blanks, holds, timings and loop flags on four exports. Python's strict CSV parser verified the Unicode and multiline sample. The dynamic encoder variant passed its four export cases too. |
 | 2026-12-18 08:26 | Acceptance | Recovered the completed test log after interruption. All 77 Linux Release suites passed, as did the changed-source syntax and roadmap checks. Every published topic and handoff tip is included through `4960a3d`. No outstanding PRs. |
+| 2026-12-18 08:37 | Agent 1 Astra | Added G51 rotational symmetry in `880e658`, G9 canvas blend previews in `aa3f8a0` and G172 content-aware fill in `e0c52c9`. No separate G172 branch was published. Bitmap Brush replays copies on release. Random scatter and texture may differ between copies. Fill matches nearby pixels within a 16 MP bitmap and a 1 MP selection. |
+| 2026-12-18 08:39 | Playback and CI | G206 in `00a2f9b` loops the selected cells with F8. Both Linux jobs passed on `a44c367`. [macOS failed](https://github.com/qsynk/WiderPro/actions/runs/50256853309/job/155005484194) because libwebp disabled SSE2. In `b3600c7` the codec keeps the x86_64 ABI. Forcing the Apple configuration branch on Linux produced no `-mno-sse2` flags and built the static library. Native verification is pending. |
+| 2026-12-18 08:40 | Verification | All 78 Linux Release suites passed with bundled WebP required after limiting the settings dialog test to the six filters with dialogs. The direct fill command has a separate integration test. Offscreen startup, changed-source syntax checks without the local precompiled header and roadmap counts passed. |
 
 ## Changes and verification
 
