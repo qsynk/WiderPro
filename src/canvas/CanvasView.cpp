@@ -12,6 +12,7 @@
 #include "guides/GuideMath.h"
 #include "render/Renderer.h"
 #include "tools/ToolManager.h"
+#include "tools/inkpaint/FillOps.h"
 
 #include <QApplication>
 #include <QDateTime>
@@ -57,6 +58,9 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
         Renderer::clearThreadCaches();
     });
 
+    connect(doc, &Document::sceneChanged, this, &CanvasView::clearBlendPreview);
+    connect(doc, &Document::currentLayerChanged, this, &CanvasView::clearBlendPreview);
+    connect(doc, &Document::documentReset, this, &CanvasView::clearBlendPreview);
     auto dirty = [this]() { invalidate(); };
     connect(doc, &Document::sceneChanged, this, &CanvasView::onSceneChanged);
     connect(doc, &Document::currentFrameChanged, this, [this]() {
@@ -434,6 +438,30 @@ Renderer::Options CanvasView::renderOptions() const
     return base;
 }
 
+void CanvasView::previewBlend(int index)
+{
+    const auto *current = m_doc->currentLayer();
+    if (!current || index < 0 || index > int(BlendMode::PassThrough)
+        || (index == int(BlendMode::PassThrough) && !current->isContainer())) {
+        clearBlendPreview();
+        return;
+    }
+    if (!m_blendPreview)
+        m_blendPreview = fillops::snapshotScene(m_doc->scene());
+    if (auto *layer = m_blendPreview->findLayer(current->uid)) {
+        layer->blend = BlendMode(index);
+        update();
+    }
+}
+
+void CanvasView::clearBlendPreview()
+{
+    if (m_blendPreview) {
+        m_blendPreview.reset();
+        update();
+    }
+}
+
 void CanvasView::setFrameOverride(Uid layer, int frame)
 {
     if (layer == m_overrideLayer && frame == m_overrideFrame)
@@ -451,7 +479,8 @@ std::function<bool(const Layer &)> CanvasView::soloFilter() const
     const Uid soloUid = m_doc->viewOptions().soloLayer;
     if (!soloUid)
         return {};
-    const Layer *solo = m_doc->scene().findLayer(soloUid);
+    const auto &scene = m_blendPreview ? *m_blendPreview : m_doc->scene();
+    const Layer *solo = scene.findLayer(soloUid);
     if (!solo)
         return {};
     return [solo](const Layer &l) { return solo->soloIncludes(&l); };
@@ -463,7 +492,7 @@ QImage CanvasView::renderDirect() const
     QImage img(QSize(int(width() * dpr), int(height() * dpr)), QImage::Format_ARGB32_Premultiplied);
     img.setDevicePixelRatio(dpr);
     img.fill(Theme::colors().pasteboard);
-    const Scene &scene = m_doc->scene();
+    const Scene &scene = m_blendPreview ? *m_blendPreview : m_doc->scene();
     const int frame = m_doc->currentFrame();
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -803,7 +832,7 @@ void CanvasView::paintGrid(QPainter &p)
 
 void CanvasView::paintEvent(QPaintEvent *)
 {
-    const bool overridden = m_overrideLayer != 0 || pinnedCel(tool()).layer != 0;
+    const bool overridden = m_blendPreview || m_overrideLayer != 0 || pinnedCel(tool()).layer != 0;
     if (overridden) {
         const QImage shown = renderDirect();
         QPainter op(this);

@@ -1,3 +1,4 @@
+#include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "guides/GuideMath.h"
 #include "panels/PanelRegistry.h"
@@ -100,6 +101,50 @@ private slots:
         QCOMPARE(l->artMode[size_t(ArtLayer::Colour)], ArtMode::Bitmap);
         panel.makeCurrentArtLayer(ArtLayer::Overlay);
         QCOMPARE(doc.currentArtLayer(), ArtLayer::Overlay);
+    }
+
+    void blendHoverIsTransient()
+    {
+        Document doc;
+        doc.setSceneSettings(128, 128, 24, 2, Qt::white);
+        auto paint = [&](const QColor &colour) {
+            auto *l = doc.currentLayer();
+            const auto name = doc.createDrawing(l->uid, 0);
+            auto &bitmap = l->findDrawing(name)->layer(ArtLayer::Line).bitmap;
+            bitmap.origin = { -32, -32 };
+            bitmap.image = QImage(64, 64, QImage::Format_ARGB32_Premultiplied);
+            bitmap.image.fill(colour);
+        };
+        paint(Qt::red);
+        doc.addLayer(LayerType::Drawing, "top");
+        paint(Qt::blue);
+        CanvasView canvas(&doc);
+        canvas.resize(256, 256);
+        AppContext ctx;
+        ctx.doc = &doc;
+        ctx.canvas = &canvas;
+        LayerPropertiesPanel panel(ctx);
+        panel.show();
+        auto *combo = panel.findChild<QComboBox *>("layerBlendMode");
+        QVERIFY(combo);
+        const auto original = canvas.renderDirect();
+        const auto count = doc.undoStack()->index();
+        combo->showPopup();
+        combo->highlighted(int(BlendMode::Multiply));
+        QVERIFY(canvas.renderDirect() != original);
+        QCOMPARE(doc.currentLayer()->blend, BlendMode::Normal);
+        QCOMPARE(doc.undoStack()->index(), count);
+        combo->hidePopup();
+        QCOMPARE(canvas.renderDirect(), original);
+        QCOMPARE(doc.undoStack()->index(), count);
+        combo->showPopup();
+        combo->highlighted(int(BlendMode::Multiply));
+        combo->activated(int(BlendMode::Multiply));
+        combo->hidePopup();
+        QCOMPARE(doc.currentLayer()->blend, BlendMode::Multiply);
+        QCOMPARE(doc.undoStack()->index(), count + 1);
+        doc.undoStack()->undo();
+        QCOMPARE(canvas.renderDirect(), original);
     }
 
     void effects()

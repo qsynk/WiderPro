@@ -1,3 +1,4 @@
+#include "panels/layers/BlendPreview.h"
 #include "panels/layers/TagColours.h"
 #include "widgets/KeyUtil.h"
 #include "panels/layers/LayersPanel.h"
@@ -419,6 +420,7 @@ LayersPanel::LayersPanel(const AppContext &ctx, QWidget *parent)
     buildHeader(tl);
     tl->addWidget(m_view, 1);
     buildFooter(tl);
+    new BlendPreview(m_blend, ctx.canvas);
 
     auto *split = new QSplitter(Qt::Vertical, this);
     split->setChildrenCollapsible(false);

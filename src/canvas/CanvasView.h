@@ -17,6 +17,7 @@
 #include <QKeySequence>
 
 #include <functional>
+#include <memory>
 
 namespace wp {
 
@@ -73,6 +74,9 @@ public:
     // Everything the canvas shows under the overlays, rendered in one serial
     // pass without any cache (onion skins left out).
     QImage renderDirect() const;
+    // Transient blend previews use a private snapshot, never the live document.
+    void previewBlend(int index);
+    void clearBlendPreview();
     // Flip / roll preview (G113): shows the current layer's drawings as
     // paper over the stage while the playhead, the current frame and the
     // Document stay untouched. Painted as an overlay, so no render cache is
@@ -182,6 +186,7 @@ private:
     bool m_frameChanged = false; // The pending render is for a new frame
     void clearFrameCache();
     void storeFrame(int frame);
+    std::shared_ptr<Scene> m_blendPreview;
     Uid m_overrideLayer = 0;
     int m_overrideFrame = -1;
     LayerRunCache m_runCache; // Runs of layers that are the same on every frame

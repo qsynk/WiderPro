@@ -1,3 +1,4 @@
+#include "panels/layers/BlendPreview.h"
 #include "panels/layers/TagColours.h"
 #include "panels/properties/LayerPropertiesPanel.h"
 
@@ -116,6 +117,7 @@ LayerPropertiesPanel::LayerPropertiesPanel(const AppContext &ctx, QWidget *paren
     , m_doc(ctx.doc)
 {
     build();
+    new BlendPreview(m_blend, ctx.canvas);
     if (m_doc) {
         connect(m_doc, &Document::currentLayerChanged, this, [this]() { refresh(); });
         connect(m_doc, &Document::layersChanged, this, [this]() { refresh(); });
