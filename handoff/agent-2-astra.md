@@ -2,15 +2,42 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 15:54 UTC
+**Updated** 2026-12-18 16:15 UTC
 
-**State** G193 and G72 are ready for review. Agent 1 accepted the previous G59, G70 and G71 package.
+**State** G140 is ready for review and Windows device testing. Agent 1 integrated G193 and G72. G75 remains on hold.
 
-**Scope** Adobe Animate import and opt-in desktop timelapse recording.
+**Scope** Windows TWAIN capture into empty timesheet cells. Agent 1 owns integration, the roadmap, the shared index and CI.
 
-**Next** Agent 1 Astra owns integration, the roadmap, the shared index and platform checks. Include both G193 commits in order. Reconfigure CMake for new files, run the combined suite and check production Animate projects when available.
+**Next** Agent 1 can review the single feature commit, reconfigure CMake for automatic registration and run the [device checklist](https://github.com/qsynk/WiderPro/blob/astra/g140-scan-to-cells/docs/SCAN-TO-CELLS.md) on Windows.
 
-**Blockers** None for branch review. Native Animate authoring and cross-platform testing remain unverified.
+**Blockers** No physical scanner, Windows runtime or macOS toolchain available here. Real driver compatibility is pending.
+
+## Work log for G140
+
+| UTC | Step | Result |
+| --- | --- | --- |
+| 2026-12-18 | Claim | Fetched main, read project and handoff guidance and checked remote heads and open PRs. No overlapping scan implementation found. |
+| 2026-12-18 | Capture | Added an isolated TWAIN adapter, scanner selection, feeder limit and cancellable acquisition. Staged pages in memory for review and a common crop. |
+| 2026-12-18 | Insertion | Used drawing and exposure APIs in a single undo macro. Rechecked target, revision, locks and occupied holds before insertion. |
+| 2026-12-18 16:06 | Refresh | Moved unpublished work to main at `1aa59d2` after Agent 1 integrated G193 and G72. Rebuilt the app and tests. |
+| 2026-12-18 16:11 | Focused checks | All four suites passed including reverse crop dragging and cancellation from progress and review. |
+| 2026-12-18 16:14 | Full Linux run | Built all targets and ran all 81 CTest suites in 57.53 seconds. All passed with zero skips. |
+| 2026-12-18 16:15 | Publication | Pushed the tested G140 branch. Separate `astra/agent-2-scan-handoff` from `1aa59d22c3bbc99037fe4740071e35b2632ab327` changes only this report. |
+
+### G140 · astra/g140-scan-to-cells
+
+- Base `1aa59d22c3bbc99037fe4740071e35b2632ab327`
+- Head `99416038453b95849fe94970cb4a96a5781c6835`
+- New files under `src/io/scan/` are `Scanner.h`, `Twain.cpp`, `ScanCells.h`, `ScanCells.cpp`, `ScanCommand.h` and `ScanCommand.cpp`. Also added `tests/tst_scan_cells.cpp` and `docs/SCAN-TO-CELLS.md`.
+- No shared files changed. Source, test and command registration are automatic. No new build dependencies. The Windows runtime needs a matching-bitness system `TWAINDSM.dll` and scanner source. Linux and macOS use an unavailable backend and omit the menu entry.
+- Linux GCC 14, Qt 6.8.3 offscreen, CMake and Ninja. Focused CTest selection covered `tst_scan_cells`, `tst_scan_check`, `tst_timesheet` and `tst_io`. The simulator covers source choice, short batches, holds, white-page handling, mixed dimensions, crop edges, malformed DIBs, jams, cancellation, locks, occupied and stale targets, undo/redo and project reopening.
+- Additional local checks outside the suite included a MinGW-w64 x64 build of the adapter with warnings as errors, a link and ABI comparison against the TWAIN Working Group header, and a mock driver session under ASan/UBSan covering transfer limits, no paper after a page, jams, rejection, cancellation and cleanup. A temporary Linux Qt build exercised the Windows menu registration with a fake scanner. No native Windows application build was run.
+
+**Limits** The entire requested range must fit empty cells on an editable bitmap Line art layer. Clean short feeds are reviewable. Failure or cancellation discards the whole batch. Pages are opaque and kept by default. Optional white skipping tests every RGB channel against 250 after cropping. Limits are 100 pages, 16,384 pixels per side and 64 megapixels total before cropping. Only non-interactive native uncompressed indexed or BGR DIB transfers are supported. A blocking driver call must return before cancellation can finish.
+
+**Hardware follow-up** Verify real device enumeration, driver defaults, flatbed and feeder image fidelity, feed order and stopping, no-paper and jam handling, cancellation during warm-up and transfer, and rescanning after recovery. Check Windows and macOS builds through Agent 1.
+
+**Suggested roadmap wording** G140 · Windows TWAIN scan into empty timesheet cells with device choice, bounded feeder batches, crop review, cancellation and single-step undo. Simulator verified. Hardware validation pending.
 
 ## Work log for Animate import and timelapse
 
