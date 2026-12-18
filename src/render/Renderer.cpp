@@ -176,6 +176,45 @@ namespace {
         table.insert(&art, std::move(b));
     }
 
+    // Share the coloured tooth between strokes, then phase it in drawing space.
+    // Rendering out of order (scrubbing, parallel exports) needs no playback state.
+    QBrush pencilGrain(const VectorStroke &s, QColor colour, int age)
+    {
+        const auto &m = s.modifiers;
+        constexpr int size = 64;
+        const int strength = qRound(m.grain * 255);
+        const quint64 key = (quint64(colour.rgba()) << 8) | strength;
+        static thread_local QCache<quint64, QImage> tiles(32);
+        auto *tile = tiles.object(key);
+        if (!tile) {
+            tile = new QImage(size, size, QImage::Format_ARGB32_Premultiplied);
+            if (tile->isNull()) {
+                delete tile;
+                return QBrush(colour);
+            }
+            for (int y = 0; y < size; ++y) {
+                auto *line = reinterpret_cast<QRgb *>(tile->scanLine(y));
+                for (int x = 0; x < size; ++x) {
+                    const double tooth = fx::unit(fx::hash2(x, y));
+                    const double streak = fx::unit(fx::hash2((x + y) % size, y / 4, 1));
+                    const double loss = (.75 * tooth + .25 * streak) * strength / 255.;
+                    const int alpha = qRound(colour.alpha() * (1 - loss));
+                    line[x] = qPremultiply(qRgba(colour.red(), colour.green(), colour.blue(), alpha));
+                }
+            }
+            tiles.insert(key, tile);
+        }
+        const auto seed = fx::hash32(uint32_t(s.uid) ^ uint32_t(s.uid >> 32));
+        const auto phase = uint32_t(std::max(0, age) / std::max(1, m.grainStep));
+        const auto offset = fx::hash32(seed + phase);
+        QBrush brush(*tile);
+        QTransform transform;
+        transform.scale(m.grainScale, m.grainScale);
+        transform.translate(offset % size, ((offset >> 8) % (size / 2)) * 2 + phase % 2);
+        brush.setTransform(transform);
+        return brush;
+    }
+
     QColor withAlpha(QColor c, double opacity)
     {
         c.setAlphaF(float(std::clamp(c.alphaF() * opacity, 0.0, 1.0)));
@@ -524,9 +563,9 @@ void Renderer::drawArt(
         if (s.modifiers.animated() && age < 0 && style.timingLayer && style.frame >= 0)
             age = style.frame - style.timingLayer->exposureStart(style.frame);
         QPainterPath modified;
-        if (s.modifiers.enabled())
+        if (s.modifiers.changesOutline())
             modified = geom::modifiedOutline(s, age);
-        const QPainterPath &outline = s.modifiers.enabled() ? modified : cachedOutline(s);
+        const QPainterPath &outline = s.modifiers.changesOutline() ? modified : cachedOutline(s);
         if (outside(outline.controlPointRect())) // Exact box, cached per outline
             continue;
         const Resolved rc = resolveColor(s.color);
@@ -543,7 +582,8 @@ void Renderer::drawArt(
                 continue;
             }
         }
-        p.setBrush(withAlpha(c, style.opacity * s.opacity));
+        const auto colour = withAlpha(c, style.opacity * s.opacity);
+        p.setBrush(s.modifiers.grain > 0 ? pencilGrain(s, colour, age) : QBrush(colour));
         p.drawPath(outline);
     }
     p.restore();
