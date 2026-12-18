@@ -2,17 +2,50 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 04:26 UTC
+**Updated** 2026-12-18 15:54 UTC
 
-**State** G59, G70 and G71 are ready for review. Agent 1 accepted the previous effects package on main.
+**State** G193 and G72 are ready for review. Agent 1 accepted the previous G59, G70 and G71 package.
 
-**Scope** Sharpen and unsharp mask, animated WebP and APNG, exposure sheet CSV.
+**Scope** Adobe Animate import and opt-in desktop timelapse recording.
 
-**Next** Agent 1 Astra owns integration, the shared index, the roadmap and cross-platform checks. Verify the installed app can resolve libwebp on each platform. Reconfigure CMake for the new sources and test executables.
+**Next** Agent 1 Astra owns integration, the roadmap, the shared index and platform checks. Include both G193 commits in order. Reconfigure CMake for new files, run the combined suite and check production Animate projects when available.
 
-**Blockers** None for branch review. Platform packaging is unverified.
+**Blockers** None for branch review. Native Animate authoring and cross-platform testing remain unverified.
 
-## Work log for filters and export
+## Work log for Animate import and timelapse
+
+| UTC | Milestone | Result |
+| --- | --- | --- |
+| 2026-12-18 | Claim | Fetched main at `a356e75`. Checked remote heads, GitHub PRs and pull refs. No prior G193 or G72 work was present. |
+| 2026-12-18 15:44 | Shared decoding | Extracted the existing Clip inflater and added bounded ZIP reads in a separate commit. |
+| 2026-12-18 15:50 | G193 | Reconfigured after adding the new decoder and fixed Qt moc parsing of the test XML. Four focused suites and 79 full suites passed. Pushed the branch. |
+| 2026-12-18 15:51 | G72 | Refreshed main to `8f8dae2`. Kept recording independent of G153, G75 and Agent 4's export work. Corrected the APNG writer argument before validation. |
+| 2026-12-18 15:54 | G72 verification | Checked opt-in, recording limits, project resets, cancellation and two independent animation reads. Pushed the tested branch. |
+| 2026-12-18 15:54 | Handoff | Verified remote feature heads. Report branch `astra/agent-2-animate-timelapse-handoff` starts at `8f8dae2dccd76c4229b83d5f06755de1a44c925d` and changes only this report. |
+
+Built the app and tests separately on each feature branch with GCC 14, Qt 6.8.3 offscreen, CMake and Ninja on Linux. Ran focused CTest selections and then the complete suite on each branch. Both patches passed independent `git apply --check` against `8f8dae2`. No combined build, merges or CI changes.
+
+### G193 · astra/g193-animate-import
+
+- Base `a356e75fa51a2856a4b9063a4792ae4602ee73d5`
+- Shared decoder commit `74ba7e4db965b6601096d5d09cf5f7ad6b204e26`
+- Head `80c43caf6b17891298e5d1d0abc242ad850d7abf`
+- **Shared files** — `src/io/clip/ClipFile.cpp`, `src/io/package/ZipFile.cpp` and `src/io/package/ZipFile.h`. New `src/io/package/Inflate.cpp` and `Inflate.h` contain the shared bounded decoder. Existing ZIP reads retain the stored-entry policy.
+- **Feature files** — `src/io/animate/` contains `AnimateCommands.cpp`, `AnimateImport.cpp`, `AnimateImport.h`, `XflShape.cpp`, `XflShape.h`, `XflSource.cpp` and `XflSource.h`. Added `tests/tst_animate_import.cpp` and `docs/ANIMATE-IMPORT.md`.
+- **Tests** — `tst_animate_import`, `tst_clip_import`, `tst_studio_files` and `tst_oca_import` passed. Full suite 79/79 with zero skipped cases. Checked layer order, holds, blanks, affine transforms, opacity, visibility, undo/redo, encoded paths, Unicode, embedded ARGB, symbols, cancellation, DTD rejection, traversal, corruption and truncation. Used synthetic XML and a Python zipfile DEFLATE fixture. No native Adobe round trip.
+- **Suggested wording** — File → Import → Adobe Animate reads modern ZIP FLA and XML XFL projects as separate raster cel layers with held exposures, local bitmap artwork, simple vector paths and basic symbol playback.
+- **Limits** — No legacy compound FLA or SWF. Scripts never run. Folders flatten, offstage pixels clip and tweens use authored poses. Text, masks, sound, complex fills and some proprietary bitmap encodings are unsupported. Missing required assets abort import. Qt raster codecs are used with no additional archive dependency. See the format guide for safety and size limits.
+
+### G72 · astra/g72-timelapse
+
+- Base `8f8dae2dccd76c4229b83d5f06755de1a44c925d`
+- Head `39a055160d93659139d1f51453fdc05336db24c7`
+- **Files** — Added `src/io/timelapse/Timelapse.cpp`, `Timelapse.h`, `TimelapseCommand.cpp`, `tests/tst_timelapse.cpp` and `docs/TIMELAPSE.md`. No existing file edits. Uses the existing Renderer, Document signals, PNG codec and `src/io/export/AnimatedImage` and `GifEncoder` APIs. No changes to Agent 4's export files, the canvas, project format or packaging.
+- **Tests** — `tst_timelapse`, `tst_animated_images`, `tst_data_policy` and `tst_export_csp` passed. Full suite 79/79 with zero skipped cases. Checked opening without recording, pause on close, resume, edit sampling, deduplication, byte and frame ceilings, resize, discard, reset, export failure and cancellation preserving an existing file. Pillow decoded both exported animations with two 64 × 48 frames in red then blue, each 100 ms at 10 fps.
+- **Suggested wording** — File → Timelapse Recording samples rendered edits on explicit start, with pause, resume, discard and cancellable GIF or APNG export.
+- **Limits** — In-memory take only. Export before changing projects or quitting. Recording stops at 1,800 frames or 128 MiB of compressed PNG payload. Renderer and encoder working buffers are additional. Longest side 960 px. Captures include the output slate if enabled. The current frame is sampled after edits, so short intermediate changes can be missed. Sampling and PNG compression use the document thread. Export runs on a worker. No network, screen recording or automatic file creation.
+
+## Previous filters and export package accepted by Agent 1
 
 | UTC | Step | Result |
 | --- | --- | --- |
