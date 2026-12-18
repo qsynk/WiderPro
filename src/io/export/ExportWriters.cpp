@@ -2,6 +2,7 @@
 
 #include "app/Preferences.h"
 #include "io/exr/ExrWriter.h"
+#include "io/export/AnimatedImage.h"
 #include "io/export/AtomicFile.h"
 #include "io/export/GifEncoder.h"
 #include "io/export/TgaWriter.h"
@@ -75,6 +76,10 @@ QString exportFormatName(ExportFormat f)
         return tr("Single frame (PNG)");
     case ExportFormat::SingleJpeg:
         return tr("Single frame (JPEG)");
+    case ExportFormat::AnimatedWebp:
+        return tr("Animated WebP (lossless)");
+    case ExportFormat::Apng:
+        return tr("Animated PNG (APNG)");
     case ExportFormat::Gif:
         return tr("Animated GIF");
     case ExportFormat::SpriteSheet:
@@ -121,6 +126,10 @@ QString exportFormatExtension(ExportFormat f)
         return QStringLiteral("png");
     case ExportFormat::SingleJpeg:
         return QStringLiteral("jpg");
+    case ExportFormat::AnimatedWebp:
+        return QStringLiteral("webp");
+    case ExportFormat::Apng:
+        return QStringLiteral("apng");
     case ExportFormat::Gif:
         return QStringLiteral("gif");
     case ExportFormat::VideoMp4:
@@ -142,6 +151,7 @@ bool exportFormatIsVideo(ExportFormat f)
 bool exportFormatSupportsAlpha(ExportFormat f)
 {
     return f == ExportFormat::PngSequence || f == ExportFormat::SinglePng || f == ExportFormat::Gif
+        || f == ExportFormat::AnimatedWebp || f == ExportFormat::Apng
         || f == ExportFormat::SpriteSheet || f == ExportFormat::VideoMov
         || f == ExportFormat::PngSequence16 || f == ExportFormat::TiffSequence16
         || f == ExportFormat::ExrSequence || f == ExportFormat::TgaSequence
@@ -505,6 +515,18 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
     const int total = last - first + 1;
     const bool video = exportFormatIsVideo(s.format);
     const bool alpha = s.transparent && exportFormatSupportsAlpha(s.format);
+    if (s.format == ExportFormat::Apng || s.format == ExportFormat::AnimatedWebp) {
+        const bool webp = s.format == ExportFormat::AnimatedWebp;
+        const int limit = webp ? 16383 : 32768;
+        if (!std::isfinite(scene.fps) || scene.fps < 1 || scene.fps > 1000
+            || !std::isfinite(s.scale) || s.scale <= 0 || scene.frameCount < 1
+            || scene.width < 1 || scene.height < 1 || scene.width * s.scale > limit
+            || scene.height * s.scale > limit
+            || scene.width * s.scale * scene.height * s.scale > 64000000)
+            return fail(tr("Check the animation size (up to 64 MP) and frame rate (1–1000 fps)."));
+        if (webp && !animatedWebpAvailable())
+            return fail(tr("Animated WebP requires libwebp. Install the library or choose APNG."));
+    }
     const QSize size = exportSize(scene, s.scale, video);
     const QString ext = exportFormatExtension(s.format);
 
@@ -564,6 +586,25 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
         if (!ok)
             return fail(tr("Could not write %1").arg(QDir::toNativeSeparators(s.path)));
         report(1);
+        return true;
+    }
+    case ExportFormat::Apng:
+    case ExportFormat::AnimatedWebp: {
+        QSaveFile file(s.path);
+        if (!file.open(QIODevice::WriteOnly))
+            return fail(file.errorString());
+        AnimatedImage encoder(file, s.format == ExportFormat::AnimatedWebp, size,
+            scene.fps, total, s.gifLoop);
+        for (int f = first; f <= last; ++f) {
+            const auto image = Renderer::renderFrame(scene, f, s.scale, alpha);
+            if (image.isNull() || !encoder.add(fitToSize(image, size,
+                    alpha ? QColor(Qt::transparent) : scene.backgroundColor)))
+                return fail(tr("Could not encode the animation frame. Check codec and file limits."));
+            if (!report(f - first + 1))
+                return false;
+        }
+        if (!encoder.finish() || !file.commit())
+            return fail(tr("Could not finish writing the animation."));
         return true;
     }
     case ExportFormat::Gif: {

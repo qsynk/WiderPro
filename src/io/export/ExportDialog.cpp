@@ -1,6 +1,7 @@
 // Export dialog and the "file.export" / "file.exportFrame" commands.
 
 #include "app/CommandRegistry.h"
+#include "io/export/AnimatedImage.h"
 #include "app/Preferences.h"
 #include "app/StatusTask.h"
 #include "core/Document.h"
@@ -63,7 +64,7 @@ public:
                 ExportFormat::VideoMp4, ExportFormat::VideoMov, ExportFormat::VideoWebm,
                 ExportFormat::PngSequence16, ExportFormat::TiffSequence16,
                 ExportFormat::ExrSequence, ExportFormat::PsdSequence, ExportFormat::TgaSequence,
-                ExportFormat::CelSequence };
+                ExportFormat::CelSequence, ExportFormat::Apng, ExportFormat::AnimatedWebp };
         QStringList names;
         for (ExportFormat f : m_formats)
             names << io::exportFormatName(f);
@@ -128,7 +129,7 @@ public:
         form->addSection(tr("Options"));
         m_transparent = form->addCheck(tr("Transparent background"),
             prefs->value(QStringLiteral("export/transparent"), false).toBool(), [](bool) {});
-        m_gifLoop = form->addCheck(tr("GIF: loop forever"),
+        m_gifLoop = form->addCheck(tr("Loop animation forever"),
             prefs->value(QStringLiteral("export/gifLoop"), true).toBool(), [](bool) {});
         m_gifDither = form->addCheck(tr("GIF: dithering"),
             prefs->value(QStringLiteral("export/gifDither"), true).toBool(), [](bool) {});
@@ -276,6 +277,11 @@ public:
         }
         // Make sure the file name carries the right extension.
         const ExportFormat f = currentFormat();
+        if (f == ExportFormat::AnimatedWebp && !io::animatedWebpAvailable()) {
+            QMessageBox::warning(this, windowTitle(),
+                tr("Animated WebP requires libwebp. Install the library or choose APNG."));
+            return;
+        }
         QString path = m_path->text().trimmed();
         const QString ext = io::exportFormatExtension(f);
         if (!io::exportFormatIsSequence(f) && f != ExportFormat::SpriteSheet
@@ -379,7 +385,8 @@ private:
         m_from->setEnabled(!single && !m_frameOnly && m_range->currentIndex() == 2);
         m_to->setEnabled(m_from->isEnabled());
         m_transparent->setEnabled(io::exportFormatSupportsAlpha(f));
-        m_gifLoop->setEnabled(f == ExportFormat::Gif);
+        m_gifLoop->setEnabled(f == ExportFormat::Gif || f == ExportFormat::Apng
+            || f == ExportFormat::AnimatedWebp);
         m_gifDither->setEnabled(f == ExportFormat::Gif);
         const bool sheet = f == ExportFormat::SpriteSheet;
         m_columns->setEnabled(sheet);

@@ -484,6 +484,8 @@ private slots:
             }
         QVERIFY(items.contains(io::exportFormatName(io::ExportFormat::TgaSequence)));
         QVERIFY(items.contains(io::exportFormatName(io::ExportFormat::CelSequence)));
+        QVERIFY(items.contains(io::exportFormatName(io::ExportFormat::Apng)));
+        QVERIFY(items.contains(io::exportFormatName(io::ExportFormat::AnimatedWebp)));
         QVERIFY(items.contains("Drawing (A0001)"));
         QVERIFY(sawBackground);
     }
