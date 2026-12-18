@@ -171,6 +171,16 @@ For Japanese text, enable **Vertical (right to left)** and use Enter to start a 
   ask for a filename. If a project fails its integrity check, open a backup
   or an earlier numbered save.
 
+## Sharpening and export
+
+- On bitmap art, choose **Drawing → Bitmap Filters → Sharpen** for a small
+  edge boost. **Unsharp Mask** also lets you set radius and threshold.
+  Both preserve alpha and follow feathered selections.
+- **File → Export** supports [animated WebP and APNG](docs/ANIMATED-IMAGES.md).
+  Select the frame range, transparency and loop setting before exporting.
+- **Timeline → Export Timesheet as CSV** writes the [editable exposure grid](docs/TIMESHEET-CSV.md)
+  including held drawings, empty cells, dialogue, marks and notes.
+
 ## Supported platforms
 
 | Platform | CPU | Package | Built on |
@@ -217,6 +227,10 @@ The app is then at `build/src/WiderPro` (Linux), `build/src/WiderPro.app` (macOS
 You can also open `CMakeLists.txt` directly in **Qt Creator**, **CLion** or **Visual Studio**.
 
 ### Packaging
+
+Configure distribution builds with `-DWIDERPRO_BUNDLE_WEBP=ON` before building.
+This requires a C compiler and downloads a checksum-pinned libwebp source archive.
+For offline builds, see [codec deployment](docs/ANIMATED-IMAGES.md#runtime-and-deployment).
 
 | Platform | Command |
 |---|---|

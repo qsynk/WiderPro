@@ -95,8 +95,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
 | Medium | 98 | 12 | 12 | 74 |
-| Low | 61 | 29 | 29 | 3 |
-| All | 206 | 41 | 45 | 120 |
+| Low | 61 | 26 | 29 | 6 |
+| All | 206 | 38 | 45 | 123 |
 
 ### High priority (47)
 
@@ -280,14 +280,14 @@ files (G7). G75 and G199 remain deferred.
 | G51 | Rotational symmetry with any number of lines | CSP | ⬜ | Start from the existing mirror transforms and the guide origin and angle. |
 | G52 | Ruler snap angle and scale divisions (equal, golden ratio) | CSP | 🔶 | Rulers snap to guide direction; no fixed angle steps or golden-ratio division. |
 | G53 | Ruler linked to a layer | CSP | 🔶 | Rulers are document-level; no layer binding field exists. |
-| G59 | Sharpen and unsharp mask | CSP | ⬜ | Start from the box blur as the blur half of an unsharp mask. |
+| G59 | Sharpen and unsharp mask | CSP | ✅ | Drawing → Bitmap Filters → Sharpen and Unsharp Mask preserve alpha and respect feathered selections, layer transforms and held cels. |
 | G60 | Noise, mosaic, crystallize, pencil drawing, retro film | CSP | 🔶 | Film grain, paper texture, posterise and noise exist; no mosaic or pencil effect. |
 | G63 | Frame borders and balloons | CSP | ⬜ | Start from the rectangle and ellipse shape geometry. |
 | G64 | Screentones and tone layers | CSP | ⬜ | Start from the generator types and the pattern-fill path. |
 | G65 | Multi-page story, Page Manager, webtoon, EPUB and print export | CSP | 🔶 | Exposure-sheet PDF, PSD and XDTS export exist; no multi-page, webtoon or EPUB. |
 | G66 | Speed and focus line tools as editable strokes | CSP | 🔶 | Speed lines exist as a procedural generator, not editable strokes; no focus lines. |
-| G70 | Animated WebP and APNG export | CSP | ⬜ | Start from the GIF encoder's frame loop and the export format list. |
-| G71 | Exposure sheet as CSV | CSP | ⬜ | Start from the timesheet cell model and the exposure-sheet PDF layout walk. |
+| G70 | Animated WebP and APNG export | CSP | ✅ | Export streams lossless RGBA WebP or APNG with per-frame timing, transparency, looping and cancellation. Distribution builds link libwebp statically. See [animated images](ANIMATED-IMAGES.md). |
+| G71 | Exposure sheet as CSV | CSP | ✅ | Timeline → Export Timesheet as CSV writes UTF-8 rows for exposure timing, marks, retakes, dialogue and notes. See [exposure sheet fields](TIMESHEET-CSV.md). |
 | G72 | Timelapse recording | CSP | ⬜ | Start from the canvas repaint hook and the PNG sequence writer. |
 | G76 | Quick Access palette | CSP | 🔶 | Searchable command palette and radial menu exist; no curated favourites grid. |
 | G77 | Per-tool modifier key settings | CSP | ⬜ | Start from the canvas pointer handler and the preferences storage. |
