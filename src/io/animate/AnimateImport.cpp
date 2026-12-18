@@ -78,6 +78,38 @@ namespace {
             }
             throw QObject::tr("Invalid layer hierarchy.");
         }
+        void drawBitmap(QPainter &p, const QImage &image)
+        {
+            const double opacity = p.opacity();
+            if (opacity <= 0.)
+                return;
+            if (opacity >= 1.) {
+                p.drawImage(QPointF(), image);
+                return;
+            }
+            // Apply instance and ancestor opacity once before Qt transforms the
+            // bitmap. Raster backends round constant painter opacity differently.
+            if ((raster -= qint64(image.width()) * image.height()) < 0)
+                throw QObject::tr("Animate raster budget exceeded.");
+            auto pixels = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            auto *bits = pixels.bits(); // Detach from the cached asset before editing.
+            if (!bits)
+                throw QObject::tr("Insufficient memory for Animate bitmap.");
+            const int factor = qRound(opacity * 65535.);
+            auto scale = [factor](int v) { return (v * factor + 32767) / 65535; };
+            for (int y = 0; y < pixels.height(); ++y) {
+                source.check();
+                auto *row = reinterpret_cast<QRgb *>(bits + y * pixels.bytesPerLine());
+                for (int x = 0; x < pixels.width(); ++x) {
+                    const auto c = row[x];
+                    row[x] = qRgba(scale(qRed(c)), scale(qGreen(c)), scale(qBlue(c)),
+                        scale(qAlpha(c)));
+                }
+            }
+            p.setOpacity(1.);
+            p.drawImage(QPointF(), pixels);
+            p.setOpacity(opacity);
+        }
         bool draw(QPainter &p, const Node &items, int age, int depth)
         {
             if (depth > 32)
@@ -109,7 +141,7 @@ namespace {
                         throw QObject::tr("Unknown bitmap %1.").arg(name);
                     if (!images.contains(name))
                         images.insert(name, source.image(*media.value(name)));
-                    p.drawImage(QPointF(), images.value(name));
+                    drawBitmap(p, images.value(name));
                 } else if (n.tag == "DOMGroup") {
                     animated |= draw(p, n.child("members"), age, depth + 1);
                 } else if (n.tag == "DOMShape") {

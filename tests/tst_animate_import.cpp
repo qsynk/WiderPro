@@ -92,6 +92,27 @@ private slots:
         doc.undoStack()->redo();
         QCOMPARE(frame(0), first);
     }
+    void nestedBitmapOpacity()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("opacity.fla");
+        auto manifest = xml;
+        manifest.replace("<elements><DOMBitmapInstance libraryItemName=\"A\"><matrix>",
+            "<elements><DOMGroup><color><Color alphaMultiplier=\"0.5\"/></color>"
+            "<members><DOMBitmapInstance libraryItemName=\"A\"><matrix>");
+        manifest.replace("</DOMBitmapInstance></elements>",
+            "</DOMBitmapInstance></members></DOMGroup></elements>");
+        QVERIFY(save(path, package(manifest)));
+        AnimateImport result;
+        const auto error = readAnimate(path, result);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        auto &layer = *result.layers.front();
+        const auto &first = layer.drawingAt(0)->layer(ArtLayer::Colour).bitmap.image;
+        QCOMPARE(first.pixel(2, 3), qRgba(64, 0, 0, 64));
+        // The same asset at full opacity in the next drawing must be untouched.
+        const auto &last = layer.drawingAt(3)->layer(ArtLayer::Colour).bitmap.image;
+        QCOMPARE(last.pixel(2, 3), qRgb(255, 0, 0));
+    }
     void unpacked()
     {
         QTemporaryDir dir;
