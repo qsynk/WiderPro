@@ -5,6 +5,7 @@
 #include "core/Document.h"
 #include "render/Renderer.h"
 
+#include <QCheckBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
@@ -146,6 +147,11 @@ NavigatorPanel::NavigatorPanel(const AppContext &ctx, QWidget *parent)
 
     m_thumb = new Thumb(this);
     v->addWidget(m_thumb, 1);
+    m_valueCheck = new QCheckBox(tr("Greyscale value check"), this);
+    m_valueCheck->setObjectName(QStringLiteral("navigatorValueCheck"));
+    m_valueCheck->setToolTip(tr("Compare light and dark areas here while painting in colour."));
+    v->addWidget(m_valueCheck);
+    connect(m_valueCheck, &QCheckBox::toggled, this, &NavigatorPanel::renderThumbnail);
 
     auto smallButton = [this](const QString &iconName, const QString &tip) {
         auto *b = new QToolButton(this);
@@ -320,14 +326,18 @@ void NavigatorPanel::panToThumbPoint(const QPointF &p)
 void NavigatorPanel::scheduleRender()
 {
     m_dirty = true;
-    if (isVisible())
-        m_debounce.start();
-    else
+    // A continuous stream of playback frames must not postpone the preview forever.
+    if (isVisible()) {
+        if (!m_debounce.isActive())
+            m_debounce.start();
+    } else {
         m_thumb->update();
+    }
 }
 
 void NavigatorPanel::renderThumbnail()
 {
+    m_debounce.stop();
     m_dirty = false;
     if (!m_doc)
         return;
@@ -340,6 +350,17 @@ void NavigatorPanel::renderThumbnail()
     const double dpr = devicePixelRatioF();
     const double scale = r.width() * dpr / std::max(1, scene.width);
     m_image = Renderer::renderFrame(scene, m_doc->currentFrame(), scale);
+    if (m_valueCheck->isChecked()) {
+        // Rec. 709 luma is linear in the premultiplied channels. Preserve alpha.
+        for (int y = 0; y < m_image.height(); ++y) {
+            auto *row = reinterpret_cast<QRgb *>(m_image.scanLine(y));
+            for (int x = 0; x < m_image.width(); ++x) {
+                const QRgb p = row[x];
+                const int v = (2126 * qRed(p) + 7152 * qGreen(p) + 722 * qBlue(p) + 5000) / 10000;
+                row[x] = qRgba(v, v, v, qAlpha(p));
+            }
+        }
+    }
     m_image.setDevicePixelRatio(dpr);
     m_thumb->update();
 }

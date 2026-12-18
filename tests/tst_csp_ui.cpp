@@ -8,6 +8,7 @@
 #include "tools/Tool.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QSignalSpy>
@@ -165,6 +166,33 @@ private slots:
         // Zoom slider scale
         for (double z : { 0.02, 0.1, 1.0, 8.0, 64.0 })
             QVERIFY(std::abs(navigator::positionToZoom(navigator::zoomToPosition(z)) - z) < 1e-9);
+    }
+
+    void navigatorValueCheck()
+    {
+        Document doc;
+        doc.scene().backgroundColor = QColor(255, 0, 0, 128);
+        AppContext ctx;
+        ctx.doc = &doc;
+        NavigatorPanel panel(ctx);
+        panel.resize(320, 320);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        panel.refreshNow();
+        auto *toggle = panel.findChild<QCheckBox *>("navigatorValueCheck");
+        QVERIFY(toggle && !toggle->isChecked());
+        const QImage original = panel.thumbnail();
+        QVERIFY(!original.isNull());
+        QCOMPARE(original.pixelColor(0, 0), doc.scene().backgroundColor);
+        toggle->click();
+        QCOMPARE(panel.thumbnail().pixel(0, 0), qRgba(27, 27, 27, 128));
+        QCOMPARE(doc.scene().backgroundColor, QColor(255, 0, 0, 128));
+        toggle->click();
+        QCOMPARE(panel.thumbnail(), original);
+        toggle->click();
+        doc.scene().backgroundColor = Qt::green;
+        doc.setCurrentFrame(1);
+        QTRY_COMPARE(panel.thumbnail().pixelColor(0, 0), QColor(182, 182, 182));
     }
 
     void navigatorWithRotatedCamera()

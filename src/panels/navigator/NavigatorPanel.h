@@ -10,6 +10,7 @@
 #include <QTransform>
 #include <QWidget>
 
+class QCheckBox;
 class QDoubleSpinBox;
 class QSlider;
 class QSpinBox;
@@ -73,6 +74,7 @@ private:
     Document *m_doc = nullptr;
     Thumb *m_thumb = nullptr;
     QImage m_image;
+    QCheckBox *m_valueCheck = nullptr;
     bool m_dirty = true;
     QTimer m_debounce;
     QSlider *m_zoomSlider = nullptr;
