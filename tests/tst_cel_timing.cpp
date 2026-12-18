@@ -10,6 +10,7 @@
 #include <QCheckBox>
 #include <QPainter>
 #include <QSettings>
+#include <QMouseEvent>
 #include <QStandardPaths>
 #include <QTest>
 #include <QUndoStack>
@@ -35,7 +36,12 @@ class TestCelTiming : public QObject {
         return l;
     }
 private slots:
-    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setOrganizationName("WiderProTests");
+        QCoreApplication::setApplicationName("CelTiming");
+    }
     void cleanup() { QSettings().remove("timeline/extendOnDraw"); }
     void split()
     {
@@ -168,9 +174,14 @@ private slots:
         QCOMPARE(doc.currentFrame(), 3);
         doc.setCurrentFrame(0);
         QTest::mousePress(&view, Qt::LeftButton, Qt::NoModifier, { 60, 60 });
-        QTest::mouseMove(&view, { 84, 60 });
+        auto dragTo = [&](QPointF pos) {
+            QMouseEvent move(QEvent::MouseMove, pos, view.mapToGlobal(pos), Qt::NoButton,
+                Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&view, &move);
+        };
+        dragTo({ 84, 60 });
         QCOMPARE(doc.currentFrame(), 3);
-        QTest::mouseMove(&view, { 100, 60 });
+        dragTo({ 100, 60 });
         QCOMPARE(doc.currentFrame(), 5);
         QTest::keyClick(&view, Qt::Key_Escape);
         QCOMPARE(doc.currentFrame(), 0);

@@ -63,7 +63,15 @@ private slots:
         QVERIFY(doc.viewOptions().lightTable);
         QCOMPARE(doc.currentDrawing()->references.size(), 1);
         QCOMPARE(overlay(doc).pixelColor(40, 30).blue(), 255);
-        QVERIFY(qAbs(overlay(doc).pixelColor(40, 30).alpha() - 128) <= 1);
+        // Compare with the platform's 50% raster blend (SIMD rounding varies).
+        QImage expected(ref.size(), QImage::Format_ARGB32_Premultiplied);
+        expected.fill(Qt::transparent);
+        QPainter painter(&expected);
+        painter.setOpacity(.5);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(QRectF(expected.rect()), ref);
+        painter.end();
+        QCOMPARE(overlay(doc), expected);
         QCOMPARE(Renderer::renderFrame(doc.scene(), 0), original);
         doc.setCurrentFrame(1);
         QVERIFY(overlay(doc).pixelColor(40, 30).alpha() > 0);
