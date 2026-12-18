@@ -79,6 +79,8 @@ QString effectPresetName(EffectPreset preset)
         return tr("Film look (grain + vignette + grade)");
     case EffectPreset::Dream:
         return tr("Dream (diffusion + chromatic aberration)");
+    case EffectPreset::ZoneTexture:
+        return tr("Follow colour zone (current colour)");
     case EffectPreset::Impact:
         return tr("Impact (motion blur + aberration + shake)");
     }
@@ -88,7 +90,8 @@ QString effectPresetName(EffectPreset preset)
 QVector<EffectPreset> allEffectPresets()
 {
     return { EffectPreset::AnimeDiffusion, EffectPreset::Sunlight, EffectPreset::NightGlow,
-        EffectPreset::FilmLook, EffectPreset::Dream, EffectPreset::Impact };
+        EffectPreset::FilmLook, EffectPreset::Dream, EffectPreset::Impact,
+        EffectPreset::ZoneTexture };
 }
 
 QVector<LayerEffect> effectPresetEffects(EffectPreset preset)
@@ -123,6 +126,8 @@ QVector<LayerEffect> effectPresetEffects(EffectPreset preset)
                      { { "radius", 34.0 }, { "intensity", 0.8 }, { "mode", 0 },
                          { "threshold", 0.0 } }),
             make(T::ChromaticAberration, { { "amount", 2.5 }, { "angle", 0.0 } }) };
+    case EffectPreset::ZoneTexture:
+        return { make(T::PaperTexture, { { "followZone", true }, { "amount", .55 } }) };
     case EffectPreset::Impact:
         return { make(T::MotionBlur, { { "angle", 0.0 }, { "distance", 40.0 } }),
             make(T::ChromaticAberration, { { "amount", 5.0 }, { "angle", 0.0 } }) };
@@ -205,7 +210,9 @@ Uid applyEffectPreset(Document &doc, EffectPreset preset, Uid target)
         Layer *adj = doc.addLayer(LayerType::Adjustment);
         target = adj ? adj->uid : 0;
     }
-    const QVector<LayerEffect> effects = effectPresetEffects(preset);
+    QVector<LayerEffect> effects = effectPresetEffects(preset);
+    if (preset == EffectPreset::ZoneTexture)
+        effects.first().params["zoneColor"] = doc.scene().palettes.colorOf(doc.currentColor());
     if (target) {
         doc.modifyLayer(target, tr("Add Effects"), [&](Layer &x) {
             for (const LayerEffect &e : effects)

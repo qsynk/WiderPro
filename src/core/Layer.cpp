@@ -256,7 +256,9 @@ LayerEffect LayerEffect::create(Type t)
             = { { "amount", 0.08 }, { "size", 1.0 }, { "monochrome", true }, { "animated", true } };
         break;
     case Type::PaperTexture:
-        e.params = { { "amount", 0.15 }, { "scale", 1.0 }, { "seed", 11 } };
+        e.params = { { "amount", 0.15 }, { "scale", 1.0 }, { "seed", 11 },
+            { "followZone", false }, { "zoneColor", QColor(Qt::black) }, { "tolerance", 12 },
+            { "grain", 0 } };
         break;
     case Type::Vignette:
         e.params = { { "amount", 0.4 }, { "softness", 0.6 }, { "color", QColor(0, 0, 0) } };
@@ -753,7 +755,9 @@ QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
             flag("monochrome", "Monochrome"), flag("animated", "Animated") };
     case Type::PaperTexture:
         return { num("amount", "Amount", 0, 1, 2), num("scale", "Scale", 0.2, 8, 1),
-            num("seed", "Seed", 0, 9999, 0) };
+            num("seed", "Seed", 0, 9999, 0), flag("followZone", "Follow colour zone"),
+            col("zoneColor", "Zone colour"), num("tolerance", "RGB tolerance", 0, 255, 0),
+            choice("grain", "Zone texture", { trp("Paper"), trp("Charcoal"), trp("Canvas") }) };
     case Type::Vignette:
         return { num("amount", "Amount", 0, 1, 2), num("softness", "Softness", 0, 1, 2),
             col("color", "Colour") };
