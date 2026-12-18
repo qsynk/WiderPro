@@ -37,7 +37,25 @@ if(WIDERPRO_BUNDLE_WEBP)
     add_subdirectory(cmake/webp EXCLUDE_FROM_ALL)
 endif()
 
+option(WIDERPRO_CAMERA "Enable webcam capture when Qt Multimedia 6.8+ is available" ON)
+if(WIDERPRO_CAMERA AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
+    find_package(Qt6Multimedia QUIET)
+endif()
+
 add_subdirectory(src)
+if(WIDERPRO_CAMERA AND TARGET Qt6::Multimedia)
+    target_link_libraries(widerpro_core PRIVATE Qt6::Multimedia)
+    if(APPLE)
+        # macOS terminates a bundle that requests camera access without a purpose string.
+        file(READ "${CMAKE_ROOT}/Modules/MacOSXBundleInfo.plist.in" camera_plist)
+        string(REPLACE "</dict>" "<key>NSCameraUsageDescription</key>
+    <string>Preview and capture webcam frames into animation cells.</string>
+</dict>" camera_plist "${camera_plist}")
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/CameraInfo.plist.in" "${camera_plist}")
+        set_property(TARGET WiderPro PROPERTY MACOSX_BUNDLE_INFO_PLIST
+            "${CMAKE_CURRENT_BINARY_DIR}/CameraInfo.plist.in")
+    endif()
+endif()
 
 if(WIDERPRO_BUILD_TESTS)
     enable_testing()
