@@ -98,6 +98,7 @@ public:
     struct Settings {
         double size = 60.0; // Brush diameter, stage units
         double smoothness = 0.6; // 0..1
+        bool pinch = false;
     };
 
     QString id() const override { return QStringLiteral("smooth-editor"); }
@@ -110,7 +111,7 @@ public:
     }
     QString description() const override
     {
-        return tr("Brush over strokes to smooth and simplify them.");
+        return tr("Smooth strokes or pinch a single vector line by dragging it.");
     }
     double brushCursorSize() const override { return m_settings.size; }
 
@@ -126,6 +127,10 @@ public:
 
 private:
     bool smoothAt(const QPointF &stagePos);
+    bool beginPinch();
+    int m_pinchIndex = -1;
+    QVector<StrokePoint> m_original, m_samples;
+    QVector<double> m_weights;
 
     Settings m_settings;
     DrawingEdit m_edit;

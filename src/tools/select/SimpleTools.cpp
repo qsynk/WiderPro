@@ -251,6 +251,95 @@ void CutterTool::loadSettings(QSettings &s)
 // ===========================================================================
 // Smooth Editor
 
+// Pinch by distance along the line, so a nearby crossing or another stroke
+// inside the cursor does not move. Measure in stage space under scaled pegs.
+bool SmoothEditorTool::beginPinch()
+{
+    const auto &lines = std::as_const(m_edit.art().strokes);
+    const auto world = m_edit.localToStage();
+    const double radius = m_settings.size / 2;
+    double best = radius, anchor = 0;
+    m_pinchIndex = -1;
+    for (int i = int(lines.size()) - 1; i >= 0; --i) {
+        const auto &line = lines[i];
+        const int n = int(line.points.size());
+        if (line.type == StrokeType::Invisible || n < 2)
+            continue;
+        double distance = 0;
+        QPointF a = world.map(line.points.first().pos);
+        for (int j = 1; j < n + int(line.closed); ++j) {
+            const auto b = world.map(line.points[j % n].pos);
+            const QLineF segment(a, b);
+            const double len = segment.length();
+            if (len > 1.e-8) {
+                const double t
+                    = std::clamp(QPointF::dotProduct(m_last - a, b - a) / (len * len), 0., 1.);
+                const double gap = QLineF(segment.pointAt(t), m_last).length();
+                if (gap < best) {
+                    best = gap;
+                    anchor = distance + len * t;
+                    m_pinchIndex = i;
+                }
+            }
+            distance += len;
+            a = b;
+        }
+    }
+    if (m_pinchIndex < 0)
+        return false;
+    const auto &line = lines[m_pinchIndex];
+    m_original = line.points;
+    const int n = int(m_original.size());
+    QVector<double> arc { 0. };
+    for (int i = 1; i < n + int(line.closed); ++i)
+        arc.append(arc.last()
+            + QLineF(world.map(line.points[i - 1].pos), world.map(line.points[i % n].pos))
+                .length());
+    const double length = arc.last();
+    // Sparse lines need extra samples around the grab and at the falloff
+    // boundary. Never resample the rest of the drawing.
+    QVector<double> extra;
+    const double step = radius / 6;
+    for (int i = -6; i <= 6; ++i) {
+        double d = anchor + i * step;
+        if (line.closed && std::abs(i * step) > length / 2)
+            continue;
+        if (line.closed)
+            d = std::fmod(d + length, length);
+        if (d <= 0 || d >= length)
+            continue;
+        const auto right = std::lower_bound(arc.cbegin(), arc.cend(), d);
+        const double margin = i == 0 ? 1.e-5 : step * .45;
+        if (*right - d > margin && d - *(right - 1) > margin)
+            extra.append(d);
+    }
+    std::sort(extra.begin(), extra.end());
+    m_samples.clear();
+    m_weights.clear();
+    auto add = [&](const StrokePoint &pt, double d) {
+        double distance = std::abs(d - anchor);
+        if (line.closed)
+            distance = std::min(distance, length - distance);
+        const double u = std::clamp(1. - distance / radius, 0., 1.);
+        m_samples.append(pt);
+        m_weights.append(u * u * (3 - 2 * u));
+    };
+    int next = 0;
+    for (int i = 0; i < n; ++i) {
+        const auto &a = line.points[i];
+        add(a, arc[i]);
+        while (next < extra.size() && i + 1 < arc.size() && extra[next] < arc[i + 1]) {
+            const double d = extra[next++];
+            const auto &b = line.points[(i + 1) % n];
+            const double t = (d - arc[i]) / (arc[i + 1] - arc[i]);
+            add({ a.pos + t * (b.pos - a.pos), std::lerp(a.pressure, b.pressure, float(t)),
+                    std::lerp(a.tiltX, b.tiltX, float(t)), std::lerp(a.tiltY, b.tiltY, float(t)) },
+                d);
+        }
+    }
+    return true;
+}
+
 void SmoothEditorTool::press(const ToolEvent &e)
 {
     if (e.button != Qt::LeftButton || !document())
@@ -269,7 +358,10 @@ void SmoothEditorTool::press(const ToolEvent &e)
     m_active = true;
     m_changed = false;
     m_last = e.stagePos;
-    if (smoothAt(e.stagePos))
+    if (m_settings.pinch) {
+        if (!beginPinch())
+            cancel();
+    } else if (smoothAt(e.stagePos))
         m_edit.touch();
 }
 
@@ -277,6 +369,18 @@ void SmoothEditorTool::move(const ToolEvent &e)
 {
     if (!m_active)
         return;
+    if (m_pinchIndex >= 0) {
+        auto &points = m_edit.art().strokes[m_pinchIndex].points;
+        const QPointF delta = m_edit.toLocal(e.stagePos) - m_edit.toLocal(m_last);
+        m_changed = !delta.isNull();
+        points = m_changed ? m_samples : m_original;
+        if (m_changed) {
+            for (int i = 0; i < points.size(); ++i)
+                points[i].pos += delta * m_weights[i];
+        }
+        m_edit.touch();
+        return;
+    }
     const QLineF seg(m_last, e.stagePos);
     const double step = std::max(1.0, m_settings.size / 4.0);
     const int n = std::max(1, int(std::ceil(seg.length() / step)));
@@ -288,13 +392,17 @@ void SmoothEditorTool::move(const ToolEvent &e)
         m_edit.touch();
 }
 
-void SmoothEditorTool::release(const ToolEvent &)
+void SmoothEditorTool::release(const ToolEvent &e)
 {
     if (!m_active)
         return;
+    const bool pinch = m_pinchIndex >= 0;
+    if (pinch)
+        move(e);
     m_active = false;
+    m_pinchIndex = -1;
     if (m_changed)
-        m_edit.commit(tr("Smooth Strokes"));
+        m_edit.commit(pinch ? tr("Pinch Vector Line") : tr("Smooth Strokes"));
     else
         m_edit.cancel();
 }
@@ -302,6 +410,7 @@ void SmoothEditorTool::release(const ToolEvent &)
 void SmoothEditorTool::cancel()
 {
     if (m_active) {
+        m_pinchIndex = -1;
         m_active = false;
         m_edit.cancel();
     }
@@ -350,13 +459,22 @@ QWidget *SmoothEditorTool::createOptionsWidget(QWidget *parent)
 {
     auto *f = new OptionsForm(parent);
     f->addSection(tr("Brush"));
+    f->addButtonRow(
+        tr("Mode"), { tr("Smooth"), tr("Pinch line") }, int(m_settings.pinch), [this](int mode) {
+            m_settings.pinch = mode == 1;
+            emit optionsChanged();
+        });
     f->addSlider(
-        tr("Size"), 4, 400, m_settings.size, 0,
-        [this](double v) { m_settings.size = v; }, tr(" px"));
-    f->addSlider(
-        tr("Smoothness"), 0, 100, m_settings.smoothness * 100, 0,
-        [this](double v) { m_settings.smoothness = v / 100.0; }, tr(" %"));
-    f->addNote(tr("Paint over strokes to smooth them and remove redundant points."));
+        tr("Size"), 4, 400, m_settings.size, 0, [this](double v) { m_settings.size = v; },
+        tr(" px"));
+    if (m_settings.pinch) {
+        f->addNote(tr("Drag the nearest line. Size controls how far the bend extends along it."));
+    } else {
+        f->addSlider(
+            tr("Smoothness"), 0, 100, m_settings.smoothness * 100, 0,
+            [this](double v) { m_settings.smoothness = v / 100.0; }, tr(" %"));
+        f->addNote(tr("Paint over strokes to smooth them and remove redundant points."));
+    }
     f->addStretch();
     return f;
 }
@@ -364,12 +482,14 @@ QWidget *SmoothEditorTool::createOptionsWidget(QWidget *parent)
 void SmoothEditorTool::saveSettings(QSettings &s) const
 {
     s.setValue("size", m_settings.size);
+    s.setValue("pinch", m_settings.pinch);
     s.setValue("smoothness", m_settings.smoothness);
 }
 
 void SmoothEditorTool::loadSettings(QSettings &s)
 {
     m_settings.size = s.value("size", m_settings.size).toDouble();
+    m_settings.pinch = s.value("pinch", false).toBool();
     m_settings.smoothness = s.value("smoothness", m_settings.smoothness).toDouble();
 }
 

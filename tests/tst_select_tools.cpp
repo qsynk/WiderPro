@@ -485,6 +485,60 @@ private slots:
         QCOMPARE(jitter(), before);
     }
 
+    void pinchSparseLineAndUndo()
+    {
+        Fixture fx;
+        auto line = makeStroke({ { 0, 0 }, { 200, 0 } });
+        line.points[0].pressure = .25f;
+        line.points[1].pressure = .75f;
+        fx.addStroke(line);
+        fx.addStroke(makeStroke({ { 0, 8 }, { 200, 8 } }));
+        auto *t = fx.tool<SmoothEditorTool>();
+        t->settings().pinch = true;
+        t->settings().size = 60;
+        const auto before = fx.doc.undoStack()->count();
+        drag(t, { 100, 0 }, { 100, 25 });
+        QCOMPARE(fx.doc.undoStack()->count(), before + 1);
+        const auto &bent = fx.stroke(0);
+        QCOMPARE(bent.uid, line.uid);
+        QCOMPARE(bent.points.first().pos, QPointF(0, 0));
+        QCOMPARE(bent.points.last().pos, QPointF(200, 0));
+        bool found = false;
+        for (const auto &pt : bent.points) {
+            if (near(pt.pos, { 100, 25 })) {
+                QCOMPARE(pt.pressure, .5f);
+                found = true;
+            }
+            if (std::abs(pt.pos.x() - 100) >= 30)
+                QCOMPARE(pt.pos.y(), 0.);
+        }
+        QVERIFY(found);
+        QCOMPARE(fx.stroke(1).points.size(), 2);
+        fx.doc.undoStack()->undo();
+        QCOMPARE(fx.stroke(0).points.size(), 2);
+        t->press(ev({ 100, 0 }));
+        t->move(ev({ 100, 20 }));
+        t->cancel();
+        QCOMPARE(fx.stroke(0).points.size(), 2);
+        QVERIFY(fx.doc.undoStack()->canRedo());
+        fx.doc.undoStack()->redo();
+        QVERIFY(fx.stroke(0).points.size() > 2);
+    }
+
+    void pinchClosedSeam()
+    {
+        Fixture fx;
+        fx.addStroke(makeStroke(squarePoints(0, 0, 100), 2, true));
+        auto *t = fx.tool<SmoothEditorTool>();
+        t->settings().pinch = true;
+        drag(t, { 0, 0 }, { -10, -10 });
+        const auto &points = fx.stroke(0).points;
+        QCOMPARE(points.first().pos, QPointF(-10, -10));
+        QCOMPARE(points.first().pos, points.last().pos);
+        QVERIFY(points.at(1).pos.y() < 0);
+        QVERIFY(points.at(points.size() - 2).pos.x() < 0);
+    }
+
     void perspectiveAppliesQuadTransform()
     {
         Fixture fx;
