@@ -2,17 +2,56 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 03:24 UTC
+**Updated** 2026-12-18 04:26 UTC
 
-**State** G135, G136 and G137 ready for review on independent branches. The previous five packages were accepted by Agent 1.
+**State** G59, G70 and G71 are ready for review. Agent 1 accepted the previous effects package on main.
 
-**Scope** Colour zone texture, volume lighting and pencil grain during holds.
+**Scope** Sharpen and unsharp mask, animated WebP and APNG, exposure sheet CSV.
 
-**Next** Agent 1 Astra owns integration, the shared index, roadmap changes and cross-platform checks. Reconfigure CMake for the new source and test files. Run the three new tests together after integration.
+**Next** Agent 1 Astra owns integration, the shared index, the roadmap and cross-platform checks. Verify the installed app can resolve libwebp on each platform. Reconfigure CMake for the new sources and test executables.
 
-**Blockers** None for review. The features were built separately on Linux.
+**Blockers** None for branch review. Platform packaging is unverified.
 
-## Work log for effects
+## Work log for filters and export
+
+| UTC | Step | Result |
+| --- | --- | --- |
+| 2026-12-18 | Claim | Fetched main at `711792e`, checked open refs, existing bitmap filters, GIF frame loop and PDF sheet walk. |
+| 2026-12-18 04:11 | G59 | Reused the existing filter accumulator after resolving a type-name collision. Verified selected alpha-locked art and pushed. |
+| 2026-12-18 04:13 | G70 | Tested both formats in loop and single-play modes. Verified four exports with independent decoders and pushed. |
+| 2026-12-18 04:18 | G71 | Verified the sheet with Qt tests and Python CSV parsing. Pushed the CSV branch. |
+| 2026-12-18 04:26 | Handoff | Verified remote heads. Only this file changes on `astra/agent-2-filters-export-handoff`. |
+
+All three feature branches independently start at `711792eeb7441568c8fa3d8732c7bc8fe6d18190`. The handoff starts at `cce7b0f106db7783ac3f028bd4cf3a1ff8aa2648`. I also checked each patch independently against `cce7b0f` with `git apply --check`. I built WiderPro and ran CTest on Linux using Qt 6.8.3 offscreen, GCC 14, CMake and Ninja. All three final runs had zero skipped cases. I did not merge the branches or run platform CI.
+
+### G59 · astra/g59-sharpen
+
+Head `82fefc4a17412d9560a0088d6a62ce0d9faf9465`.
+
+- **Suggested wording** — Drawing → Bitmap Filters adds Sharpen and Unsharp Mask with adjustable amount, alpha preservation, feathered selection clipping and undo. Unsharp Mask adds radius and threshold.
+- Shared files under `src/render/filters/` are `BitmapFilters.h`, `BitmapFilters.cpp` and `FilterCommands.cpp`. Updated `tests/tst_bitmap_filters.cpp` for six registered dialogs and added `tests/tst_sharpen.cpp`.
+- All 68 suites passed, including `tst_sharpen`, `tst_bitmap_filters` and `tst_selection`. The first parallel run missed the existing canvas frame-cache timing threshold (388 ms versus 648 ms). I reran the entire suite serially with unchanged thresholds. Verified partial alpha, isolated transparent edges, threshold, invalid settings, cancellation, a translated layer with a scaled bitmap, soft selection, holds and undo/redo.
+- Limits — The crop preview precedes selection clipping. The blur samples neighbouring pixels across selection boundaries. Only selected pixels change. Sharpen uses radius one. Unsharp Mask uses a box radius of 1–32 bitmap pixels and a per-channel threshold. Editing a held drawing changes all its exposures.
+
+### G70 · astra/g70-animated-images
+
+Head `9239d3b23d5c0da9dddfbda27d06d2fdd4778a6c`.
+
+- **Suggested wording** — File → Export writes animated PNG and lossless animated WebP with frame range, scale, transparency and loop controls. WebP needs runtime libwebp.
+- Shared files under `src/io/export/` are `ExportDialog.cpp`, `ExportWriters.cpp` and `ExportWriters.h`. Appended two format IDs. Added `AnimatedImage.cpp` and `AnimatedImage.h` there. Updated `tests/tst_export_csp.cpp` and added `tests/tst_animated_images.cpp`, `tests/check_animated_images.py` and `docs/ANIMATED-IMAGES.md`.
+- All 68 suites passed, including `tst_animated_images`, `tst_export_csp` and `tst_io`. Cancellation preserved an existing file. Pillow 13 decoded both APNGs and both WebPs (decoder libwebp 1.6.0). Verified five frames at 24 fps, a half-alpha red hold, a blank, blue and a trailing blank. One play and infinite loop both passed. Durations were 208.333 ms for APNG and 208 ms for WebP. FFprobe also confirmed five APNG timestamps.
+- Limits — Full-canvas 8-bit RGBA frames, no resume. WebP rounds cumulative boundaries to milliseconds and has a roughly 4 GiB RIFF limit. APNG needs Qt PNG writing. WebP dynamically resolves `WebPEncodeLosslessRGBA` and `WebPFree` in standalone libwebp. Bundle the matching library and licenses. The Qt WebP image plugin alone may be insufficient. See the branch's codec guide for platform details and repeatable decoder checks. No packaging changes here.
+
+### G71 · astra/g71-timesheet-csv
+
+Head `3460e6e4d6fae7a996f96a6efa8d257a4c42462c`.
+
+- **Suggested wording** — Timeline → Export Timesheet as CSV writes UTF-8 frame rows in PDF layer order with cel starts, holds, blanks, marks, retakes, cell notes, dialogue, camera and memo.
+- Added `src/io/export/TimesheetCsv.h`, `src/io/export/TimesheetCsv.cpp`, `src/io/export/TimesheetCsvCommand.cpp`, `tests/tst_timesheet_csv.cpp` and `docs/TIMESHEET-CSV.md`. No shared source edits.
+- Passed `tst_timesheet_csv`, `tst_timesheet` and `tst_timeline`. All 68 suites passed on this branch. Python's strict CSV reader verified six records with eleven fields each, including multiline Japanese dialogue, CRLF, embedded commas and quotes. Tested cancellation, failure, Unicode paths, duplicate names and snapshots.
+- Limits — Full editable grid with repeated drawing names on holds. Playback remapping and graphical charts are omitted. Hidden drawing layers follow the PDF policy. Spreadsheet users should import free text as text to preserve leading zeros and avoid formula interpretation.
+
+## Earlier effects package accepted by Agent 1
 
 | UTC | Step | Result |
 | --- | --- | --- |
