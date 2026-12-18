@@ -673,7 +673,8 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
         if (!d.uid)
             d.uid = newUid();
         d.name = so.value("name").toString();
-        d.role = SubLayerDef::Role(std::clamp(so.value("role").toInt(), 0, 3));
+        d.role = SubLayerDef::Role(
+            std::clamp(so.value("role").toInt(), 0, int(SubLayerDef::Role::ColorizeMask)));
         d.anchor = ArtLayer(std::clamp(so.value("anchor").toInt(int(ArtLayer::Line)), 0, 3));
         d.mode = ArtMode(std::clamp(so.value("mode").toInt(int(ArtMode::Vector)), 0, 1));
         d.visible = so.value("visible").toBool(true);

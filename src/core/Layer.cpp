@@ -639,6 +639,8 @@ QString SubLayerDef::roleName(Role r)
         return QCoreApplication::translate("wp", "Colour Trace");
     case Role::Notes:
         return QCoreApplication::translate("wp", "Notes");
+    case Role::ColorizeMask:
+        return QCoreApplication::translate("wp", "Colorize Mask");
     }
     return {};
 }
