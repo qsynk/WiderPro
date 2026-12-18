@@ -1,8 +1,6 @@
 #pragma once
 
-// Minimal ZIP container: stored (uncompressed) entries with CRC-32, local
-// headers and a central directory. Reads entries stored by any tool; entries
-// compressed with deflate are reported as unsupported (Qt has no raw inflate).
+// ZIP writer stores entries. Bounded reads can also decode DEFLATE.
 
 #include <QByteArray>
 #include <QIODevice>
@@ -46,6 +44,9 @@ class ZipReader {
 public:
     // Reads the central directory; the device must stay open and seekable while the reader is used.
     bool open(QIODevice *device, QString *error = nullptr);
+    // Strict central/local header checks and bounded DEFLATE for third-party archives.
+    bool openBounded(QIODevice *device, QString *error);
+    bool readBounded(const QString &name, QByteArray *out, qint64 limit, QString *error) const;
     QStringList names() const;
     bool contains(const QString &name) const;
     // Reads and verifies (CRC-32) one entry.
@@ -54,12 +55,15 @@ public:
 private:
     struct Entry {
         QString name;
+        quint16 flags = 0;
         quint16 method = 0;
         quint32 crc = 0;
         quint32 compressedSize = 0;
         quint32 size = 0;
         quint32 localOffset = 0;
     };
+    bool openImpl(QIODevice *device, QString *error, bool strict);
+    qint64 m_directory = 0;
     QIODevice *m_dev = nullptr;
     QVector<Entry> m_entries;
 };
