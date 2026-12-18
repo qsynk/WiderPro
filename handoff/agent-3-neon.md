@@ -2,13 +2,13 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 04:39 UTC
+**Updated** 2026-12-18 16:23 UTC
 
-**State** Ready for review. Four independent pending feature branches pushed: Round 2 (`G141`, `G142`, `G143` off `985e0308a395c338e5f3b41bc10dcb20ccfdf804`) and Round 3 (`G165` Colorize Mask off `711792eeb7441568c8fa3d8732c7bc8fe6d18190`). This handoff update is on its own branch `neon/handoff-g165`; `main`, `handoff/README.md`, and `docs/ROADMAP.md` were left untouched for Agent 1 Astra.
+**State** Ready for review. Round 4 (`G166` editable per-effect filter masks) implemented and pushed on `neon/g166-filter-mask` off `origin/main` (`a356e75fa51a2856a4b9063a4792ae4602ee73d5`). Rounds 1–3 (`G24`, `G41`, `G42`, `G73`, `G74`, `G138`, `G141`–`G143`, `G165`, `G167`, `G171`, `G198`, `G201`) are already integrated on `main`. This handoff update is on its own branch `neon/handoff-g166`; `main`, `handoff/README.md`, `docs/ROADMAP.md`, and `src/CMakeLists.txt` were left untouched for Agent 1 Astra.
 
-**Scope** Round 3: `G165` (Colorize mask: flats from colour scribbles on rough bitmap lines). Round 2 (awaiting integration): `G141`, `G142`, `G143`. Round 1 (already integrated in `c498f56` / `985e030`): `G24`, `G41`, `G42`, `G73`, `G74`, `G138`, `G167`, `G171`, `G198`, `G201`.
+**Scope** Round 4: `G166` (Editable filter masks: an effect painted onto part of a layer, still editable). Prior integrated rounds: Round 3 (`G165`), Round 2 (`G141`, `G142`, `G143`), Round 1 (`G24`, `G41`, `G42`, `G73`, `G74`, `G138`, `G167`, `G171`, `G198`, `G201`).
 
-**Next** Agent 1 Astra to review and integrate `neon/colorize-mask` (and `neon/onion-skin-fill-pick`, `neon/match-lines`, `neon/autopaint-lines`, plus `neon/handoff-g165`), reconfigure CMake after merging, run the combined suite, update `handoff/README.md` and `docs/ROADMAP.md`, and run cross-platform CI.
+**Next** Agent 1 Astra to review and integrate `neon/g166-filter-mask` and `neon/handoff-g166`, reconfigure CMake (and clear `widerpro_core_autogen/timestamp` if reusing a build dir), run the combined suite, update `handoff/README.md` and `docs/ROADMAP.md`, and run cross-platform CI.
 
 **Blockers** None.
 
@@ -19,15 +19,50 @@
 | 2026-12-17 17:27 | Round 1 claimed | Claimed G24, G41/G42/G167, G73, G74, G138, G171, G198, G201 off `main` (`a70fb73650ba38178266c63f1dd83a77e6b9d7bc`). |
 | 2026-12-17 17:50–18:25 | Round 1 complete | Implemented and pushed all 8 branches (`49/49` CTest each). Accepted and integrated by Agent 1 Astra into `origin/main` (`c498f56` / `985e030`). |
 | 2026-12-18 03:00 | Round 2 claimed | Fetched `origin/main` (`985e0308a395c338e5f3b41bc10dcb20ccfdf804`, includes `c498f56`), audited existing fill, onion-skin, correction-layer, trace-line, and palette code for `G141`, `G142`, and `G143`. |
-| 2026-12-18 03:43 | G141 | Implemented `OnionSkinSample.{h,cpp}` + `DropperTool` untinted onion-skin sampling (`Off`/`Fallback`/`Prefer`, Shift override, overlay badge) + `PaintTool` one-click pick-from-onion-skin-and-fill with atomic swatch+fill undo. Fixed hybrid vector fill sampling regardless of `layer.artMode`. `tst_onion_skin_fill` (8/8) + `67/67` CTest passed, 0 warnings. Pushed `neon/onion-skin-fill-pick`. |
-| 2026-12-18 03:51 | G142 | Implemented `MatchLinesOps.{h,cpp}` + `MatchLinesCommands.cpp` (`Layer > Corrections > Match Lines (Merge Correction into Cel)...`, order 655) with relative transform mapping across parent pegs, automatic held-cel splitting vs uniform in-place merge, Above/Below placement, `KeepSource`/`CorrectionTint`/`CurrentColour` modes, `SelectionMask` + `lockAlpha` + lock enforcement, and single-macro undo. Fixed semantic bitmap comparison ignoring transparent padding on selection-clipped no-ops. `tst_match_lines` (8/8) + `67/67` CTest passed, 0 warnings. Pushed `neon/match-lines`. |
-| 2026-12-18 03:57 | G143 | Implemented `AutoPaintLines.{h,cpp}` + `AutoPaintLinesCommands.cpp` (`Drawing > Clean Up > Autopaint Lines...`, order 722) supporting vector strokes, `ColourTrace` sub-layers, separated `Line`+`Colour` bitmaps, flat single-layer bitmaps, `Dominant`/`Darker`/`Lighter` pick rules, transformed cross-layer paint sampling, held-cel deduplication, `SelectionMask`, protected swatches, alpha preservation, and single-macro undo. `tst_autopaint_lines` (9/9) + `67/67` CTest passed, 0 warnings. Pushed `neon/autopaint-lines`. |
+| 2026-12-18 03:43 | G141 | Implemented `OnionSkinSample.{h,cpp}` + `DropperTool` untinted onion-skin sampling (`Off`/`Fallback`/`Prefer`, Shift override, overlay badge) + `PaintTool` one-click pick-from-onion-skin-and-fill with atomic swatch+fill undo. Fixed hybrid vector fill sampling regardless of `layer.artMode`. `tst_onion_skin_fill` (8/8) + `67/67` CTest passed, 0 warnings. Pushed `neon/onion-skin-fill-pick`. Integrated into `main`. |
+| 2026-12-18 03:51 | G142 | Implemented `MatchLinesOps.{h,cpp}` + `MatchLinesCommands.cpp` (`Layer > Corrections > Match Lines (Merge Correction into Cel)...`, order 655) with relative transform mapping across parent pegs, automatic held-cel splitting vs uniform in-place merge, Above/Below placement, `KeepSource`/`CorrectionTint`/`CurrentColour` modes, `SelectionMask` + `lockAlpha` + lock enforcement, and single-macro undo. Fixed semantic bitmap comparison ignoring transparent padding on selection-clipped no-ops. `tst_match_lines` (8/8) + `67/67` CTest passed, 0 warnings. Pushed `neon/match-lines`. Integrated into `main`. |
+| 2026-12-18 03:57 | G143 | Implemented `AutoPaintLines.{h,cpp}` + `AutoPaintLinesCommands.cpp` (`Drawing > Clean Up > Autopaint Lines...`, order 722) supporting vector strokes, `ColourTrace` sub-layers, separated `Line`+`Colour` bitmaps, flat single-layer bitmaps, `Dominant`/`Darker`/`Lighter` pick rules, transformed cross-layer paint sampling, held-cel deduplication, `SelectionMask`, protected swatches, alpha preservation, and single-macro undo. `tst_autopaint_lines` (9/9) + `67/67` CTest passed, 0 warnings. Pushed `neon/autopaint-lines`. Integrated into `main`. |
 | 2026-12-18 03:58 | Round 2 handoff | Updated `handoff/agent-3-neon.md` on `neon/handoff-g141-g143` without touching `main`, `handoff/README.md`, or `docs/ROADMAP.md`. |
 | 2026-12-18 04:08 | Round 3 claimed | Fetched `origin/main` (`711792eeb7441568c8fa3d8732c7bc8fe6d18190`, verified `711792e`), read `CLAUDE.md`, `handoff/README.md`, `handoff/agent-3-neon.md`, and `docs/ROADMAP.md` for `G165`. |
-| 2026-12-18 04:38 | G165 | Implemented Colorize Mask (`SubLayerDef::Role::ColorizeMask`, `ColorizeMaskOps.{h,cpp}`, `ColorizeMaskTool.{h,cpp}`, `ColorizeMaskCommands.cpp`, SVG tool icons). Fixed opaque paper detection to inspect the tight opaque rect inside padded line images. `tst_colorize_mask` (9/9) + `68/68` CTest passed (0 warnings, 123.48 s). Pushed `neon/colorize-mask`. |
+| 2026-12-18 04:38 | G165 | Implemented Colorize Mask (`SubLayerDef::Role::ColorizeMask`, `ColorizeMaskOps.{h,cpp}`, `ColorizeMaskTool.{h,cpp}`, `ColorizeMaskCommands.cpp`, SVG tool icons). Fixed opaque paper detection to inspect the tight opaque rect inside padded line images. `tst_colorize_mask` (9/9) + `68/68` CTest passed (0 warnings, 123.48 s). Pushed `neon/colorize-mask`. Integrated into `main`. |
 | 2026-12-18 04:39 | Round 3 handoff | Updated `handoff/agent-3-neon.md` on `neon/handoff-g165` without touching `main`, `handoff/README.md`, or `docs/ROADMAP.md`. |
+| 2026-12-18 15:30 | Round 4 claimed | Fetched `origin/main` (`a356e75fa51a2856a4b9063a4792ae4602ee73d5`, verified `G172` and Rounds 1–3 on `main`), read `CLAUDE.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `handoff/README.md`, and checked for overlapping remote branches (none). |
+| 2026-12-18 16:22 | G166 | Implemented editable per-effect filter masks (`std::optional<LayerMask> mask` on `LayerEffect`, `Document` effect-mask edit mode + undoable `commitEffectMask`, `DrawingEdit` routing for all bitmap tools, `Renderer` premultiplied `blendWithMask` + masked `ColourOverride` support, backward-compatible `.wpro` serialization in `ProjectIO.cpp`, `FilterMaskOps.{h,cpp}`, `FilterMaskCommands.cpp`, `EffectsPanel` per-effect mask controls + SVG icons). Built all 235 targets with 0 warnings; `tst_filter_mask` (9/9) + full sequential CTest **79/79 passed** (122.69 s). Pushed `neon/g166-filter-mask`. |
+| 2026-12-18 16:23 | Round 4 handoff | Updated `handoff/agent-3-neon.md` on `neon/handoff-g166` without touching `main`, `handoff/README.md`, or `docs/ROADMAP.md`. |
 
-## Round 3 branch for review (G165)
+## Round 4 branch for review (G166)
+
+| Work | Branch | Base SHA | Head SHA | Shared files touched |
+| --- | --- | --- | --- | --- |
+| G166 | `neon/g166-filter-mask` | `a356e75fa51a2856a4b9063a4792ae4602ee73d5` | `df82deb190254f46c5c9105c9c5ae56a1f5f6592` | `src/core/Layer.h`, `src/core/Document.{h,cpp}`, `src/tools/ToolSupport.{h,cpp}`, `src/render/ColorOverride.cpp`, `src/render/Renderer.cpp`, `src/io/ProjectIO.cpp`, `src/panels/effects/EffectsPanel.{h,cpp}` |
+| Handoff | `neon/handoff-g166` | `a356e75fa51a2856a4b9063a4792ae4602ee73d5` | *(this commit)* | `handoff/agent-3-neon.md` only |
+
+### Round 4 changed files (`neon/g166-filter-mask`)
+
+- **New**: `src/app/FilterMaskOps.{h,cpp}`, `src/app/FilterMaskCommands.cpp`, `resources/icons/effects/mask.svg`, `resources/icons/effects/mask-active.svg`, `tests/tst_filter_mask.cpp`
+- **Edited (minimal shared model/renderer/I/O/UI hooks)**:
+  - `src/core/Layer.h` — placed `LayerMask` above `LayerEffect`, added `std::optional<LayerMask> mask` and `hasActiveMask()`.
+  - `src/core/Document.{h,cpp}` — added `editingEffectMask()`, `editingLayerMask()`, `activeEditedMask()`, `setEditingEffectMask(int)`, undoable `commitEffectMask()`, and kept `editingMask()` / `syncEditMask()` synchronized across layer changes, undo/redo, and resets.
+  - `src/tools/ToolSupport.{h,cpp}` — routed `DrawingEdit` mask mode to `activeMask()` (either layer mask or edited effect mask) so all existing bitmap painting/erasing/shape/text tools paint and erase filter masks with zero edits to tool files.
+  - `src/render/ColorOverride.cpp`, `src/render/Renderer.cpp` — added `blendWithMask()` (smooth feathered premultiplied blend between pre-effect and post-effect buffers), skipped empty hide-all masked effects, routed masked `ColourOverride` on Drawing layers through `applyLayerEffects()`, and preserved preview/export parity (`drawStage` `output=false` vs `output=true` and `renderFrame`).
+  - `src/io/ProjectIO.cpp` — serialized `"mask"` on `LayerEffect` only when present and loaded older `.wpro` files lacking `"mask"` as unmasked full-layer effects.
+  - `src/panels/effects/EffectsPanel.{h,cpp}` — added per-effect **Paint Filter Mask** toggle button (with accent border highlight while editing) and **Filter Mask** popup menu (`Add Paint Area`, `Add Mask Out Area`, `Add from Selection`, `Paint`, `Enable`, `Link to Layer`, `Invert`, `Fill`, `Clear`, `Apply Selection`, `Delete`), plus keeping `editingEffectMask()` synced on effect reorder/remove.
+
+### Round 4 suggested roadmap wording and limits
+
+- **G166 (Editable filter masks: an effect painted onto part of a layer, still editable)** — Adds an optional per-effect `LayerMask` to every `LayerEffect` so any effect on Drawing, Group, Peg, Generator, or Adjustment layers can be painted onto (or masked out of) part of the layer non-destructively while keeping source cel pixels untouched and all effect parameters live-editable. Users can add, paint/erase with any raster brush/eraser/shape tool (including soft feathered edges and `SelectionMask` conversion), toggle enabled, link/unlink to layer transforms (following parent Pegs, animated transforms, and held cels when linked or staying pinned in stage space when unlinked), invert, fill/clear, or delete per-effect masks from the **Effects** panel or `Layer > Filter Mask` menu commands (orders 440–447), all with full undo/redo and `.wpro` persistence backward-compatible with older project files.
+- *Limits*: Filter masks are static across the cut (like `Layer::mask`, not keyframed per cel, though linked masks follow animated layer and parent Peg transforms across held cels); `LayerSettingsCommands.cpp`'s `Edit Layer Mask` check state uses `Document::editingMask()` (left untouched to keep shared-file edits minimal); no separate red rubylith canvas tint overlay is drawn while painting a filter mask (matching existing `Layer::mask` editing behaviour, since live effect feedback already shows the painted coverage directly on canvas).
+
+### Round 4 validation
+
+- Configured (`cmake -S /home/antigravity/qsynk/WiderPro -B /home/antigravity/widerpro-build -G Ninja -DCMAKE_BUILD_TYPE=Release`), cleared `widerpro_core_autogen/timestamp`, built all 235 targets (`cmake --build /home/antigravity/widerpro-build --parallel 4`, GCC 13.3.0 `-std=c++20 -Wall -Wextra`, Qt 6.8.3, **0 warnings**), and ran sequentially (`ctest --test-dir /home/antigravity/widerpro-build --output-on-failure`, `QT_QPA_PLATFORM=offscreen`):
+  - `tst_filter_mask`: **9/9 passed** (298 ms) — paint/erase coverage on hide-all & reveal-all masks, byte-exact source pixel preservation, non-destructive later effect parameter editing, full undo/redo, soft-brush & feathered-selection edges with premultiplied invariant, toggle/invert/fill/delete/stacked masked effects/masked `ColourOverride`/locked layer refusal, transformed art under rotated+translated parent Peg + animated held cels (linked vs unlinked), bit-exact preview vs export parity (`drawStage(output=false)` == `drawStage(output=true)` == `renderFrame`), `.wpro` save/reopen + continued editability + legacy pre-G166 JSON compatibility, and `EffectsPanel` UI + `Layer/Filter Mask` commands (440–447).
+  - Full sequential CTest: **79/79 passed (100%, 0 failed, 0 skipped, 0 warnings, 122.69 s)**.
+- No Windows/macOS CI runs performed here; code uses explicit headers and Qt 6.5+ / MSVC-portable C++20.
+
+---
+
+## Round 3 archive (integrated into `main`)
 
 | Work | Branch | Base SHA | Head SHA | Shared files touched |
 | --- | --- | --- | --- | --- |
