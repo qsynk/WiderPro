@@ -33,6 +33,24 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
 
 ## Timing and reviewing animation
 
+### Record a performance
+
+1. Park the playhead at the first frame of the take. Select a visible, unlocked
+   layer or use **Peg** to target its parent peg. Set the transform step to 1.
+2. Press **Shift+T** for Transform and turn on **Record**. Drag inside the box
+   to move or use its handles to rotate, scale or skew. The canvas previews
+   the take at the scene frame rate, including pauses.
+3. Release to write keys and advance to the final sample. **Esc** or leaving
+   the canvas focus discards the preview. Undo removes the entire take.
+
+Recording writes keys even when Animate mode is off. Move records position
+only. The other handles record position, rotation, scale and skew. A take
+replaces keys on those channels in its range and keeps the starting pose.
+Each take is limited to 600 frames or the scene end. Camera and pivot edits
+are unavailable while recording. Turn off **Record** for ordinary transforms.
+
+### Playback and review
+
 - Select cells in the Timeline or Xsheet and press **F8** to loop that range.
   Press **Return** to pause or resume. **Animation → Clear Playback Range**
   restores the whole scene and leaves Loop Playback enabled.

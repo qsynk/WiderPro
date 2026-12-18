@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 9 | 12 | 77 |
+| Medium | 98 | 8 | 12 | 78 |
 | Low | 61 | 23 | 29 | 9 |
-| All | 206 | 32 | 45 | 129 |
+| All | 206 | 31 | 45 | 130 |
 
 ### High priority (47)
 
@@ -230,7 +230,7 @@ files (G7). G75 and G199 remain deferred.
 | G150 | Fill gap closing with visible helper lines, and fill outside | Blender Grease Pencil | 🔶 | Close gap and snap to stroke ends exist; no visible helper lines or fill-outside. |
 | G151 | Smart line boil on held drawings | Moho Pro 14 | ✅ | Deterministic line boil varies held strokes at a chosen frame interval and restarts with each exposure. The run cache skips these layers. |
 | G152 | Liquid shapes (live blending of soft shapes) | Moho Pro 14 | ⬜ | Start from the shape tool model and the renderer, with a new blend. |
-| G153 | Performance recording (drag live, recorded as keys) | Procreate Dreams, Moho | ⬜ | Start from the layer transform keying and the transform tool sampling loop. |
+| G153 | Performance recording (drag live, recorded as keys) | Procreate Dreams, Moho | ✅ | Transform → Record captures timed layer and peg drags at scene FPS. A private preview plays through pauses. Release commits one undo step, Esc discards. Up to 600 frames with transform step 1. Camera and pivot editing excluded. |
 | G154 | Link to production trackers (publish previews and status to Kitsu or ShotGrid) | Kitsu | ⬜ | Start from the export writers for previews, plus a new network module. |
 | G161 | Greyscale value-check view on a second view | Krita | ✅ | Navigator has an independent greyscale value check with Rec. 709 weights. It refreshes during playback and leaves canvas colour, alpha and exports intact. |
 | G162 | Incremental save (one key saves _001, _002) | Krita | ✅ | Save Incremental (Ctrl+Alt+S) skips existing numbers and switches to the new project after a successful save. |
