@@ -10,6 +10,7 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QTest>
+#include <QToolButton>
 
 #include <cmath>
 #include <numbers>
@@ -691,6 +692,111 @@ private slots:
         fx.doc.undoStack()->undo();
         QCOMPARE(lt.channel(Channel::PosX).baseValue(), 0.0);
         QCOMPARE(lt.channel(Channel::PosY).baseValue(), 0.0);
+    }
+
+    void recordPerformance()
+    {
+        Fixture fx;
+        fx.addStroke(makeStroke(squarePoints(0, 0, 100)));
+        fx.doc.setCurrentFrame(2);
+        auto *t = fx.tool<TransformTool>();
+        t->activate();
+        QWidget parent;
+        auto *bar = t->createOptionsBar(&parent);
+        auto *record = bar->findChild<QToolButton *>("recordPerformance");
+        QVERIFY(record && !record->isChecked());
+        record->click();
+        QVERIFY(t->settings().record);
+        fx.doc.undoStack()->clear();
+        auto event = [&](int frame, int x) {
+            auto e = ev({ double(x), 50 });
+            e.timestampMs = 1000 + qRound64(frame * 1000. / fx.doc.scene().fps);
+            return e;
+        };
+        t->press(event(0, 60));
+        t->move(event(1, 70));
+        t->move(event(1, 80));
+        t->move(event(4, 90));
+        QVERIFY(t->performancePreview());
+        QCOMPARE(t->performanceFrame(), 6);
+        QCOMPARE(fx.doc.currentFrame(), 2);
+        QVERIFY(!fx.layer->transform.isAnimated());
+        QCOMPARE(fx.doc.undoStack()->count(), 0);
+        t->release(event(4, 100));
+        QVERIFY(!t->performancePreview());
+        QCOMPARE(fx.doc.currentFrame(), 6);
+        QCOMPARE(fx.doc.undoStack()->count(), 1);
+        const auto &x = fx.layer->transform.channel(Channel::PosX);
+        QCOMPARE(x.keys().size(), 5);
+        QCOMPARE(x.valueAt(2), 0.);
+        QCOMPARE(x.valueAt(3), 20.);
+        QCOMPARE(x.valueAt(5), 20.);
+        QCOMPARE(x.valueAt(6), 40.);
+        QVERIFY(!fx.layer->transform.channel(Channel::ScaleX).isAnimated());
+        fx.doc.undoStack()->undo();
+        QVERIFY(!fx.layer->transform.isAnimated());
+        fx.doc.undoStack()->redo();
+        QCOMPARE(x.valueAt(6), 40.);
+    }
+
+    void performanceCancellationAndLimits()
+    {
+        Fixture fx;
+        fx.addStroke(makeStroke(squarePoints(0, 0, 100)));
+        auto *t = fx.tool<TransformTool>();
+        t->activate();
+        t->settings().record = true;
+        fx.doc.undoStack()->clear();
+        const auto press = ev({ 60, 50 });
+        auto end = ev({ 80, 50 });
+        t->press(press);
+        t->move(end);
+        QTRY_VERIFY_WITH_TIMEOUT(t->performanceFrame() >= 2, 1500);
+        t->cancel();
+        t->release(end);
+        QVERIFY(!t->performancePreview());
+        t->press(press);
+        fx.doc.setCurrentFrame(1);
+        QVERIFY(!t->performancePreview());
+        t->release(end);
+        fx.layer->locked = true;
+        drag(t, press.stagePos, end.stagePos);
+        fx.layer->locked = false;
+        drag(t, press.stagePos, press.stagePos);
+        QCOMPARE(fx.doc.undoStack()->count(), 0);
+        const int last = fx.doc.scene().frameCount - 1;
+        fx.doc.setCurrentFrame(last - 1);
+        end.timestampMs = 5000;
+        t->press(press);
+        t->release(end);
+        QCOMPARE(fx.doc.currentFrame(), last);
+        QCOMPARE(fx.layer->transform.channel(Channel::PosX).keys().size(), 2);
+        t->press(press);
+        QVERIFY(!t->performancePreview());
+        QCOMPARE(fx.doc.undoStack()->count(), 1);
+    }
+
+    void performanceUnderAnimatedPeg()
+    {
+        Fixture fx;
+        fx.addStroke(makeStroke(squarePoints(0, 0, 100)));
+        auto *peg = fx.doc.addLayer(LayerType::Peg, QStringLiteral("Peg"));
+        fx.doc.moveLayer(fx.layer->uid, peg->uid, 0);
+        fx.doc.setCurrentLayer(fx.layer->uid);
+        peg->transform.channel(Channel::PosX).setKey(0, 0);
+        peg->transform.channel(Channel::PosX).setKey(1, 12);
+        auto *t = fx.tool<TransformTool>();
+        t->activate();
+        t->settings().record = true;
+        drag(t, { 60, 50 }, { 80, 50 });
+        QCOMPARE(fx.layer->transform.channel(Channel::PosX).valueAt(1), 8.);
+        QVERIFY(near(fx.layer->worldTransform(1).map(QPointF(60, 50)), { 80, 50 }));
+        fx.doc.undoStack()->undo();
+        fx.doc.setCurrentFrame(0);
+        t->settings().pegMode = true;
+        drag(t, { 115, 115 }, { -115, 115 });
+        QVERIFY(std::abs(peg->transform.channel(Channel::Rotation).valueAt(1) - 90.) < 1e-4);
+        QVERIFY(!fx.layer->transform.isAnimated());
     }
 
     void transformToolCreatesKeysInAnimateMode()

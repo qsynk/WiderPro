@@ -13,6 +13,7 @@
 #include "render/Renderer.h"
 #include "tools/ToolManager.h"
 #include "tools/inkpaint/FillOps.h"
+#include "tools/select/TransformTool.h"
 
 #include <QApplication>
 #include <QDateTime>
@@ -474,12 +475,20 @@ void CanvasView::setFrameOverride(Uid layer, int frame)
     update();
 }
 
+static const TransformTool *performing(Tool *tool)
+{
+    const auto *transform = qobject_cast<TransformTool *>(tool);
+    return transform && transform->performancePreview() ? transform : nullptr;
+}
+
 std::function<bool(const Layer &)> CanvasView::soloFilter() const
 {
     const Uid soloUid = m_doc->viewOptions().soloLayer;
     if (!soloUid)
         return {};
-    const auto &scene = m_blendPreview ? *m_blendPreview : m_doc->scene();
+    const auto *take = performing(tool());
+    const auto &scene = take ? *take->performancePreview()
+                             : (m_blendPreview ? *m_blendPreview : m_doc->scene());
     const Layer *solo = scene.findLayer(soloUid);
     if (!solo)
         return {};
@@ -492,8 +501,10 @@ QImage CanvasView::renderDirect() const
     QImage img(QSize(int(width() * dpr), int(height() * dpr)), QImage::Format_ARGB32_Premultiplied);
     img.setDevicePixelRatio(dpr);
     img.fill(Theme::colors().pasteboard);
-    const Scene &scene = m_blendPreview ? *m_blendPreview : m_doc->scene();
-    const int frame = m_doc->currentFrame();
+    const auto *take = performing(tool());
+    const Scene &scene = take ? *take->performancePreview()
+                              : (m_blendPreview ? *m_blendPreview : m_doc->scene());
+    const int frame = take ? take->performanceFrame() : m_doc->currentFrame();
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
@@ -750,7 +761,8 @@ void CanvasView::renderScene()
 void CanvasView::paintCameraFrame(QPainter &p)
 {
     const Scene &scene = m_doc->scene();
-    const int frame = m_doc->currentFrame();
+    const auto *take = performing(tool());
+    const int frame = take ? take->performanceFrame() : m_doc->currentFrame();
     const ViewOptions &view = m_doc->viewOptions();
     const QTransform camToView = scene.cameraMatrixAt(frame) * stageToView();
     const QPolygonF cam = camToView.map(QPolygonF(scene.cameraRect()));
@@ -832,7 +844,8 @@ void CanvasView::paintGrid(QPainter &p)
 
 void CanvasView::paintEvent(QPaintEvent *)
 {
-    const bool overridden = m_blendPreview || m_overrideLayer != 0 || pinnedCel(tool()).layer != 0;
+    const bool overridden = performing(tool()) || m_blendPreview || m_overrideLayer != 0
+        || pinnedCel(tool()).layer != 0;
     if (overridden) {
         const QImage shown = renderDirect();
         QPainter op(this);
@@ -1492,6 +1505,8 @@ void CanvasView::leaveEvent(QEvent *event)
 
 void CanvasView::focusOutEvent(QFocusEvent *event)
 {
+    if (performing(tool()))
+        cancelGesture();
     if (m_holdFlipActive) {
         m_holdFlipActive = false;
         stopFlip();

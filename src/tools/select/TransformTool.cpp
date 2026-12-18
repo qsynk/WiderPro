@@ -6,6 +6,7 @@
 #include "tools/ToolRegistry.h"
 #include "tools/drawing/BarSupport.h"
 #include "tools/select/SelectionSupport.h"
+#include "tools/inkpaint/FillOps.h"
 #include "widgets/OptionsForm.h"
 
 #include <QCheckBox>
@@ -46,6 +47,20 @@ namespace {
             }
         }
     }
+}
+
+TransformTool::TransformTool()
+{
+    // Keep the preview playing through pauses without synthesising undo commands.
+    m_holdTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_holdTimer, &QTimer::timeout, this, [this] {
+        if (!m_preview)
+            return;
+        auto held = m_latest;
+        held.timestampMs = m_startTime + m_clock.elapsed();
+        if (m_clock.elapsed() * .001 * m_preview->fps >= m_sampleFrame - m_frame + .5)
+            samplePerformance(held);
+    });
 }
 
 Layer *TransformTool::targetLayer() const
@@ -167,16 +182,20 @@ void TransformTool::activate()
     connect(d, &Document::currentLayerChanged, this, repaint);
     connect(d, &Document::viewOptionsChanged, this, repaint);
     connect(d, &Document::drawingChanged, this, repaint);
-    connect(d, &Document::documentReset, this, [this]() {
-        m_mode = Mode::Idle;
-        requestRepaint();
-    });
+    connect(d, &Document::documentReset, this, &TransformTool::cancel);
+    auto abortTake = [this] {
+        if (m_preview)
+            cancel();
+    };
+    connect(d, &Document::currentFrameChanged, this, abortTake);
+    connect(d, &Document::currentLayerChanged, this, abortTake);
+    connect(d, &Document::sceneChanged, this, abortTake);
     requestRepaint();
 }
 
 void TransformTool::deactivate()
 {
-    m_mode = Mode::Idle;
+    cancel();
     if (m_connected && document())
         document()->disconnect(this);
     m_connected = false;
@@ -184,7 +203,9 @@ void TransformTool::deactivate()
 
 void TransformTool::cancel()
 {
-    // Edits are applied live and merged into one undo step; Esc just ends the drag.
+    // A performance stays on a private scene until release.
+    m_holdTimer.stop();
+    m_preview.reset();
     m_mode = Mode::Idle;
     requestRepaint();
 }
@@ -221,6 +242,21 @@ void TransformTool::press(const ToolEvent &e)
     const BoxGizmo::Handle h = g.hit(e.viewPos, s2v);
     if (h == BoxGizmo::None)
         return;
+    if (m_settings.record) {
+        auto *l = targetLayer();
+        if (!l || !l->isEffectivelyVisible() || h == BoxGizmo::PivotHandle) {
+            showMessage(tr("Record a visible layer or peg using the box or its handles."));
+            return;
+        }
+        if (l->transform.step() != 1) {
+            showMessage(tr("Set the transform step to one frame before recording."));
+            return;
+        }
+        if (document()->currentFrame() + 1 >= document()->scene().frameCount) {
+            showMessage(tr("Start recording before the last frame."));
+            return;
+        }
+    }
     m_dragGizmo = g;
     m_handle = h;
     m_pressStage = e.stagePos;
@@ -229,6 +265,23 @@ void TransformTool::press(const ToolEvent &e)
     m_start = targetTransform();
     m_mergeKey = QStringLiteral("transform-tool-drag-%1").arg(++m_dragCounter);
     m_mode = (h == BoxGizmo::PivotHandle) ? Mode::Pivot : Mode::Drag;
+    if (m_settings.record) {
+        m_target = targetLayer()->uid;
+        m_serial = document()->editSerial();
+        m_startTime = e.timestampMs;
+        m_latest = e;
+        m_clock.start();
+        m_sampleFrame = m_frame;
+        m_lastDelta.reset();
+        m_moved = false;
+        m_preview = fillops::snapshotScene(document()->scene());
+        if (!m_preview->findLayer(m_target) || !recordPose(m_frame, m_lastDelta)) {
+            cancel();
+            return;
+        }
+        m_holdTimer.start(std::max(4, int(1000. / m_preview->fps)));
+        requestRepaint();
+    }
 }
 
 void TransformTool::apply(const std::function<void(LayerTransform &)> &fn)
@@ -271,10 +324,94 @@ void TransformTool::writeChannels(const Channels &c, bool pivotChanged, const QP
     });
 }
 
+void TransformTool::armRecording(bool armed)
+{
+    cancel();
+    m_settings.record = armed;
+    emit recordingChanged(armed);
+}
+
+bool TransformTool::recordPose(int frame, const QTransform &delta)
+{
+    auto &t = m_preview->findLayer(m_target)->transform;
+    bool ok = false;
+    const auto inverse = parentWorld(frame).inverted(&ok);
+    if (!ok)
+        return false;
+    const auto local = m_startWorld * delta * inverse;
+    const QPointF pivot(m_start.channel(Channel::PivotX).valueAt(frame),
+        m_start.channel(Channel::PivotY).valueAt(frame));
+    auto key = [&](Channel ch, double value) {
+        auto &curve = t.channel(ch);
+        curve.setKey(frame, value);
+    };
+    if (m_handle == BoxGizmo::Move) {
+        // Follow the grabbed point even under an animated parent. Leave the
+        // layer's rotation, scale, pivot and skew animation alone.
+        const auto anchor = m_startWorld.inverted(&ok).map(m_pressStage);
+        if (!ok)
+            return false;
+        const auto shift = local.map(anchor) - m_start.matrixAt(frame).map(anchor);
+        key(Channel::PosX, m_start.channel(Channel::PosX).valueAt(frame) + shift.x());
+        key(Channel::PosY, m_start.channel(Channel::PosY).valueAt(frame) + shift.y());
+    } else {
+        const auto pose = decompose(local, pivot, t.channel(Channel::Rotation).valueAt(m_sampleFrame));
+        key(Channel::PosX, pose.posX);
+        key(Channel::PosY, pose.posY);
+        key(Channel::Rotation, pose.rotation);
+        key(Channel::ScaleX, pose.scaleX);
+        key(Channel::ScaleY, pose.scaleY);
+        key(Channel::Skew, pose.skew);
+    }
+    m_sampleFrame = frame;
+    return true;
+}
+
+void TransformTool::samplePerformance(const ToolEvent &e)
+{
+    auto *l = targetLayer();
+    if (!l || l->uid != m_target || l->isEffectivelyLocked() || !l->isEffectivelyVisible()
+        || document()->editSerial() != m_serial || document()->currentFrame() != m_frame) {
+        cancel();
+        return;
+    }
+    const int last = std::min(m_frame + MaxTake - 1, m_preview->frameCount - 1);
+    const double elapsed = std::max<qint64>(0, e.timestampMs - m_startTime) * .001 * m_preview->fps;
+    if (m_sampleFrame == last && elapsed >= last - m_frame + .5)
+        return;
+    m_latest = e;
+    const int frame = std::clamp(m_frame + int(std::min(elapsed, double(MaxTake)) + .5),
+        std::max(m_frame + 1, m_sampleFrame), last);
+    const auto delta = m_dragGizmo.dragTransform(m_handle, m_pressStage, e.stagePos, e.modifiers);
+    // Retain the press pose. A pause holds the most recent sample. Multiple
+    // events in the same frame update one key, including the release event.
+    for (int f = m_sampleFrame + 1; f < frame; ++f) {
+        if (!recordPose(f, m_lastDelta)) {
+            showMessage(tr("The parent transform cannot be inverted. Recording discarded."));
+            cancel();
+            return;
+        }
+    }
+    if (!recordPose(frame, delta)) {
+        showMessage(tr("The transform cannot be inverted. Recording discarded."));
+        cancel();
+        return;
+    }
+    if (frame == last)
+        m_holdTimer.stop();
+    m_moved |= !delta.isIdentity();
+    m_lastDelta = delta;
+    requestRepaint();
+}
+
 void TransformTool::move(const ToolEvent &e)
 {
     if (m_mode == Mode::Idle || !document())
         return;
+    if (m_preview) {
+        samplePerformance(e);
+        return;
+    }
     if (m_mode == Mode::Drag) {
         const QTransform d
             = m_dragGizmo.dragTransform(m_handle, m_pressStage, e.stagePos, e.modifiers);
@@ -312,6 +449,16 @@ void TransformTool::release(const ToolEvent &e)
         return;
     move(e);
     m_mode = Mode::Idle;
+    if (m_preview) {
+        m_holdTimer.stop();
+        auto scene = std::move(m_preview);
+        if (m_moved) {
+            const auto take = scene->findLayer(m_target)->transform;
+            document()->modifyTransform(m_target, tr("Record Performance"),
+                [take](LayerTransform &t) { t = take; });
+            document()->setCurrentFrame(m_sampleFrame);
+        }
+    }
     requestRepaint();
 }
 
@@ -329,6 +476,16 @@ void TransformTool::paintOverlay(QPainter &p, const CanvasView &view)
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
 
+    if (m_preview) {
+        m_dragGizmo.paint(p, s2v, m_lastDelta);
+        p.setPen(c.accent);
+        const bool atEnd = m_sampleFrame + 1 == m_preview->frameCount
+            || m_sampleFrame - m_frame + 1 == MaxTake;
+        p.drawText(QPointF(16, 24), atEnd ? tr("End of take. Release to save or Esc to discard.")
+            : tr("Recording frame %1 · Esc to discard").arg(m_sampleFrame + 1));
+        p.restore();
+        return;
+    }
     if (m_settings.showMotionPath) {
         const int count = document()->scene().frameCount;
         const LayerTransform &t = targetTransform();
@@ -383,6 +540,13 @@ QWidget *TransformTool::createOptionsWidget(QWidget *parent)
         },
         tr("Transform the scene camera instead of a layer."));
     f->addSection(tr("Animation"));
+    auto *record = f->addCheck(tr("Record performance"), m_settings.record,
+        [this](bool v) { armRecording(v); },
+        tr("Drag a layer or peg to record up to 600 frames. Esc discards the take."));
+    connect(this, &TransformTool::recordingChanged, record, [record](bool v) {
+        QSignalBlocker block(record);
+        record->setChecked(v);
+    });
     QCheckBox *animate = f->addCheck(
         tr("Animate mode"), document() ? document()->viewOptions().animateMode : true,
         [this](bool v) {
@@ -447,6 +611,15 @@ QWidget *TransformTool::createOptionsBar(QWidget *parent)
     animate->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     animate->setFixedWidth(88);
     h->addWidget(animate);
+    auto *record = new QToolButton(w);
+    record->setObjectName(QStringLiteral("recordPerformance"));
+    record->setText(tr("Record"));
+    record->setToolTip(tr("Record performance on a layer or peg. Release to save, Esc to discard."));
+    record->setCheckable(true);
+    record->setChecked(m_settings.record);
+    connect(record, &QToolButton::clicked, this, &TransformTool::armRecording);
+    connect(this, &TransformTool::recordingChanged, record, &QToolButton::setChecked);
+    h->addWidget(record);
     if (document()) {
         connect(document(), &Document::viewOptionsChanged, animate, [this, animate]() {
             QSignalBlocker b(animate);
