@@ -13,9 +13,16 @@ class DropperTool : public Tool {
     Q_OBJECT
 
 public:
+    enum class OnionSkinMode {
+        Off = 0,
+        Fallback = 1, // Sample onion skins when current frame has no artwork under cursor
+        Prefer = 2, // Sample active onion skins before current frame
+    };
+
     struct Settings {
         bool addNewSwatch = true;
         bool allLayers = true;
+        OnionSkinMode onionSkinMode = OnionSkinMode::Fallback;
     };
 
     struct Sample {
@@ -23,6 +30,9 @@ public:
         ColorId id = 0; // Non-zero: art colour (palette swatch)
         QColor color; // Always set when valid
         bool fromArt = false;
+        bool fromOnionSkin = false;
+        int onionFrame = -1; // Timeline frame when fromOnionSkin is true (-1 for adjacent cut)
+        QString onionDrawing;
     };
 
     QString id() const override { return QStringLiteral("dropper"); }
@@ -32,7 +42,8 @@ public:
     QKeySequence defaultShortcut() const override { return QKeySequence(QStringLiteral("Alt+D")); }
     QString description() const override
     {
-        return tr("Click to pick a colour from the drawing and make it the current colour.");
+        return tr("Click to pick a colour from the drawing (or onion skins; hold Shift to "
+                  "prefer onion skins) and make it the current colour.");
     }
 
     void press(const ToolEvent &e) override;
@@ -47,9 +58,12 @@ public:
     static Settings &settings();
 
     // What is under `stage` (no document change).
-    Sample sample(const QPointF &stage) const;
+    Sample sample(const QPointF &stage, bool preferOnionSkin = false) const;
+    // Samples only the active onion-skinned drawings under `stage`.
+    Sample sampleOnionSkin(const QPointF &stage) const;
     // Picks at `stage`: sets the current colour, adding a swatch when needed.
-    bool pick(const QPointF &stage);
+    bool pick(const QPointF &stage, bool preferOnionSkin = false);
+    bool pickFromOnionSkin(const QPointF &stage);
 
 private:
     bool apply(const Sample &s);
