@@ -5,6 +5,7 @@
 
 namespace wp::io {
 bool animatedWebpAvailable();
+bool writeStillWebp(QIODevice &file, const QImage &image);
 
 // Full-canvas source frames. Preserve every exposure and replace transparent pixels.
 class AnimatedImage {

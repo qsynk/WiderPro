@@ -57,10 +57,12 @@ public:
         const int maxFrame = std::max(1, scene.frameCount);
 
         if (frameOnly)
-            m_formats = { ExportFormat::SinglePng, ExportFormat::SingleJpeg };
+            m_formats = { ExportFormat::SinglePng, ExportFormat::SingleJpeg,
+                ExportFormat::SingleWebp, ExportFormat::SingleBmp };
         else
             m_formats = { ExportFormat::PngSequence, ExportFormat::SinglePng,
-                ExportFormat::SingleJpeg, ExportFormat::Gif, ExportFormat::SpriteSheet,
+                ExportFormat::SingleJpeg, ExportFormat::SingleWebp, ExportFormat::SingleBmp,
+                ExportFormat::Gif, ExportFormat::SpriteSheet,
                 ExportFormat::VideoMp4, ExportFormat::VideoMov, ExportFormat::VideoWebm,
                 ExportFormat::PngSequence16, ExportFormat::TiffSequence16,
                 ExportFormat::ExrSequence, ExportFormat::PsdSequence, ExportFormat::TgaSequence,
@@ -210,7 +212,7 @@ public:
         io::ExportSettings s;
         s.format = currentFormat();
         const int last = std::max(0, m_doc->scene().frameCount - 1);
-        switch (m_range->currentIndex()) {
+        switch (io::exportFormatIsSingle(s.format) ? 1 : m_range->currentIndex()) {
         case 0:
             s.from = 0;
             s.to = last;
@@ -277,9 +279,10 @@ public:
         }
         // Make sure the file name carries the right extension.
         const ExportFormat f = currentFormat();
-        if (f == ExportFormat::AnimatedWebp && !io::animatedWebpAvailable()) {
+        if ((f == ExportFormat::AnimatedWebp || f == ExportFormat::SingleWebp)
+            && !io::animatedWebpAvailable()) {
             QMessageBox::warning(this, windowTitle(),
-                tr("Animated WebP requires libwebp. Install the library or choose APNG."));
+                tr("WebP requires libwebp. Install the library or choose another format."));
             return;
         }
         QString path = m_path->text().trimmed();
@@ -380,7 +383,7 @@ private:
     void updateEnabled()
     {
         const ExportFormat f = currentFormat();
-        const bool single = f == ExportFormat::SinglePng || f == ExportFormat::SingleJpeg;
+        const bool single = io::exportFormatIsSingle(f);
         m_range->setEnabled(!single && !m_frameOnly);
         m_from->setEnabled(!single && !m_frameOnly && m_range->currentIndex() == 2);
         m_to->setEnabled(m_from->isEnabled());
@@ -521,6 +524,7 @@ void runExport(const AppContext &ctx, bool frameOnly)
     progress.setWindowTitle(QObject::tr("Export"));
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(0);
+    progress.setAutoReset(false);
     progress.setValue(0);
     QApplication::processEvents();
 

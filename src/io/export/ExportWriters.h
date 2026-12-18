@@ -34,8 +34,11 @@ enum class ExportFormat {
     CelSequence, // Numbered cels per layer (CelExport.h); `path` names the output folder
     Apng,
     AnimatedWebp,
+    SingleWebp,
+    SingleBmp,
 };
 
+bool exportFormatIsSingle(ExportFormat f);
 QString exportFormatName(ExportFormat f);
 QString exportFormatExtension(ExportFormat f); // Without dot
 bool exportFormatIsVideo(ExportFormat f);
