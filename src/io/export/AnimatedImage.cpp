@@ -3,7 +3,11 @@
 #include "io/package/ZipFile.h"
 
 #include <QBuffer>
+#ifdef WP_BUNDLED_WEBP
+#include <webp/encode.h>
+#else
 #include <QLibrary>
+#endif
 #include <QtEndian>
 
 #include <cmath>
@@ -17,6 +21,10 @@ namespace {
     struct WebP {
         using Encode = size_t (*)(const uchar *, int, int, int, uchar **);
         using Free = void (*)(void *);
+#ifdef WP_BUNDLED_WEBP
+        Encode encode = &WebPEncodeLosslessRGBA;
+        Free release = &WebPFree;
+#else
         QLibrary library;
         Encode encode = nullptr;
         Free release = nullptr;
@@ -36,6 +44,7 @@ namespace {
                 library.unload();
             }
         }
+#endif
     };
     const WebP &codec()
     {

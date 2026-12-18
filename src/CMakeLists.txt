@@ -17,6 +17,21 @@ target_include_directories(widerpro_core PUBLIC
     "${CMAKE_CURRENT_BINARY_DIR}"
 )
 target_link_libraries(widerpro_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Concurrent Qt6::Sql)
+if(WIDERPRO_BUNDLE_WEBP)
+    target_link_libraries(widerpro_core INTERFACE webp)
+    set_source_files_properties(io/export/AnimatedImage.cpp PROPERTIES
+        COMPILE_DEFINITIONS WP_BUNDLED_WEBP
+        INCLUDE_DIRECTORIES "${WP_WEBP_SOURCE_DIR}/src")
+    if(APPLE)
+        set(webp_notices "WiderPro.app/Contents/Resources/licenses/libwebp")
+    elseif(WIN32)
+        set(webp_notices "licenses/libwebp")
+    else()
+        set(webp_notices "share/licenses/WiderPro/libwebp")
+    endif()
+    install(FILES "${WP_WEBP_SOURCE_DIR}/COPYING" "${WP_WEBP_SOURCE_DIR}/PATENTS"
+        DESTINATION "${webp_notices}")
+endif()
 if(MSVC)
     target_compile_options(widerpro_core PUBLIC /W3 /permissive- /Zc:__cplusplus /utf-8)
 else()

@@ -31,6 +31,12 @@ qt_standard_project_setup()
 # Lets CI and packaging scripts read the version without parsing this file.
 file(WRITE "${CMAKE_BINARY_DIR}/version.txt" "${PROJECT_VERSION}")
 
+option(WIDERPRO_BUNDLE_WEBP "Build the pinned static WebP codec for distribution" ${WIDERPRO_DEPLOY})
+if(WIDERPRO_BUNDLE_WEBP)
+    enable_language(C)
+    add_subdirectory(cmake/webp EXCLUDE_FROM_ALL)
+endif()
+
 add_subdirectory(src)
 
 if(WIDERPRO_BUILD_TESTS)

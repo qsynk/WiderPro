@@ -53,6 +53,8 @@ private slots:
         s.path = dir.filePath(name);
         QString error;
         if (webp && !animatedWebpAvailable()) {
+            QVERIFY2(!qEnvironmentVariableIsSet("WP_REQUIRE_WEBP"),
+                "This package must include the lossless WebP encoder");
             QVERIFY(!exportScene(d.scene(), s, { }, &error));
             QVERIFY(error.contains("libwebp"));
             QVERIFY(!QFile::exists(s.path));

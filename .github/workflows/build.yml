@@ -98,7 +98,7 @@ jobs:
 
       - name: Configure
         run: |
-          args=(-S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$QT_DIR")
+          args=(-S . -B build -DWIDERPRO_BUNDLE_WEBP=ON -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$QT_DIR")
           case "$RUNNER_OS" in
             Windows) args+=(-A "${{ matrix.cmake_platform }}" -DWIDERPRO_DEPLOY=ON) ;;
             macOS)   args+=("-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
@@ -114,11 +114,25 @@ jobs:
         run: cmake --build build --config Release --parallel 4
 
       - name: Test
+        env:
+          WP_REQUIRE_WEBP: "1"
         run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Decode exported animations and parse the exposure sheet
+        if: matrix.id == 'linux-x64'
+        run: |
+          python -m pip install --only-binary=:all: Pillow
+          export WP_ANIMATION_DIR="$(mktemp -d)"
+          export WP_CSV_SAMPLE="$WP_ANIMATION_DIR/timesheet.csv"
+          ctest --test-dir build -R '^tst_(animated_images|timesheet_csv)$' --output-on-failure
+          python tests/check_animated_images.py "$WP_ANIMATION_DIR"
+          python tests/check_timesheet_csv.py "$WP_CSV_SAMPLE"
 
       - name: Package (Linux AppImage)
         if: runner.os == 'Linux'
-        run: scripts/package-linux.sh build "$QT_DIR" packages
+        run: |
+          scripts/package-linux.sh build "$QT_DIR" packages
+          test -s build/appimage/AppDir/usr/share/licenses/WiderPro/libwebp/COPYING
 
       - name: Package (Windows zip)
         if: runner.os == 'Windows'
@@ -126,6 +140,7 @@ jobs:
           # Qt's deploy step needs an absolute install path.
           cmake --install build --config Release --prefix "$(cygpath -m "$PWD/install/WiderPro")"
           echo "Package contents:"; find install/WiderPro -maxdepth 2 | sort
+          test -s install/WiderPro/licenses/libwebp/COPYING
           test -f install/WiderPro/Qt6Core.dll   # Qt DLLs must sit next to WiderPro.exe
           test -f install/WiderPro/plugins/sqldrivers/qsqlite.dll   # .clip import needs the SQLite driver
           mkdir -p packages
@@ -135,6 +150,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           cmake --install build --prefix "$PWD/install"
+          test -s install/WiderPro.app/Contents/Resources/licenses/libwebp/COPYING
           lipo -info install/WiderPro.app/Contents/MacOS/WiderPro
           test -n "$(find install/WiderPro.app -name 'libqsqlite*.dylib')"   # .clip import needs the SQLite driver
           # Ad-hoc signature: required for Apple Silicon. Real signing comes later.
