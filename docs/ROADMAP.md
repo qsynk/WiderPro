@@ -97,8 +97,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
 | Medium | 97 | 5 | 13 | 79 |
-| Low | 61 | 22 | 29 | 10 |
-| All | 205 | 27 | 46 | 132 |
+| Low | 61 | 20 | 29 | 12 |
+| All | 205 | 25 | 46 | 134 |
 
 ### High priority (47)
 
@@ -294,9 +294,9 @@ G199 remains deferred pending lesson content.
 | G79 | Item Bank and Sub View image list | CSP | 🔶 | Thumbnail browser exists for layer templates only; no image bank or Sub View. |
 | G80 | Companion mode (phone as remote) | CSP | ⬜ | Start from the document signals as the state source to mirror. |
 | G81 | Material asset store and sharing | CSP | 🔶 | Layer-template library exists; no material or image asset store or sharing. |
-| G85 | WebP and BMP export | CSP | ⬜ | Start from the export format list; Qt's image writer can save both. |
+| G85 | WebP and BMP export | CSP | ✅ | File → Export Current Frame as Image writes lossless WebP with optional transparency or opaque BMP on the scene background. Both support cancellation before committing the output. |
 | G86 | PDF and ibisPaint import | CSP | ⬜ | Start from raster import into layers, with the timesheet PDF writer as reference. |
-| G87 | Export presets and watermark | CSP | ⬜ | Start from the export dialog settings struct and the scene preset pattern. |
+| G87 | Export presets and watermark | CSP | ✅ | Save, load and delete named export presets. Flattened exports support a text watermark with five positions, three colours and adjustable opacity. Layered PSD and cel outputs keep their original artwork. |
 | G107 | Delete outside selection | CSP | 🔶 | Keep-inside cut works on one art layer only; no document-wide delete outside selection. |
 | G108 | Rotate or flip the whole document permanently | CSP | 🔶 | Flip and rotate commands exist for selections only; no whole-document transform. |
 | G109 | Move canvas to line up with light-table references | CSP | ⬜ | Start from the stage-to-view mapping and the view options. |

@@ -270,6 +270,18 @@ and 32,768 pixels per side. Select at most one megapixel at a time.
 
 ## Sharpening and export
 
+- In **File → Export Current Frame as Image**, choose **Single frame (lossless WebP)** to
+  keep transparency or **Single frame (BMP)** to flatten onto the scene background.
+  Both formats support up to 64 megapixels. WebP requires libwebp and
+  allows up to 16,383 pixels per side. BMP allows up to 32,768.
+- Enter a **Preset** name and click **Save** to reuse output settings.
+  Paths, frame ranges, background execution and studio checks stay specific
+  to the current export.
+- Under **Watermark**, enter text, choose a corner or the centre, then set
+  colour and opacity. Leave the text empty to disable it. Marks appear on
+  flattened output only. The source artwork, layered PSD and cel exports
+  stay unchanged.
+
 - On bitmap art, choose **Drawing → Bitmap Filters → Sharpen** for a small
   edge boost. **Unsharp Mask** also lets you set radius and threshold.
   Both preserve alpha and follow feathered selections.
