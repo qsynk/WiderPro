@@ -43,6 +43,8 @@ namespace {
             return QStringLiteral("layers/trace");
         case SubLayerDef::Role::Notes:
             return QStringLiteral("layers/notes");
+        case SubLayerDef::Role::ColorizeMask:
+            return QStringLiteral("layers/trace");
         case SubLayerDef::Role::Normal:
             break;
         }

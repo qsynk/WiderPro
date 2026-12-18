@@ -333,7 +333,8 @@ void drawCheckCel(QPainter &p, const Layer &layer, const Drawing &drawing,
         }
         Renderer::drawArt(p, drawing.art[size_t(i)], palettes, s);
         for (const SubLayerDef &def : layer.subLayers) {
-            if (int(def.anchor) != i || !def.visible || def.role == SubLayerDef::Role::Notes)
+            if (int(def.anchor) != i || !def.visible || def.role == SubLayerDef::Role::Notes
+                || def.role == SubLayerDef::Role::ColorizeMask)
                 continue;
             auto it = drawing.subArt.find(def.uid);
             if (it == drawing.subArt.end() || it->second.isEmpty())
@@ -647,6 +648,7 @@ void Renderer::drawCel(QPainter &p, const Layer &layer, const Drawing &drawing,
                 continue;
             if (output
                 && (def.role == SubLayerDef::Role::Notes
+                    || def.role == SubLayerDef::Role::ColorizeMask
                     || (def.role == SubLayerDef::Role::Rough && !includeRoughs)))
                 continue;
             auto it = drawing.subArt.find(def.uid);

@@ -518,7 +518,8 @@ static QString combineDown(Document &doc, Uid uid, const Progress &progress, boo
         for (const Layer *layer : job.sources) {
             for (const SubLayerDef &sub : layer->subLayers)
                 if (sub.locked || !sub.visible || sub.role == SubLayerDef::Role::Notes
-                    || sub.role == SubLayerDef::Role::Rough)
+                    || sub.role == SubLayerDef::Role::Rough
+                    || sub.role == SubLayerDef::Role::ColorizeMask)
                     return tr("Transfer requires visible, unlocked sub-layers included in output.");
         }
         if (std::none_of(upper->exposure.cbegin(), upper->exposure.cend(), [upper](const QString &n) {

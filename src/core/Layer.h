@@ -191,6 +191,7 @@ struct SubLayerDef {
         Rough, // Sketch; left out of final renders unless asked
         ColourTrace, // Colour separation lines (red = highlight, blue = shadow, green...)
         Notes, // Instructions/annotations; never rendered in output
+        ColorizeMask, // Colour key strokes that generate flats on Colour art; never rendered in output
     };
 
     Uid uid = 0;
