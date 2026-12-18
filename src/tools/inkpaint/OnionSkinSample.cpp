@@ -63,7 +63,7 @@ namespace {
         // Visible non-Notes sub-layers (front to back).
         for (int i = int(layer.subLayers.size()) - 1; i >= 0; --i) {
             const SubLayerDef &sub = layer.subLayers[i];
-            if (!sub.visible || sub.role == SubLayerDef::Role::Notes)
+            if (!sub.visible || sub.editorOnly())
                 continue;
             const auto it = d.subArt.find(sub.uid);
             if (it == d.subArt.end())

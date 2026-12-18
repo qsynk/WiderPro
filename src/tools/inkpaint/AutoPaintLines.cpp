@@ -204,7 +204,7 @@ namespace {
             }
             for (int i = int(layer.subLayers.size()) - 1; i >= 0; --i) {
                 const SubLayerDef &sub = layer.subLayers[i];
-                if (!sub.visible || sub.role == SubLayerDef::Role::Notes
+                if (!sub.visible || sub.editorOnly()
                     || sub.role == SubLayerDef::Role::Rough
                     || sub.role == SubLayerDef::Role::ColourTrace)
                     continue;
@@ -232,7 +232,7 @@ namespace {
             }
             for (int i = int(layer.subLayers.size()) - 1; i >= 0; --i) {
                 const SubLayerDef &sub = layer.subLayers[i];
-                if (!sub.visible || sub.role == SubLayerDef::Role::Notes
+                if (!sub.visible || sub.editorOnly()
                     || sub.role == SubLayerDef::Role::Rough
                     || sub.role == SubLayerDef::Role::ColourTrace)
                     continue;
@@ -312,7 +312,7 @@ namespace {
                 for (ArtLayer a : { ArtLayer::Underlay, ArtLayer::Colour, ArtLayer::Line, ArtLayer::Overlay })
                     paintArtFillsAndBitmaps(p, o.drawing->layer(a), true);
                 for (const SubLayerDef &sub : o.layer->subLayers) {
-                    if (!sub.visible || sub.role == SubLayerDef::Role::Notes
+                    if (!sub.visible || sub.editorOnly()
                         || sub.role == SubLayerDef::Role::Rough
                         || sub.role == SubLayerDef::Role::ColourTrace)
                         continue;
@@ -330,7 +330,7 @@ namespace {
                 paintArtFillsAndBitmaps(p, targetDrawing.layer(a), true);
             paintArtFillsAndBitmaps(p, targetDrawing.layer(ArtLayer::Line), false);
             for (const SubLayerDef &sub : targetLayer.subLayers) {
-                if (!sub.visible || sub.role == SubLayerDef::Role::Notes
+                if (!sub.visible || sub.editorOnly()
                     || sub.role == SubLayerDef::Role::Rough
                     || sub.role == SubLayerDef::Role::ColourTrace)
                     continue;
@@ -841,7 +841,7 @@ Result autoPaintLines(Document &doc, const Options &options)
 
         if (options.includeSubLayers) {
             for (const SubLayerDef &sub : layer->subLayers) {
-                if (!sub.visible || sub.locked || sub.role == SubLayerDef::Role::Notes
+                if (!sub.visible || sub.locked || sub.editorOnly()
                     || sub.role == SubLayerDef::Role::Rough)
                     continue;
                 auto it = copy.subArt.find(sub.uid);

@@ -710,7 +710,11 @@ QImage solveFlats(const QImage &lineImage, const QVector<uint16_t> &seedLabels,
     struct Node {
         uint32_t dist;
         int idx;
-        bool operator>(const Node &o) const { return dist > o.dist; }
+        // Keep tied boundaries identical across STL heap implementations.
+        bool operator>(const Node &o) const
+        {
+            return dist == o.dist ? idx > o.idx : dist > o.dist;
+        }
     };
 
     std::vector<uint32_t> dist(total, std::numeric_limits<uint32_t>::max());
@@ -884,7 +888,15 @@ QImage solveFlats(const QImage &lineImage, const QVector<uint16_t> &seedLabels,
     return out;
 }
 
-Result updateColorizeMask(Document &doc, const Options &options)
+struct PendingUpdate {
+    Uid layerUid = 0;
+    Drawing drawing;
+};
+
+// Stage all drawings before opening an undo macro. A failed conversion must
+// leave both the existing flats and the editable keys intact on every cel.
+static Result prepareFlats(Document &doc, const Options &options,
+    QVector<PendingUpdate> &updates, bool converting)
 {
     Result res;
     QString why;
@@ -897,11 +909,6 @@ Result updateColorizeMask(Document &doc, const Options &options)
     const Scene &scene = doc.scene();
     const SelectionMask *selPtr = doc.hasSelection() ? &doc.selection() : nullptr;
 
-    struct PendingUpdate {
-        Uid layerUid = 0;
-        Drawing drawing;
-    };
-    QVector<PendingUpdate> updates;
     bool sawAnySeeds = false;
     bool blockedByLockAlpha = false;
 
@@ -929,8 +936,10 @@ Result updateColorizeMask(Document &doc, const Options &options)
                 lineBounds = lineBounds.isEmpty() ? r : lineBounds.united(r);
         }
         const QRectF seedBounds = maskArt.bounds();
-        if (seedBounds.isEmpty())
-            continue;
+        if (seedBounds.isEmpty()) {
+            res.error = tr("Drawing %1 has no usable key bounds.").arg(td.drawingName);
+            return res;
+        }
 
         // Preserve existing Colour or Line bitmap scale for crisp alignment.
         double scale = 1.0;
@@ -964,7 +973,9 @@ Result updateColorizeMask(Document &doc, const Options &options)
         const double hd = maxPxY - minPxY;
         if (!(wd >= 2.0 && hd >= 2.0 && wd <= kMaxSide && hd <= kMaxSide)
             || qint64(wd) * qint64(hd) > kMaxPixels) {
-            continue;
+            res.error = tr("Drawing %1 exceeds the Colorize Mask limit of 4096 pixels per side.")
+                            .arg(td.drawingName);
+            return res;
         }
 
         const int W = int(wd);
@@ -975,8 +986,10 @@ Result updateColorizeMask(Document &doc, const Options &options)
 
         // Rasterize line barriers.
         QImage lineImg(W, H, QImage::Format_ARGB32_Premultiplied);
-        if (lineImg.isNull())
-            continue;
+        if (lineImg.isNull()) {
+            res.error = tr("Cannot allocate the Colorize Mask image.");
+            return res;
+        }
         lineImg.fill(Qt::transparent);
         {
             QPainter p(&lineImg);
@@ -988,19 +1001,27 @@ Result updateColorizeMask(Document &doc, const Options &options)
         // Rasterize Colorize Mask seeds.
         QVector<uint16_t> seedLabels;
         QVector<QColor> paletteColors;
-        if (!rasterizeKeySeeds(maskArt, scene.palettes, W, H, localToPx, seedLabels, paletteColors))
-            continue;
+        if (!rasterizeKeySeeds(maskArt, scene.palettes, W, H, localToPx, seedLabels, paletteColors)) {
+            res.error = tr("No usable keys in drawing %1. Check the line bounds.").arg(td.drawingName);
+            return res;
+        }
         sawAnySeeds = true;
 
         const QImage solved = solveFlats(lineImg, seedLabels, paletteColors, options);
-        if (solved.isNull())
-            continue;
+        if (solved.isNull()) {
+            res.error = tr("Colorize Mask could not solve drawing %1.").arg(td.drawingName);
+            return res;
+        }
 
         // Build final BitmapCanvas trimmed tightly to non-transparent pixels.
         BitmapCanvas nextBm;
         const QRect tight = tightOpaqueRect(solved);
         if (!tight.isEmpty()) {
             nextBm.image = solved.copy(tight);
+            if (nextBm.image.isNull()) {
+                res.error = tr("Cannot allocate the Colorize Mask result.");
+                return res;
+            }
             nextBm.origin = origin + QPointF(tight.topLeft()) * scale;
             nextBm.scale = scale;
         }
@@ -1056,11 +1077,17 @@ Result updateColorizeMask(Document &doc, const Options &options)
         res.regionsColoured += int(paletteColors.size());
     }
 
+    if (converting && blockedByLockAlpha) {
+        res.error = tr("Alpha lock prevented conversion. The editable mask was kept.");
+        return res;
+    }
     if (updates.isEmpty()) {
         if (blockedByLockAlpha)
             res.error = tr("Alpha lock prevented painting flats onto transparent areas.");
         else if (!sawAnySeeds)
             res.error = tr("No colour scribbles were found on the Colorize Mask.");
+        else if (converting)
+            return res; // Valid, already up to date.
         else if (doc.hasSelection())
             res.error = tr("The Colorize Mask produced no changes inside the current selection.");
         else
@@ -1068,6 +1095,15 @@ Result updateColorizeMask(Document &doc, const Options &options)
         return res;
     }
 
+    return res;
+}
+
+Result updateColorizeMask(Document &doc, const Options &options)
+{
+    QVector<PendingUpdate> updates;
+    Result res = prepareFlats(doc, options, updates, false);
+    if (!res.error.isEmpty() || updates.isEmpty())
+        return res;
     doc.beginMacro(tr("Update Colorize Mask"));
     for (const PendingUpdate &u : updates)
         doc.setDrawing(u.layerUid, u.drawing, tr("Update Colorize Mask"));
@@ -1112,8 +1148,17 @@ Result bakeAndRemoveMask(Document &doc, const Options &options)
     Options bakeOpts = options;
     bakeOpts.applyTo = fillops::ApplyTo::AllDrawings;
 
+    if (doc.hasSelection()) {
+        res.error = tr("Clear the selection before converting the entire Colorize Mask.");
+        return res;
+    }
+    QVector<PendingUpdate> updates;
+    const Result upd = prepareFlats(doc, bakeOpts, updates, true);
+    if (!upd.error.isEmpty())
+        return upd;
     doc.beginMacro(tr("Convert Colorize Mask to Colour Art"));
-    const Result upd = updateColorizeMask(doc, bakeOpts);
+    for (const auto &u : updates)
+        doc.setDrawing(u.layerUid, u.drawing, tr("Update Colorize Mask"));
     // Clean up subArt entries for this mask across all drawings of the layer.
     for (const QString &name : cur->drawingNames()) {
         const Drawing *d = cur->findDrawing(name);

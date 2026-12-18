@@ -401,6 +401,27 @@ private slots:
         doc.undoStack()->undo();
         QVERIFY(layer->drawingAt(0)->layer(ArtLayer::Colour).bitmap.isNull());
         QVERIFY(layer->drawingAt(4)->layer(ArtLayer::Colour).bitmap.isNull());
+
+        // A failed second cel must leave the first cel and all key strokes intact.
+        auto &line = layer->drawingAt(4)->layer(ArtLayer::Line).bitmap;
+        const auto small = line;
+        line.image = QImage(4100, 60, QImage::Format_ARGB32_Premultiplied);
+        line.image.fill(Qt::black);
+        const int before = doc.undoStack()->index();
+        const auto failure = bakeAndRemoveMask(doc, opts);
+        QVERIFY(!failure.applied);
+        QVERIFY(!failure.error.isEmpty());
+        QCOMPARE(doc.undoStack()->index(), before);
+        QCOMPARE(findMaskSubLayer(*layer), maskUid);
+        QVERIFY(layer->drawingAt(0)->layer(ArtLayer::Colour).bitmap.isNull());
+        QVERIFY(!layer->drawingAt(4)->subArt.at(maskUid).strokes.isEmpty());
+        line = small;
+        QVERIFY(bakeAndRemoveMask(doc, opts).applied);
+        QCOMPARE(doc.undoStack()->index(), before + 1);
+        QCOMPARE(findMaskSubLayer(*layer), Uid(0));
+        doc.undoStack()->undo();
+        QCOMPARE(findMaskSubLayer(*layer), maskUid);
+        QVERIFY(layer->drawingAt(0)->layer(ArtLayer::Colour).bitmap.isNull());
     }
 
     void selectionLockAndAlphaLockHandling()

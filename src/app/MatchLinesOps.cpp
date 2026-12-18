@@ -57,7 +57,7 @@ namespace {
             if (!includeSubLayers)
                 continue;
             for (const SubLayerDef &sub : source.subLayers) {
-                if (!sub.visible || sub.role == SubLayerDef::Role::Notes || sub.anchor != a)
+                if (!sub.visible || sub.editorOnly() || sub.anchor != a)
                     continue;
                 const auto it = d.subArt.find(sub.uid);
                 if (it != d.subArt.end() && !it->second.isEmpty())
@@ -612,6 +612,10 @@ Result mergeCorrectionLines(Document &doc, const Options &options)
         const SubLayerDef *sub = target->subLayer(options.targetSubLayer);
         if (!sub) {
             res.error = tr("The selected target sub-layer no longer exists.");
+            return res;
+        }
+        if (sub->editorOnly()) {
+            res.error = tr("Choose an artwork sub-layer for the merged lines.");
             return res;
         }
         if (sub->locked) {

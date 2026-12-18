@@ -96,6 +96,30 @@ private slots:
 
     void cleanup() { resetToolSettings(); }
 
+    void ignoreColorizeKeys()
+    {
+        Document doc;
+        doc.setSceneSettings(320, 240, 24, 3, Qt::white);
+        Layer *layer = doc.currentLayer();
+        QVERIFY(layer);
+        doc.clearCells(layer->uid, 0, 2);
+        const auto mask = doc.addSubLayer(layer->uid, "Keys",
+            SubLayerDef::Role::ColorizeMask, ArtLayer::Overlay, ArtMode::Bitmap);
+        QVERIFY(mask);
+        const auto name = doc.createDrawing(layer->uid, 0);
+        auto *drawing = layer->findDrawing(name);
+        QVERIFY(drawing);
+        const auto keys = makeBitmapRect(QRect(-5, -5, 10, 10), Qt::red);
+        drawing->subArt[mask].bitmap = keys;
+        doc.setCurrentFrame(1);
+        OnionSkinSettings s;
+        s.enabled = true;
+        doc.setOnionSkin(s);
+        QVERIFY(!onionskin::sampleFillColor(doc, {}, true, 1., true).valid);
+        drawing->layer(ArtLayer::Colour).bitmap = keys;
+        QVERIFY(onionskin::sampleFillColor(doc, {}).valid);
+    }
+
     void cycleWrapsRenderedAndSampledFrames()
     {
         Document doc;

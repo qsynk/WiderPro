@@ -203,6 +203,7 @@ struct SubLayerDef {
     bool locked = false;
     double opacity = 1.0;
 
+    bool editorOnly() const { return role == Role::Notes || role == Role::ColorizeMask; }
     static QString roleName(Role r);
 };
 
