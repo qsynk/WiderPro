@@ -16,6 +16,7 @@ enum class EffectPreset {
     FilmLook,
     Dream,
     Impact, // Motion blur + aberration, and camera shake
+    ZoneTexture,
 };
 
 QString effectPresetName(EffectPreset preset);

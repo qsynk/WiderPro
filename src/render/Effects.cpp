@@ -3,7 +3,10 @@
 
 #include <array>
 
+#include "core/BrushLibrary.h"
 #include "core/EffectParams.h"
+#include <QBitArray>
+#include <utility>
 #include "render/fx/FxUtil.h"
 
 #include <QCoreApplication>
@@ -323,6 +326,116 @@ namespace {
         const float fibreMask = std::clamp((fibres - 0.6f) * 4.0f, 0.0f, 1.0f);
         const float g = 0.6f * v + 0.3f * tooth + 0.05f + (tooth - 0.5f) * fibreMask * 0.5f;
         return std::clamp(g, 0.0f, 1.0f);
+    }
+
+    // Work in drawing coordinates relative to each connected colour island.
+    // A cel replacement can move one island without moving the layer or the
+    // other islands. No history is needed for seeking or out-of-order export.
+    void zoneTexture(QImage &img, const Params &p, const QTransform &localToPixel)
+    {
+        const QColor target = p.col("zoneColor", Qt::black);
+        const int tolerance = safeRound(p.num("tolerance", 12), 0, 255);
+        const double amount = std::clamp(p.num("amount", .15), 0., 1.);
+        const double scale = std::clamp(p.num("scale", 1.), .2, 8.);
+        const uint32_t seed = seedFrom(p.num("seed", 11));
+        bool ok = false;
+        const auto inverse = localToPixel.inverted(&ok);
+        if (!ok || !(amount > 0) || !std::isfinite(scale) || !target.isValid())
+            return;
+        const int mode = safeRound(p.num("grain", 0), 0, 2);
+        // Use the immutable built-ins, never the user's mutable brush library
+        // from a render thread.
+        static const auto grains = [] {
+            std::array<QImage, 3> tiles;
+            for (const auto &brush : builtinBrushPresets()) {
+                if (brush.id == "builtin.charcoal")
+                    tiles[1] = brush.texture.image;
+                if (brush.id == "builtin.oil")
+                    tiles[2] = brush.texture.image;
+            }
+            return tiles;
+        }();
+        const QImage &tile = grains[mode];
+        const int w = img.width(), h = img.height();
+        QBitArray pending(qsizetype(w) * h);
+        for (int y = 0; y < h; ++y) {
+            const auto *line = rowOf(img, y);
+            for (int x = 0; x < w; ++x) {
+                if (!qAlpha(line[x]))
+                    continue;
+                const auto c = qUnpremultiply(line[x]);
+                if (std::abs(qRed(c) - target.red()) <= tolerance
+                    && std::abs(qGreen(c) - target.green()) <= tolerance
+                    && std::abs(qBlue(c) - target.blue()) <= tolerance)
+                    pending.setBit(qsizetype(y) * w + x);
+            }
+        }
+
+        // Queue horizontal spans instead of a point per pixel on large flats.
+        struct Span {
+            int left, right, y;
+        };
+        QVector<Span> runs;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                if (!pending.testBit(qsizetype(y) * w + x))
+                    continue;
+                runs.clear();
+                QPointF sum;
+                double count = 0;
+                auto take = [&](int u, int v) {
+                    const qsizetype base = qsizetype(v) * w;
+                    int left = u, right = u;
+                    while (left && pending.testBit(base + left - 1))
+                        --left;
+                    while (right < w - 1 && pending.testBit(base + right + 1))
+                        ++right;
+                    for (int i = left; i <= right; ++i)
+                        pending.clearBit(base + i);
+                    const int n = right - left + 1;
+                    sum += QPointF((double(left) + right) * .5, v) * n;
+                    count += n;
+                    runs.append(Span { left, right, v });
+                    return right;
+                };
+                take(x, y);
+                for (qsizetype i = 0; i < runs.size(); ++i) {
+                    const Span r = runs[i];
+                    for (int v : { r.y - 1, r.y + 1 }) {
+                        if (v < 0 || v >= h)
+                            continue;
+                        for (int u = r.left; u <= r.right; ++u)
+                            if (pending.testBit(qsizetype(v) * w + u))
+                                u = take(u, v);
+                    }
+                }
+                const QPointF origin = inverse.map(sum / count);
+                for (const auto &r : std::as_const(runs)) {
+                    auto *line = rowOf(img, r.y);
+                    for (int u = r.left; u <= r.right; ++u) {
+                        QPointF pos = (inverse.map(QPointF(u, r.y)) - origin) / scale;
+                        if (!(std::abs(pos.x()) < 1.e8 && std::abs(pos.y()) < 1.e8))
+                            continue;
+                        double value;
+                        if (tile.isNull())
+                            value = paperAt(float(pos.x()), float(pos.y()), 1, seed);
+                        else {
+                            auto wrap = [](double v, int size) {
+                                return (int(std::floor(v)) % size + size) % size;
+                            };
+                            value = tile.constScanLine(wrap(pos.y() + seed,
+                                        tile.height()))[wrap(pos.x() + seed * 7., tile.width())]
+                                / 255.;
+                        }
+                        const auto c = line[u];
+                        const int a = qAlpha(c);
+                        const int delta = qRound((value - .5) * amount * a);
+                        auto tint = [&](int k) { return std::clamp(k + delta, 0, a); };
+                        line[u] = qRgba(tint(qRed(c)), tint(qGreen(c)), tint(qBlue(c)), a);
+                    }
+                }
+            }
+        }
     }
 
     void paperTexture(QImage &img, const Params &p, double ppu)
@@ -1016,7 +1129,10 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
         filmGrain(image, p, ppu, frame);
         break;
     case T::PaperTexture:
-        paperTexture(image, p, ppu);
+        if (p.flag("followZone", false))
+            zoneTexture(image, p, stageToPixel ? *stageToPixel : QTransform::fromScale(ppu, ppu));
+        else
+            paperTexture(image, p, ppu);
         break;
     case T::Vignette:
         vignette(image, p);

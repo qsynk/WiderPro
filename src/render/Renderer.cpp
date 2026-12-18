@@ -923,7 +923,12 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
             }
             continue;
         }
-        applyEffect(image, e, ppu, frame, &stageToPixel);
+        if (e.type == LayerEffect::Type::PaperTexture && e.params.value("followZone").toBool()) {
+            const auto localToPixel = owner.worldTransform(frame) * stageToPixel;
+            applyEffect(image, e, ppu, frame, &localToPixel);
+        } else {
+            applyEffect(image, e, ppu, frame, &stageToPixel);
+        }
     }
 }
 
