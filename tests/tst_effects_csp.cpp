@@ -169,6 +169,104 @@ class TestEffectsCsp : public QObject {
     Q_OBJECT
 
 private slots:
+    void liquidShapesBlend()
+    {
+        QImage src = solidImage(120, 80);
+        {
+            QPainter p(&src);
+            p.setPen(Qt::NoPen);
+            p.setBrush(Qt::red);
+            p.drawEllipse(QPointF(38, 40), 20., 20.);
+            p.setBrush(Qt::blue);
+            p.drawEllipse(QPointF(82, 40), 20., 20.);
+        }
+        auto effect = LayerEffect::create(LayerEffect::Type::LiquidShapes);
+        QVERIFY(!effectChangesOverTime(effect));
+        auto apply = [&](double scale = 1.) {
+            auto result = src;
+            Renderer::applyEffect(result, effect, scale, 0);
+            return result;
+        };
+        const auto joined = apply();
+        QCOMPARE(alphaAt(src, 60, 40), 0);
+        const auto bridge = joined.pixelColor(60, 40);
+        QVERIFY(bridge.alpha() > 220);
+        QVERIFY(bridge.red() > 60 && bridge.blue() > 60);
+        QCOMPARE(bridge.green(), 0);
+        QCOMPARE(alphaAt(joined, 60, 10), 0);
+        QCOMPARE(apply(), joined);
+        effect.params["threshold"] = .85;
+        QCOMPARE(alphaAt(apply(), 60, 40), 0);
+        effect.params["threshold"] = .38;
+        effect.params["softness"] = 0.;
+        const auto hard = apply();
+        effect.params["softness"] = .5;
+        const auto soft = apply();
+        QVERIFY(soft != hard);
+        for (int y = 0; y < soft.height(); ++y) {
+            for (int x = 0; x < soft.width(); ++x) {
+                const QRgb c = soft.pixel(x, y);
+                QVERIFY(qRed(c) <= qAlpha(c) && qGreen(c) <= qAlpha(c) && qBlue(c) <= qAlpha(c));
+                QVERIFY(alphaAt(hard, x, y) == 0 || alphaAt(hard, x, y) == 255);
+            }
+        }
+        effect.params["radius"] = 0.;
+        QCOMPARE(apply(), src);
+    }
+
+    void liquidShapesAnimatedGroup()
+    {
+        Document doc;
+        smallCamera(doc);
+        auto *group = doc.addLayer(LayerType::Group);
+        const auto uid = group->uid;
+        auto *left = solidLayer(doc, { -42, -20, 40, 40 }, Qt::red, uid);
+        auto *right = solidLayer(doc, { 2, -20, 40, 40 }, Qt::blue, uid);
+        right->transform.channel(Channel::PosX).setKey(0, 0.);
+        right->transform.channel(Channel::PosX).setKey(4, 30.);
+        doc.setCurrentLayer(uid);
+        doc.undoStack()->clear();
+        const auto original = frame(doc);
+        QCOMPARE(at(original, 0, 0).alpha(), 0);
+        for (const auto &cmd : CommandRegistry::commands())
+            if (cmd.id == "layer.effectLiquidShapes")
+                cmd.run(AppContext { &doc });
+        QCOMPARE(doc.undoStack()->count(), 1);
+        const auto joined = frame(doc);
+        QVERIFY(at(joined, 0, 0).alpha() > 220);
+        QCOMPARE(at(frame(doc, 4), 15, 0).alpha(), 0);
+        QVERIFY(alphaAt(Renderer::renderFrame(doc.scene(), 0, 2., true), 200, 100) > 220);
+        doc.undoStack()->undo();
+        QCOMPARE(frame(doc), original);
+        doc.undoStack()->redo();
+        QCOMPARE(frame(doc), joined);
+        const auto copy = io::sceneFromJson(io::sceneToJson(doc.scene()));
+        QVERIFY(copy && copy->findLayer(uid));
+        QCOMPARE(copy->findLayer(uid)->effects.first().type, LayerEffect::Type::LiquidShapes);
+        QCOMPARE(Renderer::renderFrame(*copy, 0, 1., true).convertToFormat(QImage::Format_ARGB32),
+            joined);
+        group->effects.first().enabled = false;
+        QCOMPARE(frame(doc), original);
+        QCOMPARE(left->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image.size(), QSize(40, 40));
+    }
+
+    void liquidShapesVectorArt()
+    {
+        Document doc;
+        smallCamera(doc);
+        auto *l = vectorLayer(doc, swatch(doc, 1), swatch(doc, 1));
+        auto &art = l->drawingAt(0)->layer(ArtLayer::Colour);
+        auto other = art.fills.first();
+        other.uid = newUid();
+        other.path.translate(64, 0);
+        art.fills.push_back(other);
+        QCOMPARE(at(frame(doc), -18, -20).alpha(), 0);
+        l->effects.append(LayerEffect::create(LayerEffect::Type::LiquidShapes));
+        QVERIFY(at(frame(doc), -18, -20).alpha() > 220);
+        QCOMPARE(art.fills.size(), 2);
+        QVERIFY(art.bitmap.isNull());
+    }
+
     // The Effects panel's "Add effect" menu offers every effect type.
     void addEffectMenuListsEveryEffect()
     {

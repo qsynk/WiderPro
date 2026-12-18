@@ -245,7 +245,7 @@ EffectsPanel::EffectsPanel(const AppContext &ctx, QWidget *parent)
     using T = LayerEffect::Type;
     const Group groups[] = {
         { QT_TR_NOOP("Blur && Glow"),
-            { T::Blur, T::MotionBlur, T::RadialBlur, T::SpinBlur, T::Glow, T::Diffusion,
+            { T::LiquidShapes, T::Blur, T::MotionBlur, T::RadialBlur, T::SpinBlur, T::Glow, T::Diffusion,
                 T::Bloom } },
         { QT_TR_NOOP("Colour"),
             { T::ToneCurve, T::Levels, T::ColorBalance, T::ColorAdjust, T::ColorGrade,

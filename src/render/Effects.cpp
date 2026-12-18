@@ -173,6 +173,50 @@ namespace {
         return std::lround(radiusPx / 3.0) < 1;
     }
 
+    // Nearby silhouettes share a density field. Blur premultiplied colour
+    // alongside alpha so a bridge carries the colours of both neighbours.
+    void liquidShapes(QImage &img, const Params &p, double ppu)
+    {
+        auto bounded = [&](const char *key, double fallback, double lo, double hi) {
+            const double value = p.num(key, fallback);
+            return std::isfinite(value) ? std::clamp(value, lo, hi) : fallback;
+        };
+        const double radius = std::min(1200., bounded("radius", 16., 0., 400.) * ppu);
+        if (blurIsNoop(radius))
+            return;
+        const double threshold = bounded("threshold", .38, .05, .95);
+        const double softness = bounded("softness", .08, 0., 1.);
+        const double low = std::max(0., threshold - softness * .5);
+        const double high = std::min(1., threshold + softness * .5);
+        // Map density to coverage once per possible input alpha, including
+        // the hard edge setting. Zero coverage must stay transparent.
+        std::array<int, 256> coverage {};
+        for (int a = 1; a < 256; ++a) {
+            const double density = a / 255.;
+            const double t = high > low ? std::clamp((density - low) / (high - low), 0., 1.)
+                                        : double(density >= threshold);
+            coverage[a] = qRound(255. * t * t * (3. - 2. * t));
+        }
+        blur(img, radius);
+        parallelRows(img.height(), [&](int first, int end) {
+            for (int y = first; y < end; ++y) {
+                auto *line = rowOf(img, y);
+                for (int x = 0; x < img.width(); ++x) {
+                    const auto c = line[x];
+                    const int a = qAlpha(c), out = coverage[a];
+                    if (out == a)
+                        continue;
+                    if (!out) {
+                        line[x] = 0;
+                        continue;
+                    }
+                    auto rescale = [=](int v) { return (v * out + a / 2) / a; };
+                    line[x] = qRgba(rescale(qRed(c)), rescale(qGreen(c)), rescale(qBlue(c)), out);
+                }
+            }
+        });
+    }
+
     void diffusion(QImage &img, const Params &p, double ppu)
     {
         const double radius = p.num("radius", 18) * ppu;
@@ -1062,6 +1106,7 @@ bool effectChangesOverTime(const LayerEffect &effect)
     case T::MotionBlur:
     case T::ColorGrade:
     case T::Outline:
+    case T::LiquidShapes:
     case T::GradientMap:
     case T::Binarization:
     case T::InvertColours:
@@ -1096,6 +1141,7 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
     case T::MotionBlur:
     case T::ColorGrade:
     case T::Outline:
+    case T::LiquidShapes:
     case T::GradientMap:
     case T::Binarization:
     case T::InvertColours:
@@ -1151,6 +1197,9 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
         break;
     case T::ColorGrade:
         colorGrade(image, p);
+        break;
+    case T::LiquidShapes:
+        liquidShapes(image, p, ppu);
         break;
     case T::Outline:
         outline(image, p, ppu);

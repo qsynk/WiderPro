@@ -14,6 +14,7 @@
 #include "tools/ToolManager.h"
 #include "tools/inkpaint/FillOps.h"
 #include "tools/select/TransformTool.h"
+#include "tools/shapes/ShapeTool.h"
 
 #include <QApplication>
 #include <QDateTime>
@@ -481,14 +482,21 @@ static const TransformTool *performing(Tool *tool)
     return transform && transform->performancePreview() ? transform : nullptr;
 }
 
+static const Scene *toolPreview(Tool *tool)
+{
+    if (const auto *take = performing(tool))
+        return take->performancePreview();
+    const auto *shape = qobject_cast<DragShapeTool *>(tool);
+    return shape ? shape->liquidPreview() : nullptr;
+}
+
 std::function<bool(const Layer &)> CanvasView::soloFilter() const
 {
     const Uid soloUid = m_doc->viewOptions().soloLayer;
     if (!soloUid)
         return {};
-    const auto *take = performing(tool());
-    const auto &scene = take ? *take->performancePreview()
-                             : (m_blendPreview ? *m_blendPreview : m_doc->scene());
+    const auto *preview = toolPreview(tool());
+    const auto &scene = preview ? *preview : (m_blendPreview ? *m_blendPreview : m_doc->scene());
     const Layer *solo = scene.findLayer(soloUid);
     if (!solo)
         return {};
@@ -502,8 +510,8 @@ QImage CanvasView::renderDirect() const
     img.setDevicePixelRatio(dpr);
     img.fill(Theme::colors().pasteboard);
     const auto *take = performing(tool());
-    const Scene &scene = take ? *take->performancePreview()
-                              : (m_blendPreview ? *m_blendPreview : m_doc->scene());
+    const auto *preview = toolPreview(tool());
+    const Scene &scene = preview ? *preview : (m_blendPreview ? *m_blendPreview : m_doc->scene());
     const int frame = take ? take->performanceFrame() : m_doc->currentFrame();
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -844,7 +852,7 @@ void CanvasView::paintGrid(QPainter &p)
 
 void CanvasView::paintEvent(QPaintEvent *)
 {
-    const bool overridden = performing(tool()) || m_blendPreview || m_overrideLayer != 0
+    const bool overridden = toolPreview(tool()) || m_blendPreview || m_overrideLayer != 0
         || pinnedCel(tool()).layer != 0;
     if (overridden) {
         const QImage shown = renderDirect();
@@ -1505,7 +1513,7 @@ void CanvasView::leaveEvent(QEvent *event)
 
 void CanvasView::focusOutEvent(QFocusEvent *event)
 {
-    if (performing(tool()))
+    if (toolPreview(tool()))
         cancelGesture();
     if (m_holdFlipActive) {
         m_holdFlipActive = false;

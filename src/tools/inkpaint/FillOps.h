@@ -61,6 +61,7 @@ QVector<TargetInfo> rangeTargets(
 QVector<TargetInfo> followingTargets(Document &doc, int count, QString *why = nullptr);
 
 // A copy of the scene that can be read on a worker thread while the user keeps editing.
+std::unique_ptr<Scene> copyScene(const Scene &scene);
 std::shared_ptr<Scene> snapshotScene(const Scene &scene);
 // Gives every fill path of the drawing its own data (safe to read on a worker
 // while the GUI thread paints the live scene).

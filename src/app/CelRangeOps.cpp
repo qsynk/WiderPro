@@ -34,6 +34,7 @@ namespace {
         auto num = [&](const char *k) { return std::abs(e.params.value(QLatin1String(k)).toDouble()); };
         using T = LayerEffect::Type;
         switch (e.type) {
+        case T::LiquidShapes:
         case T::Blur:
         case T::Diffusion:
             return num("radius");

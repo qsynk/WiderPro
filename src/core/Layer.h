@@ -145,6 +145,7 @@ struct LayerEffect {
         Binarization,
         InvertColours,
         VolumeLight = 25, // Stage-space point light over alpha or luminance relief
+        LiquidShapes = 26, // Soft union of nearby silhouettes
     };
     Type type = Type::Blur;
     bool enabled = true;

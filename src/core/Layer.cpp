@@ -196,6 +196,8 @@ QString LayerEffect::typeName(Type t)
         return QCoreApplication::translate("wp", "Gradient Map");
     case Type::Binarization:
         return QCoreApplication::translate("wp", "Binarization");
+    case Type::LiquidShapes:
+        return QCoreApplication::translate("wp", "Liquid Shapes");
     case Type::VolumeLight:
         return QCoreApplication::translate("wp", "Volume Light");
     case Type::InvertColours:
@@ -281,6 +283,9 @@ LayerEffect LayerEffect::create(Type t)
         break;
     case Type::Binarization:
         e.params = { { "threshold", 128 } };
+        break;
+    case Type::LiquidShapes:
+        e.params = { { "radius", 16.0 }, { "threshold", .38 }, { "softness", .08 } };
         break;
     case Type::VolumeLight:
         e.params = { { "volume", 0 }, { "radius", 24.0 }, { "depth", 32.0 },
@@ -724,7 +729,7 @@ namespace {
 QVector<LayerEffect::Type> LayerEffect::allTypes()
 {
     QVector<Type> out;
-    for (int i = 0; i <= int(Type::VolumeLight); ++i)
+    for (int i = 0; i <= int(Type::LiquidShapes); ++i)
         out << Type(i);
     return out;
 }
@@ -783,6 +788,10 @@ QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
         return { col("shadow", "Shadows"), col("highlight", "Highlights") };
     case Type::Binarization:
         return { num("threshold", "Threshold", 0, 255, 0) };
+    case Type::LiquidShapes:
+        return { num("radius", "Blend radius (px)", 0, 400, 1),
+            num("threshold", "Threshold", .05, .95, 2),
+            num("softness", "Edge softness", 0, 1, 2) };
     case Type::VolumeLight:
         return { choice("volume", "Height from", { trp("Alpha"), trp("Luminance") }),
             num("radius", "Roundness (px)", 0, 400, 1), num("depth", "Relief height", 0, 1000, 1),

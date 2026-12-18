@@ -1,5 +1,6 @@
 #include "TestSupport.h"
 #include "core/Document.h"
+#include "render/Renderer.h"
 #include "tools/inkpaint/CloseGapTool.h"
 #include "tools/inkpaint/DropperTool.h"
 #include "tools/inkpaint/PaintTool.h"
@@ -75,6 +76,40 @@ private slots:
     {
         delete doc;
         doc = nullptr;
+    }
+
+    void liveLiquidDrag()
+    {
+        doc->setSceneSettings(160, 100, 24, 8, Qt::transparent);
+        auto *l = doc->currentLayer();
+        l->effects.push_back(LayerEffect::create(LayerEffect::Type::LiquidShapes));
+        ShapeTool::settings().autoFill = true;
+        ShapeTool::settings().style = 1;
+        square(-42, -20, -2, 20);
+        doc->undoStack()->clear();
+        auto render = [](const Scene &s) { return Renderer::renderFrame(s, 0, 1., true); };
+        const auto original = render(doc->scene());
+        RectangleTool r;
+        ctx(r);
+        r.press(ev(42, -20));
+        r.move(ev(20, 20));
+        QVERIFY(r.liquidPreview());
+        QCOMPARE(qAlpha(render(*r.liquidPreview()).pixel(80, 50)), 0);
+        r.move(ev(2, 20));
+        QVERIFY(r.liquidPreview());
+        const auto preview = render(*r.liquidPreview());
+        QVERIFY(qAlpha(preview.pixel(80, 50)) > 220);
+        QCOMPARE(render(doc->scene()), original);
+        QCOMPARE(doc->undoStack()->count(), 0);
+        r.cancel();
+        QVERIFY(!r.liquidPreview());
+        QCOMPARE(render(doc->scene()), original);
+        drag(r, { 42, -20 }, { 2, 20 });
+        QVERIFY(!r.liquidPreview());
+        QCOMPARE(render(doc->scene()), preview);
+        QCOMPARE(fills(), 2);
+        doc->undoStack()->undo();
+        QCOMPARE(render(doc->scene()), original);
     }
 
     void rectangleFlags()

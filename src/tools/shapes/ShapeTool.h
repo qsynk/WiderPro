@@ -5,7 +5,11 @@
 
 #include <QVector>
 
+#include <memory>
+
 namespace wp {
+
+class Scene;
 
 struct ShapeSettings {
     double width = 3.0; // Stage units
@@ -42,6 +46,7 @@ public:
     bool commitShape(const ShapeGeometry &shape);
 
 protected:
+    bool drawShape(Document *doc, const ShapeGeometry &shape);
     virtual bool supportsFill() const { return true; }
     // Paints a preview of the shape and a readout label (view coordinates).
     void paintShapePreview(QPainter &p, const CanvasView &view, const ShapeGeometry &shape,
@@ -63,6 +68,7 @@ public:
     bool keyPress(QKeyEvent *e) override;
     bool wantsKey(const QKeyEvent *e) const override;
 
+    const Scene *liquidPreview() const;
     // The geometry for a drag from `a` to `b` (stage). Public for tests.
     virtual ShapeGeometry build(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const
         = 0;
@@ -71,6 +77,8 @@ protected:
     virtual QString readout(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const = 0;
 
 private:
+    std::unique_ptr<Document> m_preview;
+    bool m_previewReady = false;
     bool m_active = false;
     QPointF m_start, m_end;
     Qt::KeyboardModifiers m_mods;

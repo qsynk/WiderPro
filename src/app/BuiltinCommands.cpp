@@ -643,6 +643,11 @@ WP_REGISTER_COMMAND(
     { "layer.effectTint", QT_TRANSLATE_NOOP("wp::Commands", "Tint"), "Layer/Add Effect", 504, {},
         [](const AppContext &c) { addEffect(c, wp::LayerEffect::Type::Tint); } })
 
+WP_REGISTER_COMMAND({ "layer.effectLiquidShapes", QT_TRANSLATE_NOOP("wp::Commands", "Liquid Shapes"),
+    "Layer/Add Effect", 505, {}, [](const AppContext &c) {
+        addEffect(c, wp::LayerEffect::Type::LiquidShapes);
+    } })
+
 // ---- Help -------------------------------------------------------------------
 WP_REGISTER_COMMAND({ "help.about", QT_TRANSLATE_NOOP("wp::Commands", "&About WiderPro"), "Help",
     900, {}, [](const AppContext &c) {

@@ -6,6 +6,7 @@
 #include "tools/ToolRegistry.h"
 #include "tools/drawing/BarSupport.h"
 #include "tools/inkpaint/PaintOps.h"
+#include "tools/inkpaint/FillOps.h"
 #include "widgets/OptionsForm.h"
 
 #include <QFontMetricsF>
@@ -92,7 +93,11 @@ QPointF ShapeTool::snapped(const QPointF &stage) const
 
 bool ShapeTool::commitShape(const ShapeGeometry &shape)
 {
-    Document *doc = document();
+    return drawShape(document(), shape);
+}
+
+bool ShapeTool::drawShape(Document *doc, const ShapeGeometry &shape)
+{
     if (!doc || shape.points.size() < 2)
         return false;
     DrawingEdit edit(doc);
@@ -294,10 +299,39 @@ void ShapeTool::loadSettings(QSettings &s)
 
 // --- DragShapeTool -------------------------------------------------------------
 
+const Scene *DragShapeTool::liquidPreview() const
+{
+    return m_previewReady && m_preview ? &m_preview->scene() : nullptr;
+}
+
 void DragShapeTool::press(const ToolEvent &e)
 {
     if (e.button != Qt::LeftButton)
         return;
+    cancel();
+    auto *doc = document();
+    // Use the real drawing path on a private copy. A folder effect must see
+    // the other children too, including shapes on separately animated layers.
+    if (doc && !doc->editingMask() && doc->canEditCurrentLayer()) {
+        for (auto *l = doc->currentLayer(); l; l = l->parent) {
+            if (!std::any_of(l->effects.cbegin(), l->effects.cend(), [](const LayerEffect &fx) {
+                    return fx.enabled && fx.type == LayerEffect::Type::LiquidShapes;
+                }))
+                continue;
+            m_preview = std::make_unique<Document>();
+            m_preview->resetScene(fillops::copyScene(doc->scene()));
+            m_preview->setCurrentFrame(doc->currentFrame());
+            m_preview->setCurrentLayer(doc->currentLayerUid());
+            m_preview->setCurrentArtLayer(doc->currentArtLayer());
+            m_preview->setCurrentSubLayer(doc->currentSubLayer());
+            m_preview->setCurrentColor(doc->currentColor());
+            m_preview->setViewOptions(doc->viewOptions());
+            if (doc->hasSelection())
+                m_preview->setSelection(doc->selection(), {});
+            m_preview->undoStack()->clear();
+            break;
+        }
+    }
     m_active = true;
     m_start = m_end = snapped(e.stagePos);
     m_mods = e.modifiers;
@@ -310,6 +344,11 @@ void DragShapeTool::move(const ToolEvent &e)
         return;
     m_end = snapped(e.stagePos);
     m_mods = e.modifiers;
+    if (m_preview) {
+        m_preview->undoStack()->setIndex(0);
+        m_previewReady = QLineF(m_start, m_end).length() * viewScale() >= 2.
+            && drawShape(m_preview.get(), build(m_start, m_end, m_mods));
+    }
     requestRepaint();
 }
 
@@ -317,6 +356,8 @@ void DragShapeTool::release(const ToolEvent &e)
 {
     if (!m_active)
         return;
+    m_preview.reset();
+    m_previewReady = false;
     m_active = false;
     m_end = snapped(e.stagePos);
     m_mods = e.modifiers;
@@ -328,6 +369,8 @@ void DragShapeTool::release(const ToolEvent &e)
 
 void DragShapeTool::cancel()
 {
+    m_preview.reset();
+    m_previewReady = false;
     if (m_active) {
         m_active = false;
         requestRepaint();
@@ -350,7 +393,7 @@ bool DragShapeTool::keyPress(QKeyEvent *e)
 
 void DragShapeTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
-    if (!m_active)
+    if (!m_active || liquidPreview())
         return;
     paintShapePreview(
         p, view, build(m_start, m_end, m_mods), m_end, readout(m_start, m_end, m_mods));

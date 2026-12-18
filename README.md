@@ -31,6 +31,23 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
   at this frame**. The path preview commits on release. Hidden and locked
   layers are skipped. Edits to a held drawing affect all its exposures.
 
+### Liquid Shapes
+
+Choose **Layer → Add Effect → Liquid Shapes** on a drawing layer or folder.
+Try two filled ellipses about 40 pixels across with a 4-pixel gap between them.
+Enable **Auto fill** in the Ellipse tool. As you drag the second ellipse,
+a bridge blends the two colours. Press Escape to cancel the drag.
+
+- **Blend radius** controls how far nearby shapes influence each other.
+- Lower **Threshold** to join shapes across a wider gap. Raise it to separate
+  them. Very thin or translucent marks can disappear at high thresholds.
+- **Edge softness** controls the transition to transparency.
+
+For animation, put each shape on its own layer, apply the effect to their
+parent folder and animate the children. Keep opaque backgrounds outside the
+folder. The effect uses the rendered alpha of the entire layer or folder.
+Disable it to see the original editable shapes.
+
 ## Timing and reviewing animation
 
 ### Record a performance

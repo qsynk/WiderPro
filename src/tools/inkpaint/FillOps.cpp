@@ -378,7 +378,12 @@ void detachDrawingPaths(Drawing &d)
 
 std::shared_ptr<Scene> snapshotScene(const Scene &scene)
 {
-    auto c = std::make_shared<Scene>();
+    return copyScene(scene);
+}
+
+std::unique_ptr<Scene> copyScene(const Scene &scene)
+{
+    auto c = std::make_unique<Scene>();
     c->name = scene.name;
     c->width = scene.width;
     c->height = scene.height;
