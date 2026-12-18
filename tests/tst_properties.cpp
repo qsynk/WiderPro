@@ -179,9 +179,15 @@ private slots:
         QVERIFY(cb && !cb->isChecked());
         cb->setChecked(true); // Widget drives the document
         QVERIFY(doc.onionSkin().allLayers);
+        auto *cycle = panel.findChild<QCheckBox *>(QStringLiteral("onionCycle"));
+        QVERIFY(cycle && !cycle->isChecked());
+        cycle->click();
+        QVERIFY(doc.onionSkin().cycle);
         OnionSkinSettings s = doc.onionSkin();
         s.byDrawings = false;
+        s.cycle = false;
         doc.setOnionSkin(s);
+        QVERIFY(!cycle->isChecked());
         QCOMPARE(panel.findChild<QComboBox *>(QStringLiteral("onionCount"))->currentIndex(), 1);
     }
 
