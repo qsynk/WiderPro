@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 12 | 12 | 74 |
+| Medium | 98 | 10 | 12 | 76 |
 | Low | 61 | 26 | 29 | 6 |
-| All | 206 | 38 | 45 | 123 |
+| All | 206 | 36 | 45 | 125 |
 
 ### High priority (47)
 
@@ -235,8 +235,8 @@ files (G7). G75 and G199 remain deferred.
 | G161 | Greyscale value-check view on a second view | Krita | ✅ | Navigator has an independent greyscale value check with Rec. 709 weights. It refreshes during playback and leaves canvas colour, alpha and exports intact. |
 | G162 | Incremental save (one key saves _001, _002) | Krita | ✅ | Save Incremental (Ctrl+Alt+S) skips existing numbers and switches to the new project after a successful save. |
 | G163 | Save guide sets to a file and reuse them in other cuts | Krita | ✅ | Guide sets export to a JSON file and import into any cut. |
-| G164 | Guides limited to an area of the canvas | Krita | ⬜ | Start from the guide struct and its export, plus a clip rectangle. |
-| G165 | Colorize mask (flats from colour scribbles on rough bitmap lines) | Krita | ⬜ | Start from bitmap fill and line painting, with the flood-fill region finder. |
+| G164 | Guides limited to an area of the canvas | Krita | ✅ | Guides → Limit to rectangle uses selection bounds or a camera-sized area. Edit stage position and size. The overlay and snapping respect the rectangle. Symmetry uses the stroke start. Saved in projects and guide presets. |
+| G165 | Colorize mask (flats from colour scribbles on rough bitmap lines) | Krita | ✅ | Colorize Mask keeps editable colour and transparent keys on a sub-layer. Update generates bitmap flats from rough lines or scanned art. Conversion validates all drawings before removing the mask. Synchronous, up to 4096 pixels per side and 16 MP. |
 | G166 | Filter mask (an effect painted onto part of a layer, still editable) | Krita | ⬜ | Start from the layer effect model and the effects pass, adding a mask image. |
 | G167 | Colour harmony modes and gamut masks on the wheel | Procreate, Krita | ✅ | The dock offers seven harmony modes, Add Set and rotatable gamut masks. The inline editor also edits gradient stops. |
 | G168 | Fill options: stop at darkest pixels, fill all similar colours, set the threshold by dragging | Krita 5.2, Procreate | 🔶 | Bitmap fill has a tolerance slider and contiguous fill; no stop-at-darkest or fill-similar option. |

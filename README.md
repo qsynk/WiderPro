@@ -136,6 +136,29 @@ For Japanese text, enable **Vertical (right to left)** and use Enter to start a 
   Curves** follows a translated copy through the start point. **Multiple
   Curves** and **Radial Curves** keep the stroke on the nearest displayed copy.
 
+## Colouring rough drawings
+
+Choose **Drawing → Colorize Mask → Add / Edit Colorize Mask**. Draw colour
+keys inside the regions you want to fill. Hold Shift for transparent areas
+or Alt to erase a key. **Update Colorize Mask** generates bitmap flats on
+Colour art. It replaces existing colour paint in the affected area, so
+use a selection to limit changes. The key strokes stay editable and are
+excluded from exports. Update again after changing a palette swatch.
+
+To finish the entire layer, clear the selection and choose **Convert
+Colorize Mask to Colour Art**. This updates all drawings and removes the
+keys in one undo step. An oversized drawing stops conversion and preserves
+the mask. The solver runs on the UI thread and supports up to 4096 pixels
+per side. Gradient swatches use a single representative colour.
+
+## Limiting a guide
+
+Select a guide in **Guides** and enable **Limit to rectangle**. The initial
+area uses the selection bounds or the camera rectangle. Adjust X, Y, width
+and height in stage coordinates. Start and drag inside to snap. Symmetry
+mirrors the whole stroke if it starts inside the area. The rectangle is
+saved with the project and exported guide presets.
+
 ## Selecting and reshaping artwork
 
 - Press **Q** for Quick Mask. Paint the red selection with the Selection Pen,
