@@ -1,5 +1,6 @@
 // Timeline and flipping features (G113-G116, G126, G128, G187).
 
+#include "app/CommandRegistry.h"
 #include "app/PlaybackController.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
@@ -65,6 +66,48 @@ class TestTimelineCsp : public QObject {
     Q_OBJECT
 
 private slots:
+    void loopSelectedCells()
+    {
+        Document doc;
+        PlaybackController player(&doc);
+        player.setLoop(false);
+        AppContext ctx { &doc, nullptr, nullptr, &player };
+        const auto run = [&](const QString &id) {
+            for (const auto &cmd : CommandRegistry::commands())
+                if (cmd.id == id) {
+                    cmd.run(ctx);
+                    return;
+                }
+            QFAIL("Playback command missing");
+        };
+        doc.setCellSelection({});
+        run("anim.loopSelection");
+        QVERIFY(!player.isPlaying());
+        doc.setCellSelection({ { doc.currentLayerUid() }, 2, 5 });
+        run("anim.loopSelection");
+        QVERIFY(player.isPlaying());
+        QVERIFY(player.loop());
+        QCOMPARE(doc.currentFrame(), 2);
+        QCOMPARE(player.rangeStart(), 2);
+        QCOMPARE(player.rangeEnd(), 5);
+        player.lastFrame();
+        QCOMPARE(doc.currentFrame(), 5);
+        const int last = doc.scene().frameCount - 1;
+        doc.setCellSelection({ { doc.currentLayerUid() }, last, last + 10 });
+        run("anim.loopSelection");
+        QCOMPARE(doc.currentFrame(), last);
+        QCOMPARE(player.rangeEnd(), last);
+        QCOMPARE(player.rangeStart(), last);
+        run("anim.clearRange");
+        QCOMPARE(player.rangeStart(), -1);
+        QCOMPARE(player.rangeEnd(), -1);
+        QVERIFY(player.isPlaying());
+        player.stop();
+        player.firstFrame();
+        QCOMPARE(doc.currentFrame(), 0);
+        QCOMPARE(doc.undoStack()->count(), 0);
+    }
+
     // ---- G113 / G114: flip, roll, filters ----------------------------------------
     void flipFramesNeighbourhood()
     {

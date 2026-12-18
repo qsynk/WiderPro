@@ -12,7 +12,10 @@
 #include <QApplication>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QStatusBar>
 #include <QUndoStack>
+
+#include <algorithm>
 
 using wp::AppContext;
 using wp::CommandInfo;
@@ -382,6 +385,30 @@ WP_REGISTER_COMMAND(
 WP_REGISTER_COMMAND({ "anim.play", QT_TRANSLATE_NOOP("wp::Commands", "&Play / Pause"), "Animation",
     100, keys("Return"), [](const AppContext &c) { c.playback->toggle(); }, {},
     [](const AppContext &c) { return c.playback->isPlaying(); }, "actions/play" })
+WP_REGISTER_COMMAND({ "anim.loopSelection", QT_TRANSLATE_NOOP("wp::Commands", "Loop Selected Cells"),
+    "Animation", 112, keys("F8"), [](const AppContext &c) {
+        if (!c.doc || !c.playback)
+            return;
+        const auto cells = c.doc->cellSelection();
+        const int last = c.doc->scene().frameCount - 1;
+        if (cells.isEmpty() || cells.from > last) {
+            if (c.window)
+                c.window->statusBar()->showMessage(
+                    QObject::tr("Select cells in the Timeline or Xsheet to loop."), 4000);
+            return;
+        }
+        // Restart the playback clock even when changing ranges mid-loop.
+        c.playback->stop();
+        c.playback->setRange(cells.from, std::min(cells.to, last));
+        c.playback->setLoop(true);
+        c.playback->firstFrame();
+        c.playback->play();
+    } })
+WP_REGISTER_COMMAND({ "anim.clearRange", QT_TRANSLATE_NOOP("wp::Commands", "Clear Playback Range"),
+    "Animation", 114, {}, [](const AppContext &c) {
+        if (c.playback)
+            c.playback->setRange(-1, -1);
+    } })
 WP_REGISTER_COMMAND({ "anim.loop", QT_TRANSLATE_NOOP("wp::Commands", "&Loop Playback"), "Animation",
     110, {}, [](const AppContext &c) { c.playback->setLoop(!c.playback->loop()); }, {},
     [](const AppContext &c) { return c.playback->loop(); }, "actions/loop" })
