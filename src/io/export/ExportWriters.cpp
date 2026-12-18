@@ -18,6 +18,8 @@
 #include <QJsonDocument>
 #include <QPainter>
 #include <QSaveFile>
+#include <QPainterPath>
+#include <QFont>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -63,6 +65,42 @@ QImage fitToSize(const QImage &img, const QSize &size, const QColor &bg)
     QPainter p(&out);
     p.drawImage(0, 0, img);
     return out;
+}
+
+// Draw only into the rendered output. Use a single fill so overlapping glyphs
+// never compound the requested opacity.
+void applyWatermark(QImage &image, const Watermark &mark)
+{
+    if (image.isNull() || mark.text.trimmed().isEmpty() || mark.opacity <= 0)
+        return;
+    QFont font;
+    font.setPixelSize(100);
+    font.setBold(true);
+    QPainterPath glyphs;
+    glyphs.addText(0, 0, font, mark.text.left(128));
+    const QRectF bounds = glyphs.boundingRect();
+    if (bounds.isEmpty())
+        return;
+    const double w = image.width(), h = image.height();
+    const double scale = std::min(.86 * w / bounds.width(), .08 * h / bounds.height());
+    const double margin = .03 * std::min(w, h);
+    const double right = w - margin - bounds.width() * scale;
+    const double bottom = h - margin - bounds.height() * scale;
+    QPointF origin;
+    switch (mark.position) {
+    case MarkPosition::TopLeft: origin = { margin, margin }; break;
+    case MarkPosition::TopRight: origin = { right, margin }; break;
+    case MarkPosition::Center: origin = { (right + margin) / 2, (bottom + margin) / 2 }; break;
+    case MarkPosition::BottomLeft: origin = { margin, bottom }; break;
+    case MarkPosition::BottomRight: origin = { right, bottom }; break;
+    }
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.translate(origin);
+    painter.scale(scale, scale);
+    painter.translate(-bounds.topLeft());
+    painter.setOpacity(std::clamp(mark.opacity, 0, 100) / 100.);
+    painter.fillPath(glyphs, mark.color);
 }
 
 } // namespace
@@ -188,7 +226,9 @@ QImage renderExportFrame(const Scene &scene, const ExportSettings &s, int frame)
     const bool alpha = s.transparent && exportFormatSupportsAlpha(s.format);
     const QSize size = exportSize(scene, s.scale, exportFormatIsVideo(s.format));
     QImage img = Renderer::renderFrame(scene, frame, s.scale, alpha);
-    return fitToSize(img, size, alpha ? QColor(Qt::transparent) : scene.backgroundColor);
+    img = fitToSize(img, size, alpha ? QColor(Qt::transparent) : scene.backgroundColor);
+    applyWatermark(img, s.watermark);
+    return img;
 }
 
 bool writeSequenceFrame(const Scene &scene, const ExportSettings &s, int f, const QString &file,
@@ -205,6 +245,7 @@ bool writeSequenceFrame(const Scene &scene, const ExportSettings &s, int f, cons
     case ExportFormat::TiffSequence16:
     case ExportFormat::ExrSequence: {
         QImage img = renderFrame16(scene, f, s.scale, alpha);
+        applyWatermark(img, s.watermark);
         if (img.isNull()) {
             err = tr("Could not render frame %1.").arg(f + 1);
         } else if (s.format == ExportFormat::PngSequence16) {
@@ -221,13 +262,12 @@ bool writeSequenceFrame(const Scene &scene, const ExportSettings &s, int f, cons
         break;
     }
     case ExportFormat::TgaSequence: {
-        const QImage img = Renderer::renderFrame(scene, f, s.scale, alpha);
+        const QImage img = renderExportFrame(scene, s, f);
         ok = writeTga(img, file, s.tgaRle, true, &err);
         break;
     }
     case ExportFormat::PngSequence:
-        ok = Renderer::renderFrame(scene, f, s.scale, alpha)
-                 .save(file, "PNG");
+        ok = renderExportFrame(scene, s, f).save(file, "PNG");
         break;
     default:
         err = tr("Unknown export format.");
@@ -557,11 +597,7 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
     if (!QDir().mkpath(QFileInfo(s.path).absolutePath()))
         return fail(tr("Could not create the output folder."));
 
-    auto render = [&](int frame) {
-        QImage img = Renderer::renderFrame(scene, frame, s.scale, alpha);
-        const QColor bg = alpha ? QColor(Qt::transparent) : scene.backgroundColor;
-        return fitToSize(img, size, bg);
-    };
+    auto render = [&](int frame) { return renderExportFrame(scene, s, frame); };
     auto report = [&](int done) {
         if (progress && !progress(done, total)) {
             if (cancelled)
@@ -628,9 +664,8 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
         AnimatedImage encoder(file, s.format == ExportFormat::AnimatedWebp, size,
             scene.fps, total, s.gifLoop);
         for (int f = first; f <= last; ++f) {
-            const auto image = Renderer::renderFrame(scene, f, s.scale, alpha);
-            if (image.isNull() || !encoder.add(fitToSize(image, size,
-                    alpha ? QColor(Qt::transparent) : scene.backgroundColor)))
+            const auto image = render(f);
+            if (image.isNull() || !encoder.add(image))
                 return fail(tr("Could not encode the animation frame. Check codec and file limits."));
             if (!report(f - first + 1))
                 return false;

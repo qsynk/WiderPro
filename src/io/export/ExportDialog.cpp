@@ -30,6 +30,8 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QScrollArea>
+#include <QVariantMap>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -74,7 +76,12 @@ public:
         auto *root = new QVBoxLayout(this);
         root->setContentsMargins(0, 0, 0, 8);
         auto *form = new OptionsForm(this);
-        root->addWidget(form);
+        auto *scroll = new QScrollArea(this);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(form);
+        root->addWidget(scroll);
+        resize(600, 680);
+        addPresets(form);
 
         const int savedFormat = prefs->value(QStringLiteral("export/format"), 0).toInt();
         int startIndex = 0;
@@ -84,6 +91,7 @@ public:
 
         form->addSection(tr("Format"));
         m_format = form->addCombo(tr("Format"), names, startIndex, [this](int) { formatChanged(); });
+        m_format->setObjectName("exportFormat");
 
         // Range
         form->addSection(tr("Frames"));
@@ -174,6 +182,24 @@ public:
         m_celXdts = form->addCheck(tr("Cels: also write the timesheet (XDTS)"), cel.writeXdts,
             [](bool) {}, tr("A timing.csv is written with the cels. For cels the file name picks the output folder."));
 
+        form->addSection(tr("Watermark (flattened outputs only)"));
+        m_mark = new QLineEdit(this);
+        m_mark->setObjectName("watermarkText");
+        m_mark->setMaxLength(128);
+        m_mark->setPlaceholderText(tr("Leave empty for no watermark"));
+        form->addWidget(tr("Text"), m_mark);
+        m_position = form->addCombo(tr("Position"),
+            { tr("Top left"), tr("Top right"), tr("Center"), tr("Bottom left"), tr("Bottom right") },
+            int(io::MarkPosition::BottomRight), [](int) {});
+        m_color = form->addCombo(tr("Text color"), { tr("Gray"), tr("White"), tr("Black") },
+            0, [](int) {});
+        m_opacity = new QSpinBox(this);
+        m_opacity->setObjectName("watermarkOpacity");
+        m_opacity->setRange(0, 100);
+        m_opacity->setValue(50);
+        m_opacity->setSuffix(tr(" %"));
+        form->addWidget(tr("Opacity"), m_opacity);
+
         form->addSection(tr("Process"));
         m_background = form->addCheck(tr("Export in the background"),
             prefs->value(QStringLiteral("export/background"), true).toBool(), [](bool) {},
@@ -237,6 +263,10 @@ public:
         s.psd16 = m_psdDepth->currentIndex() == 1;
         s.tgaRle = m_tgaRle->isChecked();
         s.cel = celOptions();
+        if (m_mark->isEnabled())
+            s.watermark = { m_mark->text(), io::MarkPosition(m_position->currentIndex()),
+                m_opacity->value(), m_color->currentIndex() == 1 ? Qt::white
+                    : m_color->currentIndex() == 2 ? Qt::black : Qt::darkGray };
         s.contentKey = contentKey();
         s.path = m_path->text().trimmed();
         return s;
@@ -331,6 +361,123 @@ public:
     }
 
 private:
+    // Only reusable output options belong here. Paths, range, studio checks and
+    // execution mode remain specific to the current export.
+    void transferPreset(QVariantMap &data, bool load)
+    {
+        auto check = [&](const QString &key, QCheckBox *box) {
+            if (load)
+                box->setChecked(data.value(key, box->isChecked()).toBool());
+            else
+                data.insert(key, box->isChecked());
+        };
+        auto spin = [&](const QString &key, QSpinBox *box) {
+            if (load)
+                box->setValue(data.value(key, box->value()).toInt());
+            else
+                data.insert(key, box->value());
+        };
+        auto combo = [&](const QString &key, QComboBox *box) {
+            if (load)
+                box->setCurrentIndex(std::clamp(data.value(key, box->currentIndex()).toInt(),
+                    0, box->count() - 1));
+            else
+                data.insert(key, box->currentIndex());
+        };
+        if (load) {
+            m_format->setCurrentIndex(m_formats.indexOf(ExportFormat(data.value("format").toInt())));
+            m_mark->setText(data.value("text").toString());
+        } else {
+            data.insert("format", int(currentFormat()));
+            data.insert("text", m_mark->isEnabled() ? m_mark->text() : QString());
+        }
+        spin("scale", m_scale);
+        check("alpha", m_transparent);
+        check("loop", m_gifLoop);
+        check("dither", m_gifDither);
+        spin("columns", m_columns);
+        spin("padding", m_padding);
+        check("trim", m_trim);
+        check("lzw", m_tiffLzw);
+        check("zip", m_exrZip);
+        combo("depth", m_psdDepth);
+        check("rle", m_tgaRle);
+        combo("celFormat", m_celFormat);
+        combo("celNaming", m_celNaming);
+        combo("celCrop", m_celCrop);
+        combo("celLayout", m_celLayout);
+        check("xdts", m_celXdts);
+        combo("position", m_position);
+        combo("color", m_color);
+        spin("opacity", m_opacity);
+    }
+
+    void addPresets(OptionsForm *form)
+    {
+        const QString key = QStringLiteral("export/presetsV1");
+        auto *row = new QWidget(this);
+        auto *layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto *names = new QComboBox(row);
+        names->setObjectName("exportPreset");
+        names->setEditable(true);
+        names->setInsertPolicy(QComboBox::NoInsert);
+        names->lineEdit()->setMaxLength(80);
+        names->lineEdit()->setPlaceholderText(tr("Choose or enter a name"));
+        auto refresh = [this, key, names]() {
+            names->clear();
+            const auto presets = Preferences::instance()->value(key).toMap();
+            for (auto it = presets.begin(); it != presets.end(); ++it) {
+                const int format = it.value().toMap().value("format", -1).toInt();
+                if (m_formats.contains(ExportFormat(format)))
+                    names->addItem(it.key());
+            }
+            names->setCurrentIndex(-1);
+        };
+        refresh();
+        layout->addWidget(names, 1);
+        auto *save = new QPushButton(tr("Save"), row);
+        save->setObjectName("saveExportPreset");
+        auto *remove = new QPushButton(tr("Delete"), row);
+        layout->addWidget(save);
+        layout->addWidget(remove);
+        form->addWidget(tr("Preset"), row);
+        connect(names, &QComboBox::activated, this, [this, names, key](int index) {
+            auto data = Preferences::instance()->value(key).toMap().value(names->itemText(index)).toMap();
+            if (m_formats.contains(ExportFormat(data.value("format", -1).toInt())))
+                transferPreset(data, true);
+        });
+        auto change = [this, names, key, refresh](bool erase) {
+            const QString name = names->currentText().trimmed();
+            auto *prefs = Preferences::instance();
+            auto presets = prefs->value(key).toMap();
+            if (name.isEmpty() || (erase && !presets.contains(name)))
+                return;
+            if (presets.contains(name) && QMessageBox::question(this, tr("Export preset"),
+                    erase ? tr("Delete preset “%1”?").arg(name) : tr("Replace preset “%1”?").arg(name),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+                return;
+            if (erase) {
+                presets.remove(name);
+            } else {
+                QVariantMap data;
+                transferPreset(data, false);
+                presets.insert(name, data);
+            }
+            prefs->setValue(key, presets);
+            refresh();
+            if (!erase)
+                names->setCurrentText(name);
+        };
+        connect(save, &QPushButton::clicked, this, [change] { change(false); });
+        connect(remove, &QPushButton::clicked, this, [change] { change(true); });
+    }
+
+    QLineEdit *m_mark = nullptr;
+    QComboBox *m_position = nullptr;
+    QComboBox *m_color = nullptr;
+    QSpinBox *m_opacity = nullptr;
+
     ExportFormat currentFormat() const
     {
         return m_formats.value(m_format->currentIndex(), ExportFormat::PngSequence);
@@ -400,6 +547,11 @@ private:
         m_psdDepth->setEnabled(f == ExportFormat::PsdSequence);
         m_tgaRle->setEnabled(f == ExportFormat::TgaSequence || f == ExportFormat::CelSequence);
         const bool cels = f == ExportFormat::CelSequence;
+        const bool flat = !cels && f != ExportFormat::PsdSequence;
+        m_mark->setEnabled(flat);
+        m_position->setEnabled(flat);
+        m_color->setEnabled(flat);
+        m_opacity->setEnabled(flat);
         for (QWidget *w : { static_cast<QWidget *>(m_celFormat), static_cast<QWidget *>(m_celNaming),
                  static_cast<QWidget *>(m_celCrop), static_cast<QWidget *>(m_celLayout),
                  static_cast<QWidget *>(m_celXdts) })

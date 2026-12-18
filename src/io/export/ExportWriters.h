@@ -58,6 +58,15 @@ struct SpriteSheet {
     bool isValid() const { return !image.isNull(); }
 };
 
+enum class MarkPosition { TopLeft, TopRight, Center, BottomLeft, BottomRight };
+
+struct Watermark {
+    QString text; // Empty disables the overlay.
+    MarkPosition position = MarkPosition::BottomRight;
+    int opacity = 50; // Percent
+    QColor color = Qt::darkGray;
+};
+
 struct ExportSettings {
     ExportFormat format = ExportFormat::PngSequence;
     int from = 0; // 0-based inclusive
@@ -76,6 +85,7 @@ struct ExportSettings {
     // reused when this and the settings match); empty = settings only.
     QString contentKey;
     QString path; // Output file (sequences: the base name's file, e.g. dir/name.png)
+    Watermark watermark;
 };
 
 // Called after each frame; return false to cancel.
