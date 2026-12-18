@@ -1,4 +1,6 @@
 #include "io/package/ZipFile.h"
+#include "io/package/Inflate.h"
+#include <QSet>
 
 #include <QCoreApplication>
 #include <QDate>
@@ -179,6 +181,16 @@ bool ZipWriter::finish()
 
 bool ZipReader::open(QIODevice *device, QString *error)
 {
+    return openImpl(device, error, false);
+}
+
+bool ZipReader::openBounded(QIODevice *device, QString *error)
+{
+    return openImpl(device, error, true);
+}
+
+bool ZipReader::openImpl(QIODevice *device, QString *error, bool strict)
+{
     auto fail = [&](const QString &m) {
         if (error)
             *error = m;
@@ -206,6 +218,13 @@ bool ZipReader::open(QIODevice *device, QString *error)
     const quint32 cdOffset = rd32(tail, eocd + 16);
     if (count == 0xffff || cdSize == 0xffffffffu || cdOffset == 0xffffffffu)
         return fail(tr("ZIP64 packages are not supported."));
+    m_directory = cdOffset;
+    QSet<QString> seen;
+    if (strict && (count > 16000 || cdSize > 8 * 1024 * 1024
+            || qint64(cdOffset) + cdSize != size - tailLen + eocd
+            || eocd + 22 + rd16(tail, eocd + 20) != tail.size()
+            || rd32(tail, eocd + 4) != 0 || rd16(tail, eocd + 8) != quint32(count)))
+        return fail(tr("Invalid or oversized ZIP directory."));
     QByteArray cd;
     if (!readAt(device, cdOffset, cdSize, &cd))
         return fail(tr("The package directory is damaged."));
@@ -214,6 +233,7 @@ bool ZipReader::open(QIODevice *device, QString *error)
         if (p + 46 > cd.size() || rd32(cd, p) != 0x02014b50)
             return fail(tr("The package directory is damaged."));
         Entry e;
+        e.flags = quint16(rd16(cd, p + 8));
         e.method = quint16(rd16(cd, p + 10));
         e.crc = rd32(cd, p + 16);
         e.compressedSize = rd32(cd, p + 20);
@@ -225,9 +245,16 @@ bool ZipReader::open(QIODevice *device, QString *error)
         if (p + 46 + nlen > cd.size())
             return fail(tr("The package directory is damaged."));
         e.name = QString::fromUtf8(cd.constData() + p + 46, nlen);
+        if (strict && (e.flags & 0x41 || e.localOffset >= cdOffset || nlen > 1024
+                || seen.contains(e.name) || e.name.toUtf8() != cd.mid(p + 46, nlen)))
+            return fail(tr("Encrypted, duplicate or invalid ZIP entry."));
+        if (strict)
+            seen.insert(e.name);
         m_entries.push_back(e);
         p += 46 + nlen + elen + clen;
     }
+    if (strict && p != cd.size())
+        return fail(tr("Incorrect ZIP directory length."));
     return true;
 }
 
@@ -247,6 +274,11 @@ bool ZipReader::contains(const QString &name) const
 
 bool ZipReader::read(const QString &name, QByteArray *out, QString *error) const
 {
+    return readBounded(name, out, -1, error);
+}
+
+bool ZipReader::readBounded(const QString &name, QByteArray *out, qint64 limit, QString *error) const
+{
     auto fail = [&](const QString &m) {
         if (error)
             *error = m;
@@ -255,7 +287,10 @@ bool ZipReader::read(const QString &name, QByteArray *out, QString *error) const
     for (const Entry &e : m_entries) {
         if (e.name != name)
             continue;
-        if (e.method != 0)
+        if (limit >= 0 && (e.size > limit || e.compressedSize > limit + 65536
+                || (e.method != 0 && e.method != 8) || (!e.method && e.size != e.compressedSize)))
+            return fail(tr("Oversized or unsupported ZIP entry."));
+        if (limit < 0 && e.method != 0)
             return fail(tr("\"%1\" is compressed (method %2), which is not supported. Re-create "
                            "the package with WiderPro.")
                     .arg(name)
@@ -264,7 +299,23 @@ bool ZipReader::read(const QString &name, QByteArray *out, QString *error) const
         if (!readAt(m_dev, e.localOffset, 30, &lh) || rd32(lh, 0) != 0x04034b50)
             return fail(tr("The entry \"%1\" is damaged.").arg(name));
         const qint64 start = qint64(e.localOffset) + 30 + rd16(lh, 26) + rd16(lh, 28);
-        if (!readAt(m_dev, start, e.size, out))
+        if (limit >= 0) {
+            QByteArray local;
+            if (rd16(lh, 6) != e.flags || rd16(lh, 8) != e.method
+                || start + e.compressedSize > m_directory
+                || !readAt(m_dev, qint64(e.localOffset) + 30, rd16(lh, 26), &local)
+                || local != e.name.toUtf8()
+                || (!(e.flags & 8) && (rd32(lh,14) != e.crc || rd32(lh,18) != e.compressedSize
+                    || rd32(lh,22) != e.size)))
+                return fail(tr("Mismatched ZIP entry headers."));
+        }
+        if (e.method == 8) {
+            QByteArray compressed;
+            if (!readAt(m_dev, start, e.compressedSize, &compressed)
+                || !inflateRaw(compressed.constData(), compressed.size(), e.size, out)
+                || out->size() != e.size)
+                return fail(tr("Invalid compressed ZIP entry."));
+        } else if (!readAt(m_dev, start, e.size, out))
             return fail(tr("The entry \"%1\" is truncated.").arg(name));
         if (crc32Of(*out) != e.crc)
             return fail(tr("The entry \"%1\" failed its checksum.").arg(name));
