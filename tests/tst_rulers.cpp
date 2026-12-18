@@ -48,6 +48,38 @@ private slots:
         QCOMPARE(guides::constrain({ g }, { 0, 0 }, { 5, 4 }), QPointF(5, 4));
     }
 
+    void rotationalGuide()
+    {
+        Guide g = Guide::create(T::SymmetryRotation);
+        g.origin = { 40, -15 };
+        g.angle = 21;
+        g.sectors = 7;
+        g.area = QRectF(0, -50, 100, 100);
+        const auto point = g.origin + QPointF(20, 0);
+        const auto transforms = guides::symmetryTransforms({ g }, point);
+        QCOMPARE(transforms.size(), 6);
+        for (int i = 0; i < transforms.size(); ++i) {
+            QVERIFY(QLineF(transforms[i].map(g.origin), g.origin).length() < 1.e-6);
+            const auto target = g.origin + QLineF::fromPolar(20, -360. * (i + 1) / 7.).p2();
+            QVERIFY(QLineF(transforms[i].map(point), target).length() < 1.e-6);
+        }
+        QCOMPARE(guides::constrain({ g }, point, { 18, 7 }), QPointF(18, 7));
+        QVERIFY(guides::symmetryTransforms({ g }, { 150, 80 }).isEmpty());
+        const auto saved = io::guideToJson(g);
+        const auto restored = io::guideFromJson(saved);
+        QCOMPARE(restored.type, g.type);
+        QCOMPARE(restored.sectors, 7);
+        QCOMPARE(restored.angle, 21.);
+        QCOMPARE(restored.area, g.area);
+        auto invalid = saved;
+        invalid["sectors"] = 1000000;
+        QCOMPARE(io::guideFromJson(invalid).sectors, Guide::maxSectors);
+        invalid["sectors"] = -7;
+        QCOMPARE(io::guideFromJson(invalid).sectors, 2);
+        g.enabled = false;
+        QVERIFY(guides::symmetryTransforms({ g }, point).isEmpty());
+    }
+
     void rotatedFigures()
     {
         Guide g = Guide::create(T::Ellipse);

@@ -45,6 +45,8 @@ QString Guide::typeName(Type t)
         return QCoreApplication::translate("wp", "Symmetry (Vertical)");
     case Type::SymmetryHorizontal:
         return QCoreApplication::translate("wp", "Symmetry (Horizontal)");
+    case Type::SymmetryRotation:
+        return QCoreApplication::translate("wp", "Symmetry (Rotational)");
     case Type::SymmetryQuad:
         return QCoreApplication::translate("wp", "Symmetry (Dual-Axis)");
     }
@@ -73,6 +75,7 @@ Guide Guide::create(Type t)
     case Type::SymmetryVertical:
     case Type::SymmetryHorizontal:
     case Type::SymmetryQuad:
+    case Type::SymmetryRotation:
         g.color = QColor(255, 90, 160);
         break;
     default:

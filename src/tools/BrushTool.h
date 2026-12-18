@@ -82,6 +82,8 @@ private:
     void addPoints(const QVector<StrokePoint> &stagePoints);
     PenSample sampleFor(const StrokePoint &stage) const;
     void finishVector();
+    void beginRaster(PenSample first, double tipTurn = 0);
+    void finishRasterCopies();
     BrushPreset activePreset() const; // Preset with the tool's overrides (draw behind)
 
     Settings m_settings;
@@ -93,7 +95,8 @@ private:
     Stabilizer m_stabilizer;
     std::unique_ptr<RasterBrushStroke> m_raster;
     BrushPreset m_strokePreset; // Preset frozen for the running stroke
-    QVector<PenSample> m_stageSamples; // Vector stroke in progress (stage coordinates)
+    QColor m_paintColor;
+    QVector<PenSample> m_stageSamples; // Stabilized stroke in stage coordinates
     QPointF m_strokeStartStage;
     QPointF m_lastPointerStage;
     float m_rotation = 0;

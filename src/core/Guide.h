@@ -26,6 +26,7 @@ struct Guide {
         SymmetryQuad, // origin + angle: both axes (4-way)
         Ellipse, Circle, Rectangle, Curve, RulerPen,
         RadialLine, RadialCurve, ConcentricCircle, ParallelCurve, MultipleCurve,
+        SymmetryRotation, // Equal rotations about the guide origin
     };
 
     Uid uid = 0;
@@ -46,6 +47,8 @@ struct Guide {
     QPointF radii { 200, 120 };
     QVector<QPointF> points;
     QRectF area; // Stage rectangle. An empty area leaves the guide unrestricted.
+    int sectors = 6; // Includes the original stroke.
+    static constexpr int maxSectors = 360;
     bool appliesAt(const QPointF &point) const { return area.isEmpty() || area.contains(point); }
     bool isFigure() const { return type >= Type::Ellipse && type <= Type::Rectangle; }
     bool isCurve() const
@@ -57,7 +60,7 @@ struct Guide {
     bool isSymmetry() const
     {
         return type == Type::SymmetryVertical || type == Type::SymmetryHorizontal
-            || type == Type::SymmetryQuad;
+            || type == Type::SymmetryQuad || type == Type::SymmetryRotation;
     }
     static QString typeName(Type t);
     static Guide create(Type t);

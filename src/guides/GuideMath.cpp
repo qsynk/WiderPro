@@ -5,6 +5,7 @@
 #include <QPainterPath>
 #include <QtMath>
 
+#include <algorithm>
 #include <cmath>
 
 namespace wp::guides {
@@ -202,6 +203,16 @@ void paint(QPainter &p, const QVector<Guide> &guides, const QTransform &stageToV
                 drawFan(p, stageToView.map(vp), viewRect);
             break;
         }
+        case Guide::Type::SymmetryRotation: {
+            const int n = std::clamp(g.sectors, 2, Guide::maxSectors);
+            p.setPen(QPen(c, 1, Qt::DashLine));
+            for (int i = 0; i < n; ++i) {
+                QLineF ray;
+                if (clipRay(o, viewDir(dirFromAngle(g.angle + 360. * i / n)), viewRect, &ray))
+                    p.drawLine(ray);
+            }
+            break;
+        }
         case Guide::Type::SymmetryVertical:
         case Guide::Type::SymmetryHorizontal:
         case Guide::Type::SymmetryQuad: {
@@ -234,7 +245,8 @@ QPointF constrain(const QVector<Guide> &guides, const QPointF &start, const QPoi
     // A path ruler fixes the stroke position as well as its direction.
     // The last enabled path is the topmost one in the overlay.
     for (auto it = guides.crbegin(); it != guides.crend(); ++it)
-        if (it->enabled && it->type >= Guide::Type::Ellipse && it->appliesAt(start)
+        if (it->enabled && it->type >= Guide::Type::Ellipse && !it->isSymmetry()
+            && it->appliesAt(start)
             && it->appliesAt(current)) {
             const auto projected = shape::project(*it, start, current);
             if (it->appliesAt(projected))
@@ -270,6 +282,17 @@ QVector<QTransform> symmetryTransforms(const QVector<Guide> &guides, const QPoin
     for (const Guide &g : guides) {
         if (!g.enabled || !g.isSymmetry() || !g.appliesAt(start))
             continue;
+        if (g.type == Guide::Type::SymmetryRotation) {
+            const int n = std::clamp(g.sectors, 2, Guide::maxSectors);
+            for (int i = 1; i < n; ++i) {
+                QTransform t;
+                t.translate(g.origin.x(), g.origin.y());
+                t.rotate(360. * i / n);
+                t.translate(-g.origin.x(), -g.origin.y());
+                out.append(t);
+            }
+            continue;
+        }
         auto mirror = [&](double axisAngleDeg) {
             // Reflection across a line through origin with the given angle.
             QTransform t;

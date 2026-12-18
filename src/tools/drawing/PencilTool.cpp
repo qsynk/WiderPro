@@ -21,6 +21,7 @@
 #include <QToolButton>
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 namespace wp {
@@ -203,6 +204,7 @@ void PencilTool::press(const ToolEvent &e)
     first.tiltX = e.tiltX;
     first.tiltY = e.tiltY;
     m_start = first;
+    m_copies = guides::symmetryTransforms(document()->scene().guides, first.pos);
     m_straightEnd = first;
     m_stabilizer.setMode(Stabilizer::Mode(m_settings.stabilizerMode));
     m_stabilizer.setAmount(m_settings.stabilizerAmount);
@@ -317,6 +319,20 @@ void PencilTool::addPoints(const QVector<StrokePoint> &pts)
 }
 
 void PencilTool::drawBitmapSegment(const StrokePoint &a, const StrokePoint &b, bool dotOnly)
+{
+    paintSegment(a, b, dotOnly);
+    for (const auto &transform : std::as_const(m_copies)) {
+        auto from = a;
+        auto to = b;
+        from.pos = transform.map(a.pos);
+        to.pos = transform.map(b.pos);
+        if (QLineF(from.pos, a.pos).length() < 1e-6 && QLineF(to.pos, b.pos).length() < 1e-6)
+            continue;
+        paintSegment(from, to, dotOnly);
+    }
+}
+
+void PencilTool::paintSegment(const StrokePoint &a, const StrokePoint &b, bool dotOnly)
 {
     ArtContent &art = m_edit.art();
     const double scale = std::max(1e-6, m_edit.stageScale());
@@ -475,7 +491,7 @@ void PencilTool::finishVector()
     }
 
     ArtContent &art = m_edit.art();
-    const QVector<QTransform> mirrors = guides::symmetryTransforms(document()->scene().guides, m_start.pos);
+    const auto &mirrors = m_copies;
     VectorStroke stroke = makeStroke(local);
     if (!m_shape.isEmpty() && local.size() > 3 && local.first().pos == local.last().pos) {
         stroke.closed = true;
@@ -522,7 +538,7 @@ void PencilTool::paintOverlay(QPainter &p, const CanvasView &view)
     p.setTransform(view.stageToView(), true);
     const QPainterPath outline = geom::strokeOutline(s);
     p.drawPath(outline);
-    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides, m_start.pos))
+    for (const QTransform &m : m_copies)
         p.drawPath(m.map(outline));
     p.restore();
 }

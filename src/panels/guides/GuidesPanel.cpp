@@ -33,7 +33,7 @@ namespace {
         Guide::Type::Isometric, Guide::Type::Perspective1, Guide::Type::Perspective2,
         Guide::Type::Perspective3Bird, Guide::Type::Perspective3Worm,
         Guide::Type::SymmetryVertical, Guide::Type::SymmetryHorizontal,
-        Guide::Type::SymmetryQuad, Guide::Type::Ellipse, Guide::Type::Circle,
+        Guide::Type::SymmetryQuad, Guide::Type::SymmetryRotation, Guide::Type::Ellipse, Guide::Type::Circle,
         Guide::Type::Rectangle, Guide::Type::Curve, Guide::Type::RulerPen, Guide::Type::RadialLine,
         Guide::Type::RadialCurve, Guide::Type::ConcentricCircle, Guide::Type::ParallelCurve,
         Guide::Type::MultipleCurve };
@@ -355,6 +355,11 @@ void GuidesPanel::rebuildProperties()
         spin(tr("Origin Y"), g.origin.y(), -big, big, 1, px,
             [](Guide &x, double v) { x.origin.setY(v); });
         spin(tr("Angle"), g.angle, -360, 360, 1, deg, [](Guide &x, double v) { x.angle = v; });
+        if (g.type == Guide::Type::SymmetryRotation) {
+            spin(tr("Sectors"), g.sectors, 2, Guide::maxSectors, 0, {},
+                [](Guide &x, double v) { x.sectors = int(v); });
+            form->addNote(tr("The count includes the original stroke. Angle turns the guide rays."));
+        }
         if (g.isFigure()) {
             spin(tr("Radius X"), g.radii.x(), 1, big, 1, px, [](Guide &x, double v) {
                 x.radii.setX(v);

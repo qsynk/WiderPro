@@ -83,6 +83,7 @@ private:
     void notifyOptions();
     QVector<StrokePoint> effectivePoints() const;
     void addPoints(const QVector<StrokePoint> &stagePoints);
+    void paintSegment(const StrokePoint &a, const StrokePoint &b, bool dotOnly);
     void drawBitmapSegment(const StrokePoint &a, const StrokePoint &b, bool dotOnly);
     void redrawBitmap();
     void clipOverflow(const QRectF &localRect);
@@ -102,6 +103,7 @@ private:
     Stabilizer m_stabilizer;
     QVector<StrokePoint> m_stagePoints; // Freehand points (stage coordinates)
     stayinside::Region m_overflow; // Anti-overflow region of the running bitmap stroke
+    QVector<QTransform> m_copies;
     StrokePoint m_start;
     StrokePoint m_straightEnd;
     BitmapCanvas m_snapshot; // Bitmap before the stroke (for straight-line redraw)

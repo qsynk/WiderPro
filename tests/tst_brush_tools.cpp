@@ -95,6 +95,46 @@ private slots:
     }
     void cleanupTestCase() { delete m_doc; }
 
+    void symmetricPainting()
+    {
+        for (auto mode : { ArtMode::Bitmap, ArtMode::Vector }) {
+            for (bool pencil : { false, true }) {
+                makeDoc(mode);
+                auto g = Guide::create(Guide::Type::SymmetryRotation);
+                g.origin = { 10, 20 };
+                g.sectors = 4;
+                m_doc->scene().guides.append(g);
+                auto *layer = m_doc->currentLayer();
+                layer->transform.channel(Channel::PosX).setBaseValue(15);
+                Tool *pen = pencil ? static_cast<Tool *>(tool<PencilTool>()) : tool<BrushTool>();
+                pen->setBrushSize(6);
+                const int before = m_doc->undoStack()->index();
+                drag(*pen, line(40, 80, 20));
+                QCOMPARE(m_doc->undoStack()->index(), before + 1);
+                const auto &art = drawing()->layer(ArtLayer::Line);
+                if (mode == ArtMode::Vector) {
+                    QCOMPARE(art.strokes.size(), 4);
+                    QSet<Uid> ids;
+                    for (const auto &stroke : art.strokes)
+                        ids.insert(stroke.uid);
+                    QCOMPARE(ids.size(), 4);
+                } else {
+                    const auto &bm = art.bitmap;
+                    for (const QPointF &stage : { QPointF(55, 20), QPointF(10, 65),
+                             QPointF(-35, 20), QPointF(10, -25) }) {
+                        const auto sample = bm.toPixel(stage - QPointF(15, 0)).toPoint();
+                        QVERIFY(bm.image.rect().contains(sample));
+                        QVERIFY(qAlpha(bm.image.pixel(sample)) > 0);
+                    }
+                }
+                m_doc->undoStack()->undo();
+                QVERIFY(drawing()->layer(ArtLayer::Line).isEmpty());
+                m_doc->undoStack()->redo();
+                QVERIFY(!drawing()->layer(ArtLayer::Line).isEmpty());
+            }
+        }
+    }
+
     void releaseIncludesLastPointerPosition()
     {
         for (const auto mode : { ArtMode::Vector, ArtMode::Bitmap }) {

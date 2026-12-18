@@ -17,6 +17,7 @@
 
 #include <QAction>
 #include <QHBoxLayout>
+#include <QLineF>
 #include <QMenu>
 #include <QPainter>
 #include <QPushButton>
@@ -231,30 +232,9 @@ void BrushTool::press(const ToolEvent &e)
     m_stabilizer.begin(first, canvas() ? 1.0 / canvas()->viewScale() : 1.0);
 
     if (m_bitmap) {
-        const QColor color = document()->scene().palettes.colorOf(document()->currentColor());
-        // On a reveal-all mask the bitmap marks hidden pixels, so the brush
-        // (which reveals) removes marks.
-        BrushPreset preset = m_strokePreset;
-        if (m_edit.maskInvertsPaint()
-            && (preset.blend == BrushBlend::Normal || preset.blend == BrushBlend::Behind))
-            preset.blend = BrushBlend::Erase;
-        m_raster = std::make_unique<RasterBrushStroke>(
-            preset, color, 1.0 / std::max(1e-6, m_edit.stageScale()));
-        m_raster->setLockAlpha(m_edit.locksAlpha());
-        auto clip = m_edit.selectionClip();
-        if (clip)
-            m_edit.setSelectionClippedLive(true);
-        if (m_settings.stayInside && !m_edit.isMaskEdit()) {
-            const stayinside::Region region = stayinside::regionAt(*document(),
-                stayinside::Refer(std::clamp(m_settings.stayInsideRefer, 0, 1)), m_strokeStartStage);
-            clip = stayinside::coverage(region, m_edit.localToStage(), std::move(clip));
-        }
-        if (clip)
-            m_raster->setClip(std::move(clip));
-        PenSample s = sampleFor(first);
-        s.pos = m_edit.toLocal(first.pos);
+        m_paintColor = document()->scene().palettes.colorOf(document()->currentColor());
         m_rasterChanged = false;
-        m_raster->begin(m_edit.art().bitmap, s);
+        beginRaster(sampleFor(first));
         if (!m_raster->takeChangedRect().isEmpty()) {
             m_rasterChanged = true;
             m_edit.touch();
@@ -262,6 +242,62 @@ void BrushTool::press(const ToolEvent &e)
     }
     m_stageSamples.push_back(sampleFor(first));
     requestRepaint();
+}
+
+void BrushTool::beginRaster(PenSample first, double tipTurn)
+{
+    // On a reveal-all mask the bitmap marks hidden pixels, so the brush
+    // (which reveals) removes marks.
+    BrushPreset preset = m_strokePreset;
+    // Stroke-direction tips already follow the rotated sample path.
+    if (preset.tip.angleInput != PenInput::StrokeDirection)
+        preset.tip.angle += tipTurn;
+    if (m_edit.maskInvertsPaint()
+        && (preset.blend == BrushBlend::Normal || preset.blend == BrushBlend::Behind))
+        preset.blend = BrushBlend::Erase;
+    m_raster = std::make_unique<RasterBrushStroke>(
+        preset, m_paintColor, 1.0 / std::max(1e-6, m_edit.stageScale()));
+    m_raster->setLockAlpha(m_edit.locksAlpha());
+    auto clip = m_edit.selectionClip();
+    if (clip)
+        m_edit.setSelectionClippedLive(true);
+    if (m_settings.stayInside && !m_edit.isMaskEdit()) {
+        const stayinside::Region region = stayinside::regionAt(*document(),
+            stayinside::Refer(std::clamp(m_settings.stayInsideRefer, 0, 1)), first.pos);
+        clip = stayinside::coverage(region, m_edit.localToStage(), std::move(clip));
+    }
+    if (clip)
+        m_raster->setClip(std::move(clip));
+    first.pos = m_edit.toLocal(first.pos);
+    m_raster->begin(m_edit.art().bitmap, first);
+}
+
+void BrushTool::finishRasterCopies()
+{
+    if (m_stageSamples.isEmpty())
+        return;
+    // Replay one sector at a time. Each raster brush owns a coverage buffer,
+    // so keeping a brush per sector could multiply canvas memory by hundreds.
+    const auto copies = guides::symmetryTransforms(document()->scene().guides, m_strokeStartStage);
+    for (const auto &transform : copies) {
+        auto first = m_stageSamples.first();
+        first.pos = transform.map(first.pos);
+        if (m_stageSamples.size() == 1 && QLineF(first.pos, m_strokeStartStage).length() < 1e-6)
+            continue;
+        const double turn = transform.determinant() > 0
+            ? QLineF(QPointF(), QPointF(transform.m11(), transform.m12())).angle()
+            : 0.;
+        beginRaster(first, turn);
+        for (qsizetype i = 1; i < m_stageSamples.size(); ++i) {
+            auto sample = m_stageSamples.at(i);
+            sample.pos = m_edit.toLocal(transform.map(sample.pos));
+            m_raster->add(sample);
+        }
+        m_raster->end();
+        if (!m_raster->takeChangedRect().isEmpty())
+            m_rasterChanged = true;
+        m_raster.reset();
+    }
 }
 
 void BrushTool::move(const ToolEvent &e)
@@ -304,6 +340,7 @@ void BrushTool::release(const ToolEvent &e)
             m_raster->end();
             m_raster->takeChangedRect();
             m_raster.reset();
+            finishRasterCopies();
         }
         if (m_rasterChanged)
             m_edit.commit(tr("Paint"));

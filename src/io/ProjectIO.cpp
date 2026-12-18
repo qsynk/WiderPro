@@ -768,6 +768,8 @@ QJsonObject guideToJson(const Guide &g)
         { "angle", g.angle }, { "spacing", g.spacing }, { "horizonY", g.horizonY },
         { "vp1", pointToJson(g.vp1) }, { "vp2", pointToJson(g.vp2) }, { "vp3", pointToJson(g.vp3) },
         { "color", colorToString(g.color) } };
+    if (g.type == Guide::Type::SymmetryRotation)
+        obj["sectors"] = g.sectors;
     if (!g.area.isEmpty())
         obj["area"] = QJsonArray { g.area.x(), g.area.y(), g.area.width(), g.area.height() };
     if (g.isFigure())
@@ -784,11 +786,13 @@ QJsonObject guideToJson(const Guide &g)
 Guide guideFromJson(const QJsonObject &o)
 {
     Guide g = Guide::create(
-        Guide::Type(std::clamp(o.value("type").toInt(), 0, int(Guide::Type::MultipleCurve))));
+        Guide::Type(std::clamp(o.value("type").toInt(), 0, int(Guide::Type::SymmetryRotation))));
     if (const quint64 uid = idFromString(o.value("uid").toString()))
         g.uid = uid;
     g.name = o.value("name").toString(g.name);
     g.enabled = o.value("enabled").toBool(true);
+    if (g.type == Guide::Type::SymmetryRotation)
+        g.sectors = std::clamp(o.value("sectors").toInt(g.sectors), 2, Guide::maxSectors);
     const auto area = o.value("area").toArray();
     if (area.size() == 4 && area[2].toDouble() > 0 && area[3].toDouble() > 0)
         g.area = QRectF(std::clamp(area[0].toDouble(), -1.e6, 1.e6),
