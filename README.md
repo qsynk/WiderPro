@@ -60,6 +60,14 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
 - **Layer → Cel Playback** loops a range with an offset, freezes one frame,
   reverses or plays ping-pong. Return to Normal to draw on the original cels.
 
+## Editing text
+
+Choose **Text** (Alt+9), click the canvas and type. Press **Ctrl+Enter** to apply or **Esc** to cancel. To revise text, select its layer and art channel, clear any selection and click the lettering with **Text**. Alt-click to start a new object over existing lettering.
+
+With **Keep editable** enabled, text belongs to the current vector drawing. On ordinary bitmap art, WiderPro adds a vector layer above it at the current frame. Masks, selections and bitmap sublayers bake the lettering into the artwork. Turn **Keep editable** off to bake text yourself. Saved outlines preserve the appearance on other machines. Install the original font before revising the text to keep its metrics.
+
+For Japanese text, enable **Vertical (right to left)** and use Enter to start a column to the left. **Tate-chu-yoko** fits an isolated pair of ASCII digits such as `12` into one cell. With **Ruby readings** enabled, type `｜東京《とうきょう》` to place the reading above horizontal text or beside vertical text.
+
 ## Working with vector lines
 
 - With **Pencil**, enable **Smart Shape** under Tool Properties. Hold still

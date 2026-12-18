@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 20 | 14 | 64 |
+| Medium | 98 | 19 | 13 | 66 |
 | Low | 61 | 30 | 29 | 2 |
-| All | 206 | 50 | 47 | 109 |
+| All | 206 | 49 | 46 | 111 |
 
 ### High priority (47)
 
@@ -182,8 +182,8 @@ files (G7). G75 and G199 remain deferred.
 | G56 | Distortions: wave, ripple, twirl, pinch, polar coordinates, fish-eye | CSP | ✅ | Distort an editable bitmap with wave, ripple, twirl, pinch, polar wrap or unwrap, and fish-eye. |
 | G57 | Smart Smoothing upscaling | CSP | ✅ | Smart Smoothing uses bilateral filtering and edge-aware interpolation at 2–4× resolution, preserving stage bounds. |
 | G58 | Extract lines and Convert to lines and tones from photos | CSP | ✅ | Extract transparent black lines or lines with a 45-degree halftone screen on a single bitmap. |
-| G61 | Editable text layers (text stays text after commit) | CSP | 🔶 | Text is laid out as a path on commit and the string is discarded. |
-| G62 | Vertical text, ruby and tate-chu-yoko | CSP | ⬜ | Start from the text layout code and add a writing-direction setting. |
+| G61 | Editable text layers (text stays text after commit) | CSP | ✅ | Text stores its source, style, placement and outlines in vector art. Click to revise after reopening. Ordinary bitmap art gets a new vector layer. Masks, selections and bitmap sublayers use baked text. |
+| G62 | Vertical text, ruby and tate-chu-yoko | CSP | ✅ | Vertical columns read right to left. Ruby supports explicit ｜東京《とうきょう》 markup and tate-chu-yoko pairs isolated ASCII digits. Full Japanese punctuation shaping and line breaking remain outside this layout. |
 | G69 | OpenToonz scene export | CSP | 🔶 | OpenToonz export writes a TNZ and raster PNG levels, preserving frame rate, holds, visibility and explicit gaps. Tahoma2D playback was checked. Native OpenToonz playback remains unverified. |
 | G73 | History palette (list of steps, click to jump back) | CSP | ✅ | The History panel displays the undo stack and jumps between states. |
 | G74 | Auto Actions (record and replay commands without code) | CSP | ✅ | Auto Actions records commands, supports editable sets and replays enabled steps in an undo macro. Dialog values are entered again on playback. |
