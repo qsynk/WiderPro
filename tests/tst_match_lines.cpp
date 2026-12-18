@@ -334,6 +334,15 @@ private slots:
             Drawing *cd = corr->findDrawing(cn);
             QVERIFY(cd);
             const Drawing before = *cd;
+            // A clipped text outline must lose its source, an intact one must keep it.
+            for (const QRectF &bounds : { QRectF(-10, -5, 20, 10), QRectF(-30, -5, 8, 10) }) {
+                FillRegion label;
+                label.uid = newUid();
+                label.color = red;
+                label.path.addRect(bounds);
+                label.textSource["text"] = QStringLiteral("label");
+                cd->layer(ArtLayer::Line).fills.push_back(label);
+            }
             // Stroke spans x = -40..+40; bitmap spans x = -20..+20.
             cd->layer(ArtLayer::Line).strokes.push_back(makeLine(red, { -40, 0 }, { 40, 0 }));
             cd->layer(ArtLayer::Line).bitmap = makeSolidBitmap(QRect(-20, -20, 40, 40), ci.color);
@@ -397,10 +406,16 @@ private slots:
         QPainterPath leftSel;
         leftSel.addRect(QRectF(-40, -30, 40, 60));
         doc.setSelection(SelectionMask::fromPath(leftSel), QStringLiteral("LeftSel"));
+        opts.includeFills = true;
         const Result rSel = mergeCorrectionLines(doc, opts);
         QVERIFY2(rSel.applied, qPrintable(rSel.error));
         const Drawing *afterSel = target->findDrawing(tn);
         QVERIFY(afterSel);
+        const auto &labels = afterSel->layer(ArtLayer::Line).fills;
+        QCOMPARE(labels.size(), 2);
+        QVERIFY(labels.first().textSource.isEmpty());
+        QVERIFY(labels.first().path.boundingRect().right() <= 1.);
+        QCOMPARE(labels.last().textSource.value("text").toString(), QStringLiteral("label"));
         QVERIFY(!afterSel->layer(ArtLayer::Line).strokes.isEmpty());
         for (const VectorStroke &s : afterSel->layer(ArtLayer::Line).strokes) {
             for (const StrokePoint &pt : s.points)

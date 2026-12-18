@@ -4,6 +4,7 @@
 #include "render/AlphaLock.h"
 
 #include <QCoreApplication>
+#include <QHash>
 #include <QLineF>
 #include <QPainter>
 #include <QSet>
@@ -101,20 +102,14 @@ namespace {
         return k;
     }
 
-    QString allocateSplitName(const QString &base, QSet<QString> &reserved)
+    QString allocateSplitName(const QString &base, QSet<QString> &reserved, int &suffix)
     {
-        for (int n = 1; n < 100000; ++n) {
-            const QString candidate = QStringLiteral("%1_m%2").arg(base).arg(n);
-            if (!reserved.contains(candidate)) {
-                reserved.insert(candidate);
-                return candidate;
-            }
-        }
-        QString fallback = base + QStringLiteral("_match");
-        while (reserved.contains(fallback))
-            fallback.append(QLatin1Char('_'));
-        reserved.insert(fallback);
-        return fallback;
+        QString candidate;
+        do {
+            candidate = base + QStringLiteral("_m") + QString::number(++suffix);
+        } while (reserved.contains(candidate));
+        reserved.insert(candidate);
+        return candidate;
     }
 
     // Tints an ARGB32_Premultiplied image to solid `tint` RGB while keeping each
@@ -446,7 +441,11 @@ namespace {
                         if (selection && !selection->isEmpty()) {
                             if (!hasLocalSelOutline)
                                 continue;
-                            f.path = f.path.intersected(localSelOutline);
+                            if (!localSelOutline.contains(f.path)) {
+                                f.path = f.path.intersected(localSelOutline);
+                                // A later text revision must not restore clipped letters.
+                                f.textSource = {};
+                            }
                             if (f.path.isEmpty())
                                 continue;
                         }
@@ -727,52 +726,30 @@ Result mergeCorrectionLines(Document &doc, const Options &options)
     const bool canSplitHolds
         = options.splitHeldCels && target->playback.mode == CelPlayback::Mode::Normal;
 
+    // Count holds once instead of scanning the entire timeline for each cel.
+    QHash<QString, int> held;
+    if (canSplitHolds) {
+        for (const auto &name : target->exposure)
+            if (!name.isEmpty())
+                ++held[name];
+    }
+
     for (const auto &[dstName, planIndices] : plansByTarget) {
         const Drawing *origDrawing = target->findDrawing(dstName);
         if (!origDrawing)
             continue;
 
-        // Find every timeline frame in target->exposure that currently holds `dstName`.
-        QVector<int> allHeldFrames;
-        for (int f = 0; f < int(target->exposure.size()); ++f) {
-            if (target->exposure[f] == dstName)
-                allHeldFrames.push_back(f);
+        // Stage-space clipping depends on the target transform even when the
+        // relative transform stays constant. Include it in the operation key.
+        std::map<std::pair<OpKey, OpKey>, QVector<int>> groups;
+        for (int pi : planIndices) {
+            const OpKey worldKey = selPtr ? makeOpKey(QString(), plans[pi].dstWorld) : OpKey {};
+            groups[{ plans[pi].key, worldKey }].push_back(pi);
         }
 
-        // Group this target drawing's planned frames by unique OpKey.
-        std::map<OpKey, QVector<int>> byKey;
-        for (int pi : planIndices)
-            byKey[plans[pi].key].push_back(pi);
-
-        // If every single held exposure of `dstName` receives the exact same
-        // correction at the exact same relative transform (and selection doesn't
-        // vary per frame — selection is stage-space so if dstWorld is identical,
-        // it also matches), merge once in place without splitting!
-        bool coversAllHeld = (int(planIndices.size()) == int(allHeldFrames.size()));
-        if (coversAllHeld) {
-            QSet<int> plannedSet;
-            for (int pi : planIndices)
-                plannedSet.insert(plans[pi].frame);
-            for (int hf : allHeldFrames) {
-                if (!plannedSet.contains(hf)) {
-                    coversAllHeld = false;
-                    break;
-                }
-            }
-        }
-        bool dstWorldUniform = true;
-        if (selPtr && planIndices.size() > 1) {
-            const OpKey w0 = makeOpKey(QString(), plans[planIndices[0]].dstWorld);
-            for (int k = 1; k < planIndices.size(); ++k) {
-                if (!(makeOpKey(QString(), plans[planIndices[k]].dstWorld) == w0)) {
-                    dstWorldUniform = false;
-                    break;
-                }
-            }
-        }
-
-        const bool mergeInPlace
-            = !canSplitHolds || (byKey.size() == 1 && coversAllHeld && dstWorldUniform);
+        // In normal playback each planned frame is a distinct exposure of this cel.
+        const bool mergeInPlace = !canSplitHolds
+            || (groups.size() == 1 && planIndices.size() == held.value(dstName));
 
         if (mergeInPlace) {
             Drawing copy = *origDrawing;
@@ -780,7 +757,7 @@ Result mergeCorrectionLines(Document &doc, const Options &options)
                 ? copy.subArt[options.targetSubLayer]
                 : copy.layer(options.targetArtLayer);
             bool anyMerged = false;
-            for (const auto &[k, idxList] : byKey) {
+            for (const auto &[k, idxList] : groups) {
                 const FramePlan &rep = plans[idxList.first()];
                 const Drawing *srcD = source->findDrawing(rep.srcDrawing);
                 if (!srcD)
@@ -803,19 +780,13 @@ Result mergeCorrectionLines(Document &doc, const Options &options)
         } else {
             // Split held cel: untouched frames keep `dstName`, while each distinct
             // (OpKey, dstWorld-if-selected) group gets its own cloned cel.
-            std::map<std::pair<OpKey, OpKey>, QVector<int>> groups;
-            for (int pi : planIndices) {
-                const OpKey worldKey
-                    = selPtr ? makeOpKey(QString(), plans[pi].dstWorld) : OpKey {};
-                groups[{ plans[pi].key, worldKey }].push_back(pi);
-            }
+            int suffix = 0;
             for (const auto &[gk, idxList] : groups) {
                 const FramePlan &rep = plans[idxList.first()];
                 const Drawing *srcD = source->findDrawing(rep.srcDrawing);
                 if (!srcD)
                     continue;
                 Drawing splitCopy = *origDrawing;
-                splitCopy.name = allocateSplitName(dstName, reservedNames);
                 ArtContent &dstArt = options.targetSubLayer
                     ? splitCopy.subArt[options.targetSubLayer]
                     : splitCopy.layer(options.targetArtLayer);
@@ -823,6 +794,7 @@ Result mergeCorrectionLines(Document &doc, const Options &options)
                     overrideSwatchId, tintColor, target->lockAlpha, selPtr, rep.dstWorld);
                 if (!st.changed())
                     continue;
+                splitCopy.name = allocateSplitName(dstName, reservedNames, suffix);
                 res.strokesMerged += st.strokes;
                 res.fillsMerged += st.fills;
                 res.bitmapsMerged += st.bitmaps;
