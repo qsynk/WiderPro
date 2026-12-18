@@ -11,6 +11,10 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
 
 ## Working with layers
 
+- Open the blend mode list in **Layers** or **Layer Properties** and move
+  through the modes to preview them on the canvas. Press Escape to cancel
+  or choose one to apply it as a single undo step.
+
 - Press **Ctrl+Up** or **Ctrl+Down** to select an adjacent timeline row.
   **Alt+Up** and **Alt+Down** move the layer itself.
 - Choose a blend mode in **Layers** or **Layer Properties**. New folders use
@@ -28,6 +32,10 @@ compositing, built with **C++20** and **Qt 6** (Qt Widgets).
   layers are skipped. Edits to a held drawing affect all its exposures.
 
 ## Timing and reviewing animation
+
+- Select cells in the Timeline or Xsheet and press **F8** to loop that range.
+  Press **Return** to pause or resume. **Animation → Clear Playback Range**
+  restores the whole scene and leaves Loop Playback enabled.
 
 - Drag horizontally with **Scrub Frames** to browse the cut. Start with
   Shift held for finer steps. Esc returns to the starting frame. **Pin Current
@@ -151,6 +159,17 @@ keys in one undo step. An oversized drawing stops conversion and preserves
 the mask. The solver runs on the UI thread and supports up to 4096 pixels
 per side. Gradient swatches use a single representative colour.
 
+## Drawing with rotational symmetry
+
+In **Guides**, add **Symmetry (Rotational)**. Set **Sectors** from 2 to 360,
+including the original stroke. Move the centre with the Guide tool and adjust
+the angle to turn the rays. The copies rotate around the centre without
+flipping the stroke. A rectangle limit checks where the stroke starts.
+
+Pencil and vector Brush show the copies as you draw. Bitmap Brush paints
+the copies when you lift the pen, one sector at a time to limit memory use.
+Undo removes all sectors together.
+
 ## Limiting a guide
 
 Select a guide in **Guides** and enable **Limit to rectangle**. The initial
@@ -193,6 +212,18 @@ saved with the project and exported guide presets.
   `cut_001.wpro`, and continues editing that file. Untitled projects first
   ask for a filename. If a project fails its integrity check, open a backup
   or an earlier numbered save.
+
+## Replacing part of a bitmap
+
+Select the area to remove, leaving some nearby texture unselected on the
+same bitmap. Choose **Drawing → Bitmap Filters → Content-Aware Fill**.
+The fill works inward from the edges, matching nearby colours and transparency.
+Feather the selection for a soft boundary. Cancel leaves the drawing unchanged.
+Undo restores the original pixels on every frame holding that drawing.
+
+The fill works best on small gaps and repeating textures. It cannot reconstruct
+missing objects. Use an unlocked bitmap with alpha unlocked, up to 16 megapixels
+and 32,768 pixels per side. Select at most one megapixel at a time.
 
 ## Sharpening and export
 

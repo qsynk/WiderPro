@@ -94,9 +94,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 98 | 10 | 12 | 76 |
-| Low | 61 | 26 | 29 | 6 |
-| All | 206 | 36 | 45 | 125 |
+| Medium | 98 | 9 | 12 | 77 |
+| Low | 61 | 23 | 29 | 9 |
+| All | 206 | 32 | 45 | 129 |
 
 ### High priority (47)
 
@@ -243,7 +243,7 @@ files (G7). G75 and G199 remain deferred.
 | G169 | Brush rendering modes (glaze to heavy blending) and secondary-colour dynamics | Procreate | 🔶 | Flow, opacity, mixing and hue jitter exist; no glaze or heavy-blend modes. |
 | G170 | Touch gestures: two-finger undo, three-finger redo and similar | Procreate | 🔶 | Native pinch, rotate and smart zoom exist; no two- or three-finger commands. |
 | G171 | Canvas-only full-screen toggle | Procreate | ✅ | Canvas-Only Mode (Shift+Tab) and Canvas-Only Full Screen (F11) restore previous panel and window visibility on exit. |
-| G172 | Content-aware fill | Photoshop | ⬜ | Start from the bitmap fill and its flood-fill mask as the hole region. |
+| G172 | Content-aware fill | Photoshop | ✅ | Drawing → Bitmap Filters → Content-Aware Fill matches surrounding texture on the active bitmap. Supports feathered selections, layer transforms, cancellation and undo. Up to 16 MP of source and 1 MP selected. |
 | G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Frame dropping and a frame cache exist; no cache bar or preview mode. |
 | G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | 🔶 | Per-drawing undo exists, but history is session-only; no restore of one cel's earlier state. |
 | G192 | Save integrity check and missing-file warning | OpenToonz group | ✅ | Native saves check embedded image encoding and complete writes. Opening verifies SHA-256 when present and reports missing linked sources across timelines. Packages use ZIP CRCs. |
@@ -262,7 +262,7 @@ files (G7). G75 and G199 remain deferred.
 | Id | Feature | From | Now | Notes |
 |---|---|---|---|---|
 | G8 | Layer comps | CSP | ⬜ | Start from the scene model and layer state for snapshots. |
-| G9 | Live blend-mode preview on hover | CSP | ⬜ | Start from the layer blend combo, using its highlight signal for preview. |
+| G9 | Live blend-mode preview on hover | CSP | ✅ | Hover or move through the blend list in Layers or Layer Properties for a temporary canvas preview. Closing discards it. Activation commits one undo step. |
 | G10 | Delete empty or hidden layers in one go | CSP | ⬜ | Start from the layer delete command and the exposure and drawings data. |
 | G17 | Snap to objects and control points, Align/Distribute | CSP | 🔶 | Grid snap, stroke-end snap and guide toggle exist; no object snapping, Align or Distribute. |
 | G18 | Magnetic lasso and Selection Launcher | CSP | ⬜ | Start from the lasso path and add edge attraction against pixel gradients. |
@@ -277,7 +277,7 @@ files (G7). G75 and G199 remain deferred.
 | G45 | Color Match | CSP | ⬜ | Start from the palette operations and the dropper's colour sampling. |
 | G46 | Shading Assist | CSP | ⬜ | Start from the colour trace sub-layer and region detection. |
 | G47 | Average-colour and screen eyedropper | CSP | 🔶 | Single-colour dropper samples one pixel or stroke; no area average or screen pick. |
-| G51 | Rotational symmetry with any number of lines | CSP | ⬜ | Start from the existing mirror transforms and the guide origin and angle. |
+| G51 | Rotational symmetry with any number of lines | CSP | ✅ | Rotational guides support 2–360 sectors with an adjustable centre and angle, saved in projects and guide files. Pencil and Brush support vector and bitmap art. Bitmap Brush replays copies on release. |
 | G52 | Ruler snap angle and scale divisions (equal, golden ratio) | CSP | 🔶 | Rulers snap to guide direction; no fixed angle steps or golden-ratio division. |
 | G53 | Ruler linked to a layer | CSP | 🔶 | Rulers are document-level; no layer binding field exists. |
 | G59 | Sharpen and unsharp mask | CSP | ✅ | Drawing → Bitmap Filters → Sharpen and Unsharp Mask preserve alpha and respect feathered selections, layer transforms and held cels. |
@@ -321,7 +321,7 @@ files (G7). G75 and G199 remain deferred.
 | G203 | Loop switch separate from the playback range | Krita bug 458862 | ✅ | Loop is a separate flag from the playback range and has a toggle. |
 | G204 | Remember UI state per workspace (splitters, last colour, last frame) | Toon Boom forum | 🔶 | Page layouts persist per workspace; last colour and last frame are not saved. |
 | G205 | Number fields: arrow-key steps, Shift for ×10, Tab between fields | Toon Boom forum | 🔶 | Spin boxes have decimal steps and Tab, but no Shift-by-ten step. |
-| G206 | Loop a selected cel range with one key | Procreate Dreams review | ⬜ | Start from the playback range setter and the effective cell selection. |
+| G206 | Loop a selected cel range with one key | Procreate Dreams review | ✅ | F8 starts looping the selected Timeline or Xsheet cells, including both endpoints. Animation → Clear Playback Range restores the full scene. |
 
 ## Phase: MCP server, action recording and AI-ready dataset
 
