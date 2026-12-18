@@ -189,6 +189,55 @@ namespace {
         }
         return result;
     }
+    // A sliding box keeps full precision until the final division. Averaging
+    // premultiplied channels over summed alpha excludes transparent neighbours.
+    void sharpen(const QImage &src, QImage &dst, const Settings &s, const std::atomic_bool *cancel)
+    {
+        const int radius = s.kind == K::Sharpen ? 1 : s.radius;
+        const int threshold = s.kind == K::Sharpen ? 0 : s.threshold;
+        const int w = src.width(), h = src.height();
+        QVector<Sum> columns(w);
+        auto update = [&](int y, int sign) {
+            const auto *line = row(src, std::clamp(y, 0, h - 1));
+            for (int x = 0; x < w; ++x) {
+                const auto p = line[x];
+                const Sum pixel { qRed(p), qGreen(p), qBlue(p), qAlpha(p) };
+                columns[x] = sign > 0 ? columns[x] + pixel : columns[x] - pixel;
+            }
+        };
+        for (int j = -radius; j <= radius; ++j)
+            update(j, 1);
+        for (int y = 0; y < h && !stopped(cancel); ++y) {
+            if (y) {
+                update(y - radius - 1, -1);
+                update(y + radius, 1);
+            }
+            Sum box;
+            for (int j = -radius; j <= radius; ++j)
+                box = box + columns[std::clamp(j, 0, w - 1)];
+            auto *out = output(dst, y);
+            for (int x = 0; x < w; ++x) {
+                if (x) {
+                    box = box - columns[std::max(0, x - radius - 1)];
+                    box = box + columns[std::min(w - 1, x + radius)];
+                }
+                const auto p = row(src, y)[x];
+                const int a = qAlpha(p);
+                if (!a) {
+                    out[x] = 0;
+                    continue;
+                }
+                auto channel = [&](int v, int sum) {
+                    const double detail = v - double(sum) * a / box.a;
+                    if (std::abs(detail) * 255 <= threshold * a)
+                        return v;
+                    return std::clamp(qRound(v + detail * s.strength / 100.), 0, a);
+                };
+                out[x] = qRgba(channel(qRed(p), box.r), channel(qGreen(p), box.g),
+                    channel(qBlue(p), box.b), a);
+            }
+        }
+    }
     QRgb ink(const QImage &src, int x, int y, const Settings &s)
     {
         auto l = [&](int dx, int dy) { return light(at(src, x + dx, y + dy)); };
@@ -216,7 +265,8 @@ namespace {
 }
 Result process(const QImage &input, const Settings &s, const std::atomic_bool *c)
 {
-    if (input.isNull() || s.kind < K::Lens || s.kind > K::Tones || s.radius < 0 || s.radius > 32
+    if (input.isNull() || s.kind < K::Lens || s.kind > K::Unsharp || s.strength < 0
+        || s.strength > 500 || (s.kind == K::Unsharp && !s.radius) || s.radius < 0 || s.radius > 32
         || s.focus < 0 || s.focus > 255 || s.amount < -100 || s.amount > 100 || s.wavelength < 2
         || s.wavelength > 2048 || s.factor < 2 || s.factor > 4 || s.smoothing < 0
         || s.smoothing > 100 || s.threshold < 0 || s.threshold > 255 || s.spacing < 2
@@ -240,6 +290,8 @@ Result process(const QImage &input, const Settings &s, const std::atomic_bool *c
         return { { }, QObject::tr("Insufficient memory for smoothing.") };
     if (s.kind == K::Lens)
         lens(src, dst, s, c);
+    else if (s.kind == K::Sharpen || s.kind == K::Unsharp)
+        sharpen(src, dst, s, c);
     else
         for (int y = 0; y < dst.height(); ++y) {
             if (stopped(c))

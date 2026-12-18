@@ -35,15 +35,20 @@ namespace {
         return &cel->layer(d.currentArtLayer()).bitmap;
     }
 }
-QString checkTarget(const Document &d)
+static bool sharpening(Kind kind)
+{
+    return kind == Kind::Sharpen || kind == Kind::Unsharp;
+}
+QString checkTarget(const Document &d, Kind kind)
 {
     QString why;
     if (!d.canEditCurrentLayer(&why))
         return why;
     auto *l = d.currentLayer();
-    if (d.editingMask() || l->selectionStore || l->lockAlpha || !l->fileSource.isEmpty())
+    if (d.editingMask() || l->selectionStore || (l->lockAlpha && !sharpening(kind))
+        || !l->fileSource.isEmpty())
         return QObject::tr("Choose an editable, unlinked bitmap with alpha unlocked.");
-    if (d.hasSelection())
+    if (d.hasSelection() && !sharpening(kind))
         return QObject::tr("Deselect first. This filter processes the entire bitmap.");
     if (auto sub = d.currentSubLayer()) {
         auto *def = l->subLayer(sub);
@@ -55,17 +60,22 @@ QString checkTarget(const Document &d)
         return QObject::tr("Select art containing bitmap pixels on the current cel.");
     return { };
 }
-bool apply(Document &d, const Result &r, const QString &label)
+bool apply(Document &d, const Result &r, const QString &label, Kind kind)
 {
-    if (!r.error.isEmpty() || r.pixels.isNull() || !checkTarget(d).isEmpty() || r.factor < 1
-        || r.factor > 4 || r.pixels.size() != target(d)->image.size() * r.factor)
+    if (!r.error.isEmpty() || r.pixels.isNull() || !checkTarget(d, kind).isEmpty()
+        || (sharpening(kind) && r.factor != 1) || r.factor < 1 || r.factor > 4
+        || r.pixels.size() != target(d)->image.size() * r.factor)
         return false;
     Drawing copy = *d.currentDrawing();
     auto &b = d.currentSubLayer() ? copy.subArt.at(d.currentSubLayer()).bitmap
                                   : copy.layer(d.currentArtLayer()).bitmap;
-    if (b.image == r.pixels)
-        return true;
+    const BitmapCanvas before = b;
     b.image = r.pixels;
+    if (d.hasSelection())
+        clipBitmapToSelection(
+            b, &before, d.selection(), d.currentLayer()->worldTransform(d.currentFrame()));
+    if (before.image == b.image)
+        return true;
     b.scale /= r.factor;
     d.setDrawing(d.currentLayerUid(), copy, label);
     return true;
@@ -88,7 +98,7 @@ namespace {
         form->addRow(view);
         // Texture filters need original pixels to preview line and dot sizes.
         // Warps and depth maps instead need the whole bitmap for registration.
-        const bool detail = s.kind == K::Smooth || s.kind == K::Lines;
+        const bool detail = s.kind == K::Smooth || s.kind == K::Lines || sharpening(s.kind);
         const auto size = src.size().boundedTo(QSize(220, 160));
         QRect crop(QPoint(), size);
         crop.moveCenter(src.rect().center());
@@ -174,6 +184,14 @@ namespace {
                     timer.start();
                 });
             form->addRow(new QLabel(QObject::tr("Polar coordinates: +100 wraps, −100 unwraps.")));
+        } else if (sharpening(s.kind)) {
+            spin(QObject::tr("Amount (%)"), s.strength, 0, 500);
+            if (s.kind == K::Unsharp) {
+                spin(QObject::tr("Radius (px)"), s.radius, 1, 32);
+                spin(QObject::tr("Threshold (0–255)"), s.threshold, 0, 255);
+            }
+            form->addRow(
+                new QLabel(QObject::tr("Preview before selection clipping. Alpha is preserved.")));
         } else if (s.kind == K::Smooth) {
             spin(QObject::tr("Resolution multiplier"), s.factor, 2, 4);
             spin(QObject::tr("Edge-aware smoothing (%)"), s.smoothing, 0, 100);
@@ -206,7 +224,7 @@ namespace {
         if (!ctx.doc)
             return;
         auto &doc = *ctx.doc;
-        auto error = checkTarget(doc);
+        auto error = checkTarget(doc, kind);
         if (!error.isEmpty()) {
             QMessageBox::warning(ctx.window, title, error);
             return;
@@ -219,6 +237,10 @@ namespace {
         auto src = target(doc)->image;
         Settings settings;
         settings.kind = kind;
+        if (sharpening(kind)) {
+            settings.radius = 2;
+            settings.threshold = 0;
+        }
         if (!configure(ctx.window, title, src, settings))
             return;
         std::atomic_bool cancel { false };
@@ -242,7 +264,7 @@ namespace {
             QMessageBox::warning(ctx.window, title, result.error);
         else if (doc.editSerial() != serial || doc.currentLayerUid() != uid
             || doc.currentSubLayer() != sub || doc.currentArtLayer() != art
-            || doc.currentFrame() != frame || !apply(doc, result, title))
+            || doc.currentFrame() != frame || !apply(doc, result, title, kind))
             QMessageBox::warning(
                 ctx.window, title, QObject::tr("The target changed. The filter was not applied."));
     }
@@ -265,4 +287,11 @@ WP_REGISTER_COMMAND(
         "Drawing/Bitmap Filters", 540, { }, [](const AppContext &c) {
             filters::run(c, filters::Kind::Lines, QObject::tr("Photo Lines and Tones"));
         } })
+WP_REGISTER_COMMAND({ "drawing.sharpen", QT_TRANSLATE_NOOP("wp::Commands", "Sharpen..."),
+    "Drawing/Bitmap Filters", 550, { },
+    [](const AppContext &c) { filters::run(c, filters::Kind::Sharpen, QObject::tr("Sharpen")); } })
+WP_REGISTER_COMMAND({ "drawing.unsharpMask", QT_TRANSLATE_NOOP("wp::Commands", "Unsharp Mask..."),
+    "Drawing/Bitmap Filters", 560, { }, [](const AppContext &c) {
+        filters::run(c, filters::Kind::Unsharp, QObject::tr("Unsharp Mask"));
+    } })
 }

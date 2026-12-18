@@ -6,7 +6,20 @@
 namespace wp {
 class Document;
 namespace filters {
-    enum class Kind { Lens, Wave, Ripple, Twirl, Pinch, Polar, FishEye, Smooth, Lines, Tones };
+    enum class Kind {
+        Lens,
+        Wave,
+        Ripple,
+        Twirl,
+        Pinch,
+        Polar,
+        FishEye,
+        Smooth,
+        Lines,
+        Tones,
+        Sharpen,
+        Unsharp
+    };
     struct Settings {
         Kind kind = Kind::Lens;
         int radius = 6; // Maximum disc radius in bitmap pixels
@@ -18,6 +31,7 @@ namespace filters {
         int smoothing = 50;
         int threshold = 40;
         int spacing = 6;
+        int strength = 100;
     };
     struct Result {
         QImage pixels;
@@ -27,7 +41,7 @@ namespace filters {
     // Operates on a full bitmap, with premultiplied interpolation throughout.
     // Border samples clamp to the outer pixels. Photo output is transparent ink.
     Result process(const QImage &, const Settings &, const std::atomic_bool *cancel = nullptr);
-    QString checkTarget(const Document &);
-    bool apply(Document &, const Result &, const QString &label);
+    QString checkTarget(const Document &, Kind kind = Kind::Lens);
+    bool apply(Document &, const Result &, const QString &label, Kind kind = Kind::Lens);
 }
 }
