@@ -4,6 +4,7 @@
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
 #include "tools/drawing/BarSupport.h"
+#include "tools/inkpaint/OnionSkinSample.h"
 #include "widgets/OptionsForm.h"
 
 #include <QCheckBox>
@@ -233,6 +234,141 @@ fillops::AsyncQueue::Work PaintTool::prepareWork(const Op &op, std::shared_ptr<b
     };
 }
 
+fillops::AsyncQueue::Work PaintTool::prepareOnionPickWork(
+    const QPointF &stage, std::shared_ptr<bool> ok)
+{
+    Document *doc = document();
+    if (!doc)
+        return {};
+    if (doc->editingMask()) {
+        showMessage(tr("The paint tools do not work on a layer mask."));
+        return {};
+    }
+    QString why;
+    fillops::FillSettings fs = fillSettings();
+    const bool refer = fs.refer != fillops::Refer::Editing;
+    const QVector<fillops::TargetInfo> targets
+        = fillops::rangeTargets(*doc, settings().effectiveApplyTo(), refer, &why);
+    if (targets.isEmpty()) {
+        showMessage(why.isEmpty() ? tr("There is no drawing in this cell.") : why);
+        return {};
+    }
+    Layer *layer = doc->currentLayer();
+    if (const SubLayerDef *subDef = layer->subLayer(doc->currentSubLayer());
+        subDef && (!subDef->visible || subDef->locked)) {
+        showMessage(subDef->visible ? tr("The sub-layer \"%1\" is locked.").arg(subDef->name)
+                                    : tr("The sub-layer \"%1\" is hidden.").arg(subDef->name));
+        return {};
+    }
+    if (!doc->onionSkin().enabled) {
+        showMessage(tr("Onion skin is off."));
+        return {};
+    }
+    const bool referAll = settings().referTo == 1;
+    const onionskin::Sample picked
+        = onionskin::sampleFillColor(*doc, stage, referAll, viewScale(), false);
+    if (!picked.valid) {
+        showMessage(tr("No fill colour under this point in the onion skins."));
+        return {};
+    }
+
+    const QString text = tr("%1 (Onion Skin)").arg(name());
+    std::shared_ptr<fillops::PreparedFill> job
+        = fillops::prepareFill(*doc, targets, fs.refer, text);
+
+    const bool needNewSwatch = (picked.id == 0);
+    const ColorId effectiveId = needNewSwatch ? newUid() : picked.id;
+    fs.color = effectiveId;
+    if (needNewSwatch) {
+        // Inject the pending swatch into the worker's palette copy so runPrepared
+        // computes the fill without mutating the document unless the fill succeeds.
+        if (job->ctx.palettes.palettes.isEmpty()) {
+            Palette p;
+            p.uid = newUid();
+            p.name = tr("Palette");
+            job->ctx.palettes.palettes.push_back(p);
+        }
+        Swatch sw;
+        sw.id = effectiveId;
+        sw.name = tr("Onion %1").arg(picked.color.name());
+        sw.color = picked.color;
+        job->ctx.palettes.palettes.first().swatches.push_back(sw);
+    }
+
+    const Op op = [stage, fs](
+                      Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
+        return fillops::fillAt(d, t, c, stage, fs);
+    };
+
+    QPointer<Document> docPtr(doc);
+    QPointer<PaintTool> self(this);
+    const QColor pickedColor = picked.color;
+    return [job, op, docPtr, self, ok, needNewSwatch, effectiveId, pickedColor, text]()
+        -> fillops::AsyncQueue::Apply {
+        auto outcome = std::make_shared<fillops::FillOutcome>(fillops::runPrepared(*job, op));
+        return [job, outcome, docPtr, self, ok, needNewSwatch, effectiveId, pickedColor, text]() {
+            if (!docPtr)
+                return;
+            if (outcome->changed.isEmpty()) {
+                if (ok)
+                    *ok = false;
+                if (self)
+                    self->showMessage(
+                        outcome->error.isEmpty() ? tr("Nothing to change here.") : outcome->error);
+                return;
+            }
+            if (docPtr->editSerial() != job->editSerial) {
+                if (ok)
+                    *ok = false;
+                if (self)
+                    self->showMessage(tr("The drawing changed while the fill was running; the "
+                                         "fill was dropped."));
+                return;
+            }
+
+            bool done = false;
+            QString why;
+            if (needNewSwatch) {
+                docPtr->beginMacro(text);
+                docPtr->modifyPalettes(tr("Add Swatch"), [&](PaletteList &list) {
+                    if (list.palettes.isEmpty()) {
+                        Palette p;
+                        p.uid = newUid();
+                        p.name = tr("Palette");
+                        list.palettes.push_back(p);
+                    }
+                    Swatch sw;
+                    sw.id = effectiveId;
+                    sw.name = tr("Onion %1").arg(pickedColor.name());
+                    sw.color = pickedColor;
+                    list.palettes.first().swatches.push_back(sw);
+                });
+                job->editSerial = docPtr->editSerial();
+                done = fillops::commitFill(*docPtr, *job, *outcome, &why);
+                docPtr->endMacro();
+            } else {
+                done = fillops::commitFill(*docPtr, *job, *outcome, &why);
+            }
+            if (ok)
+                *ok = done;
+            if (done)
+                docPtr->setCurrentColor(effectiveId);
+            if (!self)
+                return;
+            if (!done) {
+                self->showMessage(why);
+                return;
+            }
+            const paintops::Result &total = outcome->total;
+            QString msg = total.created ? tr("Painted %n area(s) from onion skin", nullptr, total.created)
+                                        : tr("Repainted %n area(s) from onion skin", nullptr, total.recoloured);
+            if (total.protectedSkipped)
+                msg += tr(" (%n protected skipped)", nullptr, total.protectedSkipped);
+            self->showMessage(msg, 1500);
+        };
+    };
+}
+
 bool PaintTool::run(const Op &op, bool async)
 {
     auto ok = std::make_shared<bool>(false);
@@ -255,8 +391,32 @@ bool PaintTool::run(const Op &op, bool async)
     return queued;
 }
 
+bool PaintTool::runOnionPick(const QPointF &stage, bool async)
+{
+    auto ok = std::make_shared<bool>(false);
+    if (!async) {
+        const fillops::AsyncQueue::Work work = prepareOnionPickWork(stage, ok);
+        if (!work)
+            return false;
+        const fillops::AsyncQueue::Apply apply = work();
+        if (apply)
+            apply();
+        return *ok;
+    }
+    QPointer<PaintTool> self(this);
+    const bool queued = fillops::AsyncQueue::instance().submit(
+        [self, stage]() -> fillops::AsyncQueue::Work {
+            return self ? self->prepareOnionPickWork(stage, nullptr) : fillops::AsyncQueue::Work();
+        });
+    if (!queued)
+        showMessage(tr("Too many fills are waiting; wait a moment."));
+    return queued;
+}
+
 bool PaintTool::applyAt(const QPointF &stage)
 {
+    if (settings().onionSkinColour && m_mode != Mode::Unpaint)
+        return runOnionPick(stage, false);
     const fillops::FillSettings fs = fillSettings();
     return run(
         [stage, fs](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
@@ -267,6 +427,8 @@ bool PaintTool::applyAt(const QPointF &stage)
 
 bool PaintTool::applyAtAsync(const QPointF &stage)
 {
+    if (settings().onionSkinColour && m_mode != Mode::Unpaint)
+        return runOnionPick(stage, true);
     const fillops::FillSettings fs = fillSettings();
     return run(
         [stage, fs](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
@@ -424,6 +586,18 @@ QWidget *PaintTool::createOptionsBar(QWidget *parent)
             changed();
         },
         nullptr, w));
+    if (m_mode != Mode::Unpaint) {
+        h->addWidget(makeBarSeparator(w));
+        auto *onion = new QCheckBox(tr("Onion skin"), w);
+        onion->setChecked(s.onionSkinColour);
+        onion->setToolTip(
+            tr("Pick the fill colour from the visible onion skin at the click point"));
+        connect(onion, &QCheckBox::toggled, this, [this](bool v) {
+            settings().onionSkinColour = v;
+            changed();
+        });
+        h->addWidget(onion);
+    }
     return w;
 }
 
@@ -466,6 +640,15 @@ QWidget *PaintTool::createOptionsWidget(QWidget *parent)
         settings().allDrawings = i == 2;
         changed();
     });
+    auto *onion = f->addCheck(
+        tr("Pick colour from onion skin"), s.onionSkinColour,
+        [this](bool v) {
+            settings().onionSkinColour = v;
+            changed();
+        },
+        tr("Samples the untinted colour from visible onion skins at the click point before "
+           "filling."));
+    onion->setEnabled(m_mode != Mode::Unpaint);
     auto *prot = f->addCheck(tr("Respect protected colours"), true, [](bool) { });
     prot->setChecked(true);
     prot->setEnabled(false);
@@ -487,6 +670,7 @@ void PaintTool::saveSettings(QSettings &s) const
     s.setValue("areaScale", p.areaScale);
     s.setValue("narrow", p.narrow);
     s.setValue("applyTo", p.applyTo);
+    s.setValue("onionSkinColour", p.onionSkinColour);
 }
 
 void PaintTool::loadSettings(QSettings &s)
@@ -502,6 +686,7 @@ void PaintTool::loadSettings(QSettings &s)
     p.applyTo = std::clamp(s.value("applyTo", p.applyTo).toInt(), 0, 2);
     if (p.allDrawings)
         p.applyTo = 2;
+    p.onionSkinColour = s.value("onionSkinColour", p.onionSkinColour).toBool();
 }
 
 } // namespace wp

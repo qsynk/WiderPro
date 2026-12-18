@@ -6,6 +6,7 @@
 #include "geom/StrokeGeometry.h"
 #include "render/Renderer.h"
 #include "tools/ToolRegistry.h"
+#include "tools/inkpaint/OnionSkinSample.h"
 #include "widgets/OptionsForm.h"
 
 #include <QFontMetricsF>
@@ -25,7 +26,28 @@ DropperTool::Settings &DropperTool::settings()
     return s;
 }
 
-DropperTool::Sample DropperTool::sample(const QPointF &stage) const
+DropperTool::Sample DropperTool::sampleOnionSkin(const QPointF &stage) const
+{
+    Sample out;
+    Document *doc = document();
+    if (!doc || !doc->onionSkin().enabled)
+        return out;
+    const double scale = canvas() ? std::max(1e-6, canvas()->viewScale()) : 1.0;
+    const onionskin::Sample os
+        = onionskin::sampleFillColor(*doc, stage, settings().allLayers, scale, true);
+    if (!os.valid)
+        return out;
+    out.valid = true;
+    out.id = os.id;
+    out.color = os.color;
+    out.fromArt = os.id != 0;
+    out.fromOnionSkin = true;
+    out.onionFrame = os.frame;
+    out.onionDrawing = os.drawingName;
+    return out;
+}
+
+DropperTool::Sample DropperTool::sample(const QPointF &stage, bool preferOnionSkin) const
 {
     Sample out;
     Document *doc = document();
@@ -35,7 +57,15 @@ DropperTool::Sample DropperTool::sample(const QPointF &stage) const
     const int frame = doc->currentFrame();
     const double scale = canvas() ? std::max(1e-6, canvas()->viewScale()) : 1.0;
     const bool all = settings().allLayers;
-    Uid onlyLayer = doc->currentLayerUid();
+    const Uid onlyLayer = doc->currentLayerUid();
+    const OnionSkinMode onionMode = preferOnionSkin ? OnionSkinMode::Prefer : settings().onionSkinMode;
+
+    // Optional: prefer active onion skins ahead of current-frame artwork.
+    if (onionMode == OnionSkinMode::Prefer && doc->onionSkin().enabled) {
+        const Sample os = sampleOnionSkin(stage);
+        if (os.valid)
+            return os;
+    }
 
     // 1. Vector art under the point, front to back.
     for (Layer *l : scene.layersInOrder()) {
@@ -43,7 +73,7 @@ DropperTool::Sample DropperTool::sample(const QPointF &stage) const
             continue;
         if (!all && l->uid != onlyLayer)
             continue;
-        const Drawing *d = l->drawingAt(frame);
+        const Drawing *d = l->drawingAt(l->sourceFrame(frame));
         if (!d)
             continue;
         bool ok = false;
@@ -89,23 +119,45 @@ DropperTool::Sample DropperTool::sample(const QPointF &stage) const
         }
     }
 
-    // 2. The rendered pixel (bitmap art, gradients, effects).
-    QImage img(3, 3, QImage::Format_ARGB32_Premultiplied);
-    img.fill(Qt::transparent);
-    {
-        QPainter p(&img);
-        p.translate(1.5 - stage.x(), 1.5 - stage.y());
-        Renderer::Options opt;
-        opt.drawBackground = true;
-        if (!all)
-            opt.filter = [onlyLayer](const Layer &l) { return l.uid == onlyLayer; };
-        Renderer::drawStage(p, scene, frame, opt);
+    // 2a. Rendered current-frame artwork without canvas background (bitmap art,
+    // gradients, effects), so unpainted empty areas can fall back to onion skins.
+    auto sampleStage = [&](bool drawBackground) -> QColor {
+        QImage img(3, 3, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        {
+            QPainter p(&img);
+            p.translate(1.5 - stage.x(), 1.5 - stage.y());
+            Renderer::Options opt;
+            opt.drawBackground = drawBackground;
+            if (!all)
+                opt.filter = [onlyLayer](const Layer &l) { return l.uid == onlyLayer; };
+            Renderer::drawStage(p, scene, frame, opt);
+        }
+        const QRgb raw = qUnpremultiply(img.pixel(1, 1));
+        return QColor::fromRgba(raw);
+    };
+
+    const QColor artPx = sampleStage(false);
+    if (artPx.alpha() > 0) {
+        out.valid = true;
+        out.color = QColor(artPx.red(), artPx.green(), artPx.blue());
+        out.id = scene.palettes.findColor(out.color);
+        return out;
     }
-    const QColor c = QColor::fromRgba(img.pixel(1, 1));
-    if (c.alpha() == 0)
+
+    // 2b. Fallback to active onion skins when the current frame is empty here.
+    if (onionMode == OnionSkinMode::Fallback && doc->onionSkin().enabled) {
+        const Sample os = sampleOnionSkin(stage);
+        if (os.valid)
+            return os;
+    }
+
+    // 3. Canvas background pixel.
+    const QColor bgPx = sampleStage(true);
+    if (bgPx.alpha() == 0)
         return out;
     out.valid = true;
-    out.color = QColor(c.red(), c.green(), c.blue());
+    out.color = QColor(bgPx.red(), bgPx.green(), bgPx.blue());
     out.id = scene.palettes.findColor(out.color);
     return out;
 }
@@ -115,9 +167,13 @@ bool DropperTool::apply(const Sample &s)
     Document *doc = document();
     if (!doc || !s.valid)
         return false;
+    const QString onionNote = s.fromOnionSkin
+        ? (s.onionFrame >= 0 ? tr(" from onion skin (frame %1)").arg(s.onionFrame + 1)
+                             : tr(" from onion skin"))
+        : QString();
     if (s.id != 0) {
         doc->setCurrentColor(s.id);
-        showMessage(tr("Picked %1").arg(s.color.name()), 1500);
+        showMessage(tr("Picked %1%2").arg(s.color.name(), onionNote), 1500);
         return true;
     }
     if (!settings().addNewSwatch) {
@@ -138,15 +194,27 @@ bool DropperTool::apply(const Sample &s)
     if (newId == 0)
         return false;
     doc->setCurrentColor(newId);
-    showMessage(tr("Added swatch %1").arg(c.name()), 1500);
+    showMessage(tr("Added swatch %1%2").arg(c.name(), onionNote), 1500);
     return true;
 }
 
-bool DropperTool::pick(const QPointF &stage)
+bool DropperTool::pick(const QPointF &stage, bool preferOnionSkin)
 {
-    const Sample s = sample(stage);
+    const Sample s = sample(stage, preferOnionSkin);
     if (!s.valid) {
         showMessage(tr("Nothing to pick here."));
+        return false;
+    }
+    return apply(s);
+}
+
+bool DropperTool::pickFromOnionSkin(const QPointF &stage)
+{
+    const Sample s = sampleOnionSkin(stage);
+    if (!s.valid) {
+        showMessage(document() && !document()->onionSkin().enabled
+                ? tr("Onion skin is off.")
+                : tr("No colour under this point in the onion skins."));
         return false;
     }
     return apply(s);
@@ -158,7 +226,7 @@ void DropperTool::press(const ToolEvent &e)
         return;
     m_active = true;
     m_viewPos = e.viewPos;
-    m_sample = sample(e.stagePos);
+    m_sample = sample(e.stagePos, e.modifiers.testFlag(Qt::ShiftModifier));
     requestRepaint();
 }
 
@@ -167,7 +235,7 @@ void DropperTool::move(const ToolEvent &e)
     if (!m_active)
         return;
     m_viewPos = e.viewPos;
-    m_sample = sample(e.stagePos);
+    m_sample = sample(e.stagePos, e.modifiers.testFlag(Qt::ShiftModifier));
     requestRepaint();
 }
 
@@ -176,7 +244,7 @@ void DropperTool::release(const ToolEvent &e)
     if (!m_active)
         return;
     m_active = false;
-    const Sample s = sample(e.stagePos);
+    const Sample s = sample(e.stagePos, e.modifiers.testFlag(Qt::ShiftModifier));
     m_sample = {};
     requestRepaint();
     if (!s.valid) {
@@ -206,8 +274,13 @@ void DropperTool::paintOverlay(QPainter &p, const CanvasView &)
     p.drawEllipse(c, 16, 16);
     p.setPen(QPen(Qt::white, 1.5));
     p.drawEllipse(c, 16, 16);
-    const QString label = m_sample.color.name().toUpper()
-        + (m_sample.id == 0 && settings().addNewSwatch ? tr("  (new)") : QString());
+    QString label = m_sample.color.name().toUpper();
+    if (m_sample.fromOnionSkin) {
+        label += m_sample.onionFrame >= 0 ? tr("  (onion F%1)").arg(m_sample.onionFrame + 1)
+                                          : tr("  (onion)");
+    }
+    if (m_sample.id == 0 && settings().addNewSwatch)
+        label += tr("  (new)");
     const QFontMetricsF fm(p.font());
     QRectF box(c + QPointF(-fm.horizontalAdvance(label) / 2 - 6, 20),
         QSizeF(fm.horizontalAdvance(label) + 12, fm.height() + 4));
@@ -228,9 +301,14 @@ QWidget *DropperTool::createOptionsWidget(QWidget *parent)
     f->addSection(tr("Sampling"));
     f->addCombo(tr("Sample"), { tr("Current layer only"), tr("All layers") }, s.allLayers ? 1 : 0,
         [&s](int i) { s.allLayers = i == 1; });
+    f->addCombo(tr("Onion skins"),
+        { tr("Off"), tr("When current frame is empty"), tr("Prefer onion skins") },
+        int(s.onionSkinMode),
+        [&s](int i) { s.onionSkinMode = OnionSkinMode(std::clamp(i, 0, 2)); });
     f->addCheck(
         tr("Add new swatch when no match"), s.addNewSwatch, [&s](bool v) { s.addNewSwatch = v; },
         tr("Pixels that match no swatch are added to the first palette."));
+    f->addNote(tr("Hold Shift while clicking to pick directly from active onion skins."));
     f->addStretch();
     return f;
 }
@@ -239,12 +317,15 @@ void DropperTool::saveSettings(QSettings &s) const
 {
     s.setValue("addNewSwatch", settings().addNewSwatch);
     s.setValue("allLayers", settings().allLayers);
+    s.setValue("onionSkinMode", int(settings().onionSkinMode));
 }
 
 void DropperTool::loadSettings(QSettings &s)
 {
     settings().addNewSwatch = s.value("addNewSwatch", true).toBool();
     settings().allLayers = s.value("allLayers", true).toBool();
+    settings().onionSkinMode
+        = OnionSkinMode(std::clamp(s.value("onionSkinMode", int(OnionSkinMode::Fallback)).toInt(), 0, 2));
 }
 
 } // namespace wp

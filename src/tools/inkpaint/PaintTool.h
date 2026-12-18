@@ -24,6 +24,7 @@ struct PaintSettings {
     int areaScale = 0; // Px; grows (+) or shrinks (-) the fill under / away from the lines
     int narrow = 0; // Also fill gaps narrower than this many px (bitmap); 0 = off
     int applyTo = 0; // fillops::ApplyTo: current drawing, cell selection range, all drawings
+    bool onionSkinColour = false; // Pick fill colour from active onion skins at click point (G141)
 
     double gapPixels() const;
     fillops::ApplyTo effectiveApplyTo() const
@@ -83,7 +84,9 @@ private:
     using Op = fillops::ItemOp;
     // Builds the job on the GUI thread; the returned work runs anywhere.
     fillops::AsyncQueue::Work prepareWork(const Op &op, std::shared_ptr<bool> ok);
+    fillops::AsyncQueue::Work prepareOnionPickWork(const QPointF &stage, std::shared_ptr<bool> ok);
     bool run(const Op &op, bool async);
+    bool runOnionPick(const QPointF &stage, bool async);
     void changed();
     QTimer m_notify;
 
