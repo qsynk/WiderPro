@@ -168,6 +168,9 @@ void CanvasView::storeFrame(int frame)
 {
     if (!frameCacheFlag() || m_current.isNull())
         return;
+    static const auto budget = qint64(gpu::Options::load().frameMiB) << 20;
+    if (m_current.sizeInBytes() > budget)
+        return;
     QImage picture = m_below.isNull() ? m_current : m_below.copy();
     if (!m_below.isNull()) {
         QPainter p(&picture);
@@ -182,7 +185,7 @@ void CanvasView::storeFrame(int frame)
     m_frameBytes += picture.sizeInBytes();
     m_frames.insert(frame, std::move(picture));
     m_frameOrder.push_back(frame);
-    while (m_frameBytes > kFrameCacheBytes && m_frameOrder.size() > 1) {
+    while (m_frameBytes > budget && !m_frameOrder.isEmpty()) {
         const int oldest = m_frameOrder.takeFirst();
         m_frameBytes -= m_frames.value(oldest).sizeInBytes();
         m_frames.remove(oldest);
@@ -594,7 +597,7 @@ void CanvasView::renderScene()
     const qreal dpr = devicePixelRatioF();
     const QSize px(int(width() * dpr), int(height() * dpr));
     auto ensure = [&](QImage &img) {
-        if (img.size() != px) {
+        if (img.size() != px || img.devicePixelRatio() != dpr) {
             img = QImage(px, QImage::Format_ARGB32_Premultiplied);
             img.setDevicePixelRatio(dpr);
         }
@@ -853,6 +856,28 @@ void CanvasView::paintGrid(QPainter &p)
     p.drawLine(s2v.map(QLineF(0, -scene.height, 0, scene.height)));
 }
 
+namespace {
+    // Reuse one whole picture across a hold. Delegate time-dependency checks
+    // to the existing run classifier but compare exposure names exactly. A
+    // change notification already drops all stored pictures.
+    bool sameExposure(const Document &doc, LayerRunCache &runs, int oldFrame)
+    {
+        const int frame = doc.currentFrame();
+        const auto &scene = doc.scene();
+        if (doc.onionSkin().enabled || !LayerRunCache::isEnabled()
+            || scene.cameraMatrixAt(frame) != scene.cameraMatrixAt(oldFrame))
+            return false;
+        for (const auto &leaf : runs.leaves(doc)) {
+            const auto *l = leaf.layer;
+            if (!leaf.holdable || l->type != LayerType::Drawing || l->hasActiveMask()
+                || l->drawingNameAt(l->sourceFrame(frame))
+                    != l->drawingNameAt(l->sourceFrame(oldFrame)))
+                return false;
+        }
+        return true;
+    }
+}
+
 void CanvasView::paintEvent(QPaintEvent *)
 {
     const bool overridden = toolPreview(tool()) || m_blendPreview || m_overrideLayer != 0
@@ -876,9 +901,18 @@ void CanvasView::paintEvent(QPaintEvent *)
     const QImage *cachedFrame = nullptr;
     if (!preview && m_dirty && !m_dirtyCurrent && frameCacheFlag()) {
         const qreal dpr = devicePixelRatioF();
-        const auto it = m_frames.constFind(m_doc->currentFrame());
-        if (it != m_frames.cend() && it->size() == QSize(int(width() * dpr), int(height() * dpr)))
+        auto it = m_frames.constFind(m_doc->currentFrame());
+        if (it == m_frames.cend() && !m_frameOrder.isEmpty()
+            && sameExposure(*m_doc, m_runCache, m_frameOrder.last()))
+            it = m_frames.constFind(m_frameOrder.last());
+        if (it != m_frames.cend() && it->devicePixelRatio() == dpr
+            && it->size() == QSize(int(width() * dpr), int(height() * dpr))) {
             cachedFrame = &*it;
+            if (m_frameOrder.last() != it.key()) {
+                m_frameOrder.removeOne(it.key());
+                m_frameOrder.append(it.key());
+            }
+        }
     }
     if (!cachedFrame && !preview
         && (m_dirty || m_dirtyCurrent || m_viewMoved || m_current.isNull())) {

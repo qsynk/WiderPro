@@ -35,6 +35,7 @@ public:
     struct Leaf {
         const Layer *layer = nullptr;
         bool cacheable = false;
+        bool holdable = false; // Stable within one cel, even for short holds
         quint64 generation = 0; // Newest change of the layer or a parent
         size_t cel = 0; // Which cel the layer shows at the current frame
     };
@@ -78,6 +79,7 @@ private:
         quint64 generation = 0;
         int frameCount = 0;
         bool cacheable = false;
+        bool holdable = false; // Stable within one cel, even for short holds
     };
     struct Run {
         QImage image;

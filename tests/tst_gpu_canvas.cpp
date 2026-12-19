@@ -24,6 +24,7 @@ private slots:
         bitmap.image = QImage(80, 60, QImage::Format_ARGB32_Premultiplied);
         bitmap.image.fill(QColor(255, 0, 0, 160));
         bitmap.origin = QPointF(-40, -30);
+        doc.exposeDrawing(doc.currentLayerUid(), 0, 8, d->name);
         gpu::Options o;
         o.api = qEnvironmentVariable("WP_TEST_RHI");
         std::unique_ptr<gpu::Presentation> host(
@@ -60,6 +61,16 @@ private slots:
         check();
         doc.setCurrentFrame(1);
         check();
+        // The first held hit replaces split planes by a single cached picture.
+        doc.setCurrentFrame(2);
+        check();
+        const auto heldUploads = host->stats().uploads;
+        doc.setCurrentFrame(3);
+        check();
+        QCOMPARE(host->stats().uploads, heldUploads);
+        doc.setCurrentFrame(10);
+        check();
+        QVERIFY(host->stats().uploads > heldUploads);
         doc.setCurrentFrame(0);
         check();
     }
