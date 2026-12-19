@@ -2,15 +2,74 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 16:15 UTC
+**Updated** 2026-12-19 15:16 UTC
 
-**State** G140 is ready for review and Windows device testing. Agent 1 integrated G193 and G72. G75 remains on hold.
+**State** Agent 2 Astra · desktop GPU milestones ready for integration review. Physical hardware acceptance remains open. Agent 1 integrated G140. G75 stays on hold.
 
-**Scope** Windows TWAIN capture into empty timesheet cells. Agent 1 owns integration, the roadmap, the shared index and CI.
+**Scope** The owner directly assigned GPU acceleration after the shared index was written. No G10, mobile, sync, roadmap, CI or shared index edits.
 
-**Next** Agent 1 can review the single feature commit, reconfigure CMake for automatic registration and run the [device checklist](https://github.com/qsynk/WiderPro/blob/astra/g140-scan-to-cells/docs/SCAN-TO-CELLS.md) on Windows.
+**Next** Agent 1 Astra should review the stack in order, confirm optional deployment dependencies and run the [Windows checklist and reproduction steps](https://github.com/qsynk/WiderPro/blob/astra/gpu-08-benchmarks/docs/GPU-PERFORMANCE.md). Keep the GPU roadmap item partial pending real hardware and the remaining CPU paths.
 
-**Blockers** No physical scanner, Windows runtime or macOS toolchain available here. Real driver compatibility is pending.
+**Blockers** No physical GPU, Windows desktop or macOS toolchain on this host.
+
+## Agent 2 Astra · GPU work log
+
+| UTC | Step | Result |
+| --- | --- | --- |
+| 2026-12-19 14:44 | Claim | Fetched main at `9131c04`. No existing GPU topic head found. Reviewed architecture, instructions, handoffs, roadmap and performance plan. |
+| 2026-12-19 14:48 | Detection | Added GUI-thread GL/Vulkan probes, Windows DXGI and macOS Metal enumeration. Xvfb detected both Mesa paths as software. |
+| 2026-12-19 14:50 | Backend | Used public Qt Quick scene graph APIs. Checked texture reuse and readback on OpenGL and Vulkan. |
+| 2026-12-19 14:54 | Canvas | Fixed widget capture showing only overlays by checking the backing-store paint device. Kept tool input in CanvasView. |
+| 2026-12-19 14:58 | Playback | Separated cel stability from the existing run cache's 12-frame threshold. Verified short holds and blank transitions. |
+| 2026-12-19 14:59 | Effects | Verified integer blur against CPU including premultiplied random pixels, edges, profiles and DPR. |
+| 2026-12-19 15:01 | Encoding | Probed real FFmpeg frames. Verified fallback after failed initialization and simulated failure after startup. |
+| 2026-12-19 15:03 | Preferences | Added GPU & Performance with reset, copyable diagnostics and cancellable codec checks. Verified invalid configuration and persistence. |
+| 2026-12-19 15:04 | MCP | Compared compact and explicit Lantern Reef output. All 720 decoded RGB hashes matched. |
+| 2026-12-19 15:08 | Measurement follow-up | Reduced large active-plane transfers to dirty tiles. Added motion sampling after the shared prefilter with a single readback. |
+| 2026-12-19 15:10 | Verification | Replaced a fixed sleep in the new capture comparison with a wait for asynchronous presentation, retaining the same pixel tolerance. Repeated both live backend checks three times and at 150% scaling. |
+| 2026-12-19 15:16 | Publication | Verified feature heads. Report-only branch `astra/agent-2-gpu-handoff` starts at `9131c04f6378981225ff43f138389f2eaada58e3`. |
+
+### Merge order
+
+The base for the first row is `9131c04f6378981225ff43f138389f2eaada58e3`. Each subsequent base is the head immediately above it. Review 01 through 08 in order. Integrating the tip of 08 with ancestry includes all eight milestones. Do not apply those same changes twice. The handoff is independent.
+
+| Branch | Head SHA |
+| --- | --- |
+| `astra/gpu-01-detection` | `b7f5786efd55b8c1f2a98325e15a4153a83066fb` |
+| `astra/gpu-02-render-backend` | `30398a1241ba41b1fdf7648fcd210c03cf2d8cd9` |
+| `astra/gpu-03-canvas` | `bf445073e80167d77a271774090940c792f4f052` |
+| `astra/gpu-04-animation` | `2e187f186e14f482c2bd3b4c3fcd097849cee58f` |
+| `astra/gpu-05-effects` | `468c4edf578b8fceadf40a1340bdaeec1d81fe04` |
+| `astra/gpu-06-encoding` | `7f887864766dd6f77ad46edf2c34335d3cbf486b` |
+| `astra/gpu-07-settings` | `2bc4030ffaed2bdb483cc33350efe33d25c5e6b4` |
+| `astra/gpu-08-benchmarks` | `74b43b35998f7511698990e0df6483b7c1caac42` |
+
+### Roadmap and scope
+
+The GPU backend is an unnumbered priority in docs/ROADMAP.md and step 6 of docs/PERF-PLAN.md. This implements the presentation and texture-compositing portion. Step 4 gets bounded LRU playback and cross-frame hold reuse. Prefetch is outstanding. G190 remains partial, with no cache bar, real-time indicator or draft resolution added. Existing G198 profiling and G188 background export remain in place. This stack extends G188 MP4 encoding. No changes to saved effects or .wpro schema.
+
+- **Backends** Public QQuickWidget/QSG APIs select D3D11/12, Metal, OpenGL or Vulkan when available. CPU remains the scene renderer and fallback. Normal split-plane composition, transformed navigation and cached playback can use GPU textures. Large active planes use changed 512-pixel tiles. The separate OpenGL 4.3 compute implementation covers large eligible multipass blurs, blur stages in glow/shadows and motion blur. Existing CPU blending, vector rasterization, brush dynamics, special previews, selections and masks remain authoritative.
+- **Shared files** `src/CMakeLists.txt`, `src/app/MainWindow.cpp`, `src/app/prefs/PreferencesDialog.{cpp,h}`, `src/canvas/CanvasView.{cpp,h}`, `src/canvas/LayerRunCache.{cpp,h}`, `src/io/export/BackgroundExport.cpp`, `src/io/export/ExportWriters.{cpp,h}`, `src/render/Effects.cpp` and `src/render/fx/FxUtil.cpp`. New code under `src/render/gpu/`, plus `PerformancePage.cpp`, `VideoEncoding.{cpp,h}`, seven test sources and `docs/GPU-PERFORMANCE.md`.
+- **Dependencies** Optional Qt Quick Widgets 6.8+ with qtdeclarative and its runtime libraries. Optional Vulkan headers at build time and system loader/ICD at runtime. Windows SDK and system Direct3D, Apple Objective-C++ with Metal/Foundation. Existing FFmpeg installation only. No CUDA or new proprietary redistributable. Qt private headers are not used.
+- **Encoding** Opt-in hardware for foreground and resumable MP4, with software H.264 default. Supports H.264, HEVC and AV1 according to FFmpeg availability. VideoToolbox, QSV, NVENC, AMF and Linux VA-API are candidates. Only an actual test encode qualifies a candidate. Episode, MOV and WebM paths keep their codecs. MP4 publishing uses a temporary directory and QSaveFile. Allow space for both copies.
+
+### Verification
+
+Linux x86-64, GCC 14, Qt 6.8.3, Ninja, Debug with `-g0`, a four-core CPU quota. Xvfb and Mesa llvmpipe/lavapipe for explicit graphics checks. No physical acceleration measured.
+
+- Built WiderPro and tests. Focused checks included `tst_gpu`, `tst_presentation`, `tst_gpu_canvas`, `tst_canvas`, `tst_compute`, `tst_filter_mask`, `tst_bitmap_filters`, `tst_effects_csp`, `tst_satsuei`, `tst_sharpen`, `tst_gpu_encoding`, `tst_export_csp`, `tst_prefs`, `tst_gpu_settings` and `tst_gpu_benchmark`. Also built the presenter with Quick disabled and ran its fallback test.
+- Initial parallel CTest ran 97/98 successfully. The existing canvas static-run timing check measured 387 versus 493 ms under contention and the optional HTTP SDK case skipped. Installed the SDK in a temporary environment and repeated the complete suite serially without changing thresholds. All 98 suites passed in 188.78 s including TestHttp::pythonSdk, with zero QtTest skips. The same static-run check measured 142 ms cached and 365 ms uncached. The final opt-in filter benchmark was built and run separately.
+- All 13 changed production C++ translation units cross-compiled to x86-64 Windows objects with MinGW-w64 and Qt 6.8.3. No Windows application link, driver execution, macOS build or ARM64 build here.
+- Xvfb tests covered offscreen fallback, software adapter identification, alpha composition, transformed presentation, blank and held cells, frame capture, texture bounds and reuse. OpenGL and Vulkan screen comparisons differed by at most one channel level. Integer blur and motion sample checks matched byte for byte. FFmpeg advertised NVENC and QSV but both failed device initialization. Software libx264, libx265 and SVT-AV1 produced five decodable frames each at 30 fps according to ffprobe. The Unix shim also verified retry after probe success and job failure.
+
+### Measured results and limits
+
+- Linux Debug, 300 vector layers, 24 held frames at 1080p. First traversal went from 4,049.93 to 253.82 ms when enabling cross-frame reuse. Reverse traversal went from 67.28 to 80.18 ms. Process peak RSS was 302,304 versus 171,380 KiB. End-of-pass hashes matched. The direct scene renderer took 872 / 1,089 / 2,069 ms at 1080p / 4K / 8K. These are single runs and do not establish real-time deadlines.
+- Mesa OpenGL and Vulkan translated readbacks matched CPU pixels exactly at all three sizes. At 1080p reused readbacks took 72.12 / 26.98 ms versus 5.01 / 3.71 ms for CPU raster blits. Readback is absent from live presentation. The 8K Vulkan test process peaked at 2,263,572 KiB RSS. A one-pixel active edit uploaded 1,052,676 instead of 3,840,000 bytes. The 1080p integer blur measured 108.58 ms CPU and 5.57 / 39.51 / 3.90 ms for software GL upload / compute with synchronization / readback. Software GPU paths are test-only.
+- A seeded 500-sample brush took 42.20 ms of raster work. Publishing 24 static 1080p frames through libx264 took 475 ms. Lantern Reef compact / explicit totals were 54.14 / 51.15 seconds including readback, hashing and encoding. All 720 frame hashes matched. ffprobe verified 960 × 540 at 24 fps for 30 seconds. See the linked feature document for workload definitions, CPU filter costs, reproduction commands and caveats.
+
+- Remaining CPU work includes layer rasterization, non-normal blending, sharpen/unsharp, color adjustments, gradient maps, distortions and most editable mask work. No direct GPU frame export, new background prefetcher or GPU brush engine. The GL compute path requires a compatible current-thread environment and CPU readback. The scene graph and compute caches have separate limits. Selected APIs do not guarantee a particular physical device or real-time playback. Driver crashes, forced device loss, hybrid adapter switching, tablet latency and native hardware codecs need hardware validation.
+- Agent 1 should verify native builds and packaging across Windows x64/ARM64, macOS Universal and Linux x64/ARM64, check CPU-only startup and optional Quick deployment, exercise a physical hybrid laptop and compare output to CPU exports. Keep existing CI thresholds. Consider an explicit graphics smoke lane with Xvfb, Mesa and Vulkan headers, plus the Python MCP SDK for HTTP. No workflow changes were made here.
 
 ## Work log for G140
 
