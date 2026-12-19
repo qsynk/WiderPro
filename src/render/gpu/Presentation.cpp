@@ -2,11 +2,10 @@
 
 #include <QPointer>
 #include <QSettings>
-#include <QVBoxLayout>
+#include <QStackedLayout>
 
 #include <algorithm>
 #ifdef WP_QUICK
-#include <QPointer>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QSGImageNode>
@@ -65,6 +64,14 @@ QString choose(const Hardware &hardware, const Options &options, bool software)
             return api;
     return { };
 }
+void Presentation::attach(QWidget *overlay)
+{
+    auto *stack = static_cast<QStackedLayout *>(layout());
+    overlay->setAttribute(Qt::WA_OpaquePaintEvent, false);
+    stack->addWidget(overlay);
+    stack->setCurrentWidget(overlay);
+}
+
 QString diagnostic()
 {
     const auto s = current ? current->stats() : Stats { };
@@ -192,15 +199,18 @@ namespace {
             , limit(maxSide)
             , smooth(filter)
         {
-            auto *layout = new QVBoxLayout(this);
+            auto *layout = new QStackedLayout(this);
+            layout->setStackingMode(QStackedLayout::StackAll);
             layout->setContentsMargins(0, 0, 0, 0);
             layout->addWidget(view);
-            setAttribute(Qt::WA_TransparentForMouseEvents);
+            view->setAttribute(Qt::WA_TransparentForMouseEvents);
+            view->setFocusPolicy(Qt::NoFocus);
             item->api = api;
             item->budget = bytes;
             item->fallback = [this] {
-                if (parentWidget())
-                    parentWidget()->update();
+                update();
+                if (auto *overlay = this->layout()->itemAt(1))
+                    overlay->widget()->update();
             };
             connect(view, &QQuickWidget::sceneGraphError, this, [this](auto, const QString &error) {
                 item->failed = true;

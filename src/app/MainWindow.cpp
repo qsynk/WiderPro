@@ -23,6 +23,7 @@
 #include "canvas/CanvasBar.h"
 #include "widgets/ClipBox.h"
 #include "canvas/CanvasView.h"
+#include "render/gpu/Presentation.h"
 #include "core/Document.h"
 #include "io/package/Package.h"
 #include "io/ProjectIO.h"
@@ -285,7 +286,14 @@ void MainWindow::setupCanvas()
     row->setSpacing(0);
     m_toolSliders = new ToolSliders(nullptr, central);
     row->addWidget(m_toolSliders);
-    row->addWidget(m_canvas, 1);
+    const auto options = gpu::Options::load();
+    const auto devices = options.enabled && !gpu::supportedApis().isEmpty() ? gpu::detect() : gpu::Hardware();
+    if (auto *surface = gpu::Presentation::create(central, devices, options)) {
+        surface->attach(m_canvas);
+        row->addWidget(surface, 1);
+    } else {
+        row->addWidget(m_canvas, 1);
+    }
     v->addLayout(row, 1);
     // Clipped when narrow, so it never widens the canvas column.
     v->addWidget(new ClipBox(m_canvasBar, central));

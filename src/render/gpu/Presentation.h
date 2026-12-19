@@ -25,6 +25,7 @@ QString choose(const Hardware &hardware, const Options &options, bool software =
 class Presentation : public QWidget {
 public:
     using QWidget::QWidget;
+    void attach(QWidget *overlay);
     virtual bool present(
         const QList<QImage> &planes, const QTransform &transform, QColor clear, bool moving) = 0;
     virtual Stats stats() const = 0;

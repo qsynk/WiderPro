@@ -1,6 +1,7 @@
 #include "agent/Journal.h"
 #include "render/LayerBlend.h"
 #include "canvas/CanvasView.h"
+#include "render/gpu/Presentation.h"
 #include "canvas/CameraPath.h"
 #include "tools/CelNavigation.h"
 #include "core/EffectParams.h"
@@ -18,6 +19,7 @@
 #include "tools/shapes/ShapeTool.h"
 
 #include <QApplication>
+#include <QBackingStore>
 #include <QDateTime>
 #include <QHash>
 #include <QKeyEvent>
@@ -903,21 +905,36 @@ void CanvasView::paintEvent(QPaintEvent *)
         }
     }
 
-    QPainter p(this);
+    // The widget keeps input, guides, selection and tool overlays. The sibling
+    // scene graph presents the same split planes, including onion skins. Widget
+    // grabs and redirected painters still need the complete CPU picture.
+    QList<QImage> planes;
     if (cachedFrame) {
-        p.drawImage(QPointF(0, 0), *cachedFrame);
+        planes << *cachedFrame;
     } else {
+        if (!m_below.isNull())
+            planes << m_below;
+        planes << m_current;
+        if (!m_above.isNull())
+            planes << m_above;
+    }
+    const auto transform = preview ? m_renderedXf.inverted() * stageToView() : QTransform();
+    auto *surface = dynamic_cast<gpu::Presentation *>(parentWidget());
+    const auto clear = Theme::colors().pasteboard;
+    QPoint offset;
+    const bool presented = surface && !sharedPainter() && isVisible()
+        && backingStore() && redirected(&offset) == backingStore()->paintDevice()
+        && surface->present(planes, transform, clear, preview);
+    QPainter p(this);
+    if (!presented) {
         if (preview) {
-            p.fillRect(rect(), Theme::colors().pasteboard);
+            p.fillRect(rect(), clear);
             p.save();
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            p.setTransform(m_renderedXf.inverted() * stageToView());
+            p.setTransform(transform);
         }
-        if (!m_below.isNull())
-            p.drawImage(QPointF(0, 0), m_below);
-        p.drawImage(QPointF(0, 0), m_current);
-        if (!m_above.isNull())
-            p.drawImage(QPointF(0, 0), m_above);
+        for (const auto &plane : std::as_const(planes))
+            p.drawImage(QPointF(), plane);
         if (preview)
             p.restore();
     }
