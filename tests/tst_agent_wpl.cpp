@@ -74,7 +74,7 @@ private slots:
         Document doc;
         const auto count = doc.undoStack()->count();
         for (const auto &line : { "fr 0", "S 1 2 10", "P 1", "C 1 2 3", "> 999 0",
-                 "* 721 1 0", "sz nan", "run file.quit", "grid 500", "ly+ x", "s 0 0 9 -1 1 2" }) {
+                 "* 721 1 0", "sz nan", "run file.quit", "grid 500", "@ 0 0 3 1 0", "ly+ x", "s 0 0 9 -1 1 2" }) {
             auto result = agent::draw(doc, QString("ly+ safe\nP 10 20 30 40\n%1").arg(line));
             QVERIFY2(result.error && result.text.startsWith("E3 "), line);
         }
@@ -87,6 +87,15 @@ private slots:
         layer->locked = true;
         QVERIFY(agent::draw(doc, "fr 4\nP 10 10 30 30").error);
         QVERIFY(!layer->drawingAt(3));
+    }
+
+    void sparseMatchesExplicit()
+    {
+        Document a, b;
+        const QString start = "ly+ Wing\nP 50 100 200 300 350 500\nP 20 40 60 80\n";
+        QVERIFY(!agent::draw(a, start + "@ 10 20 2 0 -30 5 1 2").error);
+        QVERIFY(!agent::draw(b, start + "+\nP 60 120 210 290 360 520\nP 30 60 71 102").error);
+        QCOMPARE(Renderer::renderFrame(a.scene(), 1), Renderer::renderFrame(b.scene(), 1));
     }
 
     void thirtySeconds()

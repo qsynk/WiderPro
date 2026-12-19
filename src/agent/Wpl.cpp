@@ -149,7 +149,7 @@ QString parse(Document &doc, const QString &script, Plan &plan)
                 return error("frame");
             plan.frames.append(Frame { frame, {} });
             inCel = 0;
-        } else if (op == ">" || op == "*") {
+        } else if (op == ">" || op == "*" || op == "@") {
             // Redraw every path into the next cel. Deltas can move individual
             // control points, including cubic handles, without resending ink.
             const int repeat = op == "*" ? (v.isEmpty() ? 0 : v.takeFirst()) : 1;
@@ -158,8 +158,24 @@ QString parse(Document &doc, const QString &script, Plan &plan)
             int coords = 0;
             for (const auto &path : std::as_const(plan.frames.last().paths))
                 coords += 2 * int(path.points.size());
-            if (v.size() != 2 && v.size() != coords)
+            if (op == "@") {
+                // Global motion, followed by sparse corrections to selected vertices.
+                if (v.size() < 5 || (v.size() - 2) % 3)
+                    return error("@ dx dy (index dx dy)+");
+                QVector<int> expanded(coords);
+                for (int i = 0; i < coords; ++i)
+                    expanded[i] = v[i % 2];
+                for (int i = 2; i < v.size(); i += 3) {
+                    const int offset = (v[i] - 1) * 2;
+                    if (offset < 0 || offset >= coords)
+                        return error("point index");
+                    expanded[offset] = v[0] + v[i + 1];
+                    expanded[offset + 1] = v[1] + v[i + 2];
+                }
+                v = std::move(expanded);
+            } else if (v.size() != 2 && v.size() != coords) {
                 return error("dx dy or one pair per point");
+            }
             for (int i = 0; i < repeat; ++i) {
                 auto previous = plan.frames.last().paths;
                 plan.frames.append(Frame { plan.frames.last().number + 1, {} });
@@ -323,6 +339,7 @@ QString syntax()
            "len N extends; fr N (1-based); + next; sz pixels; col #RRGGBB; "
            "P x y ...; S x y pressure0-9 ...; s first absolute then dx dy pressure; "
            "C x y p (cx cy cx cy x y p)+; > dx dy redraw next cel (or one pair/point); "
+           "@ dx dy (1-based point index dx dy)+ move next with extra point offsets; "
            "* N dx dy repeat N times. One batch=one undo. Max 64K chars,4096 strokes,32768 samples.";
 }
 
