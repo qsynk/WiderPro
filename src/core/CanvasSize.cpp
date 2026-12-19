@@ -35,6 +35,7 @@ namespace {
         Uid uid;
         LayerTransform transform;
         std::optional<LayerMask> mask;
+        QVector<LayerEffect> effects;
         std::vector<Drawing> drawings;
     };
 
@@ -100,13 +101,19 @@ namespace {
             if (l->wrapTileWidth * factor > 16384 || l->wrapTileHeight * factor > 16384)
                 return QObject::tr("The new wrap tile would exceed 16,384 pixels.");
             const bool stageMask = l->mask && !l->mask->linked;
+            const bool stageFilter = std::any_of(l->effects.cbegin(), l->effects.cend(),
+                [](const LayerEffect &e) { return e.mask && !e.mask->linked; });
             const bool top = l->parent == scene.root.get();
-            if (factor == 1 && (delta.isNull() || (!top && !stageMask && !l->selectionStore)))
+            if (factor == 1 && (delta.isNull() || (!top && !stageMask && !stageFilter && !l->selectionStore)))
                 continue;
-            Change c { l->uid, l->transform, l->mask, { } };
+            Change c { l->uid, l->transform, l->mask, l->effects, { } };
             transform(c.transform, factor, top && !l->selectionStore ? delta : QPointF());
             if (c.mask && !scaleArt(c.mask->art, factor, stageMask ? delta : QPointF(), budget))
                 return tooLarge;
+            for (auto &e : c.effects) {
+                if (e.mask && !scaleArt(e.mask->art, factor, e.mask->linked ? QPointF() : delta, budget))
+                    return tooLarge;
+            }
             if (factor != 1 || l->selectionStore) {
                 const auto shift = l->selectionStore ? delta : QPointF();
                 for (const auto &[name, original] : l->drawings) {
@@ -137,6 +144,7 @@ namespace {
                 if (!l.fileSource.isEmpty())
                     l.fileScale *= factor;
                 l.mask = c.mask;
+                l.effects = c.effects;
                 if (l.wrapTileWidth > 0)
                     l.wrapTileWidth = std::max(1, qRound(l.wrapTileWidth * factor));
                 if (l.wrapTileHeight > 0)

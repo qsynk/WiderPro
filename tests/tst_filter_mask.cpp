@@ -6,6 +6,7 @@
 
 #include "app/CommandRegistry.h"
 #include "app/FilterMaskOps.h"
+#include "core/CanvasSize.h"
 #include "core/Document.h"
 #include "core/EffectParams.h"
 #include "core/Selection.h"
@@ -13,6 +14,7 @@
 #include "panels/effects/EffectsPanel.h"
 #include "render/Renderer.h"
 #include "tools/BrushTool.h"
+#include "tools/ToolSupport.h"
 #include "tools/drawing/EraserTool.h"
 
 #include "TestSupport.h"
@@ -638,6 +640,62 @@ private slots:
         QVERIFY(isBlue(stagePixel(legacyImg, 45, 0)));
     }
 
+    void removedFilterMaskDuringStroke()
+    {
+        Document doc;
+        setupSmallStage(doc);
+        Layer *l = doc.currentLayer();
+        l->mask.emplace();
+        l->effects.append(LayerEffect::create(LayerEffect::Type::Tint));
+        for (bool cancel : { false, true }) {
+            l->effects[0].mask.emplace();
+            doc.setEditingEffectMask(0);
+            DrawingEdit edit(&doc);
+            QVERIFY(edit.begin());
+            QCOMPARE(&edit.art(), &l->effects[0].mask->art);
+            const int count = doc.undoStack()->count();
+            l->effects[0].mask.reset();
+            QVERIFY(&edit.art() != &l->mask->art);
+            if (cancel)
+                edit.cancel();
+            else
+                edit.commit(QStringLiteral("Paint"));
+            QVERIFY(!l->effects[0].mask);
+            QCOMPARE(doc.undoStack()->count(), count);
+        }
+    }
+
+    void resizeNestedMasks()
+    {
+        Document doc;
+        doc.setSceneSettings(100, 80, 24, 12, Qt::white);
+        auto *group = doc.addLayer(LayerType::Group);
+        auto *l = doc.addLayer(LayerType::Drawing, {}, group->uid);
+        for (bool linked : { false, true }) {
+            auto e = LayerEffect::create(LayerEffect::Type::LiquidShapes);
+            e.mask.emplace();
+            e.mask->linked = linked;
+            e.mask->enabled = linked; // Disabled coverage must also stay aligned.
+            auto &b = e.mask->art.bitmap;
+            b.origin = { 5, 6 };
+            b.image = QImage(10, 12, QImage::Format_ARGB32_Premultiplied);
+            b.image.fill(Qt::black);
+            l->effects.append(e);
+        }
+        auto bitmap = [&](int i) { return l->effects.at(i).mask->art.bitmap; };
+        QVERIFY(canvasSize::resize(doc, { 160, 120 }, { 0, 0 }).isEmpty());
+        QCOMPARE(bitmap(0).origin, QPointF(-25, -14));
+        QCOMPARE(bitmap(1).origin, QPointF(5, 6));
+        QVERIFY(canvasSize::resample(doc, 320).isEmpty());
+        QCOMPARE(bitmap(0).origin, QPointF(-50, -28));
+        QCOMPARE(bitmap(1).origin, QPointF(10, 12));
+        QCOMPARE(bitmap(1).image.size(), QSize(20, 24));
+        doc.undoStack()->undo();
+        doc.undoStack()->undo();
+        QCOMPARE(bitmap(0).origin, QPointF(5, 6));
+        QCOMPARE(bitmap(1).image.size(), QSize(10, 12));
+    }
+
     void effectsPanelAndCommands()
     {
         Document doc;
@@ -697,6 +755,17 @@ private slots:
         addCmd->run(ctx);
         QVERIFY(l->effects[0].mask.has_value());
         QCOMPARE(doc.editingEffectMask(), 0);
+
+        l->mask.emplace();
+        const auto *layerEdit = findCommand(cmds, QStringLiteral("layer.editMask"));
+        QVERIFY(layerEdit && layerEdit->checked && !layerEdit->checked(ctx));
+        layerEdit->run(ctx);
+        QVERIFY(layerEdit->checked(ctx));
+        QCOMPARE(doc.editingEffectMask(), -1);
+        QCOMPARE(doc.activeEditedMask(), &*l->mask);
+        doc.setEditingEffectMask(0);
+        QVERIFY(!layerEdit->checked(ctx));
+        QCOMPARE(doc.activeEditedMask(), &*l->effects[0].mask);
 
         const CommandInfo *toggleEn = findCommand(cmds, QStringLiteral("layer.filterMask.enabled"));
         QVERIFY(toggleEn->checked && toggleEn->checked(ctx));

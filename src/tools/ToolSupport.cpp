@@ -215,9 +215,12 @@ LayerMask *DrawingEdit::activeMask() const
     Layer *l = layer();
     if (!l)
         return nullptr;
-    if (m_effectMaskIndex >= 0 && m_effectMaskIndex < l->effects.size()
-        && l->effects[m_effectMaskIndex].mask)
+    if (m_effectMaskIndex >= 0) {
+        // An effect can disappear during a stroke. Never redirect it to the layer mask.
+        if (m_effectMaskIndex >= l->effects.size() || !l->effects[m_effectMaskIndex].mask)
+            return nullptr;
         return &*l->effects[m_effectMaskIndex].mask;
+    }
     return l->mask ? &*l->mask : nullptr;
 }
 
@@ -426,6 +429,10 @@ void DrawingEdit::commit(const QString &text)
     if (!m_active)
         return;
     if (m_maskMode) {
+        if (!activeMask()) {
+            abandon();
+            return;
+        }
         enforceSelection();
         m_active = false;
         m_maskMode = false;
@@ -505,15 +512,10 @@ void DrawingEdit::cancel()
         return;
     m_active = false;
     if (m_maskMode) {
+        if (LayerMask *mask = activeMask())
+            *mask = *m_maskBefore;
         m_maskMode = false;
-        const int ei = m_effectMaskIndex;
         m_effectMaskIndex = -1;
-        if (Layer *l = layer()) {
-            if (ei >= 0 && ei < l->effects.size())
-                l->effects[ei].mask = m_maskBefore;
-            else if (ei < 0)
-                l->mask = m_maskBefore;
-        }
         m_maskBefore.reset();
         m_doc->notifyLayerChanged(m_layer);
         return;

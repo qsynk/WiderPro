@@ -103,8 +103,8 @@ WP_REGISTER_COMMAND({ "layer.addMaskHideAll", QT_TRANSLATE_NOOP("wp::Commands", 
 
 WP_REGISTER_COMMAND({ "layer.editMask", QT_TRANSLATE_NOOP("wp::Commands", "Edit Layer Mask"),
     "Layer/Mask", 432, {},
-    [](const wp::AppContext &c) { c.doc->setEditingMask(!c.doc->editingMask()); }, hasMask,
-    [](const wp::AppContext &c) { return c.doc && c.doc->editingMask(); } })
+    [](const wp::AppContext &c) { c.doc->setEditingMask(!c.doc->editingLayerMask()); }, hasMask,
+    [](const wp::AppContext &c) { return c.doc && c.doc->editingLayerMask(); } })
 
 WP_REGISTER_COMMAND({ "layer.maskEnabled", QT_TRANSLATE_NOOP("wp::Commands", "Enable Layer Mask"),
     "Layer/Mask", 433, {},
