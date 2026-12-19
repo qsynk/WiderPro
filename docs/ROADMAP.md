@@ -74,7 +74,11 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
    Material library panel (textures, image materials, brush tips) and
    textured vector brushes.
 2. Node compositing view on top of the satsuei effects (Chapter 7–8).
-3. GPU rendering backend (Qt RHI) — see `docs/PERF-PLAN.md` step 6.
+3. **Partial** — [GPU presentation and performance](GPU-PERFORMANCE.md).
+   Qt Quick composites canvas textures and reuses unchanged tiles. Eligible
+   blurs can use OpenGL compute. Geometry still rasterizes on the CPU.
+   Native graphics and hardware encoders need device validation. See
+   [performance plan](PERF-PLAN.md) step 6.
 4. Rigging: deformers, IK, constraints (Chapter 6); vector morphing.
 5. 3D staging and models with Blender's core; storyboard.
 
@@ -149,7 +153,7 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | G185 | Episode and cut manager: many cuts in one project, render the episode in one step | r/ClipStudio, Callipeg | ✅ | `.wpep` JSON episode (cut files, order, cut number, status, notes; `.wpro` unchanged) with File > Episode Manager: add / remove / reorder, open a cut, thumbnails and lengths read on a worker, summary sheet (text and CSV), batch render on a worker to one video (letterboxed to the first cut's size and fps) or per-cut files / sequences via the export pipeline. Renders the cut files on disk, so unsaved edits in the open cut are not included. |
 | G186 | Apply an effect, adjustment or transform to a selected frame range at once | Clip Studio ASK, Krita bug 373305 | ✅ | Timeline > Apply Filter to Cels... and Transform Cels... (one undo step over the distinct drawings of the cell selection). |
 | G187 | Ripple timeline: drag a cel's edge and later cels shift; switch off automatic exposure filling | Clip Studio ASK, Harmony and OpenToonz forums | ✅ | Timeline and Xsheet: dragging a hold's end edge ripples later cels (Ctrl: all layers, `Document::rippleCel`), the fill handle repeats the selected cells; the overwrite switch is a persisted Preference (`Preferences::overwriteCells`, applied to every scene, also in Preferences > General); hold-a-key flipping (`Preferences::flipHoldKey`, default backslash) flips while held and stops on release, next to the Flip toggle. |
-| G188 | Long export in the background, in chunks, resumable, never crashing the editor | r/ClipStudio | ✅ | Export runs on a worker from a scene snapshot in chunks with status-bar progress and cancel; .part+rename, sidecar resume; video via a frame cache. Resume key is the file/session, not a content hash. |
+| G188 | Long export in the background, in chunks, resumable, never crashing the editor | r/ClipStudio | ✅ | Export runs on a worker from a scene snapshot in chunks with status-bar progress and cancel; .part+rename, sidecar resume; video via a frame cache. MP4 can probe hardware encoders and retry in software. Resume uses the file or session identity. |
 | G189 | Fills stay interactive on complex frames; heavy fills run in the background | Toon Boom forum, Procreate Dreams review | ✅ | Paint, Speedfill and clean-up commands run on a worker thread (`fillops::AsyncQueue`) and apply as one undo step; later clicks queue in order, Esc drops them, a fill is dropped if the document changed meanwhile. The "Stopped early" time budget is gone. |
 
 ### Medium priority (97)
@@ -243,7 +247,7 @@ G199 remains deferred pending lesson content.
 | G170 | Touch gestures: two-finger undo, three-finger redo and similar | Procreate | 🔶 | Native pinch, rotate and smart zoom exist; no two- or three-finger commands. |
 | G171 | Canvas-only full-screen toggle | Procreate | ✅ | Canvas-Only Mode (Shift+Tab) and Canvas-Only Full Screen (F11) restore previous panel and window visibility on exit. |
 | G172 | Content-aware fill | Photoshop | ✅ | Drawing → Bitmap Filters → Content-Aware Fill matches surrounding texture on the active bitmap. Supports feathered selections, layer transforms, cancellation and undo. Up to 16 MP of source and 1 MP selected. |
-| G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Frame dropping and a frame cache exist; no cache bar or preview mode. |
+| G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Bounded frame caching reuses unchanged holds and supports frame dropping. Cache progress, real-time status, prefetch and reduced-resolution previews remain open. |
 | G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | 🔶 | Per-drawing undo exists, but history is session-only; no restore of one cel's earlier state. |
 | G192 | Save integrity check and missing-file warning | OpenToonz group | ✅ | Native saves check embedded image encoding and complete writes. Opening verifies SHA-256 when present and reports missing linked sources across timelines. Packages use ZIP CRCs. |
 | G193 | Adobe Animate .fla/.xfl import | Cartoon Brew | 🔶 | File → Import → Adobe Animate imports modern ZIP FLA and XFL as layered raster cels with holds, transforms and basic symbols. No legacy binary FLA, text, audio or tween interpolation. Native-project validation pending. |

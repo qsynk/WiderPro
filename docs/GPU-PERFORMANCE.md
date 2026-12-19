@@ -54,6 +54,22 @@ WP_TEST_CODECS=1 build/tests/tst_gpu_encoding
 
 The reference switch only bypasses the new cross-frame hold lookup. The original frame and run caches remain on. The graphics test includes synchronous framebuffer readback to check pixels. The live presenter does not perform that readback. Compute timings fence each stage and include synchronization in the corresponding stage. These timings measure wall time. For the independent script workload follow [Reproduce Lantern Reef](MCP.md#reproduce-lantern-reef).
 
+## Agent 1 Astra integration check
+
+Linux x64, Qt 6.8.2, GCC 14, Release with `-O1`, two CPU cores and no
+physical GPU. Single runs of `renderAndScrub` with the reference switch
+off and on produced matching image hashes at 1080p, 4K and 8K.
+
+| 300 layers, 24 held frames at 1080p | Reuse disabled | Reuse enabled |
+| --- | ---: | ---: |
+| First traversal | 5172.02 ms | 273.29 ms |
+| Reverse scrub | 63.42 ms | 66.09 ms |
+
+The first traversal benefited from reusing identical exposures. Reverse
+scrubbing took slightly longer. These measurements exercise CPU caching.
+Separate Mesa llvmpipe checks covered OpenGL and Vulkan presentation at
+100% and 150% scaling. Native device performance remains unmeasured.
+
 ## Agent 2 Astra measurements
 
 Linux x86-64, four CPU quota cores, GCC 14.2, Qt 6.8.3, Ninja Debug with `-g0`. Xvfb and Mesa software drivers. Single runs with explicit synchronization where indicated. No physical GPU was exposed. Numbers here cannot predict hardware throughput.

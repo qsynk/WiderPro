@@ -297,6 +297,15 @@ and 32,768 pixels per side. Select at most one megapixel at a time.
 - **Timeline → Export Timesheet as CSV** writes the [editable exposure grid](docs/TIMESHEET-CSV.md)
   including held drawings, empty cells, dialogue, marks and notes.
 
+## Graphics and playback
+
+Open **Preferences → GPU & Performance** to check the detected adapters,
+canvas backend and cache budgets. Restart after changing rendering settings.
+Automatic mode keeps the CPU path when no suitable device is detected.
+Set `WIDERPRO_CPU_ONLY=1` before launch to recover from driver problems.
+Hardware MP4 encoding has its own setting and needs a compatible FFmpeg
+installation. See the [GPU guide and Windows checklist](docs/GPU-PERFORMANCE.md).
+
 ## Connect a local drawing agent
 
 Open **Window → MCP Settings** and choose the transport your client supports.
@@ -345,6 +354,9 @@ Builds are not code-signed yet:
   `aqt install-qt linux desktop 6.8.3 linux_gcc_64 --archives qtbase qtsvg icu qtdeclarative --modules qtmultimedia`
   (omit `icu` on Windows and macOS). Webcam capture requires Qt Multimedia
   6.8 or newer. Pass `-DWIDERPRO_CAMERA=OFF` to build without it.
+  The optional canvas presenter uses Qt Quick Widgets 6.8 or newer.
+  Pass `-DWIDERPRO_GPU=OFF` to omit the presenter. Vulkan detection
+  requires Vulkan headers at build time.
 
 ### Build, test and run
 

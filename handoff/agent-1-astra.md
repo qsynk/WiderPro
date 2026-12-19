@@ -8,7 +8,7 @@
 
 **Scope** Agent 1 Astra owns integration, MCP Settings, desktop packaging, verification and roadmap updates. [Assignments](README.md) are reserved for separate external accounts.
 
-**Next** Review platform CI. Agent 2 Astra has G10 and Agent 3 Neon has G28. Agent 4's HTTP assignment is complete. G78 remains deferred.
+**Next** Review platform CI. Agent 2 Astra completed the GPU stack. G10 is deferred. Agent 3 Neon has G28. Agent 4's HTTP assignment is complete. G78 remains deferred.
 
 **Open checks** Real TWAIN feeders, camera permissions and physical devices need native verification. The OpenToonz playback check and real brush samples remain outstanding.
 
@@ -53,6 +53,10 @@
 | 2026-12-19 14:24 | Combined checks | All 90 Linux Release suites passed with camera and WebP required. Reran colour, OCA import and studio files with optional fixtures, 43 cases passed without skips. Native package CI and real device validation remain separate. |
 | 2026-12-19 14:34 | HTTP | Verified and merged Agent 4's `667ef38` and handoff `9215910`. Added [HTTP settings](../docs/MCP-HTTP.md) in `85d3611`, port fallback, explicit credential copying, separate status bar stop and stale-click protection. Fixed HTTP 204 framing. |
 | 2026-12-19 14:34 | Verification | Linux Release passed 91/91 suites with no skips. Python MCP 1.29.0 drew two frames and read distinct PNGs. The stdio comparison matched 720 frames across four encodings. Native package CI for this revision remains to be checked. |
+| 2026-12-19 | GPU integration | Verified the eight branch tips and ancestry through `74b43b3`. Merged the stack and `eb412d1` report. Fixed Qt Quick target scope, added package checks and enabled parallel MSVC core compilation in `1f49a43`. Build 68 passed all five platforms before these changes. |
+| 2026-12-19 | Graphics | [Local checks](../docs/GPU-PERFORMANCE.md) passed on software OpenGL and Vulkan at normal and 150% scale, including separate compute parity and FFmpeg software fallback for H.264, HEVC and AV1. Verified the presenter compiles without Qt Quick. G190 and the GPU roadmap priority remain partial. Hardware and new native builds await verification. |
+| 2026-12-19 | HTTP sessions | Removed the eight-session HTTP 429 response and 30-minute idle expiry. Verified 32 concurrent session IDs using one bearer token, including access to the first session, rejection without authentication, explicit deletion and the Python SDK. Clients should reuse sessions and close unused ones to release memory. |
+| 2026-12-19 15:33 | Combined verification | All 98 Linux Release suites passed serially with zero skips after `a774643`. Used a fresh optional export directory after earlier output files triggered overwrite checks. Paused per owner request after the combined push. |
 
 ## Changes and verification
 

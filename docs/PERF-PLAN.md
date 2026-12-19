@@ -2,8 +2,8 @@
 
 Goal: interactive work on 1000+ layer cuts at 1080p/4K: drawing latency
 independent of layer count, smooth scrubbing, real-time 24 fps playback,
-instant pan/zoom/rotate. Later: GPU rendering, the 3D viewport and node
-compositing on the same foundation.
+instant pan/zoom/rotate. GPU presentation is in place. The 3D viewport
+and node compositor remain future work.
 
 ## What the time is spent on (measured, December 2026)
 
@@ -63,12 +63,11 @@ pipeline 7/6.5, GPU 6/5) and corrected by the profile above.
    threads around the playhead, a memory budget, frame hold instead of GUI
    stalls, and a cache bar on the timeline.
 5. **Draft resolution while interacting**, with its own cache key.
-6. **GPU backend (Qt RHI)** behind a `RenderBackend` seam: a backend-neutral
-   flat frame description (items with transform, opacity, blend, effects,
-   bounds), GPU compositing of layer textures first, GPU vector fills later.
-   Spike `QRhiWidget` on Windows (D3D11/12), macOS (Metal) and Linux
-   (Vulkan/GL) before committing. This is also the base for the 3D viewport
-   and the node compositor.
+6. **GPU backend (partial)**. The public Qt Quick scene graph composites
+   premultiplied canvas planes and caches active-layer tiles. The CPU
+   still rasterizes drawing geometry. See [measurements and device checks](GPU-PERFORMANCE.md).
+   Profile reverse scrubbing and test native drivers, device loss and hybrid
+   laptop selection before extending GPU rendering to vector fills or more effects.
 
 ## Rules for performance work
 
