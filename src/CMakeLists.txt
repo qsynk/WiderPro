@@ -9,9 +9,24 @@ file(GLOB_RECURSE wp_sources CONFIGURE_DEPENDS
 )
 list(FILTER wp_sources EXCLUDE REGEX "/app/main\\.cpp$")
 
+# Keep Qt Quick includes, defines and deployment optional and local to the presenter.
+set(presenter "${CMAKE_CURRENT_SOURCE_DIR}/render/gpu/Presentation.cpp")
+list(REMOVE_ITEM wp_sources "${presenter}")
+add_library(widerpro_presentation STATIC "${presenter}")
+target_link_libraries(widerpro_presentation PRIVATE Qt6::Widgets)
+option(WIDERPRO_GPU "Enable the optional Qt Quick canvas" ON)
+if(WIDERPRO_GPU)
+    find_package(Qt6QuickWidgets 6.8 QUIET)
+    if(TARGET Qt6::QuickWidgets)
+        target_link_libraries(widerpro_presentation PRIVATE Qt6::QuickWidgets)
+        target_compile_definitions(widerpro_presentation PRIVATE WP_QUICK)
+    endif()
+endif()
+
 # OBJECT library: all object files are linked into the app and the tests,
 # so self-registration in anonymous namespaces is never dropped by the linker.
 qt_add_library(widerpro_core OBJECT ${wp_sources})
+target_link_libraries(widerpro_core INTERFACE widerpro_presentation)
 target_include_directories(widerpro_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}"
