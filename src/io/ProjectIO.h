@@ -18,6 +18,7 @@ inline constexpr const char *kPaletteExtension = "wppl";
 bool saveScene(const Scene &scene, const QString &path, QString *error = nullptr);
 std::unique_ptr<Scene> loadScene(const QString &path, QString *error = nullptr);
 
+QJsonObject replayCheckpoint(const Scene &scene); // Full coordinate precision
 QJsonObject sceneToJson(const Scene &scene);
 std::unique_ptr<Scene> sceneFromJson(const QJsonObject &obj, QString *error = nullptr);
 

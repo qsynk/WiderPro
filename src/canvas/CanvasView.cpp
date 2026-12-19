@@ -1,3 +1,4 @@
+#include "agent/Journal.h"
 #include "render/LayerBlend.h"
 #include "canvas/CanvasView.h"
 #include "canvas/CameraPath.h"
@@ -1214,7 +1215,7 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     if (Tool *t = tool()) {
         m_toolPressed = true;
-        t->press(stamped(makeEvent(pos, event->button(), event->buttons(), event->modifiers()), event));
+        wp::agent::Journal::dispatch(t, &Tool::press, stamped(makeEvent(pos, event->button(), event->buttons(), event->modifiers()), event));
     }
 }
 
@@ -1252,7 +1253,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
         const ToolEvent e = stamped(
             makeEvent(pos, Qt::NoButton, event->buttons(), event->modifiers()), event);
         if (m_toolPressed)
-            t->move(e);
+            wp::agent::Journal::dispatch(t, &Tool::move, e);
         else
             t->hover(e);
     }
@@ -1277,7 +1278,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
     if (m_toolPressed) {
         m_toolPressed = false;
         if (Tool *t = tool())
-            t->release(stamped(makeEvent(event->position(), event->button(), event->buttons(),
+            wp::agent::Journal::dispatch(t, &Tool::release, stamped(makeEvent(event->position(), event->button(), event->buttons(),
                                    event->modifiers()),
                 event));
     }
@@ -1286,7 +1287,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (Tool *t = tool())
-        t->doubleClick(stamped(
+        wp::agent::Journal::dispatch(t, &Tool::doubleClick, stamped(
             makeEvent(event->position(), event->button(), event->buttons(), event->modifiers()),
             event));
 }
@@ -1322,7 +1323,7 @@ void CanvasView::tabletEvent(QTabletEvent *event)
             return;
         if (Tool *t = tool()) {
             m_toolPressed = true;
-            t->press(e);
+            wp::agent::Journal::dispatch(t, &Tool::press, e);
         }
         return;
     case QEvent::TabletMove:
@@ -1339,7 +1340,7 @@ void CanvasView::tabletEvent(QTabletEvent *event)
         setHover(pos);
         if (Tool *t = tool()) {
             if (m_toolPressed)
-                t->move(e);
+                wp::agent::Journal::dispatch(t, &Tool::move, e);
             else
                 t->hover(e);
         }
@@ -1358,7 +1359,7 @@ void CanvasView::tabletEvent(QTabletEvent *event)
         if (m_toolPressed) {
             m_toolPressed = false;
             if (Tool *t = tool())
-                t->release(e);
+                wp::agent::Journal::dispatch(t, &Tool::release, e);
         }
         return;
     default:

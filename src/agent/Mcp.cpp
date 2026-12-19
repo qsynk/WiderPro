@@ -1,3 +1,4 @@
+#include "agent/Journal.h"
 #include "agent/Mcp.h"
 
 #include "agent/Wpl.h"
@@ -94,10 +95,13 @@ QJsonObject McpSession::call(const QString &name, const QJsonObject &args)
         if (args.contains("rev") && args.value("rev").toString() != QString::number(doc.editSerial()))
             return result("stale revision", true);
         const auto script = args.value("script").toString();
+        AgentScope origin(&doc);
         auto action = control(m_ctx, script);
         const auto reply = action ? *action : draw(doc, script, m_ctx.canvas);
         if (reply.error)
             return result(reply.text, true);
+        if (auto *journal=Journal::active(&doc))
+            journal->note("wpl "+QString::fromUtf8(QJsonDocument(QJsonArray{script}).toJson(QJsonDocument::Compact)));
         m_recent.append(QString::number(++m_step) + " " + script);
         if (m_recent.size() > 16)
             m_recent.removeFirst();

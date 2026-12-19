@@ -1,3 +1,4 @@
+#include "agent/Journal.h"
 #include "agent/Wpl.h"
 
 #include "canvas/CanvasView.h"
@@ -299,9 +300,9 @@ void paint(PencilTool &pen, const Path &path, const QTransform &toStage)
         event.viewPos = pen.canvas() ? pen.canvas()->mapToView(event.stagePos) : event.stagePos;
         event.rawPressure = event.pressure = float(pressure / 9);
         if (!sample++)
-            pen.press(event);
+            wp::agent::Journal::dispatch(&pen, &Tool::press, event);
         else
-            pen.move(event);
+            wp::agent::Journal::dispatch(&pen, &Tool::move, event);
 
     };
     const auto &p = path.points;
@@ -321,7 +322,7 @@ void paint(PencilTool &pen, const Path &path, const QTransform &toStage)
     }
     event.timestampMs = path.duration ? path.duration : 8*sample;
     event.buttons = Qt::NoButton;
-    pen.release(event);
+    wp::agent::Journal::dispatch(&pen, &Tool::release, event);
 }
 
 } // namespace

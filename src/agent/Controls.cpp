@@ -1,3 +1,4 @@
+#include "agent/Journal.h"
 #include "agent/Controls.h"
 
 #include "app/CommandRegistry.h"
@@ -333,15 +334,15 @@ namespace {
                 + (stride == 3 ? 8 : qint64(a[6]));
             events << e;
         }
-        t->press(events.first());
+        wp::agent::Journal::dispatch(t, &Tool::press, events.first());
         for (int i = 1; i < events.size(); ++i) {
             events[i].button = Qt::NoButton;
-            t->move(events[i]);
+            wp::agent::Journal::dispatch(t, &Tool::move, events[i]);
         }
         auto e = events.last();
         e.button = Qt::LeftButton;
         e.buttons = Qt::NoButton;
-        t->release(e);
+        wp::agent::Journal::dispatch(t, &Tool::release, e);
         c.canvas->update();
         return ok();
     }
