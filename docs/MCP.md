@@ -228,3 +228,77 @@ scripts for text and returns at most eight step headers, optionally after
 (x y width height on the 1000 grid), and optional `grid` divisions 1–100.
 Crops render the requested area directly. Use full frames to check the
 slate and effects that sample pixels outside the crop.
+
+## Pose variants and preferences
+
+To reuse a base drawing with a new expression or silhouette, send
+`vary smile neutral y2,3=-5 x6=4`. The numbers refer to one-based points
+across the base paths, including polygon vertices, both ellipse corners and
+cubic handles. Use absolute coordinates in the base. A variant is a snapshot.
+Editing the base later leaves it intact. Invalid variants preserve the previous
+definition. A fill-only cel can commit its fills together when live display and
+recording are both off. Ordinary pen input still goes through the tool.
+
+`wp_get prefs` lists supported desktop preferences. For example, request
+`set pref.pen/stabilizerMode 1` or `set pref.pen/pressureCurve [[0,0],[1,1]]`.
+The desktop user must approve each persistent change. `view fit`,
+`view pan dx dy`, `view zoom 1`, `view mirror 1`, `view rotate 30` and
+`onion 2 3 0.4` adjust the canvas or onion skin for inspection.
+
+## Reproduce Lantern Reef
+
+Use fresh output folders. The benchmark writes an MP4, selected PNGs,
+scripts, replies and SHA-256 hashes of all 720 decoded RGB frames. The
+`--explicit` run spells out every pose, retaining the same cycle schedules.
+Both runs use the actual minimized app through the stdio adapter. Python
+requires Pillow and FFmpeg with libx264 on PATH.
+
+```sh
+python tests/benchmark_mcp.py build/src/WiderPro build/widerpro-mcp reef-compact
+python tests/benchmark_mcp.py build/src/WiderPro build/widerpro-mcp reef-reference --explicit
+cmp reef-compact/frames.sha256 reef-reference/frames.sha256
+```
+
+Use the tokenizer snippet above with the paths `reef-compact/reef.json`
+and `reef-reference/reef.json`. The time for drawing covers script generation
+and 183 edits. The total includes 180 four-frame image readbacks, decoding,
+hashing and H.264 encoding. It excludes process startup, model inference and
+human review. The render loop is a test harness. An agent can inspect a few
+frames and use desktop export instead of sending 720 images to a model.
+
+### Measured results
+
+On Linux x86-64 with Qt 6.8.3 offscreen, GCC 14.2, the minimized application
+and local helper at `bc07f94` drew 47,153 vector shapes in 183 edit requests.
+The two fish each have 720 independent cels. The scene also has layered kelp,
+coral, a distant shoal, rising bubbles, animated light shafts and camera keys.
+The test repeats 16 poses per character. Both runs rendered 720 distinct
+960 × 540 frames. Every corresponding RGB frame hash matched before encoding.
+FFmpeg decoded 720 H.264 frames at 24 fps over 30 seconds.
+
+| Measurement | Explicit poses | Compact variants |
+| --- | ---: | ---: |
+| WPL characters | 76,210 | 36,216 |
+| WPL tokens | 42,212 | 20,624 |
+| JSON script argument tokens | 42,944 | 21,356 |
+| Success text tokens | 1,030 | 1,030 |
+| Draw time (seconds) | 2.87 | 2.77 |
+| Start through encoding (seconds) | 42.09 | 41.03 |
+
+Counts use js-tiktoken 1.0.21 with o200k_base, measured per message. For
+the compact run, reconstructed minified JSON-RPC edit requests and results
+with consecutive IDs starting at zero cost 26,297 and 6,520 tokens respectively.
+Actual clients can expose different subsets of the protocol to their models.
+These figures exclude discovery, inspection, reasoning, planning and retries.
+The compact scripts save 51.1% of WPL tokens. At 100 output tokens per second,
+generating 20,624 WPL tokens alone would take about 206 seconds. This is a
+budget estimate. A Python fixture generated the art. No inference service was
+used. The run cannot establish the time or quality of autonomous production
+from a natural-language brief. Recording was off. Timings vary with load.
+The local build used precompiled headers, -O0 -DNDEBUG and selected effects
+and export files at -O3.
+
+The separate bird line test used 58,416 explicit, 13,386 sparse and 3,510
+sampled-channel tokens. The six success replies cost 95 tokens in each run.
+All 90 preview strips matched across the three encodings and the visible
+versus minimized comparison.
