@@ -83,7 +83,7 @@ jobs:
             libgl1-mesa-dev libegl1 libfontconfig1 libdbus-1-3 file \
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
-            libxcb-xinerama0 libxcb-xkb1 libpulse0 libxrandr2
+            libxcb-xinerama0 libxcb-xkb1 libpulse0 libxrandr2 libvulkan-dev
 
       - name: Install Qt ${{ env.QT_VERSION }}
         run: |
@@ -99,6 +99,7 @@ jobs:
       - name: Configure
         run: |
           args=(-S . -B build -DWIDERPRO_BUNDLE_WEBP=ON -DWIDERPRO_CAMERA=ON
+                -DWIDERPRO_GPU=ON -DCMAKE_REQUIRE_FIND_PACKAGE_Qt6QuickWidgets=ON
                 -DCMAKE_REQUIRE_FIND_PACKAGE_Qt6Multimedia=ON -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$QT_DIR")
           case "$RUNNER_OS" in
             Windows) args+=(-A "${{ matrix.cmake_platform }}" -DWIDERPRO_DEPLOY=ON) ;;
@@ -155,6 +156,7 @@ jobs:
           appdir=build/appimage/AppDir/usr
           test -x "$appdir/bin/widerpro-mcp"
           test -s "$appdir/plugins/multimedia/libffmpegmediaplugin.so"
+          test -s "$appdir/lib/libQt6QuickWidgets.so.6"
           test -s "$appdir/lib/libQt6Multimedia.so.6"
           test -n "$(find "$appdir/lib" -name 'libavcodec.so*')"
           if LD_LIBRARY_PATH="$appdir/lib" ldd "$appdir/plugins/multimedia/libffmpegmediaplugin.so" | grep 'not found'; then
@@ -171,6 +173,7 @@ jobs:
           test -s install/WiderPro/licenses/libwebp/COPYING
           test -f install/WiderPro/Qt6Core.dll   # Qt DLLs must sit next to WiderPro.exe
           test -s install/WiderPro/widerpro-mcp.exe
+          test -s install/WiderPro/Qt6QuickWidgets.dll
           test -s install/WiderPro/Qt6Multimedia.dll
           test -s install/WiderPro/plugins/multimedia/ffmpegmediaplugin.dll
           test -n "$(find install/WiderPro -name 'avcodec-*.dll')"
@@ -185,6 +188,7 @@ jobs:
           test -s install/WiderPro.app/Contents/Resources/licenses/libwebp/COPYING
           lipo -info install/WiderPro.app/Contents/MacOS/WiderPro
           test -n "$(find install/WiderPro.app -name 'libqsqlite*.dylib')"   # .clip import needs the SQLite driver
+          test -d install/WiderPro.app/Contents/Frameworks/QtQuickWidgets.framework
           test -x install/WiderPro.app/Contents/MacOS/widerpro-mcp
           plutil -extract NSCameraUsageDescription raw install/WiderPro.app/Contents/Info.plist
           test -n "$(find install/WiderPro.app -name 'libdarwinmediaplugin.dylib')"

@@ -42,6 +42,11 @@ if(WIDERPRO_CAMERA AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
     find_package(Qt6Multimedia QUIET)
 endif()
 
+option(WIDERPRO_GPU "Enable the optional Qt Quick canvas" ON)
+if(WIDERPRO_GPU AND Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
+    find_package(Qt6QuickWidgets 6.8 QUIET)
+endif()
+
 add_subdirectory(src)
 
 if(WIDERPRO_BUILD_TESTS)
