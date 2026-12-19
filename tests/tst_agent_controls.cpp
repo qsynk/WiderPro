@@ -1,0 +1,101 @@
+#include "agent/Controls.h"
+#include "app/CommandRegistry.h"
+#include "canvas/CanvasView.h"
+#include "core/Document.h"
+#include "tools/ToolManager.h"
+
+#include <QTest>
+
+using namespace wp;
+using namespace wp::agent;
+
+class TestControls : public QObject {
+    Q_OBJECT
+private slots:
+    void discovery()
+    {
+        Document doc;
+        CanvasView canvas(&doc);
+        ToolManager tools(&doc, &canvas);
+        canvas.setToolManager(&tools);
+        AppContext ctx { &doc, &tools, &canvas };
+        QVERIFY(!tools.tools().isEmpty());
+        for (auto *tool : tools.tools()) {
+            const auto id = tool->id();
+            QVERIFY2(reference(ctx, "tools " + id).text.split('\n').contains(id), qPrintable(id));
+            QVERIFY(!control(ctx, "tool " + id)->error);
+            QCOMPARE(tools.currentTool(), tool);
+        }
+        auto cmds = CommandRegistry::commands();
+        QVERIFY(!cmds.isEmpty());
+        for (const auto &cmd : cmds)
+            QVERIFY2(reference(ctx, "cmds " + cmd.id).text.split('\n').contains(cmd.id),
+                qPrintable(cmd.id));
+        auto check = [&](auto type, QString name) {
+            using T = decltype(type);
+            for (auto t : T::allTypes()) {
+                auto topic = name + " " + QString::number(int(t));
+                QString all;
+                for (QString suffix;;) {
+                    auto r = reference(ctx, topic + suffix);
+                    QVERIFY2(!r.error, qPrintable(topic));
+                    all += r.text;
+                    if (!r.text.contains("more @"))
+                        break;
+                    suffix = " " + r.text.section(' ', -1);
+                }
+                for (const auto &s : T::paramSpecs(t))
+                    QVERIFY2(all.contains(s.key + " "), qPrintable(topic + " " + s.key));
+            }
+        };
+        check(LayerEffect { }, "fx");
+        check(GeneratorSettings { }, "gen");
+        qInfo() << tools.tools().size() << "tools" << cmds.size() << "commands"
+                << LayerEffect::allTypes().size() << "effects"
+                << GeneratorSettings::allTypes().size() << "generators";
+        QVERIFY(!control(ctx, "tool pencil")->error);
+        QVERIFY(!draw(doc, "ly+ Ink\nP 0 0 100 100", &canvas).error);
+        QVERIFY(control(ctx, "tablet 1 2 3 92 0 0 5")->error);
+        QVERIFY(!control(ctx, "tablet 20 20 4 10 20 15 5 240 300 8 15 25 45 5")->error);
+        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).strokes.size(), 2);
+    }
+    void edits()
+    {
+        Document doc;
+        AppContext ctx { &doc };
+        QVERIFY(!control(ctx, "scene 1920 1080 24 720")->error);
+        QCOMPARE(doc.scene().frameCount, 720);
+        QVERIFY(!draw(doc, "ly+ Ink\nP 0 0 100 100").error);
+        auto id = inspect(ctx, "strokes").text.section(' ', 0, 0);
+        auto first = [&] {
+            return doc.currentDrawing()->layer(ArtLayer::Line).strokes.first().points.first().pos;
+        };
+        auto p = first();
+        QVERIFY(!control(ctx, "mv " + id + " 2 3")->error);
+        QCOMPARE(first(), p + QPointF(2, 3));
+        QVERIFY(!control(ctx, "undo")->error);
+        QCOMPARE(first(), p);
+        auto copy = control(ctx, "dup " + id)->text.section(' ', 1);
+        QVERIFY(copy != id && !copy.isEmpty());
+        QVERIFY(!control(ctx, "del " + copy)->error);
+        QVERIFY(control(ctx, "del " + copy)->error);
+        QVERIFY(!control(ctx, "set layer.locked 1")->error);
+        QVERIFY(control(ctx, "del " + id)->error);
+        QVERIFY(!control(ctx, "set layer.locked 0")->error);
+        QVERIFY(!control(ctx, "key 3 x 200 linear")->error);
+        QVERIFY(!control(ctx, "cam 720 y 10")->error);
+        QVERIFY(control(ctx, "key 3 x nan")->error);
+        QVERIFY(!control(ctx, "fx+ " + QString::number(int(LayerEffect::Type::Blur)))->error);
+        auto s = LayerEffect::paramSpecs(LayerEffect::Type::Blur).first();
+        auto set = "set fx.0." + s.key + " ";
+        QVERIFY(control(ctx, set + QString::number(s.max + 1))->error);
+        QVERIFY(!control(ctx, set + QString::number(s.min))->error);
+        QVERIFY(inspect(ctx, "layer").text.contains("fx.0." + s.key));
+        QVERIFY(!control(ctx, "add generator Sky")->error);
+        QVERIFY(
+            !control(ctx, "gen " + QString::number(int(GeneratorSettings::Type::Gradient)))->error);
+    }
+};
+
+QTEST_MAIN(TestControls)
+#include "tst_agent_controls.moc"

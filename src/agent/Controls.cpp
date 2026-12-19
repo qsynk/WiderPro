@@ -1,0 +1,663 @@
+#include "agent/Controls.h"
+
+#include "app/CommandRegistry.h"
+#include "app/MainWindow.h"
+#include "canvas/CanvasView.h"
+#include "core/BrushLibrary.h"
+#include "core/Document.h"
+#include "core/EffectParams.h"
+#include "tools/ToolManager.h"
+
+#include <QJsonDocument>
+#include <QMessageBox>
+#include <QPointer>
+#include <QSettings>
+#include <QTemporaryDir>
+
+#include <cmath>
+
+namespace wp::agent {
+namespace {
+    const QStringList channels
+        = { "x", "y", "z", "rot", "sx", "sy", "skew", "px", "py", "opacity" };
+    const QMap<QString, bool Layer::*> flags
+        = { { "visible", &Layer::visible }, { "locked", &Layer::locked }, { "shy", &Layer::shy },
+              { "clip", &Layer::clipToBelow }, { "lockAlpha", &Layer::lockAlpha },
+              { "reference", &Layer::reference }, { "draft", &Layer::draft },
+              { "mono", &Layer::monochrome }, { "wrap", &Layer::wrapAround } };
+
+    Reply bad(QString msg = "invalid arguments")
+    {
+        return { msg, true };
+    }
+    Reply ok(QString extra = { })
+    {
+        return { extra.isEmpty() ? "ok" : "ok " + extra };
+    }
+
+    Reply page(QStringList rows, int offset = 0)
+    {
+        if (offset < 0 || offset > rows.size())
+            return bad("offset");
+        QStringList out;
+        int size = 0;
+        for (int i = offset; i < rows.size(); ++i) {
+            if (size > 768) {
+                out << "more @" + QString::number(i);
+                break;
+            }
+            out << rows[i].left(256);
+            size += out.last().size() + 1;
+        }
+        return { out.join('\n') };
+    }
+
+    template <typename T> Reply specs(const QString &id, int offset)
+    {
+        QStringList rows;
+        for (auto type : T::allTypes()) {
+            const auto n = QString::number(int(type));
+            if (id.isEmpty())
+                rows << n + " " + T::typeName(type);
+            else if (id == n) {
+                for (const auto &s : T::paramSpecs(type)) {
+                    using K = ParamSpec::Kind;
+                    QString kind;
+                    switch (s.kind) {
+                    case K::Number:
+                        kind = QString("%1..%2").arg(s.min).arg(s.max);
+                        break;
+                    case K::Choice:
+                        kind = s.choices.join('|');
+                        break;
+                    case K::Bool:
+                        kind = "0|1";
+                        break;
+                    case K::Color:
+                        kind = "#AARRGGBB";
+                        break;
+                    case K::Curve:
+                        kind = "[[x,y],...]";
+                        break;
+                    case K::Layer:
+                        kind = "uid";
+                        break;
+                    case K::ColorMap:
+                        kind = "[{from,toId,to},...]";
+                        break;
+                    }
+                    rows << s.key + " " + kind;
+                }
+                return page(rows, offset);
+            }
+        }
+        return id.isEmpty() ? page(rows, offset) : bad("type");
+    }
+
+    std::optional<QVariant> convert(const ParamSpec &s, const QString &v, Document &doc)
+    {
+        using K = ParamSpec::Kind;
+        bool valid;
+        const double n = v.toDouble(&valid);
+        switch (s.kind) {
+        case K::Number:
+            if (valid && std::isfinite(n) && n >= s.min && n <= s.max
+                && (s.decimals || n == std::floor(n)))
+                return n;
+            break;
+        case K::Choice: {
+            const int i = s.choices.indexOf(v);
+            if (i >= 0)
+                return s.choicesAreKeys ? QVariant(v) : QVariant(i);
+            break;
+        }
+        case K::Color:
+            if (QColor(v).isValid())
+                return QColor(v).name(QColor::HexArgb);
+            break;
+        case K::Bool:
+            if (v == "0" || v == "1")
+                return v == "1";
+            break;
+        case K::Layer: {
+            Uid uid = v.toULongLong(&valid);
+            if (valid
+                && (!uid
+                    || (doc.layer(uid) && uid != doc.currentLayerUid()
+                        && doc.layer(uid) != doc.rootLayer())))
+                return layerRefToString(uid);
+            break;
+        }
+        case K::Curve: {
+            const auto array = QJsonDocument::fromJson(v.toUtf8()).array();
+            if (array.size() < 2 || array.size() > 128)
+                break;
+            double x = -1;
+            for (auto p : array) {
+                const auto a = p.toArray();
+                if (a.size() != 2 || a[0].toDouble(-1) <= x || a[0].toDouble() > 1
+                    || a[1].toDouble(-1) < 0 || a[1].toDouble() > 1)
+                    return { };
+                x = a[0].toDouble();
+                if (x < 0)
+                    return { };
+            }
+            return array.toVariantList();
+        }
+        case K::ColorMap: {
+            const auto json = QJsonDocument::fromJson(v.toUtf8());
+            auto pairs = colorOverridesFromVariant(json.toVariant());
+            if (json.isArray() && pairs.size() == json.array().size())
+                return colorOverridesToVariant(pairs);
+            break;
+        }
+        }
+        return { };
+    }
+
+    template <class T>
+    bool assign(T &effect, const QString &key, const QString &value, Document &doc)
+    {
+        for (const auto &s : T::paramSpecs(effect.type)) {
+            if (s.key != key)
+                continue;
+            if (auto val = convert(s, value, doc)) {
+                effect.params.insert(key, *val);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Keep dialogs out of the socket dispatch stack. A pending operation is valid
+    // for this document revision only. Never synthesize an answer to a dialog.
+    Reply confirm(AppContext c, QString label, std::function<void()> apply)
+    {
+        if (!c.window)
+            return bad("desktop required");
+        auto *box = new QMessageBox(QMessageBox::Question, QObject::tr("Local MCP"),
+            QObject::tr("Allow this MCP request?\n%1").arg(label),
+            QMessageBox::Yes | QMessageBox::No, c.window);
+        box->setTextFormat(Qt::PlainText);
+        box->setDefaultButton(QMessageBox::No);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        QObject::connect(c.doc, &Document::documentReset, box, &QDialog::reject);
+        QObject::connect(
+            box, &QDialog::finished, c.doc, [c, apply, rev = c.doc->editSerial()](int result) {
+                if (result == QMessageBox::Yes && rev == c.doc->editSerial())
+                    apply();
+            });
+        box->open();
+        return { "pending desktop approval" };
+    }
+
+    const QMap<QString, bool ViewOptions::*> views = { { "lightTable", &ViewOptions::lightTable },
+        { "showGrid", &ViewOptions::showGrid }, { "snapToGrid", &ViewOptions::snapToGrid },
+        { "showSafeAreas", &ViewOptions::showSafeAreas },
+        { "showCameraMask", &ViewOptions::showCameraMask },
+        { "showInvisibleStrokes", &ViewOptions::showInvisibleStrokes },
+        { "showGuides", &ViewOptions::showGuides },
+        { "alignWithGuides", &ViewOptions::alignWithGuides },
+        { "animateMode", &ViewOptions::animateMode },
+        { "overwriteCells", &ViewOptions::overwriteCells },
+        { "autoCreateDrawing", &ViewOptions::autoCreateDrawing },
+        { "showCurrentArtLayerOnly", &ViewOptions::showCurrentArtLayerOnly },
+        { "hideShyLayers", &ViewOptions::hideShyLayers } };
+
+    void brushFields(QJsonObject obj, QString prefix, QStringList &rows)
+    {
+        for (auto i = obj.begin(); i != obj.end(); ++i) {
+            const QString key = prefix + i.key();
+            if (i->isObject())
+                brushFields(i->toObject(), key + ".", rows);
+            else if (i->isBool() || i->isDouble())
+                rows << key + "=" + i->toVariant().toString();
+        }
+    }
+
+    bool brushEdit(QJsonObject &obj, QStringList path, QString text)
+    {
+        const QString k = path.takeFirst();
+        auto v = obj.value(k);
+        if (!path.isEmpty()) {
+            auto child = v.toObject();
+            if (!brushEdit(child, path, text))
+                return false;
+            obj[k] = child;
+        } else if (v.isBool() && (text == "0" || text == "1"))
+            obj[k] = text == "1";
+        else if (v.isDouble() && k != "version") {
+            bool valid;
+            double n = text.toDouble(&valid);
+            if (!valid || !std::isfinite(n) || std::abs(n) > 10000)
+                return false;
+            obj[k] = n;
+        } else
+            return false;
+        return true;
+    }
+
+    Reply changeSettings(AppContext c, QString key, QString text)
+    {
+        const QString label = "set " + key + " " + text;
+        if (key.startsWith("view.") && (text == "1" || text == "0")) {
+            auto view = c.doc->viewOptions();
+            key.remove(0, 5);
+            if (!views.contains(key))
+                return bad("view");
+            view.*views.value(key) = text == "1";
+            c.doc->setViewOptions(view);
+            return ok();
+        }
+        if (key.startsWith("brush.")) {
+            auto *lib = BrushLibrary::instance();
+            auto *preset = lib->preset(lib->currentPresetId("brush", "pen"));
+            if (!preset)
+                return bad("brush");
+            auto json = preset->toJson();
+            if (!brushEdit(json, key.mid(6).split('.'), text))
+                return bad("brush field");
+            auto parsed = BrushPreset::fromJson(json);
+            if (!parsed || parsed->toJson() != json)
+                return bad("invalid preset value");
+            return confirm(
+                c, label + " (" + preset->id + ")", [lib, parsed] { lib->updatePreset(*parsed); });
+        }
+        auto *t = c.tools ? c.tools->currentTool() : nullptr;
+        if (!t || !key.startsWith("tool."))
+            return bad("tool");
+        key.remove(0, 5);
+        auto dir = std::make_shared<QTemporaryDir>();
+        if (!dir->isValid())
+            return bad("settings unavailable");
+        auto ini = std::make_shared<QSettings>(dir->filePath("tool.ini"), QSettings::IniFormat);
+        t->saveSettings(*ini);
+        if (!ini->allKeys().contains(key))
+            return bad("field");
+        auto value = ini->value(key);
+        if (value.typeId() == QMetaType::Bool && (text == "1" || text == "0"))
+            value = text == "1";
+        else if (value.typeId() == QMetaType::Int || value.typeId() == QMetaType::Double) {
+            bool valid;
+            double n = text.toDouble(&valid);
+            if (!valid || !std::isfinite(n) || n < 0 || n > 1000
+                || (value.typeId() == QMetaType::Int && n != std::floor(n)))
+                return bad();
+            value = value.typeId() == QMetaType::Int ? QVariant(int(n)) : QVariant(n);
+        } else
+            return bad();
+        ini->setValue(key, value);
+        return confirm(c, label + " (" + t->id() + ")", [dir, ini, tool = QPointer<Tool>(t)] {
+            if (tool && dir->isValid())
+                tool->loadSettings(*ini);
+        });
+    }
+
+    Reply gesture(AppContext c, QStringList args)
+    {
+        Tool *t = c.tools ? c.tools->currentTool() : nullptr;
+        if (!t || !c.canvas)
+            return bad("tool required");
+        auto &d = *c.doc;
+        if (d.currentLayer() && d.currentLayer()->isEffectivelyLocked())
+            return bad("locked");
+        const int stride = args.takeFirst() == "pen" ? 3 : 7;
+        if (args.isEmpty() || args.size() % stride || args.size() > stride * 4096)
+            return bad();
+        QVector<ToolEvent> events;
+        const auto &s = d.scene();
+        bool valid;
+        auto map = s.cameraToOutput(d.currentFrame()).inverted(&valid);
+        if (!valid)
+            return bad("camera");
+        for (int i = 0; i < args.size(); i += stride) {
+            double a[7] = { };
+            for (int j = 0; j < stride; j++) {
+                a[j] = args[i + j].toDouble(&valid);
+                if (!valid || !std::isfinite(a[j]) || std::abs(a[j]) > 1000000)
+                    return bad();
+            }
+            if (a[2] < 0 || a[2] > 9 || std::abs(a[3]) > 90 || std::abs(a[4]) > 90
+                || std::abs(a[5]) > 360 || a[6] < 0 || std::abs(a[0]) > 4000
+                || std::abs(a[1]) > 4000)
+                return bad();
+            ToolEvent e;
+            e.stagePos = map.map(QPointF(a[0] * s.width / 1000, a[1] * s.height / 1000));
+            e.viewPos = c.canvas->mapToView(e.stagePos);
+            e.pressure = e.rawPressure = a[2] / 9;
+            e.isTablet = true;
+            e.tiltX = a[3];
+            e.tiltY = a[4];
+            e.rotation = a[5];
+            e.timestampMs = (events.isEmpty() ? 0 : events.last().timestampMs)
+                + (stride == 3 ? 8 : qint64(a[6]));
+            events << e;
+        }
+        t->press(events.first());
+        for (int i = 1; i < events.size(); ++i) {
+            events[i].button = Qt::NoButton;
+            t->move(events[i]);
+        }
+        auto e = events.last();
+        e.button = Qt::LeftButton;
+        e.buttons = Qt::NoButton;
+        t->release(e);
+        c.canvas->update();
+        return ok();
+    }
+} // namespace
+
+Reply reference(AppContext c, const QString &topic)
+{
+    auto args = topic.simplified().split(' ');
+    int offset = 0;
+    if (args.last().startsWith('@'))
+        offset = args.takeLast().mid(1).toInt();
+    auto op = args.value(0), id = args.value(1);
+    QStringList rows;
+    if (op == "fx")
+        return specs<LayerEffect>(id, offset);
+    if (op == "gen")
+        return specs<GeneratorSettings>(id, offset);
+    if (op == "tools" && c.tools) {
+        for (auto *t : c.tools->tools())
+            if (t->id().startsWith(id))
+                rows << t->id();
+    } else if (op == "cmds") {
+        for (auto &cmd : CommandRegistry::commands())
+            if (cmd.id.startsWith(id))
+                rows << cmd.id;
+    } else if (op == "panels") {
+        for (auto &p : PanelRegistry::panels())
+            rows << p.id;
+    } else if (op == "brush") {
+        for (auto *b : BrushLibrary::instance()->allPresets())
+            if (b->id.startsWith(id))
+                rows << b->id + " " + b->name;
+    } else if (op == "settings") {
+        return { "set tool.KEY|brush.KEY|view.KEY VALUE (wp_get tool/brush/view); set layer.name|"
+            + flags.keys().join('|')
+            + " VALUE; fx+ TYPE; gen TYPE; set fx.INDEX.KEY|gen.KEY VALUE; key|cam FRAME "
+            + channels.join('|') + " VALUE [smooth|linear|hold]" };
+    } else if (op == "desktop") {
+        return { "Single op: tool ID; pen (x y p)+; tablet (x y p tiltX tiltY rotation dt)+; "
+                 "cancel; br ID; run ID; panel ID; fr N; ly ID; art 0..3; scene W H FPS LENGTH; "
+                 "add drawing|group|peg|adjustment|generator NAME; mv ID dx dy; xf ID a b c d tx "
+                 "ty (local units); dup ID; del ID; undo; redo. Help "
+                 "settings/tools/cmds/panels/brush/fx/gen [ID or prefix] [@offset]." };
+    } else
+        return bad("verbs|desktop|settings|tools|cmds|panels|brush|fx|gen");
+    return page(rows, offset);
+}
+
+Reply inspect(AppContext c, const QString &what)
+{
+    auto &d = *c.doc;
+    auto a = what.simplified().split(' ');
+    int offset = 0;
+    if (a.last().startsWith('@'))
+        offset = a.takeLast().mid(1).toInt();
+    auto op = a.value(0);
+    auto *l = a.size() > 1
+        ? d.layer(a[1].startsWith('L') ? a[1].mid(1).toULongLong() : a[1].toULongLong())
+        : d.currentLayer();
+    QStringList rows;
+    if (op == "tool" && c.tools && c.tools->currentTool()) {
+        auto *t = c.tools->currentTool();
+        rows << t->id();
+        QTemporaryDir dir;
+        if (!dir.isValid())
+            return bad("settings unavailable");
+        QSettings settings(dir.filePath("tool.ini"), QSettings::IniFormat);
+        t->saveSettings(settings);
+        for (auto &k : settings.allKeys()) {
+            const auto v = settings.value(k);
+            if (v.typeId() == QMetaType::Bool || v.typeId() == QMetaType::Int
+                || v.typeId() == QMetaType::Double)
+                rows << k + "=" + v.toString();
+        }
+    } else if (op == "brush") {
+        auto *lib = BrushLibrary::instance();
+        auto *b = lib->preset(a.value(1, lib->currentPresetId("brush", "pen")));
+        if (!b)
+            return bad("brush");
+        rows << b->id;
+        brushFields(b->toJson(), { }, rows);
+    } else if (op == "view") {
+        for (auto i = views.begin(); i != views.end(); ++i)
+            rows << i.key() + "=" + QString::number(d.viewOptions().*i.value());
+    } else if (op == "layer" && l && l != d.rootLayer()) {
+        rows << QString("L%1 %2 %3").arg(l->uid).arg(layerTypeName(l->type), l->name.left(64));
+        for (auto i = flags.begin(); i != flags.end(); ++i)
+            rows << i.key() + "=" + QString::number(l->*i.value());
+        auto show = [&](QString path, const auto &effect) {
+            rows << path + "=" + QString::number(int(effect.type));
+            for (auto i = effect.params.begin(); i != effect.params.end(); ++i) {
+                auto v = QJsonDocument(QJsonArray { QJsonValue::fromVariant(i.value()) })
+                             .toJson(QJsonDocument::Compact);
+                rows << path + "." + i.key() + "=" + QString::fromUtf8(v.mid(1, v.size() - 2));
+            }
+        };
+        if (l->type == LayerType::Generator)
+            show("gen", l->generator);
+        for (int i = 0; i < l->effects.size(); i++)
+            show("fx." + QString::number(i), l->effects[i]);
+    } else if (op == "strokes" && l && l->isDrawingLayer()) {
+        auto *cel = l->findDrawing(a.value(2, l->exposure.value(d.currentFrame())));
+        if (!cel)
+            return bad("empty");
+        for (auto &stroke : cel->layer(d.currentArtLayer()).strokes)
+            rows << QString("%1 %2pt w%3")
+                        .arg(stroke.uid)
+                        .arg(stroke.points.size())
+                        .arg(stroke.width);
+    } else
+        return bad("scene|layers|layer [ID]|frame|strokes [LID CEL]|tool|brush [ID]");
+    return page(rows, offset);
+}
+
+std::optional<Reply> control(AppContext c, const QString &script)
+{
+    const auto line = script.trimmed();
+    if (line.contains('\n'))
+        return { };
+    if (line.size() > 65536)
+        return bad("too long");
+    const auto a = line.simplified().split(' ');
+    auto op = a.first(), id = a.value(1);
+    auto &d = *c.doc;
+    auto *l = d.currentLayer();
+    bool valid;
+    int n = id.toInt(&valid);
+    auto label = QObject::tr("MCP edit");
+    if (op == "run" && a.size() == 2) {
+        for (const auto &cmd : CommandRegistry::commands()) {
+            if (cmd.id != id)
+                continue;
+            if (!cmd.run || !c.window || (cmd.enabled && !cmd.enabled(c)))
+                return bad("unavailable");
+            return confirm(c, line, [c, cmd] {
+                if (!cmd.enabled || cmd.enabled(c))
+                    cmd.run(c);
+            });
+        }
+        return bad("command");
+    }
+    if (op == "panel" && a.size() == 2) {
+        if (auto *w = qobject_cast<MainWindow *>(c.window))
+            for (auto &p : PanelRegistry::panels())
+                if (p.id == id) {
+                    w->showPanel(id);
+                    return ok();
+                }
+        return bad("panel");
+    }
+    if (op == "undo" || op == "redo") {
+        auto *stack = d.undoStack();
+        if (a.size() != 1 || !(op == "undo" ? stack->canUndo() : stack->canRedo()))
+            return bad();
+        if (op == "undo")
+            stack->undo();
+        else
+            stack->redo();
+        return ok();
+    }
+    if (op == "scene" && a.size() == 5) {
+        int h = a[2].toInt(), len = a[4].toInt();
+        double fps = a[3].toDouble();
+        if (n < 1 || n > 8192 || h < 1 || h > 8192 || !(fps >= 1 && fps <= 120)
+            || len < d.scene().frameCount || len > 24000)
+            return bad();
+        d.setSceneSettings(n, h, fps, len, d.scene().backgroundColor);
+        return ok();
+    }
+    if (op == "tool" && a.size() == 2 && c.tools && c.tools->tool(id)) {
+        c.tools->setCurrentTool(id);
+        return ok();
+    }
+    if (op == "br" && a.size() == 2 && BrushLibrary::instance()->preset(id))
+        return confirm(
+            c, line, [id] { BrushLibrary::instance()->setCurrentPresetId("brush", id); });
+    if (op == "pen" || op == "tablet")
+        return gesture(c, a);
+    if (op == "cancel" && a.size() == 1 && c.tools && c.tools->currentTool()) {
+        c.tools->currentTool()->cancel();
+        return ok();
+    }
+    if (op == "art" && a.size() == 2 && valid && n >= 0 && n < kArtLayerCount) {
+        d.setCurrentArtLayer(ArtLayer(n));
+        return ok();
+    }
+    if (op == "fr" && a.size() == 2 && n >= 1 && n <= d.scene().frameCount) {
+        d.setCurrentFrame(n - 1);
+        return ok();
+    }
+    if (op == "ly" && a.size() == 2) {
+        auto uid = id.toULongLong();
+        if (!uid || !d.layer(uid) || d.layer(uid) == d.rootLayer())
+            return bad("layer");
+        d.setCurrentLayer(uid);
+        return ok();
+    }
+    if (op == "add" && a.size() >= 3) {
+        const QStringList types = { "drawing", "peg", "group", "adjustment", "generator" };
+        int type = types.indexOf(id);
+        auto name = a.mid(2).join(' ');
+        if (type < 0 || name.size() > 128)
+            return bad();
+        auto *layer = d.addLayer(LayerType(type), name, d.rootLayer()->uid, 0);
+        if (!layer)
+            return bad();
+        d.setCurrentLayer(layer->uid);
+        return ok("L" + QString::number(layer->uid));
+    }
+    if (!QStringList { "mv", "del", "dup", "xf", "key", "cam", "fx+", "gen", "set" }.contains(op))
+        return { };
+    auto value = a.mid(2).join(' ');
+    if (op == "set"
+        && (id.startsWith("tool.") || id.startsWith("brush.") || id.startsWith("view.")))
+        return changeSettings(c, id, value);
+    if (op != "cam"
+        && (!l || l == d.rootLayer()
+            || (l->isEffectivelyLocked()
+                && !(op == "set" && id == "layer.locked" && value == "0" && l->locked
+                    && (!l->parent || !l->parent->isEffectivelyLocked())))))
+        return bad("locked or missing layer");
+    if (op == "key" || op == "cam") {
+        int ch = channels.indexOf(a.value(2));
+        double v = a.value(3).toDouble(&valid);
+        int interp = QStringList { "smooth", "linear", "hold" }.indexOf(a.value(4, "smooth"));
+        if (ch < 0 || n < 1 || n > d.scene().frameCount || !valid || !std::isfinite(v)
+            || std::abs(v) > 100000 || interp < 0 || a.size() > 5
+            || (ch == 9 && (v < 0 || v > 100)))
+            return bad();
+        auto change = [=](LayerTransform &t) {
+            auto &track = t.channel(Channel(ch));
+            track.setKey(n - 1, v);
+            track.setInterpolation(n - 1, Interpolation(interp));
+        };
+        if (op == "cam")
+            d.modifyCamera(label, change);
+        else
+            d.modifyTransform(l->uid, label, change);
+        return ok();
+    }
+    if (op == "fx+" && a.size() == 2 && valid
+        && LayerEffect::allTypes().contains(LayerEffect::Type(n))) {
+        int index = l->effects.size();
+        d.modifyLayer(l->uid, label,
+            [=](Layer &layer) { layer.effects << LayerEffect::create(LayerEffect::Type(n)); });
+        return ok(QString::number(index));
+    }
+    if (op == "gen" && a.size() == 2 && valid && l->type == LayerType::Generator
+        && GeneratorSettings::allTypes().contains(GeneratorSettings::Type(n))) {
+        d.modifyLayer(l->uid, label, [=](Layer &layer) {
+            layer.generator = GeneratorSettings::create(GeneratorSettings::Type(n));
+        });
+        return ok();
+    }
+    if (op == "set" && !value.isEmpty()) {
+        auto path = id.split('.');
+        if (id == "layer.name" && value.size() <= 128)
+            d.modifyLayer(l->uid, label, [=](Layer &layer) { layer.name = value; });
+        else if (path.size() == 2 && path.first() == "layer" && flags.contains(path.last())
+            && (value == "0" || value == "1"))
+            d.modifyLayer(l->uid, label,
+                [=](Layer &layer) { layer.*flags.value(path.last()) = value == "1"; });
+        else if (path.size() == 2 && path.first() == "gen" && l->type == LayerType::Generator) {
+            auto gen = l->generator;
+            if (!assign(gen, path.last(), value, d))
+                return bad("generator parameter");
+            d.modifyLayer(l->uid, label, [=](Layer &layer) { layer.generator = gen; });
+        } else if (path.size() == 3 && path.first() == "fx") {
+            int i = path[1].toInt(&valid);
+            if (!valid || i < 0 || i >= l->effects.size())
+                return bad("effect index");
+            auto fx = l->effects[i];
+            if (path.last() == "enabled" && (value == "0" || value == "1"))
+                fx.enabled = value == "1";
+            else if (!assign(fx, path.last(), value, d))
+                return bad("effect parameter");
+            d.modifyLayer(l->uid, label, [=](Layer &layer) { layer.effects[i] = fx; });
+        } else
+            return bad("setting");
+        return ok();
+    }
+    if (op != "mv" && op != "xf" && op != "dup" && op != "del")
+        return bad();
+    if (!d.canEditCurrentLayer() || !d.currentDrawing() || d.currentSubLayer()
+        || l->exposure.count(d.currentDrawing()->name) > 1)
+        return bad("single editable cel required");
+    auto cel = *d.currentDrawing();
+    auto &art = cel.layer(d.currentArtLayer());
+    auto *stroke = art.findStroke(id.toULongLong());
+    if (!stroke || a.size() != (op == "mv" ? 4 : op == "xf" ? 8 : 2))
+        return bad("stroke or arguments");
+    QString extra;
+    if (op == "del")
+        art.strokes.removeAt(stroke - art.strokes.data());
+    else if (op == "dup") {
+        auto copy = *stroke;
+        copy.uid = newUid();
+        extra = QString::number(copy.uid);
+        art.strokes.append(copy);
+    } else {
+        QVector<double> p;
+        for (auto &token : a.mid(2)) {
+            double x = token.toDouble(&valid);
+            if (!valid || !std::isfinite(x) || std::abs(x) > 100000)
+                return bad();
+            p.append(x);
+        }
+        const auto transform = op == "mv" ? QTransform::fromTranslate(p[0], p[1])
+                                          : QTransform(p[0], p[1], p[2], p[3], p[4], p[5]);
+        for (auto &pt : stroke->points) {
+            pt.pos = transform.map(pt.pos);
+            if (std::abs(pt.pos.x()) > 1000000 || std::abs(pt.pos.y()) > 1000000)
+                return bad();
+        }
+    }
+    d.setDrawing(l->uid, cel, label);
+    return ok(extra);
+}
+} // namespace wp::agent

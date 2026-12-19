@@ -28,8 +28,7 @@ Resetting the document also ends access. Disconnecting the helper alone leaves
 the listener available until stopped. Save completed art in the desktop app.
 
 The adapter uses newline-delimited JSON-RPC and MCP 2025-11-25. It forwards
-requests serially, up to 512 KiB each. No network port, file, shell, arbitrary
-command execution or training-data export is exposed.
+requests serially, up to 512 KiB each. Desktop command requests and persistent settings edits require local confirmation. No shell or direct filesystem API is exposed.
 
 ## Short client reference
 
@@ -38,7 +37,7 @@ command execution or training-data export is exposed.
 | `wp_do` | `script`, optional `rev` string from the previous reply (omit the r prefix). Returns stroke count, layer ID, last frame and new revision. |
 | `wp_get` | `what` is `scene` (default), `layers` (first 64) or `frame` (current Line vector stroke count). |
 | `wp_see` | `frame`, `count` 1–8, `step` and `size` 64–1024. Returns one PNG strip without moving the playhead. Defaults to one current frame at 512 px on the long edge. |
-| `wp_help` | Omit `topic` for WPL. `tools` and `cmds layer.` discover desktop IDs only. Other desktop tools and command execution need adapters. |
+| `wp_help` | Omit `topic` for WPL. Use `desktop` or `settings` for controls, `tools`, `panels`, `brush`, `cmds layer.`, `fx`, `gen` for IDs. Append ` @N` to continue a page. |
 | `wp_log` | Most recent successful script, or first after `since`. Last 16 scripts held in memory for this connection. Pages are 512 characters, with `more N` indicating the next `offset`. |
 
 One call to `wp_do` draws on one layer, starting at the current frame. Each
@@ -118,3 +117,26 @@ for (const mode of ["explicit", "sparse", "tracks"]) {
     console.log(mode, tokens(scripts), tokens(replies))
 }
 ```
+
+## Desktop controls
+
+Send one desktop operation per call. Use `wp_get` with `what` set to `tool`,
+`brush`, `view`, `layer [ID]` or `strokes [LID CEL]` to inspect state. Settings
+are discovered from tool serializers, preset JSON and effect parameter specs.
+Use `set view.showGrid 1`, `set tool.size 4`, `set brush.tip.hardness 0.6`,
+`fx+ TYPE`, `set fx.0.KEY VALUE`. Effect slots start at 0. Use `wp_help fx TYPE`
+for choices and ranges. The same syntax applies to generator layers with
+`gen TYPE` and `set gen.KEY VALUE`. Only numeric and boolean tool and brush
+settings are editable. Brush changes affect the selected library preset.
+Private settings, file paths and training consent are excluded.
+
+`run ID` requests local approval for a registered desktop command, which can
+open further dialogs. A pending response indicates receipt only. Verify the
+result before continuing. Use `tool pencil` then `pen 50 80 2 240 250 9` for a
+gesture through the selected desktop tool. It uses desktop preferences and
+normal tool behavior, including exposure extension and shared cel editing.
+`tablet` takes x, y, pressure, two tilt angles, rotation and elapsed milliseconds
+per point. Some tools require additional clicks or interactive dialogs. Use
+`cancel` to cancel an unfinished interaction. Native tool undo behavior applies.
+Use the batch pencil language above for independent cels. Stroke operations
+address the current art layer using decimal IDs and drawing-local units.

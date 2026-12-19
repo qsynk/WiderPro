@@ -1,7 +1,7 @@
 #include "agent/Mcp.h"
 
 #include "agent/Wpl.h"
-#include "app/CommandRegistry.h"
+#include "agent/Controls.h"
 #include "app/PlaybackController.h"
 #include "core/Document.h"
 #include "render/Renderer.h"
@@ -34,12 +34,12 @@ QJsonArray tools()
         return QJsonObject { { "name", name }, { "description", description }, { "inputSchema", schema } };
     };
     return {
-        tool("wp_do", "Draw one undoable WPL batch. See wp_help. Optional expected revision.",
+        tool("wp_do", "Draw a WPL batch or issue one desktop operation. See wp_help. Optional expected revision.",
             { { "script", str }, { "rev", str } }, { "script" }),
-        tool("wp_get", "Read scene (default), layers or frame.", { { "what", str } }),
+        tool("wp_get", "Read scene (default), layers, layer, frame, strokes, brush or tool.", { { "what", str } }),
         tool("wp_see", "PNG of frame or strip. 1-based; count 1..8, size 64..1024 per frame.",
             { { "frame", num }, { "size", num }, { "count", num }, { "step", num } }),
-        tool("wp_help", "WPL syntax or desktop inventory: tools, cmds PREFIX.", { { "topic", str } }),
+        tool("wp_help", "WPL syntax or desktop inventory: desktop, settings, tools, cmds, panels, brush, fx, gen.", { { "topic", str } }),
         tool("wp_log", "Next MCP script after step, default latest. Page by character offset.",
             { { "since", num }, { "offset", num } })
     };
@@ -94,7 +94,8 @@ QJsonObject McpSession::call(const QString &name, const QJsonObject &args)
         if (args.contains("rev") && args.value("rev").toString() != QString::number(doc.editSerial()))
             return result("stale revision", true);
         const auto script = args.value("script").toString();
-        const auto reply = draw(doc, script, m_ctx.canvas);
+        auto action = control(m_ctx, script);
+        const auto reply = action ? *action : draw(doc, script, m_ctx.canvas);
         if (reply.error)
             return result(reply.text, true);
         m_recent.append(QString::number(++m_step) + " " + script);
@@ -125,26 +126,17 @@ QJsonObject McpSession::call(const QString &name, const QJsonObject &args)
             }
             return result(rows.join('\n'));
         }
-        return result("scene|layers|frame", true);
+        const auto reply = inspect(m_ctx, what);
+        return result(reply.text, reply.error);
     }
     if (name == "wp_see")
         return see(doc, args);
     if (name == "wp_help") {
         const auto topic = args.value("topic").toString("verbs");
         if (topic == "verbs")
-            return result(syntax());
-        QStringList ids;
-        if (topic == "tools" && m_ctx.tools) {
-            for (auto *tool : m_ctx.tools->tools())
-                ids << tool->id();
-        } else if (topic.startsWith("cmds ")) {
-            for (const auto &cmd : CommandRegistry::commands())
-                if (cmd.id.startsWith(topic.mid(5)))
-                    ids << cmd.id;
-        } else {
-            return result("verbs|tools|cmds PREFIX", true);
-        }
-        return result("inventory only: " + ids.join(' '));
+            return result(syntax() + " See desktop for controls.");
+        const auto reply = reference(m_ctx, topic);
+        return result(reply.text, reply.error);
     }
     if (name == "wp_log") {
         const int since = args.value("since").toInt(std::max(0, m_step - 1));
