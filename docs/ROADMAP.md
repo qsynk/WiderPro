@@ -325,13 +325,14 @@ G199 remains deferred pending lesson content.
 ## Phase: MCP server, action recording and AI-ready dataset
 
 **Desktop integration, 2026-12-19** — The [MCP guide](MCP.md) describes
-the implemented subset of the plan below. Window → MCP Settings starts an
-opt-in local listener for one stdio client. The helper connects to an
-already running app. The five tools support 2D drawing, poses, animation,
+the implemented subset of the plan below. Window → MCP Settings offers
+independent stdio and [Streamable HTTP](MCP-HTTP.md) controls. Both start
+off. HTTP listens on 127.0.0.1 with a fresh bearer token and shows the
+actual port after fallback. The stdio helper connects to an open app. The five tools support 2D drawing, poses, animation,
 scene inspection and previews. Window → Training Data separately controls
 local recording, checkpoint replay and dataset export. Some desktop actions
 need human input. Full UI replay, 3D coverage and a training corpus remain
-open. The optional HTTP transport is assigned separately to Agent 4.
+open.
 
 From the doc "WiderPro MCP, action recording and AI model plan" (16 Dec
 2026). Built after the Clip Studio parity phase. One action language

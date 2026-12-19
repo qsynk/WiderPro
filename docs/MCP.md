@@ -6,7 +6,13 @@ No model is installed or trained. A connected client can read project images
 and layer names, edit the scene and send information to an external service.
 Use a trusted client and check its data handling before sharing a project.
 
-## Connect
+## Choose a transport
+
+For a URL and bearer token, open **Window → MCP Settings → HTTP** and
+follow the [Streamable HTTP instructions](MCP-HTTP.md). Both transports
+operate on the same open project and have independent Stop controls.
+
+## Connect with stdio
 
 1. Open the intended project in WiderPro. Choose **Window → MCP Settings**.
 2. Click **Start local access**, then **Copy configuration**. Close the

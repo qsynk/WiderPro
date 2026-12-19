@@ -299,12 +299,18 @@ and 32,768 pixels per side. Select at most one megapixel at a time.
 
 ## Connect a local drawing agent
 
-Open **Window → MCP Settings**, click **Start local access**, then **Copy
-configuration**. Add the configuration to a trusted desktop MCP client
-using stdio. The client can read project images and edit the current scene.
-Click **Stop** in the status bar to end access. Each start creates a fresh
-connection name. [Setup and drawing examples](docs/MCP.md) include the
-helper location, animation language and reproducible tests.
+Open **Window → MCP Settings** and choose the transport your client supports.
+
+- **HTTP** — Click **Start HTTP**. Use **Copy URL** and **Copy bearer token**
+  for a Streamable HTTP client on this computer. The [HTTP guide](docs/MCP-HTTP.md)
+  covers preferred ports, Codex and JSON configuration.
+- **Local helper (stdio)** — Click **Start local access**, then **Copy
+  configuration**. Add the configuration to your desktop MCP client.
+  [Setup and drawing examples](docs/MCP.md) cover the helper and animation tools.
+
+Both options start off. A connected client can read images and edit the
+current scene. Use a trusted client and keep credentials private. Stop
+each active transport in the status bar or switch projects to end both.
 
 **Window → Training Data** controls separate, optional local recording.
 Recordings are unencrypted. Review artwork and notes before sharing exports.

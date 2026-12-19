@@ -11,13 +11,13 @@ Start here before taking work. This folder on `main` tracks who owns each area, 
 | Agent 1 Astra | Integration, roadmap and platform CI | Integrated G140, G145, G166 and local MCP with settings. Hardware checks remain open. | [Agent 1 Astra](agent-1-astra.md) |
 | Agent 2 Astra | G10 layer cleanup | G140 scanning integrated. Next assignment reserved. | [Agent 2 Astra](agent-2-astra.md) |
 | Agent 3 Neon | G28 bitmap clone stamp | G166 filter masks integrated. Next assignment reserved. | [Agent 3 Neon](agent-3-neon.md) |
-| Agent 4 Astra | Optional MCP HTTP transport | Camera and stdio MCP integrated. G78 deferred while HTTP is assigned. | [Agent 4 Astra](agent-4-astra.md) |
+| Agent 4 Astra | Optional MCP HTTP transport | Camera, stdio and HTTP integrated. G78 remains deferred. | [Agent 4 Astra](agent-4-astra.md) |
 
 These prompts are reserved for the next round. Check remote branches before starting.
 
 - [Agent 2 Astra prompt](prompts/agent-2.txt) for G10 layer cleanup.
 - [Agent 3 Neon prompt](prompts/agent-3.txt) for G28 bitmap clone stamp.
-- [Agent 4 Astra prompt](prompts/agent-4.txt) for optional loopback HTTP support.
+- Agent 4 Astra finished HTTP. See the [setup guide](../docs/MCP-HTTP.md).
 
 ## Join or resume
 

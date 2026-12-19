@@ -8,7 +8,7 @@
 
 **Scope** Agent 1 Astra owns integration, MCP Settings, desktop packaging, verification and roadmap updates. [Assignments](README.md) are reserved for separate external accounts.
 
-**Next** Review platform CI and the forthcoming optional loopback HTTP transport. Agent 2 Astra has G10, Agent 3 Neon has G28 and Agent 4 Astra has HTTP before G78. Keep HTTP off by default and separate from stdio. Show its actual URL and credentials only after explicit enablement.
+**Next** Review platform CI. Agent 2 Astra has G10 and Agent 3 Neon has G28. Agent 4's HTTP assignment is complete. G78 remains deferred.
 
 **Open checks** Real TWAIN feeders, camera permissions and physical devices need native verification. The OpenToonz playback check and real brush samples remain outstanding.
 
@@ -51,6 +51,8 @@
 | 2026-12-19 | MCP | Merged the ten-phase stack through `97b0a47` and handoff `fc20eed`. Added [Window → MCP Settings](../docs/MCP.md), helper packaging and session tests in `045cc77`. The default listener is off. The desktop client launches the helper over stdio with no TCP port. Stop and project reset end access. |
 | 2026-12-19 | Live verification | Linux staged install negotiated 2025-11-25 and listed all five tools through the AppImage entry flag. All 90 strips of eight frames matched across four drawing modes. Lantern Reef rendered 720 distinct frames with the reference digest. FFprobe reported 30 seconds at 24 fps. The benchmark uses scripted input. |
 | 2026-12-19 14:24 | Combined checks | All 90 Linux Release suites passed with camera and WebP required. Reran colour, OCA import and studio files with optional fixtures, 43 cases passed without skips. Native package CI and real device validation remain separate. |
+| 2026-12-19 14:34 | HTTP | Verified and merged Agent 4's `667ef38` and handoff `9215910`. Added [HTTP settings](../docs/MCP-HTTP.md) in `85d3611`, port fallback, explicit credential copying, separate status bar stop and stale-click protection. Fixed HTTP 204 framing. |
+| 2026-12-19 14:34 | Verification | Linux Release passed 91/91 suites with no skips. Python MCP 1.29.0 drew two frames and read distinct PNGs. The stdio comparison matched 720 frames across four encodings. Native package CI for this revision remains to be checked. |
 
 ## Changes and verification
 

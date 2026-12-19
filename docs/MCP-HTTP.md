@@ -1,19 +1,32 @@
 # Local Streamable HTTP for WiderPro
 
-HTTP is off by default. The settings UI is a separate integration by Agent 1.
-The existing [stdio setup](MCP.md) remains available independently.
+HTTP is off by default. The [stdio helper](MCP.md) runs independently.
+Both transports allow a trusted client to read images and edit the same
+open project. A client may share content with external services.
 
 ## Connect an agent
 
-1. Start HTTP for the open project through the desktop integration. Choose Auto
-   (port 0) or a preferred port. Copy the **actual** URL returned after startup.
-   A busy or unavailable port falls back to a free OS-assigned port.
-2. Configure a Streamable HTTP MCP client on the same computer. Use the exact
-   URL, including 127.0.0.1 and /mcp. Store the fresh bearer token privately
-   in the client's secret store. Never put it in prompts, URLs, logs or git.
-3. For Codex, supply the raw token through the environment variable
-   WIDERPRO_MCP_TOKEN before launching the client. Replace PORT below with
-   the actual number. Run this command once to register the server.
+1. Open **Window → MCP Settings → HTTP** in WiderPro. Leave **Preferred port**
+   on **Automatic** or enter a port number, then click **Start HTTP**.
+   If the preferred port is unavailable, the dialog shows the fallback.
+   Only the port preference is saved.
+2. Select **Streamable HTTP** in a client running on the same computer.
+   Click **Copy URL** in WiderPro to get the active address in the form
+   `http://127.0.0.1:PORT/mcp`. Click **Copy bearer token** to get the raw
+   token for the client's secret store. For an explicit Authorization header,
+   use `Bearer ` followed by that token. Alternatively, **Copy configuration**
+   includes both the URL and the secret in JSON. Keep secrets out of chats,
+   URLs, logs and version control. Clear clipboard history after use.
+3. Ask the client to call `wp_get` to verify the open scene. Closing settings
+   keeps HTTP active. Click **Stop HTTP** or the HTTP status-bar button to
+   disconnect all HTTP sessions. Switching projects or quitting stops both
+   transports. Restarting HTTP changes the token and may change the port.
+
+### Codex
+
+Supply the raw token through the environment variable
+`WIDERPRO_MCP_TOKEN` before launching the client. Replace `PORT` below with
+the actual number. Update the registration whenever the URL changes.
 
 ```sh
 codex mcp add widerpro --url http://127.0.0.1:PORT/mcp --bearer-token-env-var WIDERPRO_MCP_TOKEN
