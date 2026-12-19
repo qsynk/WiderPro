@@ -26,7 +26,10 @@ Options Options::load()
     o.enabled
         = s.value("enabled", true).toBool() && !qEnvironmentVariableIntValue("WIDERPRO_CPU_ONLY");
     o.api = s.value("api", "Auto").toString();
-    o.device = s.value("device").toString();
+    if (o.api != "Auto" && !supportedApis().contains(o.api))
+        o.api = "Auto";
+    if (o.api != "Auto")
+        o.device = s.value("device").toString();
     o.smooth = s.value("smooth", true).toBool();
     auto budget = [&](const char *key, int def) {
         bool ok = false;

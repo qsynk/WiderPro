@@ -129,7 +129,8 @@ VideoChoice VideoChoice::load()
 {
     QSettings s(QSettings::IniFormat, QSettings::UserScope, "qsynk", "WiderPro");
     VideoChoice c;
-    c.hardware = s.value("performance/encoding", false).toBool();
+    c.hardware = s.value("performance/encoding", false).toBool()
+        && !qEnvironmentVariableIntValue("WIDERPRO_CPU_ONLY");
     auto key = s.value("performance/codec").toString();
     if (key == "hevc" || key == "av1")
         c.codec = key;
