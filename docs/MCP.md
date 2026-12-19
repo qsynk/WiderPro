@@ -140,3 +140,12 @@ per point. Some tools require additional clicks or interactive dialogs. Use
 `cancel` to cancel an unfinished interaction. Native tool undo behavior applies.
 Use the batch pencil language above for independent cels. Stroke operations
 address the current art layer using decimal IDs and drawing-local units.
+
+## Live drawing
+
+Put `live` on the first line for synchronous repaint after each completed
+stroke on a visible canvas. Otherwise every stroke schedules an update and
+synchronous repaints are limited to roughly 60 Hz. When minimized the document
+continues to change without painting a hidden surface. Use `wp_see` to check it.
+Use `t 125` on the line after a path to distribute 125 milliseconds across its
+tablet samples. This describes the gesture and does not delay execution.

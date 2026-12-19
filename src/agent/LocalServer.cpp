@@ -8,6 +8,7 @@
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QStatusBar>
 #include <QUuid>
@@ -62,7 +63,7 @@ private:
             }
             m_client = socket;
             socket->setReadBufferSize(maxLine + 1);
-            m_session = std::make_unique<McpSession>(m_ctx);
+            m_session = std::make_shared<McpSession>(m_ctx);
             m_stop->setText(tr("MCP connected · Stop"));
             connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
                 m_client = nullptr;
@@ -77,7 +78,7 @@ private:
 
     void readRequest()
     {
-        if (!m_client || !isListening())
+        if (!m_client || !isListening() || m_busy)
             return;
         if (!m_client->canReadLine()) {
             if (m_client->bytesAvailable() > maxLine)
@@ -89,18 +90,27 @@ private:
             m_client->abort();
             return;
         }
-        const auto reply = m_session->receive(line);
-        if (m_client && !reply.isEmpty())
+        // A tool may enter a nested dialog loop. A disconnect during that
+        // loop must neither destroy the active session nor leak its reply.
+        QPointer<Listener> guard(this);
+        auto session = m_session;
+        m_busy = true;
+        const auto reply = session->receive(line);
+        if (!guard)
+            return;
+        m_busy = false;
+        if (m_client && session == m_session && !reply.isEmpty())
             m_client->write(reply);
         // Yield between batches so paint, Stop and other UI events run.
         if (m_client && m_client->bytesAvailable())
             QMetaObject::invokeMethod(this, &Listener::readRequest, Qt::QueuedConnection);
     }
 
+    bool m_busy = false;
     AppContext m_ctx;
     QPushButton *m_stop = nullptr;
     QLocalSocket *m_client = nullptr;
-    std::unique_ptr<McpSession> m_session;
+    std::shared_ptr<McpSession> m_session;
 };
 
 void toggle(const AppContext &ctx)
@@ -114,7 +124,7 @@ void toggle(const AppContext &ctx)
     const auto endpoint = QUuid::createUuid().toString(QUuid::Id128);
     if (QMessageBox::question(ctx.window, QObject::tr("Enable local MCP control?"),
             QObject::tr("A local client with this connection name can read the scene, request "
-                        "images and draw on it. Run widerpro-mcp with this argument:\n\n%1\n\n"
+                        "images, edit art and layers, use tools and undo edits. Run widerpro-mcp with this argument:\n\n%1\n\n"
                         "Use the status bar to stop access.").arg(endpoint),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes
         && !listen(ctx, endpoint))

@@ -11,7 +11,34 @@ using namespace wp::agent;
 
 class TestControls : public QObject {
     Q_OBJECT
+    int paints = 0;
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::Paint)
+            ++paints;
+        return false;
+    }
 private slots:
+    void live()
+    {
+        Document doc;
+        CanvasView canvas(&doc);
+        canvas.installEventFilter(this);
+        canvas.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+        paints = 0;
+        QVERIFY(
+            !draw(doc, "live\nly+ Live\nP 0 0 50 50\nt 1\nP 20 30 900 500\nP 10 50 50 20", &canvas)
+                .error);
+        QVERIFY(paints >= 3);
+        QCOMPARE(doc.undoStack()->count(), 1);
+        canvas.showMinimized();
+        QVERIFY(!draw(doc, "live\nfr 2\nP 50 50 20 20", &canvas).error);
+        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).strokes.size(), 1);
+        QVERIFY(draw(doc, "P 10 10 20 20\nt -5", &canvas).error);
+        QCOMPARE(doc.undoStack()->count(), 2);
+    }
+
     void discovery()
     {
         Document doc;

@@ -22,6 +22,7 @@ struct Path {
     QColor ink;
     double width = 3;
     bool cubic = false;
+    int duration = 0;
 };
 struct Frame {
     int number; // zero-based
@@ -29,6 +30,7 @@ struct Frame {
 };
 
 struct Plan {
+    bool live = false;
     QVector<Frame> frames;
     Uid layer = 0;
     QString newLayer;
@@ -108,6 +110,17 @@ QString parse(Document &doc, const QString &script, Plan &plan)
                 if (!ok || words.size() != 1 || !doc.layer(plan.layer))
                     return error("layer id");
             }
+            continue;
+        }
+        if (op == "live" && words.isEmpty() && !plan.strokes) {
+            plan.live = true;
+            continue;
+        }
+        if (op == "t" && words.size() == 1 && !plan.frames.last().paths.isEmpty()) {
+            int duration = words.first().toInt();
+            if (duration < 1 || duration > 60000)
+                return error("duration 1..60000 ms");
+            plan.frames.last().paths.last().duration = duration;
             continue;
         }
         if (op == "col") {
@@ -278,15 +291,18 @@ void paint(PencilTool &pen, const Path &path, const QTransform &toStage)
     pen.settings().size = path.width;
     ToolEvent event;
     event.isTablet = true;
+    const int last = path.cubic ? 24 * ((path.points.size()-1)/3) : path.points.size()-1;
+    int sample = 0;
     auto point = [&](QPointF p, double pressure) {
+        event.timestampMs = path.duration && last ? qint64(path.duration)*sample/last : 8*sample;
         event.stagePos = toStage.map(p);
         event.viewPos = pen.canvas() ? pen.canvas()->mapToView(event.stagePos) : event.stagePos;
         event.rawPressure = event.pressure = float(pressure / 9);
-        if (!event.timestampMs)
+        if (!sample++)
             pen.press(event);
         else
             pen.move(event);
-        event.timestampMs += 8;
+
     };
     const auto &p = path.points;
     point(p.first(), path.pressure.first());
@@ -303,6 +319,7 @@ void paint(PencilTool &pen, const Path &path, const QTransform &toStage)
         for (int i = 1; i < p.size(); ++i)
             point(p[i], path.pressure[i]);
     }
+    event.timestampMs = path.duration ? path.duration : 8*sample;
     event.buttons = Qt::NoButton;
     pen.release(event);
 }
@@ -368,7 +385,7 @@ Reply draw(Document &doc, const QString &script, CanvasView *canvas)
             paint(pen, path, toStage);
             if (canvas) {
                 canvas->update();
-                if (refresh.elapsed() >= 16 && canvas->isVisible()
+                if ((plan.live || refresh.elapsed() >= 16) && canvas->isVisible()
                     && !canvas->window()->isMinimized()) {
                     canvas->repaint();
                     refresh.restart();
@@ -383,7 +400,7 @@ Reply draw(Document &doc, const QString &script, CanvasView *canvas)
 
 QString syntax()
 {
-    return "One line/op. Optional ly+ name (new vector layer) or ly id; grid N (1000); "
+    return "One line/op. live forces repaint each stroke; t ms after path. Optional ly+ name (new vector layer) or ly id; grid N (1000); "
            "len N extends; fr N (1-based); + next; sz pixels; col #RRGGBB; "
            "P x y ...; S x y pressure0-9 ...; s first absolute then dx dy pressure; "
            "C x y p (cx cy cx cy x y p)+; > dx dy redraw next cel (or one pair/point); "
