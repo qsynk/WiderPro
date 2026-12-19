@@ -3,6 +3,7 @@
 #include "agent/Journal.h"
 #include "app/CommandRegistry.h"
 #include "app/MainWindow.h"
+#include "app/Preferences.h"
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
@@ -183,10 +184,14 @@ namespace {
         box->setDefaultButton(QMessageBox::No);
         box->setAttribute(Qt::WA_DeleteOnClose);
         QObject::connect(c.doc, &Document::documentReset, box, &QDialog::reject);
-        QObject::connect(
-            box, &QDialog::finished, c.doc, [c, apply, rev = c.doc->editSerial()](int result) {
-                if (result == QMessageBox::Yes && rev == c.doc->editSerial())
+        QObject::connect(box, &QDialog::finished, c.doc,
+            [c, label, apply, rev = c.doc->editSerial()](int result) {
+                if (result == QMessageBox::Yes && rev == c.doc->editSerial()) {
+                    AgentScope scope(c.doc);
+                    if (auto *log = Journal::active(c.doc))
+                        log->note(label);
                     apply();
+                }
             });
         box->open();
         return { "pending desktop approval" };
@@ -205,6 +210,62 @@ namespace {
         { "showCurrentArtLayerOnly", &ViewOptions::showCurrentArtLayerOnly },
         { "hideShyLayers", &ViewOptions::hideShyLayers } };
 
+    // Never enumerate raw QSettings. File history, shortcuts and consent are private.
+    QVariantMap preferences()
+    {
+        auto *p = Preferences::instance();
+        return { { "appearance/theme", p->theme() }, { "appearance/flatToolbar", p->flatToolbar() },
+            { "appearance/uiScale", p->uiScale() }, { "pen/useWintab", p->useWintab() },
+            { "pen/stabilizerMode", p->stabilizerMode() },
+            { "pen/stabilizerAmount", p->stabilizerAmount() },
+            { "editing/overwriteCells", p->overwriteCells() },
+            { "editing/undoLimit", p->undoLimit() },
+            { "editing/autosaveMinutes", p->autosaveMinutes() },
+            { "scene/width", p->defaultWidth() }, { "scene/height", p->defaultHeight() },
+            { "scene/fps", p->defaultFps() }, { "scene/frames", p->defaultFrameCount() },
+            { "onion/previous", p->onionPreviousColor() }, { "onion/next", p->onionNextColor() } };
+    }
+    Reply setPreference(AppContext c, const QString &key, const QString &text)
+    {
+        if (key == "pen/pressureCurve") {
+            ParamSpec spec;
+            spec.kind = ParamSpec::Kind::Curve;
+            if (auto curve = convert(spec, text, *c.doc)) {
+                auto response = curveFromVariant(*curve);
+                return confirm(c, "set pref.pen/pressureCurve " + text,
+                    [response] { Preferences::instance()->setPressureCurve(response); });
+            }
+            return bad("pressure curve");
+        }
+        auto v = preferences().value(key);
+        if (!v.isValid())
+            return bad("preference");
+        if (v.typeId() == QMetaType::Bool && (text == "0" || text == "1"))
+            v = text == "1";
+        else if (v.typeId() == QMetaType::QColor && QColor(text).isValid())
+            v = QColor(text);
+        else if (key == "appearance/theme"
+            && QStringList { "dark", "light", "midnight" }.contains(text))
+            v = text;
+        else {
+            static const QMap<QString, QPair<double, double>> ranges
+                = { { "appearance/uiScale", { .75, 2 } }, { "pen/stabilizerMode", { 0, 2 } },
+                      { "pen/stabilizerAmount", { 0, 1 } }, { "editing/undoLimit", { 1, 10000 } },
+                      { "editing/autosaveMinutes", { 0, 120 } }, { "scene/width", { 16, 8192 } },
+                      { "scene/height", { 16, 8192 } }, { "scene/frames", { 1, 24000 } },
+                      { "scene/fps", { 1, 120 } } };
+            bool valid;
+            auto n = text.toDouble(&valid);
+            auto [lo, hi] = ranges.value(key);
+            if (!valid || !ranges.contains(key) || !(n >= lo && n <= hi)
+                || (v.typeId() == QMetaType::Int && std::floor(n) != n))
+                return bad("value");
+            v = v.typeId() == QMetaType::Int ? QVariant(int(n)) : QVariant(n);
+        }
+        return confirm(c, "set pref." + key + " " + text,
+            [key, v] { Preferences::instance()->setValue(key, v); });
+    }
+
     void brushFields(QJsonObject obj, QString prefix, QStringList &rows)
     {
         for (auto i = obj.begin(); i != obj.end(); ++i) {
@@ -218,6 +279,8 @@ namespace {
 
     bool brushEdit(QJsonObject &obj, QStringList path, QString text)
     {
+        if (path.size() > 10 || path.isEmpty())
+            return false;
         const QString k = path.takeFirst();
         auto v = obj.value(k);
         if (!path.isEmpty()) {
@@ -241,6 +304,8 @@ namespace {
     Reply changeSettings(AppContext c, QString key, QString text)
     {
         const QString label = "set " + key + " " + text;
+        if (key.startsWith("pref."))
+            return setPreference(c, key.mid(5), text);
         if (key.startsWith("view.") && (text == "1" || text == "0")) {
             auto view = c.doc->viewOptions();
             key.remove(0, 5);
@@ -376,13 +441,15 @@ Reply reference(AppContext c, const QString &topic)
             if (b->id.startsWith(id))
                 rows << b->id + " " + b->name;
     } else if (op == "settings") {
-        return { "set tool.KEY|brush.KEY|view.KEY VALUE (wp_get tool/brush/view); set layer.name|"
+        return { "set tool.KEY|brush.KEY|view.KEY|pref.KEY VALUE (wp_get tool/brush/view/prefs); "
+                 "set layer.name|"
             + flags.keys().join('|')
             + " VALUE; fx+ TYPE; gen TYPE; set fx.INDEX.KEY|gen.KEY VALUE; key|cam FRAME "
             + channels.join('|') + " VALUE [smooth|linear|hold]" };
     } else if (op == "desktop") {
         return { "Single op: tool ID; pen (x y p)+; tablet (x y p tiltX tiltY rotation dt)+; "
-                 "cancel; br ID; run ID; panel ID; fr N; ly ID; art 0..3; scene W H FPS LENGTH; "
+                 "view fit|pan dx dy|zoom N|rotate N|mirror 0/1; onion prev next opacity; cancel; "
+                 "br ID; run ID; panel ID; fr N; ly ID; art 0..3; scene W H FPS LENGTH; "
                  "add drawing|group|peg|adjustment|generator NAME; mv ID dx dy; xf ID a b c d tx "
                  "ty (local units); dup ID; del ID; undo; redo. Help "
                  "settings/tools/cmds/panels/brush/fx/gen [ID or prefix] [@offset]." };
@@ -424,6 +491,13 @@ Reply inspect(AppContext c, const QString &what)
             return bad("brush");
         rows << b->id;
         brushFields(b->toJson(), { }, rows);
+    } else if (op == "prefs") {
+        rows << "pen/pressureCurve="
+                + QString::fromUtf8(QJsonDocument(Preferences::instance()->pressureCurve().toJson())
+                        .toJson(QJsonDocument::Compact));
+        const auto settings = preferences();
+        for (auto i = settings.begin(); i != settings.end(); ++i)
+            rows << i.key() + "=" + i.value().toString();
     } else if (op == "view") {
         for (auto i = views.begin(); i != views.end(); ++i)
             rows << i.key() + "=" + QString::number(d.viewOptions().*i.value());
@@ -485,6 +559,43 @@ std::optional<Reply> control(AppContext c, const QString &script)
             });
         }
         return bad("command");
+    }
+    if (op == "view" && c.canvas) {
+        if (id == "fit" && a.size() == 2)
+            c.canvas->resetView();
+        else {
+            bool okX, okY;
+            double x = a.value(2).toDouble(&okX), y = a.value(3).toDouble(&okY);
+            if (!okX || !std::isfinite(x))
+                return bad();
+            if (id == "pan" && a.size() == 4 && okY && std::abs(x) <= 100000
+                && std::abs(y) <= 100000)
+                c.canvas->panBy({ x, y });
+            else if (id == "zoom" && a.size() == 3 && x > 0 && x <= 100)
+                c.canvas->setZoom(x);
+            else if (id == "rotate" && a.size() == 3 && std::abs(x) <= 360)
+                c.canvas->setRotation(x);
+            else if (id == "mirror" && a.size() == 3 && (x == 0 || x == 1))
+                c.canvas->setMirrored(x == 1);
+            else
+                return bad();
+        }
+        return ok();
+    }
+    if (op == "onion" && a.size() == 4) {
+        bool okNext, okAlpha;
+        int next = a[2].toInt(&okNext);
+        double opacity = a[3].toDouble(&okAlpha);
+        if (!valid || !okNext || !okAlpha || n < 0 || n > 20 || next < 0 || next > 20
+            || !(opacity >= 0 && opacity <= 1))
+            return bad();
+        auto o = d.onionSkin();
+        o.previous = n;
+        o.next = next;
+        o.enabled = n + next > 0;
+        o.opacity = opacity;
+        d.setOnionSkin(o);
+        return ok();
     }
     if (op == "panel" && a.size() == 2) {
         if (auto *w = qobject_cast<MainWindow *>(c.window))
@@ -569,7 +680,8 @@ std::optional<Reply> control(AppContext c, const QString &script)
         return { };
     auto value = a.mid(2).join(' ');
     if (op == "set"
-        && (id.startsWith("tool.") || id.startsWith("brush.") || id.startsWith("view.")))
+        && (id.startsWith("pref.") || id.startsWith("tool.") || id.startsWith("brush.")
+            || id.startsWith("view.")))
         return changeSettings(c, id, value);
     if (op != "cam"
         && (!l || l == d.rootLayer()

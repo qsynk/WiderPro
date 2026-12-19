@@ -4,6 +4,8 @@
 #include "core/Document.h"
 #include "tools/ToolManager.h"
 
+#include <QMainWindow>
+#include <QMessageBox>
 #include <QTest>
 
 using namespace wp;
@@ -80,12 +82,35 @@ private slots:
         qInfo() << tools.tools().size() << "tools" << cmds.size() << "commands"
                 << LayerEffect::allTypes().size() << "effects"
                 << GeneratorSettings::allTypes().size() << "generators";
+        QVERIFY(inspect(ctx, "prefs").text.contains("scene/fps"));
+        QVERIFY(!inspect(ctx, "prefs").text.contains("files/"));
+        QVERIFY(control(ctx, "set pref.files/library test")->error);
+        QVERIFY(control(ctx, "set pref.scene/fps -1")->error);
+        QVERIFY(!control(ctx, "onion 2 3 0.25")->error);
+        QCOMPARE(doc.onionSkin().next, 3);
+        QVERIFY(!control(ctx, "view mirror 1")->error);
+        QVERIFY(canvas.isMirrored());
+        QVERIFY(!control(ctx, "view mirror 0")->error);
         QVERIFY(!control(ctx, "tool pencil")->error);
         QVERIFY(!draw(doc, "ly+ Ink\nP 0 0 100 100", &canvas).error);
         QVERIFY(control(ctx, "tablet 1 2 3 92 0 0 5")->error);
         QVERIFY(!control(ctx, "tablet 20 20 4 10 20 15 5 240 300 8 15 25 45 5")->error);
         QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).strokes.size(), 2);
     }
+    void approvals()
+    {
+        Document doc;
+        QMainWindow desktop;
+        AppContext ctx { &doc, nullptr, nullptr, nullptr, &desktop };
+        QVERIFY(control(ctx, "set pref.pen/pressureCurve [[0,0],[1,2]]")->error);
+        QVERIFY(control(ctx, "set pref.scene/fps 25")->text.contains("pending"));
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        QVERIFY(box);
+        box->reject();
+        QVERIFY(!QApplication::activeModalWidget());
+        QVERIFY(control(ctx, "run training.manage")->error);
+    }
+
     void edits()
     {
         Document doc;

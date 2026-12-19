@@ -10,6 +10,7 @@
 
 #include <QCryptographicHash>
 #include <QDataStream>
+#include <QIODevice>
 #include <QJsonDocument>
 #include <QTimer>
 
@@ -191,10 +192,19 @@ Journal::Journal(AppContext c, Sink sink)
     auto *prefs = Preferences::instance();
     connect(prefs, &Preferences::changed, this, [this, prefs](QString key) {
         const auto v = prefs->value(key);
-        if ((key.startsWith("pen/") || key.startsWith("drawing/") || key.startsWith("view/"))
+        if (key == "pen/pressureCurve")
+            note("set pref.pen/pressureCurve "
+                + QString::fromUtf8(
+                    QJsonDocument(prefs->pressureCurve().toJson()).toJson(QJsonDocument::Compact)));
+        else if (key == "appearance/theme" || key == "onion/previous" || key == "onion/next")
+            note("set pref." + key + " " + v.toString());
+        else if ((key.startsWith("pen/") || key.startsWith("drawing/") || key.startsWith("view/")
+                     || key.startsWith("appearance/") || key.startsWith("editing/")
+                     || key.startsWith("scene/"))
             && (v.typeId() == QMetaType::Double || v.typeId() == QMetaType::Int
                 || v.typeId() == QMetaType::Bool))
-            note("set " + key + " " + v.toString());
+            note("set pref." + key + " "
+                + (v.typeId() == QMetaType::Bool ? QString::number(v.toBool()) : v.toString()));
     });
 }
 
@@ -239,7 +249,8 @@ void Journal::append(QString action, bool changed, bool full, QByteArray pen)
     step.pen = std::move(pen);
     m_last = now;
     if (changed || full) {
-        auto bytes = QJsonDocument(io::replayCheckpoint(m_doc->scene())).toJson(QJsonDocument::Compact);
+        auto bytes
+            = QJsonDocument(io::replayCheckpoint(m_doc->scene())).toJson(QJsonDocument::Compact);
         if (full) {
             step.delta = bytes;
             m_full = now;

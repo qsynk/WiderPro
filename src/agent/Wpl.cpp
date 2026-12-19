@@ -7,6 +7,7 @@
 
 #include <QElapsedTimer>
 #include <QRegularExpression>
+#include <QSet>
 #include <QThread>
 
 #include <algorithm>
@@ -422,6 +423,54 @@ Reply draw(
 {
     Q_ASSERT(QThread::currentThread() == doc.thread());
     Plan plan;
+    // Materialize a variant once. No recursive references, and changing the
+    // original later cannot change a previously validated pose.
+    if (library && script.startsWith("vary ")) {
+        const auto args = script.simplified().split(' ');
+        if (script.size() > 65536 || args.size() < 4 || !library->contains(args[2])
+            || args[2].startsWith(':'))
+            return { "vary NAME BASE y1,2=delta ...", true };
+        auto body = library->value(args[2]).split('\n');
+        QVector<QPair<int, int>> points;
+        QVector<QStringList> lines;
+        for (const auto &line : body) {
+            auto words = line.simplified().split(' ');
+            const auto op = words.first();
+            if (op == "s")
+                return { "vary needs absolute points", true };
+            if (op == "F" || op == "O" || op == "P" || op == "S" || op == "C") {
+                int index = 1;
+                int point = 0;
+                while (index < words.size()) {
+                    points.append({ int(lines.size()), index });
+                    index += (op == "S" || (op == "C" && point % 3 == 0)) ? 3 : 2;
+                    ++point;
+                }
+            }
+            lines.append(words);
+        }
+        QSet<int> used;
+        for (const auto &entry : args.mid(3)) {
+            const auto parts = entry.split('=');
+            const int axis = entry.startsWith('x') ? 0 : entry.startsWith('y') ? 1 : -1;
+            bool ok;
+            int delta = parts.value(1).toInt(&ok);
+            if (!ok || axis < 0 || parts.size() != 2 || delta < -100000 || delta > 100000)
+                return { "vary channel", true };
+            for (auto token : parts.first().mid(1).split(',')) {
+                int i = token.toInt();
+                if (i < 1 || i > points.size() || used.contains(2 * i + axis))
+                    return { "vary index", true };
+                used.insert(2 * i + axis);
+                auto [line, col] = points.at(i - 1);
+                auto &value = lines[line][col + axis];
+                value = QString::number(value.toInt() + delta);
+            }
+        }
+        for (int i = 0; i < body.size(); ++i)
+            body[i] = lines[i].join(' ');
+        return draw(doc, "def " + args[1] + "\n" + body.join('\n'), canvas, library);
+    }
     if (library && script.startsWith("seq ")) {
         const auto args = script.simplified().split(' ');
         static const QRegularExpression identifier("^[a-zA-Z0-9_-]{1,32}$");
@@ -500,6 +549,14 @@ Reply draw(
         const auto toStage = QTransform::fromScale(
                                  double(scene.width) / plan.grid, double(scene.height) / plan.grid)
             * scene.cameraToOutput(frame.number).inverted();
+        // For pure vector fills there are no pen events. Avoid retaining an
+        // undo copy of every intermediate polygon list on a complex cel.
+        const bool combine = !plan.live && !Journal::active(&doc)
+            && std::all_of(frame.paths.cbegin(), frame.paths.cend(),
+                [](const Path &p) { return p.fill != 0; });
+        Drawing combined;
+        if (combine)
+            combined = *doc.currentDrawing();
         for (const auto &path : frame.paths) {
             ColorId ink = original;
             if (path.ink.isValid()) {
@@ -511,7 +568,8 @@ Reply draw(
                         ink = list.palettes.first().addSolid(path.ink.name(), path.ink);
                     });
             }
-            doc.setCurrentColor(ink);
+            if (!combine)
+                doc.setCurrentColor(ink);
             if (path.fill) {
                 QPainterPath outline;
                 if (path.fill == 2)
@@ -523,12 +581,16 @@ Reply draw(
                         outline.lineTo(path.points[i]);
                     outline.closeSubpath();
                 }
-                auto cel = *doc.currentDrawing();
                 FillRegion fill;
                 fill.uid = newUid();
                 fill.color = ink;
                 fill.path = (toStage * doc.currentLayer()->worldTransform(frame.number).inverted())
                                 .map(outline);
+                if (combine) {
+                    combined.layer(ArtLayer::Line).fills.append(fill);
+                    continue;
+                }
+                auto cel = *doc.currentDrawing();
                 cel.layer(ArtLayer::Line).fills.append(fill);
                 doc.setDrawing(plan.layer, cel, label);
                 if (auto *j = Journal::active(&doc))
@@ -543,6 +605,11 @@ Reply draw(
                     refresh.restart();
                 }
             }
+        }
+        if (combine) {
+            doc.setDrawing(plan.layer, combined, label);
+            if (canvas)
+                canvas->update();
         }
     }
     doc.setCurrentColor(original);

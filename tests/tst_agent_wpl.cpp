@@ -127,6 +127,10 @@ private slots:
             !run("def a\ncol #cc140a\nF 0 0 80 0 80 80 0 80\nO 0 50 20 70\nP 10 10 30 20").error);
         QVERIFY(
             !run("def b\ncol #cc140a\nF 0 0 80 0 80 80 0 80\nO 0 50 20 70\nP 10 10 70 50").error);
+        QVERIFY(!run("vary v a x1,4=5 y2=10").error);
+        QVERIFY(library.value("v").contains("F 5 0 80 10 80 80 5 80"));
+        QVERIFY(run("vary v a x1,1=2").error);
+        QVERIFY(run("vary v a x1=-4").error);
         QVERIFY(run("def c\nuse a 0 0").error);
         QVERIFY(run("ly+ Test\ncycle a,b 720 0 0 2 0").error);
         QCOMPARE(doc.undoStack()->count(), 0);

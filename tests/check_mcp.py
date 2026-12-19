@@ -53,7 +53,7 @@ def batch(start, mode):
     return "\n".join(lines)
 
 
-def run(app, helper, mode, root, output):
+def run(app, helper, mode, root, output, scenario=None):
     endpoint = uuid.uuid4().hex
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=root,
                XDG_CONFIG_HOME=root, XDG_DATA_HOME=root, XDG_CACHE_HOME=root)
@@ -99,6 +99,8 @@ def run(app, helper, mode, root, output):
             return result["content"][0]
 
         assert len(rpc("tools/list", {})["tools"]) == 5
+        if scenario:
+            return scenario(call)
         assert "24fps" in call("wp_get")["text"]
         scripts = [batch(i, mode) for i in range(0, 720, 120)]
         then = time.perf_counter()

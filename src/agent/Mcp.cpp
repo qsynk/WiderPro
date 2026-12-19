@@ -239,7 +239,8 @@ QJsonObject McpSession::call(const QString &name, const QJsonObject &args)
         if (topic == "animation")
             return result(
                 "F polygon xy...; O ellipse x1 y1 x2 y2. def NAME then path lines stores "
-                "pose for this connection. use NAME dx dy [scale%]; cycle A,B,... frames "
+                "pose for this connection. vary NAME BASE y1,3=2 x2=-4 changes points. use NAME dx "
+                "dy [scale%]; cycle A,B,... frames "
                 "x y dx dy; tween A B frames x y dx dy (same topology, smooth). hold END "
                 "extends current drawing. seq NAME A,B,... aliases a cycle list. wp_get poses.");
         const auto reply = reference(m_ctx, topic);
