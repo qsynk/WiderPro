@@ -1,3 +1,4 @@
+#include "VideoEncoding.h"
 #include "io/export/BackgroundExport.h"
 
 #include "io/export/AtomicFile.h"
@@ -326,6 +327,23 @@ ExportOutcome runChunkedExport(const Scene &scene, const ExportSettings &s, int 
 
     // Phase 2: encode the cached frames.
     const QSize size = exportSize(scene, s.scale, true);
+    if (s.format == ExportFormat::VideoMp4) {
+        const auto result = encodeMp4(ffmpeg, s.path, size, scene.fps, last - first + 1,
+            VideoChoice::load(),
+            [&](int i) { return QImageReader(frameCacheFile(cacheDir, first + i)).read(); },
+            [&](int n) { report(n, 1); return !cancel.load(); },
+            [&] { return cancel.load(); });
+        if (result.cancelled) {
+            out.cancelled = true;
+            return out;
+        }
+        if (!result.ok)
+            return fail(result.error);
+        QFile::remove(sidecar);
+        QDir(cacheDir).removeRecursively();
+        out.ok = true;
+        return out;
+    }
     const QFileInfo outInfo(s.path);
     const QString tmpOut = outInfo.absolutePath() + QLatin1Char('/') + outInfo.completeBaseName()
         + QStringLiteral(".part.") + ext;
