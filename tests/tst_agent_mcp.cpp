@@ -1,0 +1,58 @@
+#include "agent/Mcp.h"
+#include "core/Document.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QTest>
+
+using namespace wp;
+
+class TestMcp : public QObject {
+    Q_OBJECT
+private slots:
+    void protocol()
+    {
+        Document doc;
+        agent::McpSession session({ &doc });
+        auto request = [&](QString method, QJsonObject params = {}) {
+            QJsonObject msg { { "jsonrpc", "2.0" }, { "id", "id" },
+                { "method", method }, { "params", params } };
+            const auto bytes = session.receive(QJsonDocument(msg).toJson(QJsonDocument::Compact));
+            return QJsonDocument::fromJson(bytes).object();
+        };
+        auto call = [&](QString name, QJsonObject args = {}) {
+            return request("tools/call", { { "name", name }, { "arguments", args } });
+        };
+        auto text = [](const QJsonObject &response) {
+            return response["result"].toObject()["content"].toArray().first().toObject()["text"].toString();
+        };
+        QVERIFY(request("tools/list").contains("error"));
+        QCOMPARE(request("initialize")["result"].toObject()["protocolVersion"].toString(), "2025-11-25");
+        QVERIFY(session.receive(R"({"jsonrpc":"2.0","method":"notifications/initialized"})").isEmpty());
+        QCOMPARE(request("tools/list")["result"].toObject()["tools"].toArray().size(), 5);
+        QVERIFY(call("wp_do", { { "script", 2 } }).contains("error"));
+        QVERIFY(call("wp_see", { { "count", 2.5 } }).contains("error"));
+        QVERIFY(call("wp_do", { { "script", "P 1 2 3" } })["result"].toObject()["isError"].toBool());
+        QVERIFY(call("wp_do", { { "script", "run file.save" } })["result"].toObject()["isError"].toBool());
+        const auto rev = QString::number(doc.editSerial());
+        const QString script = "ly+ Ink\nP 100 100 300 400\n> 350 0";
+        const auto ok = text(call("wp_do", { { "script", script }, { "rev", rev } }));
+        QVERIFY2(ok.startsWith("ok 2 L") && ok.size() < 64, qPrintable(ok));
+        QCOMPARE(text(call("wp_do", { { "script", script }, { "rev", rev } })), "stale revision");
+        QCOMPARE(doc.undoStack()->count(), 1);
+        QVERIFY(text(call("wp_log")).endsWith(script));
+        QVERIFY(text(call("wp_get", { { "what", "layers" } })).contains("Ink"));
+        QVERIFY(text(call("wp_help")).contains("dx dy"));
+        auto see = call("wp_see", { { "frame", 1 }, { "count", 2 }, { "size", 128 } });
+        auto content = see["result"].toObject()["content"].toArray().first().toObject();
+        auto image = QImage::fromData(QByteArray::fromBase64(content["data"].toString().toLatin1()));
+        QCOMPARE(image.width(), 256);
+        QVERIFY(image.copy(0, 0, 128, image.height()) != image.copy(128, 0, 128, image.height()));
+        QCOMPARE(doc.currentFrame(), 1);
+        doc.undoStack()->undo();
+        QCOMPARE(doc.scene().layersInOrder().size(), 1);
+    }
+};
+
+QTEST_MAIN(TestMcp)
+#include "tst_agent_mcp.moc"

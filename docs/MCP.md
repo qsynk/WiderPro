@@ -1,0 +1,120 @@
+# Local MCP drawing preview
+
+This first implementation exposes frame-by-frame pencil drawing to an external
+MCP client. WiderPro supplies the drawing tool and renderer. The client supplies
+the drawings or the point changes for each frame. No model is installed, trained
+or called by the app. Check your client's data handling before sharing a scene.
+The client can see project images and layer names and make undoable edits.
+
+## Connect
+
+Build WiderPro and the `widerpro-mcp` console target with Qt 6.5+ including
+Qt Network. The listener is off by default. Open the intended scene and choose
+**Window → Local MCP Control**. Copy the generated connection name and approve
+access. Set up a stdio MCP client with the helper executable and that name as
+its single argument. For example, replace both placeholders below.
+
+```json
+{"mcpServers":{"widerpro":{"command":"/path/to/widerpro-mcp","args":["CONNECTION_NAME"]}}}
+```
+
+Alternatively start `WiderPro --mcp CONNECTION_NAME --minimized` with a fresh,
+random connection name (8–64 ASCII letters, digits, underscores or hyphens).
+Omit `--minimized` to watch the canvas. Use a trusted local machine. Local
+sockets are restricted to the current user where the platform supports it.
+Other processes under that account may be able to discover a connection name.
+One client connects at a time. **Stop** in the status bar disables the listener.
+Resetting the document also ends access. Disconnecting the helper alone leaves
+the listener available until stopped. Save completed art in the desktop app.
+
+The adapter uses newline-delimited JSON-RPC and MCP 2025-11-25. It forwards
+requests serially, up to 512 KiB each. No network port, file, shell, arbitrary
+command execution or training-data export is exposed.
+
+## Short client reference
+
+| Tool | Arguments and result |
+| --- | --- |
+| `wp_do` | `script`, optional `rev` string from the previous reply (omit the r prefix). Returns stroke count, layer ID, last frame and new revision. |
+| `wp_get` | `what` is `scene` (default), `layers` (first 64) or `frame` (current Line vector stroke count). |
+| `wp_see` | `frame`, `count` 1–8, `step` and `size` 64–1024. Returns one PNG strip without moving the playhead. Defaults to one current frame at 512 px on the long edge. |
+| `wp_help` | Omit `topic` for WPL. `tools` and `cmds layer.` discover desktop IDs only. Other desktop tools and command execution need adapters. |
+| `wp_log` | Most recent successful script, or first after `since`. Last 16 scripts held in memory for this connection. Pages are 512 characters, with `more N` indicating the next `offset`. |
+
+One call to `wp_do` draws on one layer, starting at the current frame. Each
+batch is one undo step. Validate the revision before retrying an interrupted
+write. No automatic retry or cancellation within a batch. The UI processes
+events between batches. Use small batches for interactive drawing.
+
+## WPL
+
+Send one operation per line. Use `ly+ Name` for a new vector drawing layer
+or `ly 123` for an existing layer ID (omit the L prefix). Omitting the layer
+uses the current layer. WPL draws on Line art and preserves separate cells
+even when Extend on Draw is enabled. Appends to single-exposure drawings.
+Held cells, locked or hidden layers, retimed or linked layers, masks,
+sub-layers and active selections are protected. Normal scene guides still apply.
+
+- `len 720` extends the timeline. Set 24 FPS in the project for 30 seconds.
+- `fr 1` selects the first frame. `+` starts the next independent frame.
+- `grid 4000` changes the coordinate grid for this batch before drawing.
+  Default 1000. Camera top left is (0,0), bottom right is (grid,grid).
+- `sz 4` sets pencil size in stage pixels. `col #20304a` sets RGB.
+  Defaults are 3 pixels and the current colour. Style resets per request.
+- `P x y ...` draws a full-pressure path. `S x y p ...` uses pressures
+  0–9. Lowercase `s` uses an absolute first point then dx, dy and pressure.
+- `C x y p cx cy cx cy x y p` draws a cubic segment with two controls.
+  Append seven numbers per additional segment. Each segment is sampled
+  in 24 steps and fed to the same pencil as straight paths.
+- `> dx dy` redraws the preceding frame's paths from this batch on the next
+  frame. Give one pair per point for deformation. `* N dx dy` repeats N times.
+- `@ dx dy index dx dy ...` moves the drawing and adds sparse point offsets.
+  Points are numbered from 1 across all paths, including cubic handles.
+- `T dx dy channels : samples` redraws one frame per sample row. Each channel
+  is an axis (`x` or `y`), optionally followed by increasing, comma-separated
+  point indices. Samples are signed deltas from the **previous frame**.
+  Global movement and overlapping channels add. There is no interpolation
+  across frames. Each completed path is a new editable stroke.
+
+Example with four distinct drawings. The overall path moves right 4 units
+each frame. The second point moves an extra 8, −12 and 4 units vertically.
+
+```text
+ly+ Wing
+fr 1
+sz 6
+P 100 500 220 390 340 500
+T 4 0 y2 : 8 -12 4
+```
+
+Scripts are validated before mutation. A script error includes its line
+number. Batches are bounded to 65,536 characters, 4,096 strokes and 32,768
+sample points, with smaller limits for raster undo memory and individual
+frame groups. Use fresh absolute paths at the start of the next batch.
+
+## Reproduce the line test
+
+Run `ctest --test-dir build -R '^tst_agent_' --output-on-failure`, then
+`python tests/check_mcp.py build/src/WiderPro build/widerpro-mcp /tmp/wpl-run`.
+Adjust binary paths for your platform. The latter starts disposable offscreen
+GUI processes with the real stdio helper. It draws a simple 720-frame bird
+flight with four paths per frame in six calls, compares every eight-frame
+preview strip and writes the scripts and short replies to the optional output
+directory. Use an isolated account for automated GUI tests.
+
+This measures transmission and execution of supplied artwork. It does not
+measure model planning, final-resolution video rendering, or production quality.
+
+For a tokenizer comparison, run this from the output directory with
+`js-tiktoken` available to Node. It sums each payload separately. The
+token totals exclude protocol envelopes, tool definitions, reasoning
+and visual verification.
+
+```js
+const enc = require("js-tiktoken").getEncoding("o200k_base")
+for (const mode of ["explicit", "sparse", "tracks"]) {
+    const {scripts, replies} = require("./" + mode + ".json")
+    const tokens = lines => lines.reduce((n, s) => n + enc.encode(s).length, 0)
+    console.log(mode, tokens(scripts), tokens(replies))
+}
+```
