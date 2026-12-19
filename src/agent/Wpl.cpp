@@ -1,0 +1,329 @@
+#include "agent/Wpl.h"
+
+#include "canvas/CanvasView.h"
+#include "core/Document.h"
+#include "tools/drawing/PencilTool.h"
+
+#include <QElapsedTimer>
+#include <QRegularExpression>
+#include <utility>
+#include <QThread>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+
+namespace wp::agent {
+namespace {
+
+struct Path {
+    QVector<QPoint> points;
+    QVector<int> pressure;
+    QColor ink;
+    double width = 3;
+    bool cubic = false;
+};
+struct Frame {
+    int number; // zero-based
+    QVector<Path> paths;
+};
+
+struct Plan {
+    QVector<Frame> frames;
+    Uid layer = 0;
+    QString newLayer;
+    int length = 0;
+    int grid = 1000;
+    int strokes = 0;
+    int samples = 0;
+};
+
+QString parse(Document &doc, const QString &script, Plan &plan)
+{
+    if (script.size() > 65536)
+        return "E0 script>64K";
+    plan.layer = doc.currentLayerUid();
+    plan.length = doc.scene().frameCount;
+    plan.frames.append(Frame { doc.currentFrame(), {} });
+    Path style;
+    bool layerChosen = false;
+    qint64 bitmapPixels = 0;
+    int inCel = 0;
+    const auto lines = script.split('\n');
+    int line = 0;
+    auto error = [&](QString reason) { return QString("E%1 %2").arg(line).arg(reason); };
+    auto add = [&](Path path) -> QString {
+        const int frame = plan.frames.last().number;
+        if (frame < 0 || frame >= plan.length)
+            return error("frame");
+        if (++inCel > 512)
+            return error("split large cel");
+        if (plan.newLayer.isEmpty()) {
+            const auto *layer = doc.layer(plan.layer);
+            if (!layer || !layer->isDrawingLayer() || layer->isEffectivelyLocked()
+                || !layer->isEffectivelyVisible() || layer->selectionStore || layer->lockAlpha
+                || !layer->fileSource.isEmpty() || layer->playback.mode != CelPlayback::Mode::Normal)
+                return error("layer unavailable");
+            const auto name = layer->exposure.value(frame);
+            if (!name.isEmpty() && (!layer->findDrawing(name) || layer->exposure.count(name) > 1))
+                return error("held or missing cel");
+            if (layer->artMode[int(ArtLayer::Line)] == ArtMode::Bitmap) {
+                // Each undo record can retain a detached copy of the bitmap.
+                bitmapPixels += qint64(doc.scene().width) * doc.scene().height;
+                if (bitmapPixels > 32000000)
+                    return error("split raster batch or use ly+");
+            }
+            if (!layer->worldTransform(frame).isInvertible())
+                return error("singular layer");
+        }
+        for (const QPoint &p : std::as_const(path.points))
+            if (p.x() < 0 || p.x() > plan.grid || p.y() < 0 || p.y() > plan.grid)
+                return error("outside grid");
+        const int count = int(path.points.size());
+        plan.samples += path.cubic ? 1 + 24 * ((count - 1) / 3) : count;
+        if (++plan.strokes > 4096 || plan.samples > 32768)
+            return error("batch limit");
+        plan.frames.last().paths.append(std::move(path));
+        return {};
+    };
+
+    for (const QString &raw : lines) {
+        ++line;
+        const QString str = raw.simplified();
+        if (str.isEmpty())
+            continue;
+        auto words = str.split(' ');
+        const auto op = words.takeFirst();
+        if (op == "ly+" || op == "ly") {
+            if (layerChosen || plan.strokes || words.isEmpty())
+                return error("choose one layer first");
+            layerChosen = true;
+            if (op == "ly+") {
+                plan.newLayer = words.join(' ');
+                if (plan.newLayer.size() > 80)
+                    return error("layer name");
+            } else {
+                bool ok;
+                plan.layer = words.first().toULongLong(&ok);
+                if (!ok || words.size() != 1 || !doc.layer(plan.layer))
+                    return error("layer id");
+            }
+            continue;
+        }
+        if (op == "col") {
+            static const QRegularExpression rgb("^#[0-9a-fA-F]{6}$");
+            if (words.size() != 1 || !rgb.match(words.first()).hasMatch())
+                return error("#RRGGBB");
+            style.ink = QColor(words.first());
+            continue;
+        }
+        if (op == "sz") {
+            bool ok;
+            style.width = words.value(0).toDouble(&ok);
+            if (!ok || words.size() != 1 || !std::isfinite(style.width)
+                || style.width < .5 || style.width > 300)
+                return error("size .5..300");
+            continue;
+        }
+        QVector<int> v;
+        for (const auto &word : words) {
+            bool ok;
+            const int x = word.toInt(&ok);
+            if (!ok || x < -100000 || x > 100000)
+                return error("integer");
+            v.append(x);
+        }
+        if (op == "grid") {
+            if (plan.strokes || v.size() != 1 || v[0] < 1 || v[0] > 100000)
+                return error("grid first");
+            plan.grid = v[0];
+        } else if (op == "len") {
+            if (plan.strokes || v.size() != 1 || v[0] < plan.length || v[0] > 10000)
+                return error("len only extends");
+            plan.length = v[0];
+        } else if (op == "fr" || op == "+") {
+            if (v.size() != (op == "fr" ? 1 : 0))
+                return error("fr N or +");
+            const int frame = op == "+" ? plan.frames.last().number + 1 : v[0] - 1;
+            if (frame < 0 || frame >= plan.length)
+                return error("frame");
+            plan.frames.append(Frame { frame, {} });
+            inCel = 0;
+        } else if (op == ">" || op == "*") {
+            // Redraw every path into the next cel. Deltas can move individual
+            // control points, including cubic handles, without resending ink.
+            const int repeat = op == "*" ? (v.isEmpty() ? 0 : v.takeFirst()) : 1;
+            if (repeat < 1 || repeat > 720 || plan.frames.last().paths.isEmpty())
+                return error("previous paths and count 1..720 required");
+            int coords = 0;
+            for (const auto &path : std::as_const(plan.frames.last().paths))
+                coords += 2 * int(path.points.size());
+            if (v.size() != 2 && v.size() != coords)
+                return error("dx dy or one pair per point");
+            for (int i = 0; i < repeat; ++i) {
+                auto previous = plan.frames.last().paths;
+                plan.frames.append(Frame { plan.frames.last().number + 1, {} });
+                inCel = 0;
+                int k = 0;
+                for (auto &path : previous) {
+                    for (auto &p : path.points) {
+                        p += QPoint(v[k], v[k + 1]);
+                        if (v.size() > 2)
+                            k += 2;
+                    }
+                    if (auto err = add(std::move(path)); !err.isEmpty())
+                        return err;
+                }
+            }
+        } else if (op == "S" || op == "s" || op == "P" || op == "C") {
+            Path path = style;
+            path.cubic = op == "C";
+            const int stride = op == "P" ? 2 : 3;
+            if (v.isEmpty() || (path.cubic ? v.size() < 10 || (v.size() - 3) % 7
+                                           : v.size() % stride != 0))
+                return error("point arity");
+            for (int i = 0; i < v.size();) {
+                QPoint p(v[i], v[i + 1]);
+                i += 2;
+                if (op == "s" && !path.points.isEmpty())
+                    p += path.points.last();
+                if (p.x() < 0 || p.x() > plan.grid || p.y() < 0 || p.y() > plan.grid)
+                    return error("outside grid");
+                const int pressure = (op == "P" || (path.cubic && path.points.size() % 3))
+                    ? 9 : v[i++];
+                if (pressure < 0 || pressure > 9)
+                    return error("pressure 0..9");
+                path.points.append(p);
+                path.pressure.append(pressure);
+            }
+            if (auto err = add(std::move(path)); !err.isEmpty())
+                return err;
+        } else {
+            return error("unknown verb");
+        }
+    }
+    if (!plan.strokes)
+        return error("no strokes");
+    if (!doc.selection().isEmpty() || doc.editingMask() || doc.currentSubLayer())
+        return error("exit selection/mask/sub-layer editing");
+    return {};
+}
+
+void paint(PencilTool &pen, const Path &path, const QTransform &toStage)
+{
+    pen.settings().size = path.width;
+    ToolEvent event;
+    event.isTablet = true;
+    auto point = [&](QPointF p, double pressure) {
+        event.stagePos = toStage.map(p);
+        event.viewPos = pen.canvas() ? pen.canvas()->mapToView(event.stagePos) : event.stagePos;
+        event.rawPressure = event.pressure = float(pressure / 9);
+        if (!event.timestampMs)
+            pen.press(event);
+        else
+            pen.move(event);
+        event.timestampMs += 8;
+    };
+    const auto &p = path.points;
+    point(p.first(), path.pressure.first());
+    if (path.cubic) {
+        for (int i = 0; i + 3 < p.size(); i += 3) {
+            for (int j = 1; j <= 24; ++j) {
+                const double t = j / 24., u = 1 - t;
+                point(QPointF(p[i]) * (u*u*u) + QPointF(p[i+1]) * (3*u*u*t)
+                        + QPointF(p[i+2]) * (3*u*t*t) + QPointF(p[i+3]) * (t*t*t),
+                    u * path.pressure[i] + t * path.pressure[i+3]);
+            }
+        }
+    } else {
+        for (int i = 1; i < p.size(); ++i)
+            point(p[i], path.pressure[i]);
+    }
+    event.buttons = Qt::NoButton;
+    pen.release(event);
+}
+
+} // namespace
+
+Reply draw(Document &doc, const QString &script, CanvasView *canvas)
+{
+    Q_ASSERT(QThread::currentThread() == doc.thread());
+    Plan plan;
+    if (const auto error = parse(doc, script, plan); !error.isEmpty())
+        return { error, true };
+
+    PencilTool pen;
+    pen.setContext(&doc, canvas, nullptr);
+    pen.settings().stabilizerMode = 0;
+    pen.settings().lineBuilding = false;
+    pen.settings().smoothing = 0;
+    const auto label = QObject::tr("MCP drawing");
+    doc.beginMacro(label);
+    const Scene &scene = doc.scene();
+    if (plan.length != scene.frameCount)
+        doc.setSceneSettings(scene.width, scene.height, scene.fps, plan.length, scene.backgroundColor);
+    if (!plan.newLayer.isEmpty()) {
+        auto layer = std::make_unique<Layer>(LayerType::Drawing, scene.uniqueLayerName(plan.newLayer));
+        layer->exposure.resize(scene.frameCount);
+        layer->artMode[int(ArtLayer::Line)] = ArtMode::Vector;
+        plan.layer = doc.insertLayer(std::move(layer), doc.rootLayer()->uid, 0, label)->uid;
+    }
+    doc.setCurrentLayer(plan.layer);
+    doc.setCurrentArtLayer(ArtLayer::Line);
+    const auto original = doc.currentColor();
+    QElapsedTimer refresh;
+    refresh.start();
+    for (const auto &frame : std::as_const(plan.frames)) {
+        if (frame.paths.isEmpty())
+            continue;
+        doc.setCurrentFrame(frame.number);
+        // Never let the desktop's Extend on Draw preference modify a previous cel.
+        if (!doc.currentDrawing()) {
+            auto *layer = doc.layer(plan.layer);
+            Drawing cel;
+            cel.name = layer->nextDrawingName();
+            while (layer->exposure.contains(cel.name) || layer->findDrawing(cel.name))
+                cel.name += QLatin1Char('_');
+            doc.setDrawing(plan.layer, cel, label);
+            doc.exposeDrawing(plan.layer, frame.number, frame.number, cel.name);
+        }
+        const auto toStage = QTransform::fromScale(double(scene.width) / plan.grid,
+            double(scene.height) / plan.grid) * scene.cameraToOutput(frame.number).inverted();
+        for (const auto &path : frame.paths) {
+            ColorId ink = original;
+            if (path.ink.isValid()) {
+                ink = scene.palettes.findColor(path.ink);
+                if (!ink)
+                    doc.modifyPalettes(label, [&](PaletteList &list) {
+                        if (list.isEmpty())
+                            list.palettes.append(Palette::createDefault());
+                        ink = list.palettes.first().addSolid(path.ink.name(), path.ink);
+                    });
+            }
+            doc.setCurrentColor(ink);
+            paint(pen, path, toStage);
+            if (canvas) {
+                canvas->update();
+                if (refresh.elapsed() >= 16 && canvas->isVisible()
+                    && !canvas->window()->isMinimized()) {
+                    canvas->repaint();
+                    refresh.restart();
+                }
+            }
+        }
+    }
+    doc.setCurrentColor(original);
+    doc.endMacro();
+    return { QString("ok %1 L%2 F%3").arg(plan.strokes).arg(plan.layer).arg(doc.currentFrame() + 1) };
+}
+
+QString syntax()
+{
+    return "One line/op. Optional ly+ name (new vector layer) or ly id; grid N (1000); "
+           "len N extends; fr N (1-based); + next; sz pixels; col #RRGGBB; "
+           "P x y ...; S x y pressure0-9 ...; s first absolute then dx dy pressure; "
+           "C x y p (cx cy cx cy x y p)+; > dx dy redraw next cel (or one pair/point); "
+           "* N dx dy repeat N times. One batch=one undo. Max 64K chars,4096 strokes,32768 samples.";
+}
+
+} // namespace wp::agent
