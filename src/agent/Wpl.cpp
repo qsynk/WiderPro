@@ -151,7 +151,10 @@ namespace {
                 if ((use && words.size() != 3 && words.size() != 4)
                     || (!use && words.size() != (tween ? 7 : 6)))
                     return error("pose arguments");
-                const auto names = words.takeFirst().split(',');
+                auto tokenList = words.takeFirst();
+                if (op == "cycle" && library->contains(":" + tokenList))
+                    tokenList = library->value(":" + tokenList);
+                const auto names = tokenList.split(',');
                 if (names.isEmpty() || names.size() > 128 || ((use || tween) && names.size() != 1))
                     return error("pose names");
                 const auto target = tween ? words.takeFirst() : QString();
@@ -419,6 +422,21 @@ Reply draw(
 {
     Q_ASSERT(QThread::currentThread() == doc.thread());
     Plan plan;
+    if (library && script.startsWith("seq ")) {
+        const auto args = script.simplified().split(' ');
+        static const QRegularExpression identifier("^[a-zA-Z0-9_-]{1,32}$");
+        if (args.size() != 3 || !identifier.match(args[1]).hasMatch() || args[2].size() > 4224
+            || (library->size() >= 128 && !library->contains(":" + args[1])))
+            return { "sequence name/limit", true };
+        auto names = args[2].split(',');
+        if (names.size() > 128)
+            return { "sequence limit", true };
+        for (const auto &name : names)
+            if (!identifier.match(name).hasMatch() || !library->contains(name))
+                return { "unknown pose", true };
+        library->insert(":" + args[1], args[2]);
+        return { "ok " + args[1] };
+    }
     if (library && script.startsWith("def ")) {
         const auto name = script.section('\n', 0, 0).mid(4).trimmed();
         const auto body = script.section('\n', 1);

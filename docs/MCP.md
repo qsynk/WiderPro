@@ -35,7 +35,7 @@ requests serially, up to 512 KiB each. Desktop command requests and persistent s
 | Tool | Arguments and result |
 | --- | --- |
 | `wp_do` | `script`, optional `rev` string from the previous reply (omit the r prefix). Returns stroke count, layer ID, last frame and new revision. |
-| `wp_get` | `what` is `scene` (default), `layers` (first 64) or `frame` (current Line vector stroke count). |
+| `wp_get` | `what` is `scene` (default), `layers` (16 per page) or `frame` (current Line vector stroke count). |
 | `wp_see` | `frame`, `count` 1–8, `step` and `size` 64–1024. Returns one PNG strip without moving the playhead. Defaults to one current frame at 512 px on the long edge. |
 | `wp_help` | Omit `topic` for WPL. Use `desktop` or `settings` for controls, `tools`, `panels`, `brush`, `cmds layer.`, `fx`, `gen` for IDs. Append ` @N` to continue a page. |
 | `wp_log` | Most recent successful script, or first after `since`. Last 16 scripts held in memory for this connection. Pages are 512 characters, with `more N` indicating the next `offset`. |
@@ -216,3 +216,15 @@ and batch limits still apply. Define new poses to change facial expressions,
 secondary motion or costume details. Use `hold 720` on a background to extend
 the current drawing through empty cells up to frame 720. Use `key` for layer
 motion and `cam` for camera channels. Repeated pose instances receive fresh IDs.
+
+## Small context requests
+
+Use `seq swim a,b,c,b` once and then `cycle swim 96 0 0 1 0`. Aliases
+appear with a colon prefix in `wp_get poses`. Fetch `wp_get context` to check
+current layer, frame, revision and log range. Use `wp_get layers 16` or
+`poses 16` for the next 16 entries. `wp_log find` searches the retained
+scripts for text and returns at most eight step headers, optionally after
+`since`. Use `wp_see` with `region` set to a string such as `100 200 250 300`
+(x y width height on the 1000 grid), and optional `grid` divisions 1–100.
+Crops render the requested area directly. Use full frames to check the
+slate and effects that sample pixels outside the crop.
