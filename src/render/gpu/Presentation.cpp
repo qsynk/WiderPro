@@ -5,6 +5,7 @@
 #include <QStackedLayout>
 
 #include <algorithm>
+#include <cstring>
 #ifdef WP_QUICK
 #include <QQuickItem>
 #include <QQuickWidget>
@@ -132,6 +133,65 @@ namespace {
         Stats metrics;
         QString api;
         QList<QImage> images;
+        struct Slice {
+            QImage pixels;
+            QRect source;
+            QRectF target;
+        };
+        QList<Slice> slices;
+
+        // Only the active plane normally changes during drawing. Keep exact
+        // copies of its tiles and compare rows before issuing a texture upload.
+        // Include a one-pixel gutter for bilinear sampling during navigation.
+        bool stage(const QList<QImage> &planes, qint64 bytes)
+        {
+            QList<Slice> next;
+            for (int i = 0; i < planes.size(); ++i) {
+                const auto &img = planes[i];
+                const auto dpr = img.devicePixelRatio();
+                const bool tile = planes.size() == 3 && i == 1 && img.sizeInBytes() >= (3 << 20);
+                if (!tile) {
+                    next.append(
+                        { img, img.rect(), QRectF(QPointF(), img.deviceIndependentSize()) });
+                    continue;
+                }
+                bytes -= img.sizeInBytes();
+                constexpr int side = 512;
+                for (int y = 0; y < img.height(); y += side)
+                    for (int x = 0; x < img.width(); x += side) {
+                        const QRect rect = QRect(x, y, side, side).intersected(img.rect());
+                        const QRect padded = rect.adjusted(-1, -1, 1, 1).intersected(img.rect());
+                        const auto index = next.size();
+                        QImage pixels;
+                        if (images.size() == 3 && images[i].size() == img.size()
+                            && index < slices.size()) {
+                            const auto &old = slices.at(index).pixels;
+                            bool equal
+                                = old.size() == padded.size() && old.devicePixelRatio() == dpr;
+                            if (images[i].cacheKey() != img.cacheKey()) {
+                                for (int row = 0; equal && row < padded.height(); ++row)
+                                    equal = std::memcmp(old.constScanLine(row),
+                                                img.constScanLine(padded.top() + row)
+                                                    + padded.left() * 4,
+                                                size_t(padded.width()) * 4)
+                                        == 0;
+                            }
+                            if (equal)
+                                pixels = old;
+                        }
+                        if (pixels.isNull())
+                            pixels = img.copy(padded);
+                        bytes += pixels.sizeInBytes();
+                        if (pixels.isNull() || bytes > budget)
+                            return false;
+                        next.append({ pixels, rect.translated(-padded.topLeft()),
+                            QRectF(QPointF(rect.topLeft()) / dpr, QSizeF(rect.size()) / dpr) });
+                    }
+            }
+            slices = std::move(next);
+            images = planes;
+            return true;
+        }
         QTransform transform;
         qint64 budget = 0;
         bool linear = false, failed = false;
@@ -152,7 +212,8 @@ namespace {
             if (window()->rendererInterface()->graphicsApi() != graphics(api))
                 return fail();
             root->setMatrix(QMatrix4x4(transform));
-            for (const auto &image : images) {
+            for (const auto &slice : std::as_const(slices)) {
+                const auto &image = slice.pixels;
                 const auto key = image.cacheKey();
                 if (!root->cache.contains(key)) {
                     auto *t = window()->createTextureFromImage(image);
@@ -172,7 +233,8 @@ namespace {
                 node->setOwnsTexture(false);
                 node->setTexture(root->cache.value(key).texture);
                 node->setFiltering(linear ? QSGTexture::Linear : QSGTexture::Nearest);
-                node->setRect(QRectF(QPointF(), image.deviceIndependentSize()));
+                node->setSourceRect(slice.source);
+                node->setRect(slice.target);
                 root->appendChildNode(node);
             }
             while (root->bytes > budget && !root->lru.isEmpty()) {
@@ -249,7 +311,11 @@ namespace {
                 && std::equal(planes.begin(), planes.end(), item->images.cbegin(),
                     [](const auto &a, const auto &b) { return a.cacheKey() == b.cacheKey(); }))
                 return true;
-            item->images = planes;
+            if (!item->stage(planes, size)) {
+                item->metrics.active = "CPU";
+                item->metrics.reason = tr("Not enough texture cache space for the current tiles.");
+                return false;
+            }
             item->transform = transform;
             item->linear = linear;
             view->setClearColor(clear);

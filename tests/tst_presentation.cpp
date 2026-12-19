@@ -74,6 +74,37 @@ private slots:
         QVERIFY(!s->present({ large }, { }, Qt::black, false));
         QCOMPARE(s->stats().active, QString("CPU"));
         verify(0);
+        parent.resize(1200, 800);
+        s->resize(parent.size());
+        QTest::qWait(40);
+        QImage base(parent.size(), back.format());
+        base.fill(Qt::white);
+        QImage layer(base.size(), base.format());
+        layer.fill(Qt::transparent);
+        QImage top = layer;
+        QPainter stroke(&layer);
+        stroke.fillRect(450, 460, 280, 110, Qt::blue);
+        stroke.end();
+        QVERIFY(s->present({ base, layer, top }, { }, Qt::black, false));
+        auto before = s->readback();
+        QCOMPARE(before.pixelColor(512, 512), QColor(Qt::blue));
+        const auto uploads = s->stats().uploads;
+        const auto bytes = s->stats().bytes;
+        layer.setPixelColor(18, 20, Qt::red);
+        QVERIFY(s->present({ base, layer, top }, { }, Qt::black, false));
+        auto after = s->readback();
+        QCOMPARE(after.pixelColor(18, 20), QColor(Qt::red));
+        QCOMPARE(s->stats().uploads, uploads + 1);
+        qInfo() << "active plane bytes vs uploaded" << layer.sizeInBytes()
+                << s->stats().bytes - bytes;
+        QVERIFY(s->stats().bytes - bytes < layer.sizeInBytes() / 2);
+        QVERIFY(s->present({ base, layer, top }, QTransform::fromTranslate(5, 6), Qt::black, true));
+        auto moved = s->readback();
+        QCOMPARE(moved.pixelColor(23, 26), QColor(Qt::red));
+        for (int y = 470; y < 575; ++y)
+            for (int x = 470; x < 720; ++x)
+                QCOMPARE(moved.pixelColor(x, y), QColor(Qt::blue));
+        QCOMPARE(s->stats().uploads, uploads + 1);
     }
 };
 QTEST_MAIN(TestPresentation)
