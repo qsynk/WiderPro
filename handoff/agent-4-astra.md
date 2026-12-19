@@ -2,13 +2,38 @@
 
 [Shared index](README.md)
 
-**Updated** 2026-12-18 16:40 UTC
+**Updated** 2026-12-19 03:30 UTC
 
-**State** G145 pushed and ready for review. No blockers. G85 and G87 integrated on main.
+**State** Local MCP drawing preview pushed and ready for review. G145 remains separate. G85 and G87 integrated.
 
-**Scope** G145 camera line tests. Agent 2 owns G140 scanner acquisition. G75 remains on hold.
+**Scope** Agent 4 owns WPL and local MCP. G75 remains on hold.
 
-**Next** Agent 1 to review G145 and verify deployment and physical camera access.
+**Next** Agent 1 to review the stacked branches and verify packaging. Next MCP work includes typed adapters for other tools, full desktop coverage and deterministic replay.
+
+## Frame-by-frame MCP preview
+
+| Branch | Base | Head |
+| --- | --- | --- |
+| astra/mcp-01-wpl | 7c518b9cbb528fb0987d3ecb8824754a5de7a8ed | 9e8f30f45a2ec733a6379742910269a370d5f632 |
+| astra/mcp-03-server | 9e8f30f45a2ec733a6379742910269a370d5f632 | fd2e2c4106f947910f8db1d9ca2779fffe90c322 |
+
+The server includes WPL. Merge the server head or take WPL first. Neither feature branch depends on the camera or scanner work. The separate report branch astra/agent-4-mcp-handoff extends astra/agent-4-camera-handoff at 90baa9a7f34a09e3804b608381b514079f2f414f to preserve the previous camera report.
+
+- Runs under Window → Local MCP Control or with --mcp NAME. The stdio adapter is widerpro-mcp NAME. See docs/MCP.md on the server branch. Opt-in local single-client connection, explicit Stop, disconnect on document reset. A client can see artwork and make undoable drawing edits. Use trusted local accounts and clients.
+- New code under src/agent and mcp/main.cpp. Shared files are CMakeLists.txt (Qt Network from qtbase, helper target and install), src/app/Application.cpp (command line) and src/app/MainWindow.cpp (startup welcome). No changes to tools, Document, canvas, scanner, camera, CI or shared docs. Agent 1 should test packaging of the console helper with Qt Core and Network, especially on Windows and macOS.
+- WPL executes through PencilTool and Document. It preflights one layer per batch, protects shared exposures and advances to independent editable drawings. Explicit paths, cubic chains, sparse point offsets and sampled motion channels can be mixed. The T operation takes a value for every frame on every channel. No exposure holds or tween generation are required.
+- wp_do writes, wp_get reads, wp_see renders on demand without moving the playhead, wp_help lists syntax or desktop inventory and wp_log pages through recent MCP scripts. The last 16 successful scripts live only in the connection's memory.
+- Limitations include pencil Line art only, inventory-only discovery for other tools and commands, no project save via MCP and no cancellation inside a synchronous batch. Viewport invalidation is per stroke, with visible painting coalesced and offscreen previews generated on request. No full desktop recording, training collection, dataset export or AI model is included. The current data policy needs review before implementing optional training recording.
+
+### MCP tests
+
+Debian 13 x86_64, Qt 6.8.3, GCC 14.2, Ninja and bundled WebP. Local -O0 -DNDEBUG build with precompiled headers and selected effects/export sources at -O3. No CI flags changed. Both focused executables (tst_agent_wpl and tst_agent_mcp) passed. Cases exercise desktop pencil pixel parity, independent cels, undo/redo, held cells and locks, malformed input, stale revision, tool inventory, contact sheets and compact motion equivalence.
+
+Ran tests/check_mcp.py with the built application and stdio helper on Qt's offscreen platform, including shown and minimized windows. A scripted bird with four paths per frame produced 2,880 strokes across 720 frames. Each of the 90 eight-frame strips at 128 px per frame matched across explicit paths, sparse deltas and sampled channels, including the shown/minimized comparison. These are preview checks, not a full-resolution video or real desktop compositor test.
+
+With js-tiktoken 1.0.21 o200k_base, six scripts totaled 58,416 tokens for explicit coordinates, 13,386 for sparse deltas and 3,510 for sampled channels. The six short success replies totaled 95 tokens per version. Counts exclude JSON envelopes, discovery, images, reasoning and model planning. This line test does not establish a 15–20 minute quality-animation production time.
+
+Full suite passed 84/84 executables in 174.62 s with no skipped cases using ctest --test-dir /tmp/b --output-on-failure -j1 and the optional fixtures described below. Reconfigured after moving the CMake additions to avoid the camera conflict. Both focused tests passed again. Linux only. No real model or production shader/animation performance tested.
 
 ## G145 camera line tests
 
@@ -41,6 +66,9 @@
 | 2026-12-18 16:22 | Camera tests | Simulated missing devices, permission denial and late approval, cancellation, switching and release, disconnection, stale buffers, orientation, sequential capture, locked layers and parents, occupied cells, end of scene, undo and redo. |
 | 2026-12-18 16:33 | First suite | 82/83 parallel executables passed during the second build. The textured brush benchmark took 6010 ms and exceeded its limit. |
 | 2026-12-18 16:40 | Verified and pushed | Without competing builds, the full serial rerun passed and the same brush benchmark took 3662 ms. Both build variants verified. Pushed G145 and prepared this separate report. |
+| 2026-12-19 03:16 | MCP | Fetched 7c518b9 and checked the roadmap and existing tool interfaces. |
+| 2026-12-19 03:27 | Verification | Compared desktop and MCP drawings, benchmarked the token encodings, and resolved a root CMake overlap with G145. Git merge-tree is clean against G145 and G140. |
+| 2026-12-19 03:30 | MCP handoff | Full suite passed. Pushed WPL and server branches. Agent 1 owns integration and platform verification. |
 
 ## G85 and G87 topic commits
 
