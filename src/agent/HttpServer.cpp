@@ -4,7 +4,6 @@
 #include "core/Document.h"
 
 #include <QCryptographicHash>
-#include <QElapsedTimer>
 #include <QHash>
 #include <QHostAddress>
 #include <QJsonDocument>
@@ -28,8 +27,6 @@ namespace {
     constexpr int headerLimit = 16 * 1024;
     constexpr int bodyLimit = 512 * 1024;
     constexpr int connectionLimit = 16;
-    constexpr int sessionLimit = 8;
-    constexpr int idleMs = 30 * 60 * 1000;
     constexpr auto version = "2025-11-25";
 
     QByteArray randomId()
@@ -107,16 +104,6 @@ namespace {
         QTimer::singleShot(30000, socket, &QTcpSocket::abort);
         socket->disconnectFromHost();
     }
-
-    struct Client {
-        explicit Client(AppContext ctx)
-            : mcp(ctx)
-        {
-            last.start();
-        }
-        McpSession mcp;
-        QElapsedTimer last;
-    };
 
     class Server final : public QTcpServer {
     public:
@@ -290,8 +277,6 @@ namespace {
             const auto payload = socket->read(r.length);
             const auto message = QJsonDocument::fromJson(payload).object();
             const auto id = r.headers.value("mcp-session-id");
-            clients.removeIf(
-                [](const auto &entry) { return entry.value()->last.hasExpired(idleMs); });
             if (r.method == "DELETE") {
                 if (id.isEmpty())
                     return reply(socket, "400 Bad Request");
@@ -306,16 +291,15 @@ namespace {
                 return reply(socket, "400 Bad Request");
             if (!init && id.isEmpty())
                 return reply(socket, "400 Bad Request");
-            if (init && clients.size() >= sessionLimit)
-                return reply(socket, "429 Too Many Requests");
-            auto client = init ? std::make_shared<Client>(context) : clients.value(id);
+            // Authenticated sessions stay valid until DELETE or listener shutdown.
+            // Keep the session alive if a tool enters a nested event loop.
+            auto client = init ? std::make_shared<McpSession>(context) : clients.value(id);
             if (!client)
                 return reply(socket, "404 Not Found");
-            client->last.restart();
             QPointer<Server> alive(this);
             QPointer<QTcpSocket> peer(socket);
             busy = true;
-            auto body = client->mcp.receive(payload);
+            auto body = client->receive(payload);
             if (!alive)
                 return;
             busy = false;
@@ -337,7 +321,7 @@ namespace {
         QPointer<QPushButton> indicator;
         QByteArray authHash, authority;
         QSet<QTcpSocket *> sockets;
-        QHash<QByteArray, std::shared_ptr<Client>> clients;
+        QHash<QByteArray, std::shared_ptr<McpSession>> clients;
         bool busy = false;
     };
 

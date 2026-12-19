@@ -66,7 +66,14 @@ a session ID, then echo Mcp-Session-Id and MCP-Protocol-Version 2025-11-25
 on subsequent requests including notifications/initialized. Responses use
 compact JSON or empty 202 for notifications. DELETE closes a session.
 GET returns 405. No SSE, chunked uploads or persistent connections.
-Requests allow 16 KiB of headers and 512 KiB of body. Up to eight sessions
-share the document with separate pose libraries and logs. Sessions expire
-after 30 idle minutes. Reinitialize on expired session 404. Check the scene
-revision before retrying an interrupted edit.
+The bearer token is the only credential. WiderPro imposes no request-rate
+quota, authenticated session count cap or idle expiry. The session ID
+keeps each client's poses and log separate. Reuse it for related calls
+and send DELETE when finished to release memory. Unclosed sessions keep
+their state until HTTP stops, restarts or the project changes.
+
+Send one edit at a time. Incoming connections are bounded to 16 open
+sockets while requests are processed, with 16 KiB of headers and 512 KiB
+of body per request. Check the scene revision before retrying an
+interrupted edit. An external client or model provider may impose its
+own quotas independently of the local server.

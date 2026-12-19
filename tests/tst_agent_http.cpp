@@ -258,15 +258,31 @@ private slots:
         QCOMPARE(f.doc.undoStack()->count(), 0);
     }
 
-    void boundedSessions()
+    void repeatedAuthenticatedSessions()
     {
         Fixture f;
         f.start();
-        auto id = f.send(f.request(init)).session;
-        for (int i = 1; i < 8; ++i)
-            QCOMPARE(f.send(f.request(init)).code, 200);
-        QCOMPARE(f.send(f.request(init)).code, 429);
-        QCOMPARE(f.send(f.request({ }, id, { }, "DELETE")).code, 204);
+        QList<QByteArray> ids;
+        for (int i = 0; i < 32; ++i) {
+            const auto opened = f.send(f.request(init));
+            QCOMPARE(opened.code, 200);
+            QVERIFY(!opened.session.isEmpty() && !ids.contains(opened.session));
+            ids.append(opened.session);
+        }
+        // The first session must still work after repeated client reconnects.
+        const QByteArray query = R"({"jsonrpc":"2.0","id":3,"method":"tools/list"})";
+        for (const auto &id : ids) {
+            const auto tools = f.send(f.request(query, id));
+            QCOMPARE(tools.code, 200);
+            QCOMPARE(tools.json()["result"].toObject()["tools"].toArray().size(), 5);
+        }
+        QCOMPARE(f.send(f.request(draw, ids.first()).replace(f.auth, "")).code, 401);
+        QCOMPARE(f.doc.undoStack()->count(), 0);
+        QCOMPARE(f.send(f.request(draw, ids.first())).code, 200);
+        QCOMPARE(f.doc.undoStack()->count(), 1);
+        for (const auto &id : ids)
+            QCOMPARE(f.send(f.request({}, id, {}, "DELETE")).code, 204);
+        QCOMPARE(f.send(f.request(query, ids.first())).code, 404);
         QCOMPARE(f.send(f.request(init)).code, 200);
     }
 
