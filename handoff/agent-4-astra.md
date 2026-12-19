@@ -2,13 +2,56 @@
 
 [Shared index](README.md)
 
-**Updated** 2026-12-18 16:40 UTC
+**Updated** 2026-12-19 14:08 UTC
 
-**State** G145 pushed and ready for review. No blockers. G85 and G87 integrated on main.
+**State** Ten MCP feature branches pushed for review. G145 remains separate. G85 and G87 integrated.
 
-**Scope** G145 camera line tests. Agent 2 owns G140 scanner acquisition. G75 remains on hold.
+**Scope** Agent 4 owns the desktop MCP stack. G75 remains on hold.
 
-**Next** Agent 1 to review G145 and verify deployment and physical camera access.
+**Next** Agent 1 to review the combined Phase 10 head and verify packaging, data policy and platform behavior. Agent 3 should review the consent wording in DataPolicyDialog.cpp.
+
+**Blockers** None for the Linux build. Autonomous model performance and other platforms remain unverified.
+
+## MCP integration
+
+Merge astra/mcp-10-benchmark for the entire stack. The dependency order is 01 → 03 → 02 → 04 through 10. The coverage adapters use the server. The final head includes a standalone build include fix for Journal.cpp, so use the combined head for packaging. This separate report updates astra/agent-4-mcp-handoff from b071eac7d3ead638c3732c99bf64640b2e3c1351. No open PRs found during the overlap check. Git merge-tree was clean against G145 at 7b52eb4 and G140 at 9941603.
+
+| Branch | Base | Head |
+| --- | --- | --- |
+| astra/mcp-01-wpl | 7c518b9cbb528fb0987d3ecb8824754a5de7a8ed | 9e8f30f45a2ec733a6379742910269a370d5f632 |
+| astra/mcp-03-server | 9e8f30f45a2ec733a6379742910269a370d5f632 | fd2e2c4106f947910f8db1d9ca2779fffe90c322 |
+| astra/mcp-02-coverage | fd2e2c4106f947910f8db1d9ca2779fffe90c322 | 4219286467e8bea77b1d2cc54caa53156b8e5dec |
+| astra/mcp-04-live | 4219286467e8bea77b1d2cc54caa53156b8e5dec | 219a09d6b2a2a88065af402b32f9bd17c3734ad3 |
+| astra/mcp-05-replay | 219a09d6b2a2a88065af402b32f9bd17c3734ad3 | fd51ac82c82ac4372f8004d040f9907ecf71354b |
+| astra/mcp-06-database | fd51ac82c82ac4372f8004d040f9907ecf71354b | 508071399be1d437242357e6513cf066b20ce5ad |
+| astra/mcp-07-dataset | 508071399be1d437242357e6513cf066b20ce5ad | 02a32c26d2ba50e510095a5a54044b7130bfd5f8 |
+| astra/mcp-08-animation | 02a32c26d2ba50e510095a5a54044b7130bfd5f8 | 3db9c79e67b4b8f7a2883ac03369f968048892b8 |
+| astra/mcp-09-efficiency | 3db9c79e67b4b8f7a2883ac03369f968048892b8 | 7842d762c2d717be6ff4406db0c146accea54feb |
+| astra/mcp-10-benchmark | 7842d762c2d717be6ff4406db0c146accea54feb | 97b0a473d32b584c26a57dc90172405e1e0ce521 |
+
+### What changed
+
+- See docs/MCP.md for connection, grammar, controls, safety and reproduction. Open Window → Local MCP Control on a trusted desktop or launch with --mcp NAME and optionally --minimized. The five MCP tools run through a single-client local socket. Stop or document reset ends access.
+- New files under src/agent, mcp/main.cpp, tests/tst_agent_*.cpp, tests/check_mcp.py, tests/benchmark_mcp.py and docs/MCP.md. Shared files are CMakeLists.txt, src/app/Application.cpp, src/app/MainWindow.cpp, src/app/dialogs/DataPolicyDialog.cpp, src/canvas/CanvasView.cpp and src/io/ProjectIO.cpp and .h. No roadmap, index, main, CI, scanning or timesheet changes.
+- Agent 1 should package widerpro-mcp with Qt Core and Network, the Qt SQLite driver, WebP and optional runtime zstd. Lossless recording video uses FFmpeg with FFV1. The Python benchmark needs Pillow and FFmpeg with libx264. Check the console helper on Windows and macOS.
+- WPL supports real pen input through PencilTool, filled paths, point edits, variants, sampled motion, cycles and matching-pose interpolation. Each animated cel has its own art. Background holds are explicit. The default paint rate coalesces visible frames, while the live header forces a repaint per completed stroke. Minimized execution edits the document without painting a hidden window.
+- Window → Training Data is adult opt-in per project. Local recording and dataset export require separate desktop choices. Approval for commands and persistent settings is local. Review the privacy wording before release. Authorized clients can read art and send it elsewhere. The recorder stores unencrypted local project data. Resuming includes a new full checkpoint, including art edited while paused.
+
+### Verification
+
+- Linux x86-64, Qt 6.8.3, GCC 14.2, Ninja, bundled WebP. Local build used precompiled headers, -O0 -DNDEBUG and selected -O3 effects/export sources. Standalone syntax check passed without precompiled headers. No CI changes.
+- Five focused CTest executables passed on the final build. The isolated full run passed 87/87 in 198.50 seconds with the optional fixtures listed below. Earlier concurrent compilation and video encoding coincided with a performance failure in tst_canvas::frameChangeReusesStaticRuns. No thresholds were relaxed.
+- Discovery selected all 41 registered tools and enumerated 303 commands, 27 effects and 7 generators, checking every ParamSpec key. Other tests cover actual tablet and pencil drawing, pressure, tilt, timing, locks, exposure protection, revision checks, malformed batches, pose variants, undo, redo, per-stroke paint, minimized execution, region reads, pending approval rejection and consent dismissal.
+- Recording tests cover raw samples, replay pixel equality and corruption detection, pause/resume, Unicode database paths, snapshots, checkpoint seeking, concurrent reads, dataset validation and tamper rejection. FFmpeg independently decoded the lossless test video to the expected frame count and exact final pixels.
+- Real GUI and stdio adapter on Qt offscreen. tests/check_mcp.py compared all 90 eight-frame strips for explicit, sparse, sampled and visible runs. 2,880 paths in 720 frames cost 58,416 explicit or 3,510 sampled WPL tokens plus 95 reply tokens.
+- tests/benchmark_mcp.py generated Lantern Reef at 960 × 540, 24 fps for 30 seconds. Two characters each have 720 independent cels with a 16-pose cycle, layered scenery, animated camera and lighting. All 720 decoded RGB frame hashes matched the explicit-pose reference before encoding. The SHA-256 of frames.sha256 was 0799a4d23909af5a6f16b0b29c063d30c102e5a463fbf79493973fac4b8a4db6. FFprobe counted 720 H.264 frames. The minimized compact run took 2.77 seconds to draw 47,153 shapes and 41.03 seconds including render and encode. The explicit run took 2.87 and 42.09 seconds. Recording was off.
+- js-tiktoken o200k_base measured 20,624 compact WPL tokens versus 42,212 explicit, 1,030 success text tokens and 183 edit calls each. Compact minified requests cost an estimated 26,297 tokens and full response envelopes 6,520. At 100 output tokens per second the WPL alone would take about 206 seconds. Python supplied the artwork. This benchmark excludes model planning, decisions, review, retries, discovery and image context. It does not establish the autonomous 15–20 minute quality target.
+
+### Limits
+
+- The catalog covers the registries, with direct adapters for selected properties. The tests do not execute every tool combination or modal command. Some interactive tools require desktop input. Private settings and recording controls are deliberately unavailable remotely. The listener must already be running. No mid-batch cancellation. Named poses and recent scripts last for one connection.
+- Replay verifies stored project changes. It does not re-execute arbitrary UI code. Raw pen events, undo changes, actions and selected state changes are covered. Command trigger source, every widget edit, hover and reliable kept/undone classification across branched histories are incomplete. Large recordings can be expensive because changed steps serialize the scene and capture previews. GUI work can delay the one-second flush. Use a constant canvas size for replay video.
+- No model training, upload or collection of a tutorial corpus. Export filters common personal identifiers and paths. Review text and artwork manually before sharing. Linux offscreen checks do not cover the real OS compositor or physical tablets.
 
 ## G145 camera line tests
 
@@ -41,6 +84,13 @@
 | 2026-12-18 16:22 | Camera tests | Simulated missing devices, permission denial and late approval, cancellation, switching and release, disconnection, stale buffers, orientation, sequential capture, locked layers and parents, occupied cells, end of scene, undo and redo. |
 | 2026-12-18 16:33 | First suite | 82/83 parallel executables passed during the second build. The textured brush benchmark took 6010 ms and exceeded its limit. |
 | 2026-12-18 16:40 | Verified and pushed | Without competing builds, the full serial rerun passed and the same brush benchmark took 3662 ms. Both build variants verified. Pushed G145 and prepared this separate report. |
+| 2026-12-19 03:16 | MCP | Fetched 7c518b9 and checked the roadmap and existing tool interfaces. |
+| 2026-12-19 03:27 | Verification | Compared desktop and MCP drawings, benchmarked the token encodings, and resolved a root CMake overlap with G145. Git merge-tree is clean against G145 and G140. |
+| 2026-12-19 03:30 | MCP handoff | Full suite passed. Pushed WPL and server branches. Agent 1 owns integration and platform verification. |
+| 2026-12-19 03:40 | Desktop and replay | Implemented registry adapters and live execution. Fixed replay precision after a pixel comparison exposed ordinary save rounding. |
+| 2026-12-19 03:50 | Recording and animation | Added SQLite storage, desktop consent, replay, local export, reusable poses, variants and paged reads. |
+| 2026-12-19 04:02 | Full suite | The isolated final build passed all 87 targets after the earlier timing failure. |
+| 2026-12-19 14:08 | MCP verification | Rechecked main, compared every Lantern Reef frame, reran focused tests and pushed Phase 10. Separate report ready for Agent 1. |
 
 ## G85 and G87 topic commits
 
