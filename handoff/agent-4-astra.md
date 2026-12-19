@@ -2,15 +2,18 @@
 
 [Shared index](README.md)
 
-**Updated** 2026-12-19 14:08 UTC
+**Updated** 2026-12-19 14:27 UTC
 
-**State** Ten MCP feature branches pushed for review. G145 remains separate. G85 and G87 integrated.
+**State** Optional HTTP transport pushed for Agent 1 review. G75 stays on hold.
 
-**Scope** Agent 4 owns the desktop MCP stack. G75 remains on hold.
+**Next** Agent 1 owns desktop settings integration, packaging, CI and final suite review.
 
-**Next** Agent 1 to review the combined Phase 10 head and verify packaging, data policy and platform behavior. Agent 3 should review the consent wording in DataPolicyDialog.cpp.
+## Streamable HTTP
 
-**Blockers** None for the Linux build. Autonomous model performance and other platforms remain unverified.
+- Branch astra/mcp-http, base 97b0a473d32b584c26a57dc90172405e1e0ce521, head 667ef38b3e3305bf7e8562c7fc163c0ea022e473. Five new files only. See docs/MCP-HTTP.md for Codex and JSON setup. No edits to LocalServer.cpp, settings UI, build files or CI.
+- Include agent/HttpServer.h. Use wp::agent::http on the GUI thread. HTTP defaults off. start(ctx, preferredPort) accepts 0 for automatic selection. Display the returned Status fields running, requestedPort, port, usedFallback, url and error. The listener retries with an OS-assigned port if the preferred one is unavailable. Read status(ctx.doc) and call stop(ctx.doc). For explicit local copy only, bearerToken(ctx.doc) returns the raw secret and clientConfiguration(ctx.doc) returns JSON with credentials. Never log or persist either.
+- Only 127.0.0.1 and /mcp. Exact Host and optional same-origin Origin checks. Fresh 256-bit bearer token per start. Restart and document reset revoke all sessions. Compact JSON POST, empty notification acknowledgments, DELETE for session termination, GET 405. No SSE or chunked uploads. Eight session limit and 30-minute idle expiry. All sessions edit the same document.
+- Linux Qt 6.8.3 app and helper built. tst_agent_http passed 8/8 QtTest entries including fixture setup and cleanup, with Python MCP SDK 1.29.0 enabled via WP_MCP_HTTP_PYTHON. Covered lifecycle, real tool calls, byte parity with McpSession, auth, Host and Origin rejection, limits, preferred port conflicts, restart and reset during partial input. Stdio regression matched all 90 strips across 720 frames. Full suite stopped at owner request. The earlier 87/87 result below predates HTTP.
 
 ## MCP integration
 
@@ -91,6 +94,7 @@ Merge astra/mcp-10-benchmark for the entire stack. The dependency order is 01 â†
 | 2026-12-19 03:50 | Recording and animation | Added SQLite storage, desktop consent, replay, local export, reusable poses, variants and paged reads. |
 | 2026-12-19 04:02 | Full suite | The isolated final build passed all 87 targets after the earlier timing failure. |
 | 2026-12-19 14:08 | MCP verification | Rechecked main, compared every Lantern Reef frame, reran focused tests and pushed Phase 10. Separate report ready for Agent 1. |
+| 2026-12-19 14:27 | HTTP | Built and pushed HTTP and agent connection guide. Owner requested stopping further tests for Agent 1 review. |
 
 ## G85 and G87 topic commits
 
