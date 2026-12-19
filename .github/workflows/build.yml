@@ -120,6 +120,11 @@ jobs:
           WP_REQUIRE_CAMERA: "1"
         run: ctest --test-dir build -C Release --output-on-failure
 
+      - name: Check live MCP drawing and stdio adapter
+        if: matrix.id == 'linux-x64'
+        timeout-minutes: 5
+        run: python tests/check_mcp.py build/src/WiderPro build/src/widerpro-mcp
+
       - name: Decode exported animations and parse the exposure sheet
         if: matrix.id == 'linux-x64'
         run: |
@@ -139,6 +144,7 @@ jobs:
           rm -f "$QT_DIR/plugins/multimedia/libgstreamermediaplugin.so"
           EXTRA_QT_PLUGINS=multimedia scripts/package-linux.sh build "$QT_DIR" packages
           appdir=build/appimage/AppDir/usr
+          test -x "$appdir/bin/widerpro-mcp"
           test -s "$appdir/plugins/multimedia/libffmpegmediaplugin.so"
           test -s "$appdir/lib/libQt6Multimedia.so.6"
           test -n "$(find "$appdir/lib" -name 'libavcodec.so*')"
@@ -155,6 +161,7 @@ jobs:
           echo "Package contents:"; find install/WiderPro -maxdepth 2 | sort
           test -s install/WiderPro/licenses/libwebp/COPYING
           test -f install/WiderPro/Qt6Core.dll   # Qt DLLs must sit next to WiderPro.exe
+          test -s install/WiderPro/widerpro-mcp.exe
           test -s install/WiderPro/Qt6Multimedia.dll
           test -s install/WiderPro/plugins/multimedia/ffmpegmediaplugin.dll
           test -n "$(find install/WiderPro -name 'avcodec-*.dll')"
@@ -169,6 +176,7 @@ jobs:
           test -s install/WiderPro.app/Contents/Resources/licenses/libwebp/COPYING
           lipo -info install/WiderPro.app/Contents/MacOS/WiderPro
           test -n "$(find install/WiderPro.app -name 'libqsqlite*.dylib')"   # .clip import needs the SQLite driver
+          test -x install/WiderPro.app/Contents/MacOS/widerpro-mcp
           plutil -extract NSCameraUsageDescription raw install/WiderPro.app/Contents/Info.plist
           test -n "$(find install/WiderPro.app -name 'libdarwinmediaplugin.dylib')"
           # Ad-hoc signature: required for Apple Silicon. Real signing comes later.

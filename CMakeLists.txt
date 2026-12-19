@@ -52,4 +52,22 @@ endif()
 target_link_libraries(widerpro_core PRIVATE Qt6::Network)
 add_executable(widerpro-mcp mcp/main.cpp)
 target_link_libraries(widerpro-mcp PRIVATE Qt6::Core Qt6::Network)
-install(TARGETS widerpro-mcp RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+add_dependencies(WiderPro widerpro-mcp)
+if(APPLE)
+    set_target_properties(widerpro-mcp PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
+    install(TARGETS widerpro-mcp RUNTIME DESTINATION "WiderPro.app/Contents/MacOS")
+    add_custom_target(mcp_bundle ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:widerpro-mcp>" "$<TARGET_FILE_DIR:WiderPro>/widerpro-mcp"
+        DEPENDS WiderPro widerpro-mcp)
+else()
+    set_target_properties(widerpro-mcp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src")
+    install(TARGETS widerpro-mcp RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
+
+if(TARGET tst_agent_mcp)
+    # Run the settings test next to the real adapter, as in a packaged install.
+    set_target_properties(tst_agent_mcp PROPERTIES MACOSX_BUNDLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:widerpro-mcp>")
+    add_dependencies(tst_agent_mcp widerpro-mcp)
+endif()

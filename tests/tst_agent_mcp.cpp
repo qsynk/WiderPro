@@ -1,5 +1,14 @@
 #include "agent/Mcp.h"
 #include "core/Document.h"
+#include "app/CommandRegistry.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QDialog>
+#include <QFileInfo>
+#include <QMainWindow>
+#include <QPlainTextEdit>
+#include <QPushButton>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -10,6 +19,45 @@ using namespace wp;
 class TestMcp : public QObject {
     Q_OBJECT
 private slots:
+    void settings()
+    {
+        Document doc;
+        QMainWindow window;
+        AppContext ctx { &doc };
+        ctx.window = &window;
+        for (const auto &cmd : CommandRegistry::commands()) {
+            if (cmd.id == "window.mcp")
+                cmd.run(ctx);
+        }
+        auto *dialog = window.findChild<QDialog *>("mcpSettings");
+        QVERIFY(dialog);
+        auto *toggle = dialog->findChild<QPushButton *>("mcpToggle");
+        auto *copy = dialog->findChild<QPushButton *>("mcpCopy");
+        auto *config = dialog->findChild<QPlainTextEdit *>("mcpConfig");
+        QVERIFY(toggle && copy && config);
+        QVERIFY(!copy->isEnabled());
+        toggle->click();
+        QVERIFY(copy->isEnabled());
+        copy->click();
+        const auto json = QApplication::clipboard()->text();
+        QCOMPARE(json, config->toPlainText());
+        const auto client = QJsonDocument::fromJson(json.toUtf8()).object()["mcpServers"]
+                                .toObject()["widerpro"].toObject();
+        QVERIFY(QFileInfo(client["command"].toString()).isExecutable());
+        const auto first = client["args"].toArray().last().toString();
+        QCOMPARE(first.size(), 32);
+        QVERIFY(!agent::listen(ctx, "otherServer"));
+        toggle->click();
+        QVERIFY(config->toPlainText().isEmpty());
+        QVERIFY(!copy->isEnabled());
+        toggle->click();
+        QVERIFY(copy->isEnabled());
+        QVERIFY(!config->toPlainText().contains(first));
+        emit doc.documentReset();
+        QTRY_VERIFY(config->toPlainText().isEmpty());
+        QVERIFY(!copy->isEnabled());
+    }
+
     void protocol()
     {
         Document doc;

@@ -13,7 +13,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     const auto endpoint = app.arguments().value(1);
     if (!QRegularExpression("^[A-Za-z0-9_-]{8,64}$").match(endpoint).hasMatch()) {
-        std::cerr << "Usage: widerpro-mcp NAME (see Window > Local MCP Control)\n";
+        std::cerr << "Usage: widerpro-mcp NAME (see Window > MCP Settings)\n";
         return 2;
     }
     QLocalSocket socket;

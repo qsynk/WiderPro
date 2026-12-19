@@ -6,7 +6,18 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMainWindow>
-#include <QMessageBox>
+#include <QApplication>
+#include <QClipboard>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QTimer>
+#include <QVBoxLayout>
 #include <QPushButton>
 #include <QPointer>
 #include <QRegularExpression>
@@ -40,8 +51,13 @@ public:
         connect(m_stop, &QPushButton::clicked, this, &Listener::disable);
     }
 
+    QString endpoint;
+    bool connected() const { return m_client != nullptr; }
+
     void disable()
     {
+        if (!isListening())
+            return;
         close();
         if (m_client)
             m_client->abort();
@@ -113,22 +129,115 @@ private:
     std::shared_ptr<McpSession> m_session;
 };
 
-void toggle(const AppContext &ctx)
+Listener *listener(const AppContext &ctx)
+{
+    return static_cast<Listener *>(ctx.window->findChild<QLocalServer *>(listenerObjectName));
+}
+
+QString clientConfig(const QString &name)
+{
+    const QDir dir(QCoreApplication::applicationDirPath());
+    QString command = dir.filePath("widerpro-mcp");
+    QJsonArray args;
+#ifdef Q_OS_WIN
+    command += ".exe";
+#endif
+#ifdef Q_OS_LINUX
+    // The AppImage mount is temporary. Launch the original image in helper mode.
+    const QString image = qEnvironmentVariable("APPIMAGE");
+    if (!image.isEmpty() && !qEnvironmentVariableIsEmpty("APPDIR")
+        && QCoreApplication::applicationFilePath().startsWith(
+            qEnvironmentVariable("APPDIR") + "/usr/bin/")) {
+        command = image;
+        args.append("--mcp-stdio");
+    }
+#endif
+    if (!QFileInfo(command).isExecutable())
+        return {};
+    args.append(name);
+    const QJsonObject client { { "command", QDir::toNativeSeparators(command) }, { "args", args } };
+    const QJsonObject servers { { "widerpro", client } };
+    return QString::fromUtf8(QJsonDocument(QJsonObject { { "mcpServers", servers } }).toJson());
+}
+
+void settings(const AppContext &ctx)
 {
     if (!ctx.window || !ctx.doc)
         return;
-    if (auto *server = ctx.window->findChild<QLocalServer *>(listenerObjectName)) {
-        static_cast<Listener *>(server)->disable();
+    if (auto *open = ctx.window->findChild<QDialog *>("mcpSettings")) {
+        open->raise();
+        open->activateWindow();
         return;
     }
-    const auto endpoint = QUuid::createUuid().toString(QUuid::Id128);
-    if (QMessageBox::question(ctx.window, QObject::tr("Enable local MCP control?"),
-            QObject::tr("A local client with this connection name can read the scene, request "
-                        "images, edit art and layers, use tools and undo edits. Run widerpro-mcp with this argument:\n\n%1\n\n"
-                        "Use the status bar to stop access.").arg(endpoint),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes
-        && !listen(ctx, endpoint))
-        QMessageBox::warning(ctx.window, QObject::tr("MCP"), QObject::tr("Cannot open local connection."));
+    auto *dialog = new QDialog(ctx.window);
+    dialog->setObjectName("mcpSettings");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QObject::tr("MCP Settings"));
+    dialog->resize(530, 410);
+    auto *layout = new QVBoxLayout(dialog);
+    auto *status = new QLabel(dialog);
+    status->setObjectName("mcpStatus");
+    layout->addWidget(status);
+    auto *info = new QLabel(QObject::tr(
+        "A local client can read images and edit this project. Only connect a trusted client. "
+        "Access ends when you stop it, change projects or quit WiderPro."), dialog);
+    info->setWordWrap(true);
+    layout->addWidget(info);
+    auto *config = new QPlainTextEdit(dialog);
+    config->setObjectName("mcpConfig");
+    config->setReadOnly(true);
+    config->setPlaceholderText(QObject::tr("Start local access to generate a client configuration."));
+    layout->addWidget(config);
+    auto *hint = new QLabel(QObject::tr(
+        "Use stdio in your MCP client. No network port is required. Each start creates a new name."), dialog);
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    auto *toggle = buttons->addButton(QObject::tr("Start local access"), QDialogButtonBox::ActionRole);
+    toggle->setObjectName("mcpToggle");
+    auto *copy = buttons->addButton(QObject::tr("Copy configuration"), QDialogButtonBox::ActionRole);
+    copy->setObjectName("mcpCopy");
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+    auto refresh = [=] {
+        auto *server = listener(ctx);
+        status->setText(!server ? QObject::tr("Local MCP is off")
+                : server->connected() ? QObject::tr("Local MCP connected")
+                                      : QObject::tr("Listening for one local client"));
+        toggle->setText(server ? QObject::tr("Stop access") : QObject::tr("Start local access"));
+        const auto name = server ? server->endpoint : QString();
+        if (name != config->property("endpoint").toString()) {
+            config->setProperty("endpoint", name);
+            config->setPlainText(server ? clientConfig(name) : QString());
+            copy->setText(QObject::tr("Copy configuration"));
+            if (server && config->toPlainText().isEmpty())
+                config->setPlaceholderText(QObject::tr("Helper missing. Run widerpro-mcp with argument %1").arg(name));
+            else
+                config->setPlaceholderText(QObject::tr("Start local access to generate a client configuration."));
+        }
+        copy->setEnabled(!config->toPlainText().isEmpty());
+    };
+    QObject::connect(toggle, &QPushButton::clicked, dialog, [=] {
+        if (auto *server = listener(ctx))
+            server->disable();
+        else if (!listen(ctx, QUuid::createUuid().toString(QUuid::Id128))) {
+            hint->setText(QObject::tr("Cannot open a local connection. Check system permissions."));
+            return;
+        }
+        refresh();
+    });
+    QObject::connect(copy, &QPushButton::clicked, dialog, [=] {
+        refresh();
+        if (copy->isEnabled()) {
+            QApplication::clipboard()->setText(config->toPlainText());
+            copy->setText(QObject::tr("Copied"));
+        }
+    });
+    auto *timer = new QTimer(dialog);
+    QObject::connect(timer, &QTimer::timeout, dialog, refresh);
+    timer->start(400);
+    refresh();
+    dialog->show();
 }
 
 } // namespace
@@ -144,11 +253,12 @@ bool listen(const AppContext &ctx, const QString &endpoint)
         delete server;
         return false;
     }
+    server->endpoint = endpoint;
     server->showIndicator();
     return true;
 }
 
-WP_REGISTER_COMMAND({ "window.mcp", QT_TRANSLATE_NOOP("wp::Commands", "Local MCP Control..."),
-    "Window", 850, {}, toggle })
+WP_REGISTER_COMMAND({ "window.mcp", QT_TRANSLATE_NOOP("wp::Commands", "MCP Settings..."),
+    "Window", 850, {}, settings })
 
 } // namespace wp::agent
