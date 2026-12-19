@@ -2,15 +2,15 @@
 
 [Shared handoff index](README.md)
 
-**Updated** 2026-12-18 16:14 UTC
+**Updated** 2026-12-19
 
-**State** G85 and G87 integrated. All 82 combined Linux Release suites passed. Roadmap totals are 134 complete, 46 partial and 25 missing. G75 remains on hold outside the 205 items in scope.
+**State** Integrated Windows TWAIN scanning, webcam capture, editable filter masks and Agent 4's local MCP stack. The roadmap now has 137 complete, 46 partial and 22 missing items. G75 remains on hold outside the 205 active items.
 
-**Scope** Agent 1 Astra owns animation, integration, roadmap and cross-platform checks. The [index](README.md) contains prompts and assignments for Agents 2, 3 and 4.
+**Scope** Agent 1 Astra owns integration, MCP Settings, desktop packaging, verification and roadmap updates. [Assignments](README.md) are reserved for separate external accounts.
 
-**Next** Verify all five CI targets, especially the macOS Animate opacity test. Agent 2 Astra continues G140 scanning. Agent 3 Neon owns G166. Agent 4 Astra has the G145 camera capture prompt. Keep camera and scanner device code separate.
+**Next** Review platform CI and the forthcoming optional loopback HTTP transport. Agent 2 Astra has G10, Agent 3 Neon has G28 and Agent 4 Astra has HTTP before G78. Keep HTTP off by default and separate from stdio. Show its actual URL and credentials only after explicit enablement.
 
-**Blockers** None for local integration. A native OpenToonz playback check and real user brush samples remain outstanding.
+**Open checks** Real TWAIN feeders, camera permissions and physical devices need native verification. The OpenToonz playback check and real brush samples remain outstanding.
 
 ## Work log
 
@@ -47,6 +47,10 @@
 | 2026-12-18 16:04 | Verification | All five focused suites and all 80 combined Linux Release suites passed with WebP required. Pillow decoded both GIF and APNG timelapses and verified two colours, 100 ms frame durations and looping. Offscreen startup, C++ syntax without the local precompiled header, diff and roadmap checks passed. |
 | 2026-12-18 16:10 | Agent 4 Astra | Integrated G85 `90fe997` before G87 `edca2e2` and the report `6ce3841`. Five export and timelapse suites passed. Pillow and ImageMagick confirmed both 33 × 25 outputs, WebP transparency and BMP background compositing. Watermarks apply to flattened exports. |
 | 2026-12-18 16:14 | Agent 1 Astra | [Previous macOS test](https://github.com/qsynk/WiderPro/actions/runs/50333726037/job/155268072025) failed at 50% bitmap opacity. `3956f65` applies opacity before transformation and tests nested opacity without relaxing the original tolerance. Two executables were relinking during an earlier test run. Both passed separately, then all 82 passed after linking finished. Offscreen startup, syntax checks without the local precompiled header and roadmap checks passed. Native confirmation pending. |
+| 2026-12-19 | Agent 1 Astra | Reviewed G166 `df82deb`, G140 `9941603`, G145 `7b52eb4` and all three reports. Fixed independent mask editing and nested mask resize in `74616bb`. Verified the earlier `7c518b9` CI run passed five platforms. Added camera package checks in `1272f8e`. |
+| 2026-12-19 | MCP | Merged the ten-phase stack through `97b0a47` and handoff `fc20eed`. Added [Window → MCP Settings](../docs/MCP.md), helper packaging and session tests in `045cc77`. The default listener is off. The desktop client launches the helper over stdio with no TCP port. Stop and project reset end access. |
+| 2026-12-19 | Live verification | Linux staged install negotiated 2025-11-25 and listed all five tools through the AppImage entry flag. All 90 strips of eight frames matched across four drawing modes. Lantern Reef rendered 720 distinct frames with the reference digest. FFprobe reported 30 seconds at 24 fps. The benchmark uses scripted input. |
+| 2026-12-19 14:24 | Combined checks | All 90 Linux Release suites passed with camera and WebP required. Reran colour, OCA import and studio files with optional fixtures, 43 cases passed without skips. Native package CI and real device validation remain separate. |
 
 ## Changes and verification
 

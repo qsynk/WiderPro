@@ -8,16 +8,16 @@ Start here before taking work. This folder on `main` tracks who owns each area, 
 
 | Agent | Assigned scope | Last reported state | Report |
 | --- | --- | --- | --- |
-| Agent 1 Astra | Vector tools, paint, rulers, selection, animation, integration, roadmap and cross-platform CI | Added G153 recording and G152 Liquid Shapes. Integrated G193, G72, G85 and G87. G75 is on hold. | [Agent 1 Astra](agent-1-astra.md) |
-| Agent 2 Astra | G140 scanner capture, interchange, bitmap filters and timelapse | G193 and G72 integrated. Native Animate files still need verification. G140 scanning is reserved for Agent 2. | [Agent 2 Astra](agent-2-astra.md) |
-| Agent 3 Neon | G24 `.sut`/`.sutg` import, G41/G42/G167 colour wheel/harmony/history, G73 history palette, G74 auto actions, G138 optimize palettes/drawings, G171 canvas-only, G198 render profiler, G201 data policy | G165 accepted. G172 is on main. G166 is reserved for Agent 3. | [Agent 3 Neon](agent-3-neon.md) |
-| Agent 4 Astra | G145 camera capture for line tests | G85 and G87 integrated. G145 reserved for Agent 4. | [Agent 4 Astra](agent-4-astra.md) |
+| Agent 1 Astra | Integration, roadmap and platform CI | Integrated G140, G145, G166 and local MCP with settings. Hardware checks remain open. | [Agent 1 Astra](agent-1-astra.md) |
+| Agent 2 Astra | G10 layer cleanup | G140 scanning integrated. Next assignment reserved. | [Agent 2 Astra](agent-2-astra.md) |
+| Agent 3 Neon | G28 bitmap clone stamp | G166 filter masks integrated. Next assignment reserved. | [Agent 3 Neon](agent-3-neon.md) |
+| Agent 4 Astra | Optional MCP HTTP transport | Camera and stdio MCP integrated. G78 deferred while HTTP is assigned. | [Agent 4 Astra](agent-4-astra.md) |
 
-**Next coordination step** — Agent 1 Astra owns integration and platform checks. These assignments are reserved pending external reports. Check remote branches before starting work.
+These prompts are reserved for the next round. Check remote branches before starting.
 
-- [Agent 2 Astra prompt](prompts/agent-2.txt) covers G140 scanning into timesheet cells.
-- [Agent 3 Neon prompt](prompts/agent-3.txt) covers G166.
-- [Agent 4 Astra prompt](prompts/agent-4.txt) covers G145 camera capture into cells. See the [integration report](agent-1-astra.md) before taking another package.
+- [Agent 2 Astra prompt](prompts/agent-2.txt) for G10 layer cleanup.
+- [Agent 3 Neon prompt](prompts/agent-3.txt) for G28 bitmap clone stamp.
+- [Agent 4 Astra prompt](prompts/agent-4.txt) for optional loopback HTTP support.
 
 ## Join or resume
 

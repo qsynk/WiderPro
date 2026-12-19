@@ -282,6 +282,13 @@ and 32,768 pixels per side. Select at most one megapixel at a time.
   flattened output only. The source artwork, layered PSD and cel exports
   stay unchanged.
 
+- To restrict a layer effect to part of the image, choose **Layer → Filter Mask →
+  Add Filter Mask (Paint Area)** and paint where the effect should appear.
+  Use **Paint Filter Mask** to switch back to editing artwork. Each effect
+  can have its own mask, shared across frames.
+- To fill empty timesheet cells, use [Scan into Cells](docs/SCAN-TO-CELLS.md)
+  with a Windows TWAIN scanner or [Camera Line Test](docs/CAMERA-CAPTURE.md)
+  with a webcam. Both commands are in **Timeline**.
 - On bitmap art, choose **Drawing → Bitmap Filters → Sharpen** for a small
   edge boost. **Unsharp Mask** also lets you set radius and threshold.
   Both preserve alpha and follow feathered selections.
@@ -289,6 +296,18 @@ and 32,768 pixels per side. Select at most one megapixel at a time.
   Select the frame range, transparency and loop setting before exporting.
 - **Timeline → Export Timesheet as CSV** writes the [editable exposure grid](docs/TIMESHEET-CSV.md)
   including held drawings, empty cells, dialogue, marks and notes.
+
+## Connect a local drawing agent
+
+Open **Window → MCP Settings**, click **Start local access**, then **Copy
+configuration**. Add the configuration to a trusted desktop MCP client
+using stdio. The client can read project images and edit the current scene.
+Click **Stop** in the status bar to end access. Each start creates a fresh
+connection name. [Setup and drawing examples](docs/MCP.md) include the
+helper location, animation language and reproducible tests.
+
+**Window → Training Data** controls separate, optional local recording.
+Recordings are unencrypted. Review artwork and notes before sharing exports.
 
 ## Supported platforms
 
@@ -317,8 +336,9 @@ Builds are not code-signed yet:
 - Qt 6.5 or newer (CI uses **6.8.3**). Install it with the
   [Qt Online Installer](https://www.qt.io/download-qt-installer-oss) or
   [aqtinstall](https://github.com/miurahr/aqtinstall), e.g.
-  `aqt install-qt linux desktop 6.8.3 linux_gcc_64 --archives qtbase qtsvg icu`
-  (Windows/macOS: `--archives qtbase qtsvg`)
+  `aqt install-qt linux desktop 6.8.3 linux_gcc_64 --archives qtbase qtsvg icu qtdeclarative --modules qtmultimedia`
+  (omit `icu` on Windows and macOS). Webcam capture requires Qt Multimedia
+  6.8 or newer. Pass `-DWIDERPRO_CAMERA=OFF` to build without it.
 
 ### Build, test and run
 

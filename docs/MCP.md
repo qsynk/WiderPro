@@ -1,18 +1,31 @@
-# Local MCP drawing preview
+# Local MCP drawing and animation
 
-This first implementation exposes frame-by-frame pencil drawing to an external
-MCP client. WiderPro supplies the drawing tool and renderer. The client supplies
-the drawings or the point changes for each frame. No model is installed, trained
-or called by the app. Check your client's data handling before sharing a scene.
-The client can see project images and layer names and make undoable edits.
+WiderPro accepts drawing instructions from an external MCP client. The client
+provides artwork and motion instructions. WiderPro draws and renders them.
+No model is installed or trained. A connected client can read project images
+and layer names, edit the scene and send information to an external service.
+Use a trusted client and check its data handling before sharing a project.
 
 ## Connect
 
-Build WiderPro and the `widerpro-mcp` console target with Qt 6.5+ including
-Qt Network. The listener is off by default. Open the intended scene and choose
-**Window → Local MCP Control**. Copy the generated connection name and approve
-access. Set up a stdio MCP client with the helper executable and that name as
-its single argument. For example, replace both placeholders below.
+1. Open the intended project in WiderPro. Choose **Window → MCP Settings**.
+2. Click **Start local access**, then **Copy configuration**. Close the
+   dialog to continue drawing. Access stays on for this project.
+3. In a desktop client that supports stdio, merge the copied `widerpro` entry
+   into its MCP server configuration. Preserve its other servers. If the
+   client uses a form, enter the copied command and each argument separately.
+   Restart the client connection and look for **MCP connected** in WiderPro.
+4. Ask the agent to call `wp_get` and describe the current scene before
+   making edits. Click **Stop** in the status bar to disconnect. A new start
+   generates a new name, so copy the updated configuration before reconnecting.
+
+There is no TCP port or URL in this transport. The client launches
+`widerpro-mcp` on the same computer and communicates over stdin and stdout.
+The helper connects to a local Unix socket or Windows named pipe. Installed
+Windows and Linux builds keep the helper beside WiderPro. macOS keeps it in
+`WiderPro.app/Contents/MacOS`. The Linux AppImage configuration launches the
+image with `--mcp-stdio` followed by the connection name, so it keeps working
+outside the temporary mount. A typical desktop configuration looks like this.
 
 ```json
 {"mcpServers":{"widerpro":{"command":"/path/to/widerpro-mcp","args":["CONNECTION_NAME"]}}}
@@ -94,7 +107,7 @@ frame groups. Use fresh absolute paths at the start of the next batch.
 ## Reproduce the line test
 
 Run `ctest --test-dir build -R '^tst_agent_' --output-on-failure`, then
-`python tests/check_mcp.py build/src/WiderPro build/widerpro-mcp /tmp/wpl-run`.
+`python tests/check_mcp.py build/src/WiderPro build/src/widerpro-mcp /tmp/wpl-run`.
 Adjust binary paths for your platform. The latter starts disposable offscreen
 GUI processes with the real stdio helper. It draws a simple 720-frame bird
 flight with four paths per frame in six calls, compares every eight-frame
@@ -254,8 +267,8 @@ Both runs use the actual minimized app through the stdio adapter. Python
 requires Pillow and FFmpeg with libx264 on PATH.
 
 ```sh
-python tests/benchmark_mcp.py build/src/WiderPro build/widerpro-mcp reef-compact
-python tests/benchmark_mcp.py build/src/WiderPro build/widerpro-mcp reef-reference --explicit
+python tests/benchmark_mcp.py build/src/WiderPro build/src/widerpro-mcp reef-compact
+python tests/benchmark_mcp.py build/src/WiderPro build/src/widerpro-mcp reef-reference --explicit
 cmp reef-compact/frames.sha256 reef-reference/frames.sha256
 ```
 

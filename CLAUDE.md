@@ -20,11 +20,11 @@ VFX. Targets: Windows x64/ARM64 (primary), macOS universal, Linux x64/ARM64.
 
 ## Build
 
-Qt 6.8.3 via aqtinstall (`qtbase qtsvg icu` archives on Linux):
+Qt 6.8.3 via aqtinstall (Linux with webcam support):
 
 ```bash
 python3 -m pip install aqtinstall
-python3 -m aqt install-qt linux desktop 6.8.3 linux_gcc_64 --archives qtbase qtsvg icu -O ~/Qt
+python3 -m aqt install-qt linux desktop 6.8.3 linux_gcc_64 --archives qtbase qtsvg icu qtdeclarative --modules qtmultimedia -O ~/Qt
 cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=~/Qt/6.8.3/gcc_64
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure

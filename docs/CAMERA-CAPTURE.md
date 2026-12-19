@@ -32,11 +32,10 @@ Qt 6.8+ with the matching Qt Multimedia module enables the command by default.
 Without it the application builds with the command omitted. To disable the
 backend explicitly use `-DWIDERPRO_CAMERA=OFF`.
 
-Agent 1 should include the matching Qt Multimedia package on camera-enabled
-builders and check the deployed multimedia backend, its runtime libraries
-and camera permission plugins. On macOS verify the generated bundle's
-`NSCameraUsageDescription`, signing and camera entitlement where required.
-Check device access in a clean installation on each target platform.
+The release workflow requires the camera command. It checks the deployed
+FFmpeg plugin and codec library on Windows and Linux, and the Darwin backend
+and `NSCameraUsageDescription` on macOS. Check device access on a clean
+installation, including camera entitlements if using hardened runtime.
 
 For hardware validation use two cameras and a sheet marked on one corner.
 Check that launch leaves both cameras idle, the selected camera alone previews,

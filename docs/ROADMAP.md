@@ -96,9 +96,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 97 | 5 | 13 | 79 |
+| Medium | 97 | 2 | 13 | 82 |
 | Low | 61 | 20 | 29 | 12 |
-| All | 205 | 25 | 46 | 134 |
+| All | 205 | 22 | 46 | 137 |
 
 ### High priority (47)
 
@@ -216,12 +216,12 @@ G199 remains deferred pending lesson content.
 | G137 | Pencil-line texture that moves during holds | Harmony | ✅ | Stroke Modifiers → Pencil grain varies the texture of solid-colour vector strokes during holds, with adjustable scale and frame interval. Geometry stays fixed. |
 | G138 | Optimize palettes and drawings (remove unused, merge identical) | Harmony 25 | ✅ | Optimize Palettes and Drawings previews unused and duplicate entries before undoable cleanup. Chart anchors, different reference sets and animated strokes are protected against inappropriate merges. |
 | G139 | Clean-up check view, presets and batch clean-up queue | OpenToonz | 🔶 | Sub-layer presets exist; no clean-up check view or batch queue. |
-| G140 | Scan straight into timesheet cells (TWAIN, feeder, crop box) | OpenToonz, RETAS | ⬜ | Start from the image import path and the timesheet cell model. |
+| G140 | Scan straight into timesheet cells (TWAIN, feeder, crop box) | OpenToonz, RETAS | ✅ | [Scan into Cells](SCAN-TO-CELLS.md) on Windows supports TWAIN source selection, feeder batches, preview, cropping, blank skipping and one-step undo. Physical scanner verification pending. |
 | G141 | Pick a fill colour from an onion-skinned drawing | OpenToonz | ✅ | Dropper and Paint can sample original colours from onion skins, including held cels, registered transforms and looped frames. |
 | G142 | Match lines (merge a correction line pass into a cel) | OpenToonz | ✅ | Layer → Corrections → Match Lines merges correction artwork into target cels with transform mapping, selection clipping, optional hold splitting and undo. |
 | G143 | Autopaint lines (a colour line takes its area's colour) | OpenToonz | ✅ | Drawing → Clean Up → Autopaint Lines uses surrounding paint to choose dominant, lighter or darker colours. Vector lines receive one swatch per stroke. |
 | G144 | Visible in view but not rendered, per layer, and per-layer colour filter | OpenToonz | 🔶 | Rough and Notes sub-layers are visible but not output; no per-layer colour filter. |
-| G145 | Camera capture line test (webcam or DSLR into cells) | OpenToonz, Tahoma2D | ⬜ | Start from the image import path and timesheet cell model. |
+| G145 | Camera capture line test (webcam or DSLR into cells) | OpenToonz, Tahoma2D | ✅ | [Camera Line Test](CAMERA-CAPTURE.md) captures sequential webcam frames into empty cells with per-shot undo. Requires Qt Multimedia 6.8+. Physical camera checks pending. No tethered DSLR control. |
 | G146 | Scrub frames by dragging in the canvas, cell preview tooltips | Tahoma2D | ✅ | Scrub Frames provides horizontal canvas scrubbing, Shift for finer steps and Esc to restore. Timeline and Xsheet tooltips show a thumbnail, drawing name and held frame range. |
 | G147 | Open Cel Animation (OCA) import and export | Callipeg, Krita, Tahoma2D | ✅ | Raster OCA import and export with timed PNGs, holds, blank frames and layer visibility. Import supports nested groups and cropped frames. External documents, vector layers and group cropping are unsupported. |
 | G148 | Time offset per layer (fixed frame, ping-pong, reverse) without editing exposures | Blender Grease Pencil | ✅ | Layer → Cel Playback maps a source range to a loop with offset, fixed frame, reverse or ping-pong for canvas and rendering. Normal restores direct editing. The original exposure sheet stays intact. |
@@ -236,7 +236,7 @@ G199 remains deferred pending lesson content.
 | G163 | Save guide sets to a file and reuse them in other cuts | Krita | ✅ | Guide sets export to a JSON file and import into any cut. |
 | G164 | Guides limited to an area of the canvas | Krita | ✅ | Guides → Limit to rectangle uses selection bounds or a camera-sized area. Edit stage position and size. The overlay and snapping respect the rectangle. Symmetry uses the stroke start. Saved in projects and guide presets. |
 | G165 | Colorize mask (flats from colour scribbles on rough bitmap lines) | Krita | ✅ | Colorize Mask keeps editable colour and transparent keys on a sub-layer. Update generates bitmap flats from rough lines or scanned art. Conversion validates all drawings before removing the mask. Synchronous, up to 4096 pixels per side and 16 MP. |
-| G166 | Filter mask (an effect painted onto part of a layer, still editable) | Krita | ⬜ | Start from the layer effect model and the effects pass, adding a mask image. |
+| G166 | Filter mask (an effect painted onto part of a layer, still editable) | Krita | ✅ | Layer → Filter Mask paints independent coverage for each editable effect. Supports feathered selections, linking, inversion, undo, resize and project round trips. Masks are static across the cut. |
 | G167 | Colour harmony modes and gamut masks on the wheel | Procreate, Krita | ✅ | The dock offers seven harmony modes, Add Set and rotatable gamut masks. The inline editor also edits gradient stops. |
 | G168 | Fill options: stop at darkest pixels, fill all similar colours, set the threshold by dragging | Krita 5.2, Procreate | 🔶 | Bitmap fill has a tolerance slider and contiguous fill; no stop-at-darkest or fill-similar option. |
 | G169 | Brush rendering modes (glaze to heavy blending) and secondary-colour dynamics | Procreate | 🔶 | Flow, opacity, mixing and hue jitter exist; no glaze or heavy-blend modes. |
@@ -323,6 +323,15 @@ G199 remains deferred pending lesson content.
 | G206 | Loop a selected cel range with one key | Procreate Dreams review | ✅ | F8 starts looping the selected Timeline or Xsheet cells, including both endpoints. Animation → Clear Playback Range restores the full scene. |
 
 ## Phase: MCP server, action recording and AI-ready dataset
+
+**Desktop integration, 2026-12-19** — The [MCP guide](MCP.md) describes
+the implemented subset of the plan below. Window → MCP Settings starts an
+opt-in local listener for one stdio client. The helper connects to an
+already running app. The five tools support 2D drawing, poses, animation,
+scene inspection and previews. Window → Training Data separately controls
+local recording, checkpoint replay and dataset export. Some desktop actions
+need human input. Full UI replay, 3D coverage and a training corpus remain
+open. The optional HTTP transport is assigned separately to Agent 4.
 
 From the doc "WiderPro MCP, action recording and AI model plan" (16 Dec
 2026). Built after the Clip Studio parity phase. One action language
@@ -421,12 +430,12 @@ First-run screen, separate from any licence text, with this wording:
 > training data for AI drawing models. Nothing leaves your computer unless
 > you export or share it. Recording is off unless you turn it on. You can
 > pause it at any time, turn it off per project, and delete everything it
-> has recorded in Settings > Training data.
+> has recorded in Window > Training Data.
 > [Turn on recording] [Not now]
 
 The app works fully without it; a visible indicator while recording and a
 pause hotkey; a per-project toggle, a viewer and one-button delete in
-Settings > Training data; the consent version and date stored in each
+Window > Training Data; the consent version and date stored in each
 project's `meta.json`; ask for age before enabling (or adults only); any
 upload later is a separate consent with its own notice.
 
