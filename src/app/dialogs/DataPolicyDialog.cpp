@@ -63,14 +63,13 @@ QString DataPolicyDialog::buildHtml()
     html += QStringLiteral("<h1>%1</h1><p class='dim'>%2</p>")
                 .arg(tr("Local Data & No-Generative-AI Policy"),
                     tr("WiderPro is a strictly local, artist-owned 2D animation studio. Your "
-                       "artwork never leaves your computer."));
+                       "artwork stays local unless you share it or authorize a client."));
 
     html += section(tr("No Generative AI"),
         QStringLiteral("<ul><li>%1</li><li>%2</li><li>%3</li></ul>")
             .arg(tr("<b>Zero generative AI models:</b> WiderPro does not include, download, run, "
                     "or connect to any generative AI or machine-learning image synthesis service."),
-                tr("<b>Never trained on your art:</b> Your drawings, timelines, palettes, "
-                   "brushes, and exports are never uploaded, scraped, or used for model training."),
+                tr("<b>Optional recording:</b> Window → Training Data stores local recordings only with consent. WiderPro does not train models or upload recordings. An authorized MCP client can read your scene and images and may send them to external services."),
                 tr("<b>Deterministic local tools only:</b> Every drawing aid, cleanup filter, "
                    "colour tool, and compositing effect runs deterministically on your CPU.")));
 
@@ -103,7 +102,7 @@ QString DataPolicyDialog::plainSummary()
 {
     return tr("WiderPro Local Data & No-Generative-AI Policy\n"
               "- No generative AI: no bundled or remote generative AI models; your artwork is "
-              "never used for AI training.\n"
+              "not used for training by WiderPro. Optional recordings stay local. Authorized MCP clients can read and share scene data.\n"
               "- Zero telemetry: no analytics, tracking, accounts, or background network "
               "connections.\n"
               "- Local storage only:\n"

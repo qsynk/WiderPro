@@ -25,7 +25,7 @@ if(WIN32)
     set(CMAKE_INSTALL_BINDIR "." CACHE STRING "Executable install folder, relative to the prefix")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Svg Concurrent Sql)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Svg Concurrent Sql Network)
 qt_standard_project_setup()
 
 # Lets CI and packaging scripts read the version without parsing this file.
@@ -48,3 +48,8 @@ if(WIDERPRO_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+target_link_libraries(widerpro_core PRIVATE Qt6::Network)
+add_executable(widerpro-mcp mcp/main.cpp)
+target_link_libraries(widerpro-mcp PRIVATE Qt6::Core Qt6::Network)
+install(TARGETS widerpro-mcp RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

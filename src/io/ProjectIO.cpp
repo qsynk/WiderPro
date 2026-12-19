@@ -1,4 +1,5 @@
 #include "io/ProjectIO.h"
+#include <QScopedValueRollback>
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -29,8 +30,13 @@ namespace {
             *error = msg;
     }
 
+    // Project saves round coordinates for compactness. Replay needs the
+    // original subpixel positions and pressures, including nested timelines.
+    thread_local bool exactCoordinates = false;
     double round3(double v)
     {
+        if (exactCoordinates)
+            return v;
         return std::round(v * 1000.0) / 1000.0;
     }
 
@@ -840,6 +846,12 @@ Guide guideFromJson(const QJsonObject &o)
     if (c.isValid())
         g.color = c;
     return g;
+}
+
+QJsonObject replayCheckpoint(const Scene &scene)
+{
+    QScopedValueRollback<bool> precision(exactCoordinates, true);
+    return sceneToJson(scene);
 }
 
 QJsonObject sceneToJson(const Scene &scene)

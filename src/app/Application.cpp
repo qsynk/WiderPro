@@ -1,6 +1,7 @@
 #include "app/Application.h"
 
 #include "app/MainWindow.h"
+#include "agent/Mcp.h"
 #include "app/Preferences.h"
 #include "app/Theme.h"
 #include "io/ProjectIO.h"
@@ -96,17 +97,26 @@ int runApplication(int argc, char *argv[])
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("Scene file to open"));
+    parser.addOption({ "mcp", QCoreApplication::translate("wp::Application", "Enable local MCP on a private connection name"), "name" });
+    parser.addOption({ "minimized", QCoreApplication::translate("wp::Application", "Start minimized") });
     parser.process(app);
 
     Theme::apply(Preferences::instance()->theme());
 
     MainWindow window;
-    window.show();
+    const bool mcp = parser.isSet("mcp");
+    window.setProperty("mcpStartup", mcp);
+    if (parser.isSet("minimized"))
+        window.showMinimized();
+    else
+        window.show();
     const QStringList args = parser.positionalArguments();
     if (!args.isEmpty() && QFileInfo::exists(args.first()))
         window.openFile(args.first());
-    else
+    else if (!mcp)
         window.recoverUntitledAutosave();
+    if (mcp && !agent::listen(window.context(), parser.value("mcp")))
+        return 2;
 
     return app.exec();
 }

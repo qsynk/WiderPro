@@ -247,7 +247,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     // Start screen when no scene was given on the command line.
     QTimer::singleShot(0, this, [this]() {
-        if (QGuiApplication::platformName() == QLatin1String("offscreen"))
+        if (property("mcpStartup").toBool() || QGuiApplication::platformName() == QLatin1String("offscreen"))
             return;
         if (!Preferences::instance()->value("welcome/showOnStartup", true).toBool())
             return;
