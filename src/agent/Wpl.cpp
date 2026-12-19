@@ -125,6 +125,14 @@ QString parse(Document &doc, const QString &script, Plan &plan)
                 return error("size .5..300");
             continue;
         }
+        QStringList tracks;
+        if (op == "T") {
+            const int separator = int(words.indexOf(":"));
+            if (separator < 3 || separator > 34)
+                return error("T dx dy channels : samples");
+            tracks = words.mid(2, separator - 2);
+            words = words.mid(0, 2) + words.mid(separator + 1);
+        }
         QVector<int> v;
         for (const auto &word : words) {
             bool ok;
@@ -149,16 +157,45 @@ QString parse(Document &doc, const QString &script, Plan &plan)
                 return error("frame");
             plan.frames.append(Frame { frame, {} });
             inCel = 0;
-        } else if (op == ">" || op == "*" || op == "@") {
+        } else if (op == ">" || op == "*" || op == "@" || op == "T") {
             // Redraw every path into the next cel. Deltas can move individual
             // control points, including cubic handles, without resending ink.
-            const int repeat = op == "*" ? (v.isEmpty() ? 0 : v.takeFirst()) : 1;
+            int repeat = op == "*" ? (v.isEmpty() ? 0 : v.takeFirst()) : 1;
+            if (op == "T") {
+                if ((v.size() - 2) % tracks.size())
+                    return error("incomplete frame samples");
+                repeat = int((v.size() - 2) / tracks.size());
+            }
             if (repeat < 1 || repeat > 720 || plan.frames.last().paths.isEmpty())
                 return error("previous paths and count 1..720 required");
             int coords = 0;
             for (const auto &path : std::as_const(plan.frames.last().paths))
                 coords += 2 * int(path.points.size());
-            if (op == "@") {
+            QVector<QVector<int>> channels;
+            if (op == "T") {
+                // Each numeric column supplies one explicit sample per new frame.
+                // Resolve point addresses once, even for long runs of frames.
+                for (const auto &track : tracks) {
+                    const int axis = track.startsWith('x') ? 0 : track.startsWith('y') ? 1 : -1;
+                    if (axis < 0)
+                        return error("track axis");
+                    QVector<int> offsets;
+                    if (track.size() == 1) {
+                        for (int n = axis; n < coords; n += 2)
+                            offsets.append(n);
+                    } else {
+                        int previous = 0;
+                        for (const auto &token : track.mid(1).split(',')) {
+                            const int n = token.toInt();
+                            if (n <= previous || n > coords / 2)
+                                return error("track indices must increase");
+                            offsets.append(2 * (n - 1) + axis);
+                            previous = n;
+                        }
+                    }
+                    channels.append(std::move(offsets));
+                }
+            } else if (op == "@") {
                 // Global motion, followed by sparse corrections to selected vertices.
                 if (v.size() < 5 || (v.size() - 2) % 3)
                     return error("@ dx dy (index dx dy)+");
@@ -177,14 +214,25 @@ QString parse(Document &doc, const QString &script, Plan &plan)
                 return error("dx dy or one pair per point");
             }
             for (int i = 0; i < repeat; ++i) {
+                QVector<int> delta = v;
+                if (!channels.isEmpty()) {
+                    delta = QVector<int>(coords);
+                    for (int j = 0; j < coords; ++j)
+                        delta[j] = v[j % 2];
+                    for (int j = 0; j < channels.size(); ++j) {
+                        const int sample = v[2 + i * channels.size() + j];
+                        for (int offset : std::as_const(channels[j]))
+                            delta[offset] += sample;
+                    }
+                }
                 auto previous = plan.frames.last().paths;
                 plan.frames.append(Frame { plan.frames.last().number + 1, {} });
                 inCel = 0;
                 int k = 0;
                 for (auto &path : previous) {
                     for (auto &p : path.points) {
-                        p += QPoint(v[k], v[k + 1]);
-                        if (v.size() > 2)
+                        p += QPoint(delta[k], delta[k + 1]);
+                        if (delta.size() > 2)
                             k += 2;
                     }
                     if (auto err = add(std::move(path)); !err.isEmpty())
@@ -340,6 +388,8 @@ QString syntax()
            "P x y ...; S x y pressure0-9 ...; s first absolute then dx dy pressure; "
            "C x y p (cx cy cx cy x y p)+; > dx dy redraw next cel (or one pair/point); "
            "@ dx dy (1-based point index dx dy)+ move next with extra point offsets; "
+           "T dx dy channels : samples (e.g. T 1 0 y y2,5 : 0 3 1 -3 draws 2 more frames, "
+           "adding 1 x, sample 1 to all y and sample 2 to points 2,5 per frame); "
            "* N dx dy repeat N times. One batch=one undo. Max 64K chars,4096 strokes,32768 samples.";
 }
 

@@ -98,6 +98,20 @@ private slots:
         QCOMPARE(Renderer::renderFrame(a.scene(), 1), Renderer::renderFrame(b.scene(), 1));
     }
 
+    void frameSamples()
+    {
+        Document a, b;
+        const QString start = "ly+ Body\nP 50 100 200 300 350 500\nP 20 40 60 80\n";
+        QVERIFY(!agent::draw(a, start + "T 3 0 y y2,5 : 20 -30 10 20").error);
+        QVERIFY(!agent::draw(b, start + "+\nP 53 120 203 290 353 520\nP 23 60 63 70"
+            "\n+\nP 56 130 206 320 356 530\nP 26 70 66 100").error);
+        for (int i = 0; i < 3; ++i)
+            QCOMPARE(Renderer::renderFrame(a.scene(), i), Renderer::renderFrame(b.scene(), i));
+        for (const auto *bad : { "T 0 0 y2,2 : 10", "T 0 0 y6 : 20", "T 0 0 x y : 5", "T" })
+            QVERIFY(agent::draw(a, start + bad).error);
+        QCOMPARE(a.undoStack()->count(), 1);
+    }
+
     void thirtySeconds()
     {
         Document doc;
