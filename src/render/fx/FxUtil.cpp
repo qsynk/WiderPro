@@ -1,4 +1,5 @@
 #include "render/fx/FxUtil.h"
+#include "render/gpu/ComputeBlur.h"
 
 #include <QList>
 #include <QThread>
@@ -176,6 +177,8 @@ void boxBlur(QImage &image, int radiusX, int radiusY, int passes)
     if (image.isNull())
         return;
     ensurePremultiplied(image);
+    if (gpu::computeBlur(image, radiusX, radiusY, passes))
+        return;
     image.detach();
     for (int i = 0; i < passes; ++i) {
         if (radiusX > 0)

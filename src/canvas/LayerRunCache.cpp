@@ -35,7 +35,7 @@ namespace {
             && !l.hasActiveMask();
     }
 
-    bool isCacheable(const Layer &leaf, int frameCount)
+    bool isCacheable(const Layer &leaf, int frameCount, bool &holdable)
     {
         // Parents first, even for hidden layers: the children of a group
         // that composites on its own (blend mode, effects) must all be drawn
@@ -70,6 +70,7 @@ namespace {
                 if (animated(art))
                     return false;
         }
+        holdable = true;
         // Few cel changes over the cut, each cel held long enough that its
         // cached run is reused (each stretch gets its own cached image; a
         // one-frame blink would cost a whole run re-render twice).
@@ -172,13 +173,14 @@ QVector<LayerRunCache::Leaf> LayerRunCache::leaves(const Document &doc)
             if (known != m_classes.cend() && known->generation == gen
                 && known->frameCount == scene.frameCount) {
                 leaf.cacheable = known->cacheable;
+                leaf.holdable = known->holdable;
                 seen.insert(l.uid, *known);
             } else {
-                leaf.cacheable = isCacheable(l, scene.frameCount);
-                seen.insert(l.uid, { gen, scene.frameCount, leaf.cacheable });
+                leaf.cacheable = isCacheable(l, scene.frameCount, leaf.holdable);
+                seen.insert(l.uid, { gen, scene.frameCount, leaf.cacheable, leaf.holdable });
             }
             if (underAdjustment || clipMember)
-                leaf.cacheable = false;
+                leaf.cacheable = leaf.holdable = false;
             out.push_back(leaf);
         }
     };

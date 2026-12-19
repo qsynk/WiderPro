@@ -112,6 +112,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
         { QT_TR_NOOP("Onion Skin"), "actions/onion-skin" },
         { QT_TR_NOOP("Export"), "actions/export" },
         { QT_TR_NOOP("Keyboard Shortcuts"), "actions/keyframe" },
+        { QT_TR_NOOP("GPU & Performance"), "actions/camera" },
     };
     for (const auto &e : entries) {
         auto *item = new QListWidgetItem(icon(QString::fromLatin1(e.icon)), tr(e.text), m_list);
@@ -170,6 +171,7 @@ QWidget *PreferencesDialog::buildPage(Page page)
     case OnionSkin: return buildOnion();
     case Export: return buildExport();
     case Shortcuts: return buildShortcuts();
+    case Performance: return buildPerformance();
     default: break;
     }
     return new QWidget;
@@ -209,6 +211,7 @@ void PreferencesDialog::resetPage(Page page)
     case OnionSkin: p->setOnionColors(QColor(230, 60, 60), QColor(40, 170, 80)); break;
     case Export: p->setValue(QStringLiteral("export/ffmpegPath"), QString()); break;
     case Shortcuts: ActionManager::instance()->resetAll(); break;
+    case Performance: p->settings().remove("performance"); break;
     default: break;
     }
     replacePage(page);

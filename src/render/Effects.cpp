@@ -9,6 +9,7 @@
 #include <QBitArray>
 #include <utility>
 #include "render/fx/FxUtil.h"
+#include "render/gpu/ComputeBlur.h"
 
 #include <QCoreApplication>
 #include <QtMath>
@@ -549,18 +550,22 @@ namespace {
         const double ang = qDegreesToRadians(p.num("angle", 0));
         const int n = int(std::clamp(std::lround(dist / 2.0), 2L, 20L));
         const double spacing = dist / n;
-        QImage src = img.copy();
-        if (spacing > 1.5) {
-            // Blur along the motion direction only.
-            const double r = spacing * 0.5;
-            boxBlur(src, int(r * std::abs(std::cos(ang))), int(r * std::abs(std::sin(ang))), 1);
-        }
+        const double r = spacing > 1.5 ? spacing * 0.5 : 0.0;
+        const int rx = int(r * std::abs(std::cos(ang)));
+        const int ry = int(r * std::abs(std::sin(ang)));
         std::vector<int> ox(size_t(n) + 1), oy(size_t(n) + 1);
         for (int i = 0; i <= n; ++i) {
             const double t = (double(i) / n - 0.5) * dist;
             ox[size_t(i)] = int(std::lround(std::cos(ang) * t));
             oy[size_t(i)] = int(std::lround(std::sin(ang) * t));
         }
+        // Keep offset rounding on the CPU. A single transfer handles the
+        // optional prefilter and the distinct clamp-to-edge motion samples.
+        if (gpu::computeBlur(img, rx, ry, 1, nullptr, { ox, oy }))
+            return;
+        QImage src = img.copy();
+        if (rx || ry)
+            boxBlur(src, rx, ry, 1);
         const int w = img.width(), h = img.height();
         const int cnt = n + 1;
         const uint32_t *srcBits = reinterpret_cast<const uint32_t *>(src.constBits());

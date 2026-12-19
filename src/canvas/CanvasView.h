@@ -105,7 +105,6 @@ public:
     void setRollOffset(int offset); // -1 previous, 0 current, +1 next
     int flipCount() const { return int(m_flip.frames.size()); }
     int flipIndex() const { return m_flip.index; }
-    static constexpr qsizetype kFrameCacheBytes = qsizetype(1024) * 1024 * 1024;
 
 signals:
     void viewChanged();

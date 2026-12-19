@@ -17,7 +17,7 @@ class PreferencesDialog : public QDialog {
     Q_OBJECT
 
 public:
-    enum Page { General, PenTablet, SceneDefaults, OnionSkin, Export, Shortcuts, PageCount };
+    enum Page { General, PenTablet, SceneDefaults, OnionSkin, Export, Shortcuts, Performance, PageCount };
 
     explicit PreferencesDialog(QWidget *parent = nullptr);
     void showPage(Page page);
@@ -43,6 +43,7 @@ private:
     QWidget *buildOnion();
     QWidget *buildExport();
     QWidget *buildShortcuts();
+    QWidget *buildPerformance();
 
     void fillShortcutTable();
     void filterShortcuts(const QString &text);

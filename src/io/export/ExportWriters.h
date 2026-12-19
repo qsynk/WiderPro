@@ -134,12 +134,14 @@ public:
     FfmpegPipe();
     ~FfmpegPipe();
     bool start(const QString &ffmpeg, const QStringList &args);
+    void setCancellation(const std::function<bool()> &stop) { m_stop = stop; }
     bool writeFrame(const QImage &frame);
     bool finish(); // Closes stdin and waits for ffmpeg
     void abort();
     QString error() const { return m_error; }
 
 private:
+    std::function<bool()> m_stop;
     std::unique_ptr<QProcess> m_proc;
     QString m_error;
 };

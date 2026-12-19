@@ -1,3 +1,5 @@
+#include "VideoEncoding.h"
+#include <QElapsedTimer>
 #include "io/export/ExportWriters.h"
 
 #include "app/Preferences.h"
@@ -499,6 +501,10 @@ bool FfmpegPipe::writeFrame(const QImage &frame)
     if (!m_proc)
         return false;
     const QImage rgba = frame.convertToFormat(QImage::Format_RGBA8888);
+    if (rgba.isNull()) {
+        m_error = tr("Could not convert the video frame.");
+        return false;
+    }
     const qsizetype rowBytes = qsizetype(rgba.width()) * 4;
     for (int y = 0; y < rgba.height(); ++y) {
         const char *line = reinterpret_cast<const char *>(rgba.constScanLine(y));
@@ -513,9 +519,16 @@ bool FfmpegPipe::writeFrame(const QImage &frame)
             }
             off += qsizetype(w);
         }
-        if (m_proc->bytesToWrite() > (1 << 22) && !m_proc->waitForBytesWritten(30000)) {
-            m_error = tr("FFmpeg stopped responding.");
-            return false;
+        QElapsedTimer timer;
+        timer.start();
+        while (m_proc->bytesToWrite() > (1 << 22)) {
+            if ((m_stop && m_stop()) || timer.elapsed() > 30000
+                || m_proc->state() != QProcess::Running) {
+                m_error = tr("FFmpeg stopped responding.");
+                return false;
+            }
+            if (m_proc->waitForBytesWritten(50))
+                timer.restart();
         }
         m_proc->readAll(); // Keep the output pipe drained
     }
@@ -527,10 +540,14 @@ bool FfmpegPipe::finish()
     if (!m_proc)
         return false;
     m_proc->closeWriteChannel();
-    if (!m_proc->waitForFinished(120000)) {
-        m_proc->kill();
-        m_error = tr("FFmpeg did not finish in time.");
-        return false;
+    QElapsedTimer timer;
+    timer.start();
+    while (m_proc->state() != QProcess::NotRunning && !m_proc->waitForFinished(50)) {
+        if ((m_stop && m_stop()) || timer.elapsed() > 120000) {
+            m_proc->kill();
+            m_error = tr("FFmpeg did not finish in time.");
+            return false;
+        }
     }
     const QString log = QString::fromLocal8Bit(m_proc->readAll()).trimmed();
     if (m_proc->exitStatus() != QProcess::NormalExit || m_proc->exitCode() != 0) {
@@ -726,6 +743,13 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
         const QString ffmpeg = findFfmpeg();
         if (ffmpeg.isEmpty())
             return fail(ffmpegMissingMessage());
+        if (s.format == ExportFormat::VideoMp4) {
+            auto result = encodeMp4(ffmpeg, s.path, size, scene.fps, total, VideoChoice::load(),
+                [&](int i) { return render(first + i); }, report);
+            if (result.cancelled)
+                return false;
+            return result.ok || fail(result.error);
+        }
         FfmpegPipe pipe;
         if (!pipe.start(ffmpeg, ffmpegArguments(s.format, size, scene.fps, s.path)))
             return fail(pipe.error());
