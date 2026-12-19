@@ -472,6 +472,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
     int n = id.toInt(&valid);
     auto label = QObject::tr("MCP edit");
     if (op == "run" && a.size() == 2) {
+        if (id.startsWith("training.")) return bad("desktop only");
         for (const auto &cmd : CommandRegistry::commands()) {
             if (cmd.id != id)
                 continue;
