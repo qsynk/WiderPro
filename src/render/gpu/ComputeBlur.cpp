@@ -26,11 +26,25 @@ layout(binding=0,rgba8ui) readonly uniform uimage2D src;
 layout(binding=1,rgba8ui) writeonly uniform uimage2D dst;
 uniform int radius;
 uniform int vertical;
+uniform int samplesUsed;
+uniform int dx[21];
+uniform int dy[21];
 ivec2 pointAt(int pos,int line) {
     return vertical!=0 ? ivec2(line,pos) : ivec2(pos,line);
 }
 void main() {
     ivec2 dims=imageSize(src);
+    if(samplesUsed>0) {
+        ivec2 pos=ivec2(gl_GlobalInvocationID.xy);
+        if(any(greaterThanEqual(pos,dims))) return;
+        uvec4 total=uvec4(0);
+        for(int i=0;i<samplesUsed;++i) {
+            ivec2 xy=clamp(pos+ivec2(dx[i],dy[i]),ivec2(0),dims-1);
+            total+=imageLoad(src,xy);
+        }
+        imageStore(dst,pos,total/uint(samplesUsed));
+        return;
+    }
     if(vertical!=0) dims=dims.yx;
     int line=int(gl_GlobalInvocationID.x);
     int start=int(gl_GlobalInvocationID.y)*32;
@@ -122,7 +136,8 @@ void main() {
                 context.doneCurrent();
             }
         }
-        bool run(QImage &image, int rx, int ry, int passes, BlurTimings *times)
+        bool run(
+            QImage &image, int rx, int ry, int passes, BlurTimings *times, MotionSamples motion)
         {
             const int w = image.width(), h = image.height();
             if (!program || !framebuffer || (software && !times) || w > limit || h > limit
@@ -154,6 +169,8 @@ void main() {
                 timer.restart();
             }
             gl->glUseProgram(program);
+            const int samplesLocation = gl->glGetUniformLocation(program, "samplesUsed");
+            gl->glUniform1i(samplesLocation, 0);
             int input = 0;
             for (int i = 0; i < passes; ++i)
                 for (int axis = 0; axis < 2; ++axis) {
@@ -172,6 +189,19 @@ void main() {
                     gl->glMemoryBarrier(
                         GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_FRAMEBUFFER_BARRIER_BIT);
                 }
+            if (!motion.x.empty()) {
+                gl->glBindImageTexture(
+                    0, textures[input], 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8UI);
+                input = 1 - input;
+                gl->glBindImageTexture(
+                    1, textures[input], 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8UI);
+                const auto n = int(motion.x.size());
+                gl->glUniform1i(samplesLocation, n);
+                gl->glUniform1iv(gl->glGetUniformLocation(program, "dx[0]"), n, motion.x.data());
+                gl->glUniform1iv(gl->glGetUniformLocation(program, "dy[0]"), n, motion.y.data());
+                gl->glDispatchCompute((w + 7) / 8, (h + 7) / 8, 1);
+                gl->glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT);
+            }
             if (times) {
                 gl->glFinish();
                 times->computeNs = timer.nsecsElapsed();
@@ -195,18 +225,20 @@ void main() {
         }
     };
 }
-bool computeBlur(QImage &image, int rx, int ry, int passes, BlurTimings *times)
+bool computeBlur(
+    QImage &image, int rx, int ry, int passes, BlurTimings *times, MotionSamples motion)
 {
     if (!qobject_cast<QGuiApplication *>(QCoreApplication::instance())
         || qGuiApp->thread() != QThread::currentThread() || QOpenGLContext::currentContext()
         || image.isNull() || image.format() != QImage::Format_ARGB32_Premultiplied
         || image.bytesPerLine() != 4LL * image.width() || rx < 0 || ry < 0 || rx > 400 || ry > 400
-        || (!rx && !ry) || passes < 1 || passes > 3)
+        || motion.x.size() != motion.y.size() || motion.x.size() > 21
+        || (!rx && !ry && motion.x.empty()) || passes < 1 || passes > 3)
         return false;
     static const Options options = Options::load();
     if (!times
         && (!options.enabled || (options.api != "OpenGL" && options.api != "Auto")
-            || image.sizeInBytes() < (4 << 20) || passes < 2
+            || image.sizeInBytes() < (4 << 20) || (passes < 2 && motion.x.empty())
             || QGuiApplication::platformName() == "offscreen"
             || QGuiApplication::platformName() == "minimal"))
         return false;
@@ -219,10 +251,10 @@ bool computeBlur(QImage &image, int rx, int ry, int passes, BlurTimings *times)
         QObject::connect(
             qGuiApp, &QCoreApplication::aboutToQuit, kernel.data(), [] { delete kernel.data(); });
     }
-    return kernel->run(image, rx, ry, passes, times);
+    return kernel->run(image, rx, ry, passes, times, motion);
 }
 #else
-bool computeBlur(QImage &, int, int, int, BlurTimings *)
+bool computeBlur(QImage &, int, int, int, BlurTimings *, MotionSamples)
 {
     return false;
 }

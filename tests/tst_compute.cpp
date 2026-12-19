@@ -1,3 +1,4 @@
+#include "render/Renderer.h"
 #include "render/fx/FxUtil.h"
 #include "render/gpu/ComputeBlur.h"
 
@@ -16,6 +17,32 @@ private slots:
         QVERIFY(!wp::gpu::computeBlur(input, 1, 1, 3));
         QVERIFY(!wp::gpu::computeBlur(input, -1, 1, 1));
         QCOMPARE(original, input);
+    }
+    void motion()
+    {
+        if (!qEnvironmentVariableIsSet("WP_TEST_COMPUTE"))
+            return;
+        QRandomGenerator rng(300);
+        QImage img(127, 131, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                img.setPixel(x, y, qPremultiply(rng.generate()));
+        for (int distance : { 4, 80 }) {
+            wp::LayerEffect effect;
+            effect.type = wp::LayerEffect::Type::MotionBlur;
+            effect.params["distance"] = distance;
+            effect.params["angle"] = 0;
+            auto expected = img;
+            wp::Renderer::applyEffect(expected, effect, 1);
+            const int n = distance == 4 ? 2 : 20;
+            std::vector<int> x(n + 1), y(n + 1, 0);
+            for (int i = 0; i <= n; ++i)
+                x[i] = distance * i / n - distance / 2;
+            wp::gpu::BlurTimings times;
+            auto actual = img;
+            QVERIFY(wp::gpu::computeBlur(actual, distance == 4 ? 1 : 2, 0, 1, &times, { x, y }));
+            QCOMPARE(actual, expected);
+        }
     }
     void exact()
     {
