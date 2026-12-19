@@ -38,6 +38,7 @@ public:
     void pause(bool on);
     void note(QString action);
     void checkpoint(QString action);
+    void change(QString action) { append(action, true); }
     static void dispatch(Tool *tool, void (Tool::*method)(const ToolEvent &), const ToolEvent &e);
     static QVector<ToolEvent> decode(const QByteArray &bytes);
     bool ai = false;

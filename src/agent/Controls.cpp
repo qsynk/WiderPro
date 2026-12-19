@@ -1,6 +1,6 @@
-#include "agent/Journal.h"
 #include "agent/Controls.h"
 
+#include "agent/Journal.h"
 #include "app/CommandRegistry.h"
 #include "app/MainWindow.h"
 #include "canvas/CanvasView.h"
@@ -472,7 +472,8 @@ std::optional<Reply> control(AppContext c, const QString &script)
     int n = id.toInt(&valid);
     auto label = QObject::tr("MCP edit");
     if (op == "run" && a.size() == 2) {
-        if (id.startsWith("training.")) return bad("desktop only");
+        if (id.startsWith("training."))
+            return bad("desktop only");
         for (const auto &cmd : CommandRegistry::commands()) {
             if (cmd.id != id)
                 continue;
@@ -507,7 +508,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
     if (op == "scene" && a.size() == 5) {
         int h = a[2].toInt(), len = a[4].toInt();
         double fps = a[3].toDouble();
-        if (n < 1 || n > 8192 || h < 1 || h > 8192 || !(fps >= 1 && fps <= 120)
+        if (n < 16 || n > 8192 || h < 16 || h > 8192 || !(fps >= 1 && fps <= 120)
             || len < d.scene().frameCount || len > 24000)
             return bad();
         d.setSceneSettings(n, h, fps, len, d.scene().backgroundColor);
@@ -524,6 +525,17 @@ std::optional<Reply> control(AppContext c, const QString &script)
         return gesture(c, a);
     if (op == "cancel" && a.size() == 1 && c.tools && c.tools->currentTool()) {
         c.tools->currentTool()->cancel();
+        return ok();
+    }
+    if (op == "hold" && a.size() == 2) {
+        if (!d.canEditCurrentLayer() || !d.currentDrawing() || n <= d.currentFrame() + 1
+            || n > d.scene().frameCount || !l->fileSource.isEmpty()
+            || l->playback.mode != CelPlayback::Mode::Normal)
+            return bad();
+        for (int i = d.currentFrame() + 1; i < n; ++i)
+            if (!l->exposure.value(i).isEmpty())
+                return bad("occupied");
+        d.exposeDrawing(l->uid, d.currentFrame() + 1, n - 1, d.currentDrawing()->name);
         return ok();
     }
     if (op == "art" && a.size() == 2 && valid && n >= 0 && n < kArtLayerCount) {

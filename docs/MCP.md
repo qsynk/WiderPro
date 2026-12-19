@@ -189,3 +189,30 @@ Uncertain steps remain unlabeled. Linked file fields are removed and text
 is filtered for paths and local account or machine names. Always review
 pictures, handwritten content and free text for identifying details before
 sharing. The application does not train a model.
+
+## Poses and motion
+
+Use `F x y x y x y ...` for a filled polygon and `O x1 y1 x2 y2` for a
+filled ellipse given opposite corners. Both use the current ink and require
+vector art. As in the desktop editor, fills are behind strokes. Define one
+pose per call using `def NAME` on the first line followed by styles and paths.
+Definitions can have up to 512 paths. The connection keeps up to 128 named
+poses. Save the source scripts on the client for reuse across connections.
+
+```
+def blink
+col #132140
+sz 5
+P 15 10 27 13 40 10
+```
+
+Use `use blink 100 300 80` for an instance translated by (100,300) at 80%
+scale about the grid origin. Omit scale for 100%. Combine multiple instances
+in a drawing. `cycle walk1,walk2,walk3 24 100 200 2 0` draws 24 independent
+cels, shifting each two grid units to the right. `tween a b 24 100 200 2 0`
+eases positions, widths and pressures between matching poses including both
+endpoints. Poses must match grid, ink, path kinds and point counts. Frame
+and batch limits still apply. Define new poses to change facial expressions,
+secondary motion or costume details. Use `hold 720` on a background to extend
+the current drawing through empty cells up to frame 720. Use `key` for layer
+motion and `cam` for camera channels. Repeated pose instances receive fresh IDs.

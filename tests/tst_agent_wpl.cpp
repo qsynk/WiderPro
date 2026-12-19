@@ -4,8 +4,8 @@
 #include "tools/drawing/PencilTool.h"
 
 #include <QElapsedTimer>
-#include <QTest>
 #include <QSet>
+#include <QTest>
 
 using namespace wp;
 
@@ -73,8 +73,9 @@ private slots:
     {
         Document doc;
         const auto count = doc.undoStack()->count();
-        for (const auto &line : { "fr 0", "S 1 2 10", "P 1", "C 1 2 3", "> 999 0",
-                 "* 721 1 0", "sz nan", "run file.quit", "grid 500", "@ 0 0 3 1 0", "ly+ x", "s 0 0 9 -1 1 2" }) {
+        for (const auto &line :
+            { "fr 0", "S 1 2 10", "P 1", "C 1 2 3", "> 999 0", "* 721 1 0", "sz nan",
+                "run file.quit", "grid 500", "@ 0 0 3 1 0", "ly+ x", "s 0 0 9 -1 1 2" }) {
             auto result = agent::draw(doc, QString("ly+ safe\nP 10 20 30 40\n%1").arg(line));
             QVERIFY2(result.error && result.text.startsWith("E3 "), line);
         }
@@ -103,13 +104,51 @@ private slots:
         Document a, b;
         const QString start = "ly+ Body\nP 50 100 200 300 350 500\nP 20 40 60 80\n";
         QVERIFY(!agent::draw(a, start + "T 3 0 y y2,5 : 20 -30 10 20").error);
-        QVERIFY(!agent::draw(b, start + "+\nP 53 120 203 290 353 520\nP 23 60 63 70"
-            "\n+\nP 56 130 206 320 356 530\nP 26 70 66 100").error);
+        QVERIFY(!agent::draw(b,
+            start
+                + "+\nP 53 120 203 290 353 520\nP 23 60 63 70"
+                  "\n+\nP 56 130 206 320 356 530\nP 26 70 66 100")
+                .error);
         for (int i = 0; i < 3; ++i)
             QCOMPARE(Renderer::renderFrame(a.scene(), i), Renderer::renderFrame(b.scene(), i));
         for (const auto *bad : { "T 0 0 y2,2 : 10", "T 0 0 y6 : 20", "T 0 0 x y : 5", "T" })
             QVERIFY(agent::draw(a, start + bad).error);
         QCOMPARE(a.undoStack()->count(), 1);
+    }
+
+    void poses()
+    {
+        Document doc;
+        doc.setSceneSettings(400, 200, 24, 720, Qt::white);
+        doc.undoStack()->clear();
+        QMap<QString, QString> library;
+        auto run = [&](QString text) { return agent::draw(doc, text, nullptr, &library); };
+        QVERIFY(
+            !run("def a\ncol #cc140a\nF 0 0 80 0 80 80 0 80\nO 0 50 20 70\nP 10 10 30 20").error);
+        QVERIFY(
+            !run("def b\ncol #cc140a\nF 0 0 80 0 80 80 0 80\nO 0 50 20 70\nP 10 10 70 50").error);
+        QVERIFY(run("def c\nuse a 0 0").error);
+        QVERIFY(run("ly+ Test\ncycle a,b 720 0 0 2 0").error);
+        QCOMPARE(doc.undoStack()->count(), 0);
+        auto r = run("ly+ Test\ntween a b 3 100 100 10 0");
+        QVERIFY2(!r.error, qPrintable(r.text));
+        auto *layer = doc.currentLayer();
+        QSet<Uid> ids;
+        for (int i = 0; i < 3; ++i) {
+            const auto &art = layer->drawingAt(i)->layer(ArtLayer::Line);
+            QCOMPARE(art.fills.size(), 2);
+            QCOMPARE(art.strokes.size(), 1);
+            ids.insert(art.fills[0].uid);
+            QCOMPARE(Renderer::renderFrame(doc.scene(), i).pixelColor(60, 25), QColor("#cc140a"));
+        }
+        QCOMPARE(ids.size(), 3);
+        QVERIFY(!run("fr 4\nuse b 50 60 200\nuse a 300 100").error);
+        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).fills.size(), 4);
+        QVERIFY(!run("fr 5\ncycle a,b 716 0 0 1 0").error);
+        QCOMPARE(doc.currentFrame(), 719);
+        QCOMPARE(doc.undoStack()->count(), 3);
+        doc.undoStack()->undo();
+        QVERIFY(!doc.currentDrawing());
     }
 
     void thirtySeconds()
