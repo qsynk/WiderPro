@@ -1,6 +1,19 @@
 #include "agent/HttpServer.h"
 #include "agent/Mcp.h"
 #include "core/Document.h"
+#include "app/CommandRegistry.h"
+#include "app/Preferences.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMainWindow>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QTemporaryDir>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -78,6 +91,9 @@ struct Fixture {
             if (line.startsWith("Content-Length: "))
                 length = line.mid(16).trimmed().toInt();
         }
+        // HTTP 204 forbids both the Content-Length header and a body.
+        if (result.code == 204)
+            return length == -1 && result.body.isEmpty() ? result : Response {};
         if (length != result.body.size())
             return { };
         return result;
@@ -87,7 +103,86 @@ struct Fixture {
 
 class TestHttp : public QObject {
     Q_OBJECT
+    QTemporaryDir settingsDir;
 private slots:
+    void initTestCase()
+    {
+        QVERIFY(settingsDir.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+    }
+
+    void desktopSettings()
+    {
+        QTcpServer occupied;
+        occupied.setProxy(QNetworkProxy::NoProxy);
+        QVERIFY(occupied.listen(QHostAddress::LocalHost, 0));
+        Document doc;
+        QMainWindow window;
+        AppContext ctx { &doc };
+        ctx.window = &window;
+        auto open = [&] {
+            for (const auto &cmd : CommandRegistry::commands())
+                if (cmd.id == "window.mcp")
+                    cmd.run(ctx);
+            return window.findChild<QDialog *>("mcpSettings");
+        };
+        auto *dialog = open();
+        QVERIFY(dialog);
+        auto *tabs = dialog->findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        tabs->setCurrentIndex(1);
+        auto *toggle = dialog->findChild<QPushButton *>("httpToggle");
+        auto *port = dialog->findChild<QSpinBox *>("httpPort");
+        auto *url = dialog->findChild<QLineEdit *>("httpUrl");
+        auto *status = dialog->findChild<QLabel *>("httpStatus");
+        auto *copyUrl = dialog->findChild<QPushButton *>("httpCopyUrl");
+        auto *copyToken = dialog->findChild<QPushButton *>("httpCopyToken");
+        auto *copyJson = dialog->findChild<QPushButton *>("httpCopyJson");
+        QVERIFY(toggle && port && url && status && copyUrl && copyToken && copyJson);
+        QVERIFY(!agent::http::status(&doc).running);
+        QVERIFY(!copyUrl->isEnabled() && !copyToken->isEnabled() && !copyJson->isEnabled());
+        port->setValue(occupied.serverPort());
+        toggle->click();
+        const auto info = agent::http::status(&doc);
+        QVERIFY(info.running && info.usedFallback);
+        QCOMPARE(url->text(), info.url);
+        QVERIFY(status->text().contains(QString::number(occupied.serverPort())));
+        QVERIFY(!port->isEnabled());
+        QCOMPARE(Preferences::instance()->value("mcp/httpPort").toInt(), int(occupied.serverPort()));
+        auto *clipboard = QApplication::clipboard();
+        copyUrl->click();
+        QCOMPARE(clipboard->text(), info.url);
+        copyToken->click();
+        const auto token = agent::http::bearerToken(&doc);
+        QVERIFY(!token.isEmpty() && clipboard->text() == token);
+        copyJson->click();
+        QVERIFY(QJsonDocument::fromJson(clipboard->text().toUtf8()).object()
+            == agent::http::clientConfiguration(&doc));
+        clipboard->clear();
+        dialog->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(agent::http::status(&doc).running);
+        dialog = open();
+        QVERIFY(dialog);
+        QCOMPARE(dialog->findChild<QTabWidget *>()->currentIndex(), 1);
+        toggle = dialog->findChild<QPushButton *>("httpToggle");
+        port = dialog->findChild<QSpinBox *>("httpPort");
+        url = dialog->findChild<QLineEdit *>("httpUrl");
+        auto *stop = window.findChild<QPushButton *>("httpStop");
+        QVERIFY(stop && toggle && port && url);
+        stop->click();
+        toggle->click(); // Stale Stop click before the next UI refresh.
+        QVERIFY(!agent::http::status(&doc).running);
+        QVERIFY(url->text().isEmpty() && port->isEnabled());
+        port->setValue(0);
+        toggle->click();
+        QVERIFY(agent::http::status(&doc).running);
+        QVERIFY(token != agent::http::bearerToken(&doc));
+        doc.resetScene(std::make_unique<Scene>());
+        QTRY_VERIFY(url->text().isEmpty());
+        QVERIFY(!agent::http::status(&doc).running);
+    }
+
     void lifecycle()
     {
         Fixture f;

@@ -120,6 +120,15 @@ jobs:
           WP_REQUIRE_CAMERA: "1"
         run: ctest --test-dir build -C Release --output-on-failure
 
+      - name: Verify the HTTP transport with the Python MCP client
+        if: matrix.id == 'linux-x64'
+        timeout-minutes: 5
+        run: |
+          python -m venv "$RUNNER_TEMP/mcp-client"
+          export WP_MCP_HTTP_PYTHON="$RUNNER_TEMP/mcp-client/bin/python"
+          "$WP_MCP_HTTP_PYTHON" -m pip install --only-binary=:all: mcp==1.29.0
+          ctest --test-dir build -R '^tst_agent_http$' --output-on-failure
+
       - name: Check live MCP drawing and stdio adapter
         if: matrix.id == 'linux-x64'
         timeout-minutes: 5

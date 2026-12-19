@@ -11,6 +11,8 @@
 #include <QMainWindow>
 #include <QNetworkProxy>
 #include <QPointer>
+#include <QPushButton>
+#include <QStatusBar>
 #include <QRandomGenerator>
 #include <QSet>
 #include <QTcpServer>
@@ -96,7 +98,9 @@ namespace {
             headers += "Mcp-Session-Id: " + session + "\r\n";
         if (!body.isEmpty())
             headers += "Content-Type: application/json\r\n";
-        headers += "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n";
+        if (!status.startsWith("204"))
+            headers += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
+        headers += "\r\n";
         socket->write(headers);
         if (!body.isEmpty())
             socket->write(body);
@@ -144,6 +148,13 @@ namespace {
             info.url = QString::fromLatin1("http://" + authority + "/mcp");
             info.running = true;
             current = info;
+            if (context.window) {
+                indicator = new QPushButton(QObject::tr("MCP HTTP %1 · Stop").arg(info.port),
+                    context.window);
+                indicator->setObjectName("httpStop");
+                context.window->statusBar()->addPermanentWidget(indicator);
+                connect(indicator, &QPushButton::clicked, this, &Server::shutdown);
+            }
             return info;
         }
 
@@ -152,6 +163,10 @@ namespace {
             if (!current.running)
                 return;
             current = { };
+            if (indicator) {
+                indicator->hide();
+                indicator->deleteLater();
+            }
             close();
             token.clear();
             authHash.clear();
@@ -319,6 +334,7 @@ namespace {
         }
 
         AppContext context;
+        QPointer<QPushButton> indicator;
         QByteArray authHash, authority;
         QSet<QTcpSocket *> sockets;
         QHash<QByteArray, std::shared_ptr<Client>> clients;

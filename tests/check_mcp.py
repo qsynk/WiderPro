@@ -1,6 +1,6 @@
 """Exercise the actual GUI and stdio adapter, with disposable settings and no user files.
 
-python tests/check_mcp.py build/src/WiderPro build/widerpro-mcp [output-directory]
+python tests/check_mcp.py build/src/WiderPro build/src/widerpro-mcp [output-directory]
 """
 import base64
 import hashlib
