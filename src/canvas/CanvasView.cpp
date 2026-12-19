@@ -902,7 +902,8 @@ void CanvasView::paintEvent(QPaintEvent *)
     if (!preview && m_dirty && !m_dirtyCurrent && frameCacheFlag()) {
         const qreal dpr = devicePixelRatioF();
         auto it = m_frames.constFind(m_doc->currentFrame());
-        if (it == m_frames.cend() && !m_frameOrder.isEmpty()
+        static const bool reuseHolds = !qEnvironmentVariableIntValue("WIDERPRO_NO_HOLD_REUSE");
+        if (reuseHolds && it == m_frames.cend() && !m_frameOrder.isEmpty()
             && sameExposure(*m_doc, m_runCache, m_frameOrder.last()))
             it = m_frames.constFind(m_frameOrder.last());
         if (it != m_frames.cend() && it->devicePixelRatio() == dpr

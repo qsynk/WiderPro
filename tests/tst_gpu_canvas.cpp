@@ -38,26 +38,36 @@ private slots:
         canvas->setZoom(1);
         QTRY_COMPARE(host->stats().active, o.api);
         auto check = [&]() {
-            QTest::qWait(200);
-            auto actual = host->screen()
-                              ->grabWindow(host->winId())
-                              .toImage()
-                              .convertToFormat(QImage::Format_RGB32);
+            // Widget paints and scene graph submissions are asynchronous.
+            // Compare only after the screen has caught up with the CPU grab.
+            QCoreApplication::processEvents();
             const auto reference = canvas->grab().toImage().convertToFormat(QImage::Format_RGB32);
-            QCOMPARE(actual.size(), reference.size());
-            int diff = 0;
-            for (int y = 0; y < actual.height(); ++y)
-                for (int i = 0; i < actual.width() * 4; ++i)
-                    diff = std::max(
-                        diff, std::abs(actual.constScanLine(y)[i] - reference.constScanLine(y)[i]));
-            qInfo() << gpu::diagnostic() << "max delta" << diff;
-            QVERIFY(diff <= 2);
+            auto difference = [&]() {
+                auto actual = host->screen()
+                                  ->grabWindow(host->winId())
+                                  .toImage()
+                                  .convertToFormat(QImage::Format_RGB32);
+                if (actual.size() != reference.size())
+                    return 256;
+                int diff = 0;
+                for (int y = 0; y < actual.height(); ++y)
+                    for (int i = 0; i < actual.width() * 4; ++i)
+                        diff = std::max(diff,
+                            std::abs(actual.constScanLine(y)[i] - reference.constScanLine(y)[i]));
+                return diff;
+            };
+            QTRY_VERIFY_WITH_TIMEOUT(difference() <= 2, 2000);
+            qInfo() << gpu::diagnostic() << "max delta" << difference();
+            QVERIFY(difference() <= 2);
         };
+        // Wait for the 150 ms deferred zoom refinement before measuring pan.
+        QTest::qWait(200);
         check();
         const auto before = host->stats().uploads;
         canvas->panBy({ 18, 12 });
         QTRY_VERIFY(host->stats().hits > 0);
         QCOMPARE(host->stats().uploads, before);
+        QTest::qWait(200);
         check();
         doc.setCurrentFrame(1);
         check();
