@@ -118,3 +118,11 @@ if(WIDERPRO_DEPLOY AND (WIN32 OR APPLE))
         include(InstallRequiredSystemLibraries)
     endif()
 endif()
+
+# The Metal device list is a native Objective-C++ API.
+if(APPLE)
+    enable_language(OBJCXX)
+    set_property(TARGET widerpro_core PROPERTY OBJCXX_STANDARD 20)
+    target_sources(widerpro_core PRIVATE render/gpu/MetalProbe.mm)
+    target_link_libraries(widerpro_core PRIVATE "-framework Metal" "-framework Foundation")
+endif()
