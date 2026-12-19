@@ -60,6 +60,22 @@ endif()
 qt_add_executable(WiderPro app/main.cpp ${platform_sources})
 target_link_libraries(WiderPro PRIVATE widerpro_core)
 
+if(WIDERPRO_CAMERA AND TARGET Qt6::Multimedia)
+    target_link_libraries(widerpro_core PRIVATE Qt6::Multimedia)
+    if(APPLE)
+        # Set the plist in the executable's directory before Qt finalizes
+        # the target and selects static Darwin permission plugins.
+        # macOS terminates a bundle that requests camera access without a purpose string.
+        file(READ "${CMAKE_ROOT}/Modules/MacOSXBundleInfo.plist.in" camera_plist)
+        string(REPLACE "</dict>" "<key>NSCameraUsageDescription</key>
+    <string>Preview and capture webcam frames into animation cells.</string>
+</dict>" camera_plist "${camera_plist}")
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/CameraInfo.plist.in" "${camera_plist}")
+        set_property(TARGET WiderPro PROPERTY MACOSX_BUNDLE_INFO_PLIST
+            "${CMAKE_CURRENT_BINARY_DIR}/CameraInfo.plist.in")
+    endif()
+endif()
+
 set_target_properties(WiderPro PROPERTIES
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE

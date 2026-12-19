@@ -1,3 +1,4 @@
+#include "app/CommandRegistry.h"
 #include "core/Document.h"
 #include "io/camera/CameraCapture.h"
 
@@ -6,6 +7,7 @@
 #include <QPushButton>
 #include <QTest>
 
+#include <algorithm>
 #include <utility>
 
 using namespace wp;
@@ -65,6 +67,18 @@ QPushButton *shutter(CameraCapture &dialog)
 class CameraCaptureTest : public QObject {
     Q_OBJECT
 private slots:
+    void backendRegistration()
+    {
+        // Release packages must include the real command. Unit tests below
+        // exercise the dialog with a simulated device even in camera-free builds.
+        if (qEnvironmentVariableIsSet("WP_REQUIRE_CAMERA")) {
+            const auto commands = CommandRegistry::commands();
+            QVERIFY(std::any_of(commands.cbegin(), commands.cend(), [](const CommandInfo &c) {
+                return c.id == QStringLiteral("timesheet.cameraCapture");
+            }));
+        }
+    }
+
     void noDeviceOrPermission()
     {
         Document doc;
