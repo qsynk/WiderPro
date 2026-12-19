@@ -3,6 +3,7 @@
 #include "io/export/ExportWriters.h"
 #include "io/export/VideoEncoding.h"
 #include "render/brush/RasterBrushStroke.h"
+#include "render/filters/BitmapFilters.h"
 #include "render/gpu/Presentation.h"
 
 #include <QCryptographicHash>
@@ -165,6 +166,60 @@ private slots:
                     << "resident bytes and max delta" << host->stats().resident << worst;
             QVERIFY(worst <= 1);
         }
+    }
+    void filtersAndMask()
+    {
+        if (!full)
+            return;
+        QImage img(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < img.height(); ++y) {
+            auto *row = reinterpret_cast<QRgb *>(img.scanLine(y));
+            for (int x = 0; x < img.width(); ++x)
+                row[x] = qPremultiply(qRgba(x % 256, y % 256, (x + y) % 256, (x ^ y) % 256));
+        }
+        using E = LayerEffect::Type;
+        QElapsedTimer timer;
+        for (auto [type, name] : { std::pair { E::Blur, "blur" },
+                 std::pair { E::MotionBlur, "motion" }, std::pair { E::ColorAdjust, "colour" },
+                 std::pair { E::Glow, "glow" }, std::pair { E::GradientMap, "gradient" } }) {
+            auto result = img;
+            LayerEffect e;
+            e.type = type;
+            e.params["brightness"] = 12;
+            e.params["angle"] = 23;
+            e.params["radius"] = 12;
+            timer.start();
+            Renderer::applyEffect(result, e, 1);
+            const auto cost = ms(timer);
+            QVERIFY(!result.isNull());
+            qInfo() << "1080p ms" << name << cost << hash(result);
+        }
+        using K = filters::Kind;
+        for (auto [kind, name] : { std::pair { K::Sharpen, "sharpen" },
+                 std::pair { K::Unsharp, "unsharp" }, std::pair { K::Wave, "wave" } }) {
+            filters::Settings options;
+            options.kind = kind;
+            timer.start();
+            auto output = filters::process(img, options);
+            const auto cost = ms(timer);
+            QVERIFY2(!output.pixels.isNull(), qPrintable(output.error));
+            qInfo() << "1080p ms" << name << cost << hash(output.pixels);
+        }
+        Document doc;
+        doc.setSceneSettings(1920, 1080, 24, 2, Qt::white);
+        auto &bitmap = doc.editableDrawing()->layer(ArtLayer::Line).bitmap;
+        bitmap.origin = { -960, -540 };
+        bitmap.image = img;
+        LayerEffect effect;
+        effect.type = E::Blur;
+        effect.mask.emplace();
+        effect.mask->art.bitmap = bitmap;
+        doc.currentLayer()->effects.push_back(effect);
+        timer.start();
+        auto result = Renderer::renderFrame(doc.scene(), 0, 1, true);
+        const auto cost = ms(timer);
+        QVERIFY(!result.isNull());
+        qInfo() << "1080p ms masked composite" << cost << hash(result);
     }
     void encode()
     {
