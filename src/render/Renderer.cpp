@@ -1336,10 +1336,11 @@ void Renderer::drawOnionSkins(
         return;
 
     // Drawings in order of first appearance: gives each one a stable key colour.
-    QStringList uniqueOrder;
-    for (const QString &n : layer.exposure)
-        if (!n.isEmpty() && !uniqueOrder.contains(n))
-            uniqueOrder.push_back(n);
+    QHash<QString, int> uniqueOrder;
+    if (s.mode == OnionSkinSettings::Mode::KeyColours)
+        for (const QString &n : layer.exposure)
+            if (!n.isEmpty() && !uniqueOrder.contains(n))
+                uniqueOrder.insert(n, int(uniqueOrder.size()));
 
     const QTransform stage = p.transform();
     // Farthest first so nearer skins draw on top.
@@ -1353,7 +1354,7 @@ void Renderer::drawOnionSkins(
         style.opacity = skin.opacity;
         if (s.mode == OnionSkinSettings::Mode::KeyColours)
             style.tint = OnionSkinSettings::keyColour(
-                int(uniqueOrder.indexOf(layer.exposure.value(source))));
+                uniqueOrder.value(layer.exposure.value(source), -1));
         else if (s.mode != OnionSkinSettings::Mode::Original)
             style.tint = skin.before ? s.previousColor : s.nextColor;
         style.outlineOnly = s.mode == OnionSkinSettings::Mode::Outline;

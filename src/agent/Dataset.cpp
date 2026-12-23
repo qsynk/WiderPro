@@ -131,7 +131,7 @@ bool exportDataset(const Store &store, const QString &folder, const QString &les
         checks[name] = sha(bytes);
         return true;
     };
-    Replay replay;
+    Replay replay([&store](const QByteArray &id) { return store.picture(id); });
     QByteArray pen, log, notes;
     QJsonArray labels;
     qint64 total = 0;
@@ -162,12 +162,13 @@ bool exportDataset(const Store &store, const QString &folder, const QString &les
                 return false;
         }
         if (!step.pen.isEmpty() || step.checkpoint) {
+            // In a fast scripted batch only some strokes have a picture.
             auto image = store.snapshot(n);
-            if (image.isEmpty())
+            if (image.isEmpty() && (step.checkpoint || store.hasSnapshot(n)))
                 return false;
             auto file = (step.checkpoint ? "full/" : "snaps/") + num
                 + (image.startsWith("RIFF") ? ".webp" : ".png");
-            if (!put(file, image))
+            if (!image.isEmpty() && !put(file, image))
                 return false;
         }
         QString text = clean(step.action);
@@ -199,7 +200,7 @@ QImage replayImage(const Replay &state, const Step &step, bool cursor)
 {
     if (state.number() != step.number)
         return { };
-    auto scene = io::sceneFromJson(QJsonDocument::fromJson(state.project()).object());
+    auto scene = state.scene(step.frame);
     if (!scene || step.frame < 0 || step.frame >= scene->frameCount)
         return { };
     auto image = Renderer::renderFrame(*scene, step.frame);
@@ -240,7 +241,7 @@ bool exportReplay(const Store &store, const QString &path, int mode)
     if (!tmp.isValid())
         return false;
     auto output = tmp.filePath("video.mkv");
-    Replay replay;
+    Replay replay([&store](const QByteArray &id) { return store.picture(id); });
     io::FfmpegPipe pipe;
     QSize size;
     for (int i = 1; i <= store.count(); ++i) {

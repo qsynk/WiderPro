@@ -540,7 +540,9 @@ QList<int> Layer::drawingChangeFrames() const
 
 namespace {
 
-std::unique_ptr<Layer> cloneTree(const Layer &src, bool newUids, QHash<Uid, Uid> &uidMap)
+// `onlyFrame`: copy just the drawing each layer shows there (null = all).
+std::unique_ptr<Layer> cloneTree(
+    const Layer &src, bool newUids, QHash<Uid, Uid> &uidMap, const int *onlyFrame = nullptr)
 {
     auto c = std::make_unique<Layer>(src.type, src.name);
     c->uid = newUids ? newUid() : src.uid;
@@ -571,13 +573,17 @@ std::unique_ptr<Layer> cloneTree(const Layer &src, bool newUids, QHash<Uid, Uid>
     c->wrapAround = src.wrapAround;
     c->wrapTileWidth = src.wrapTileWidth;
     c->wrapTileHeight = src.wrapTileHeight;
-    c->drawings = src.drawings;
+    if (!onlyFrame) {
+        c->drawings = src.drawings;
+    } else if (const Drawing *shown = src.drawingAt(src.sourceFrame(*onlyFrame))) {
+        c->drawings.emplace(shown->name, *shown);
+    }
     c->exposure = src.exposure;
     c->subLayers = src.subLayers;
     c->cellNotes = src.cellNotes;
     c->charts = src.charts;
     for (const auto &child : src.children)
-        c->addChild(cloneTree(*child, newUids, uidMap));
+        c->addChild(cloneTree(*child, newUids, uidMap, onlyFrame));
     return c;
 }
 
@@ -605,6 +611,12 @@ std::unique_ptr<Layer> Layer::clone(bool newUids) const
     if (newUids)
         remapMattes(*c, uidMap);
     return c;
+}
+
+std::unique_ptr<Layer> Layer::cloneForFrame(int frame) const
+{
+    QHash<Uid, Uid> uidMap;
+    return cloneTree(*this, false, uidMap, &frame);
 }
 
 const SubLayerDef *Layer::subLayer(Uid id) const

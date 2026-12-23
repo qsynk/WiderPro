@@ -269,6 +269,13 @@ private:
     QUndoStack m_undo;
     QString m_filePath;
     quint64 m_revision = 1;
+    friend class DrawingBatch;
+    struct Batch {
+        Uid layer = 0;
+        QString name;
+        std::optional<Drawing> before;
+    };
+    std::optional<Batch> m_batch;
     quint64 m_editSerial = 0;
     Uid m_changeScope = 0;
     quint64 m_sceneGeneration = 0;
@@ -286,6 +293,21 @@ private:
     OnionSkinSettings m_onion;
     CellSelection m_cells;
     SelectionMask m_selection;
+};
+
+// While it lives, all edits of one drawing become one undo step that is pushed
+// at the end. A script that draws hundreds of strokes into a cel then keeps
+// one before/after pair, not one per stroke. Views still update every stroke.
+class DrawingBatch {
+public:
+    DrawingBatch(Document &doc, Uid layer, const QString &name, const QString &text);
+    ~DrawingBatch();
+    DrawingBatch(const DrawingBatch &) = delete;
+    DrawingBatch &operator=(const DrawingBatch &) = delete;
+
+private:
+    Document &m_doc;
+    QString m_text;
 };
 
 } // namespace wp

@@ -349,6 +349,9 @@ public:
 
     // Deep copy. With newUids every layer gets a new uid (for duplication).
     std::unique_ptr<Layer> clone(bool newUids) const;
+    // Copy with the same uids that holds only the drawings shown at `frame`
+    // (exposures are complete). Cheap however many cels the layer has.
+    std::unique_ptr<Layer> cloneForFrame(int frame) const;
 
     const SubLayerDef *subLayer(Uid uid) const;
     SubLayerDef *subLayer(Uid uid);

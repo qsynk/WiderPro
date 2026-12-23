@@ -66,6 +66,7 @@ std::shared_ptr<Scene> snapshotScene(const Scene &scene);
 // Gives every fill path of the drawing its own data (safe to read on a worker
 // while the GUI thread paints the live scene).
 void detachDrawingPaths(Drawing &d);
+void detachScenePaths(Scene &scene); // All layers of the active timeline
 
 // Strokes of the layers `refer` names as fill boundaries, in the coordinates
 // of a drawing (`stageToLocal`). The editing layer's own strokes are not added.

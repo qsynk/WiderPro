@@ -95,6 +95,13 @@ public:
 
     // A new scene with one drawing layer and the default palette.
     static std::unique_ptr<Scene> createDefault();
+
+    // Complete copy for worker threads: every setting, layer and timeline.
+    // Artwork is shared copy-on-write. Vector fill paths are shared too, so a
+    // thread that renders the copy must detach them first (fillops::detachPaths).
+    std::unique_ptr<Scene> snapshot() const;
+    // The same, holding only the drawings shown at `frame`.
+    std::unique_ptr<Scene> snapshotForFrame(int frame) const;
 };
 
 } // namespace wp

@@ -2,6 +2,7 @@
 #include <QScopedValueRollback>
 
 #include <QBuffer>
+#include <QCache>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -10,7 +11,11 @@
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMutex>
+#include <QRandomGenerator>
 #include <QSaveFile>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentMap>
 
 #include <algorithm>
 #include <cmath>
@@ -101,34 +106,78 @@ namespace {
         return path;
     }
 
-    QString imageToBase64(const QImage &img)
+    // While set, images are written as tokens and collected here.
+    thread_local EmbeddedImages *collectImages = nullptr;
+    // While set, tokens are read back as these decoded images.
+    thread_local const EmbeddedImages *decodedImages = nullptr;
+    // While set, layers are written without their drawings.
+    thread_local bool omitDrawings = false;
+
+    constexpr qint64 kMaxPixels = 64LL * 1024 * 1024; // Same cap as Drawing::ensureCovers
+
+    // Encoded pictures by QImage::cacheKey(), which changes with the pixels.
+    class PngCache {
+    public:
+        PngCache() { m_cache.setMaxCost(384 * 1024); } // KiB
+        QByteArray find(qint64 key)
+        {
+            const QMutexLocker lock(&m_mutex);
+            const QByteArray *hit = m_cache.object(key);
+            return hit ? *hit : QByteArray();
+        }
+        void insert(qint64 key, const QByteArray &png)
+        {
+            const QMutexLocker lock(&m_mutex);
+            m_cache.insert(key, new QByteArray(png), png.size() / 1024 + 1);
+        }
+
+    private:
+        QMutex m_mutex;
+        QCache<qint64, QByteArray> m_cache;
+    };
+    PngCache &pngCache()
     {
-        QByteArray bytes;
-        QBuffer buf(&bytes);
-        // The reader has the same limits. Never publish an unreadable bitmap.
-        if (img.width() > 32767 || img.height() > 32767
-            || qint64(img.width()) * img.height() > 64LL * 1024 * 1024
-            || !buf.open(QIODevice::WriteOnly) || !img.save(&buf, "PNG"))
-            return {};
-        return QString::fromLatin1(bytes.toBase64());
+        static PngCache cache;
+        return cache;
     }
 
-    QImage imageFromBase64(const QString &s)
+    QJsonValue imageToBase64(const QImage &img)
+    {
+        if (collectImages) {
+            collectImages->images.append(img);
+            return QLatin1StringView(collectImages->token(collectImages->images.size() - 1));
+        }
+        return QLatin1StringView(encodedPng(img).toBase64());
+    }
+
+    QImage decodePng(const QByteArray &png)
     {
         QImage img;
-        QByteArray data = QByteArray::fromBase64(s.toLatin1());
+        QByteArray data = png;
         QBuffer buf(&data);
         buf.open(QIODevice::ReadOnly);
         QImageReader reader(&buf, "PNG");
         // Cap the dimensions before decoding: a tiny PNG can claim 2^31 x 2^31 pixels.
         const QSize sz = reader.size();
-        constexpr qint64 kMaxPixels = 64LL * 1024 * 1024; // Same cap as Drawing::ensureCovers
         if (sz.isValid() && sz.width() <= 32767 && sz.height() <= 32767
             && qint64(sz.width()) * sz.height() <= kMaxPixels)
             reader.read(&img);
-        if (!img.isNull())
+        if (!img.isNull()) {
             img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+            pngCache().insert(img.cacheKey(), png);
+        }
         return img;
+    }
+
+    QImage imageFromBase64(const QString &s)
+    {
+        if (decodedImages) {
+            const QByteArray prefix = decodedImages->token(-1);
+            if (s.startsWith(QLatin1StringView(prefix)))
+                return decodedImages->images.value(
+                    QStringView(s).mid(prefix.size()).chopped(1).toLongLong());
+        }
+        return decodePng(QByteArray::fromBase64(s.toLatin1()));
     }
 
     QJsonObject strokeToJson(const VectorStroke &s)
@@ -398,6 +447,67 @@ namespace {
 
 } // namespace
 
+EmbeddedImages::EmbeddedImages()
+    : nonce(QByteArray::number(QRandomGenerator::system()->generate64(), 36))
+{
+}
+
+QByteArray EmbeddedImages::token(qsizetype i) const
+{
+    const QByteArray prefix = "@wpimg-" + nonce + ':';
+    return i < 0 ? prefix : prefix + QByteArray::number(i) + '@';
+}
+
+QByteArray encodedPng(const QImage &img)
+{
+    // The reader has the same limits. Never publish an unreadable bitmap.
+    if (img.isNull() || img.width() > 32767 || img.height() > 32767
+        || qint64(img.width()) * img.height() > kMaxPixels)
+        return {};
+    QByteArray png = pngCache().find(img.cacheKey());
+    if (!png.isEmpty())
+        return png;
+    QBuffer buf(&png);
+    // Quality 80 is a light compression level: several times faster than the
+    // default for files a few percent larger.
+    if (!buf.open(QIODevice::WriteOnly) || !img.save(&buf, "PNG", 80))
+        return {};
+    pngCache().insert(img.cacheKey(), png);
+    return png;
+}
+
+QImage decodedPng(const QByteArray &png)
+{
+    return decodePng(png);
+}
+
+std::unique_ptr<Scene> sceneFromSkeleton(const QByteArray &text, const EmbeddedImages &images)
+{
+    const QScopedValueRollback<const EmbeddedImages *> decode(decodedImages, &images);
+    return sceneFromJson(QJsonDocument::fromJson(text).object());
+}
+
+Drawing drawingFromFragment(const QByteArray &text, const EmbeddedImages &images)
+{
+    const QScopedValueRollback<const EmbeddedImages *> decode(decodedImages, &images);
+    return drawingFromJson(QJsonDocument::fromJson(text).object());
+}
+
+QByteArray sceneSkeleton(const Scene &scene, EmbeddedImages *images)
+{
+    const QScopedValueRollback<bool> precision(exactCoordinates, true);
+    const QScopedValueRollback<bool> omit(omitDrawings, true);
+    const QScopedValueRollback<EmbeddedImages *> collect(collectImages, images);
+    return QJsonDocument(sceneToJson(scene)).toJson(QJsonDocument::Compact);
+}
+
+QByteArray drawingFragment(const Drawing &drawing, EmbeddedImages *images)
+{
+    const QScopedValueRollback<bool> precision(exactCoordinates, true);
+    const QScopedValueRollback<EmbeddedImages *> collect(collectImages, images);
+    return QJsonDocument(drawingToJson(drawing)).toJson(QJsonDocument::Compact);
+}
+
 QString idToString(quint64 id)
 {
     return QString::number(id, 16);
@@ -555,8 +665,9 @@ QJsonObject layerToJson(const Layer &l)
             modes.append(int(m));
         o["artMode"] = modes;
         QJsonArray drawings;
-        for (const auto &kv : l.drawings)
-            drawings.append(drawingToJson(kv.second));
+        if (!omitDrawings)
+            for (const auto &kv : l.drawings)
+                drawings.append(drawingToJson(kv.second));
         o["drawings"] = drawings;
         o["exposure"] = exposureToJson(l.exposure);
         if (!l.subLayers.isEmpty()) {
@@ -1115,36 +1226,185 @@ static void mapSources(QJsonObject &scene, const QDir &dir, bool saving)
     }
 }
 
-bool saveScene(const Scene &scene, const QString &path, QString *error)
+// Worker threads for image coding: leaves a core for the UI.
+static QThreadPool *codecPool()
 {
-    auto project = sceneToJson(scene);
-    auto data = project.value("scene").toObject();
-    mapSources(data, QFileInfo(path).absoluteDir(), true);
-    project["scene"] = data;
-    project["sha256"] = digest(project);
-    return writeJson(project, path, error);
+    static QThreadPool *pool = [] {
+        auto *p = new QThreadPool; // Never destroyed: safe during exit
+        p->setMaxThreadCount(std::max(1, QThread::idealThreadCount() - 1));
+        return p;
+    }();
+    return pool;
 }
 
-std::unique_ptr<Scene> loadScene(const QString &path, QString *error)
+bool saveScene(const Scene &scene, const QString &path, QString *error, const Progress &progress)
 {
-    QJsonObject obj;
-    if (!readJson(path, &obj, error))
+    // Build the project text once with small tokens for the pictures, then
+    // stream it to the file with each picture put in place, hashing on the
+    // way. The result is exactly QJsonDocument's compact form.
+    EmbeddedImages art;
+    QByteArray text;
+    {
+        const QScopedValueRollback<EmbeddedImages *> collect(collectImages, &art);
+        auto project = sceneToJson(scene);
+        auto data = project.value("scene").toObject();
+        mapSources(data, QFileInfo(path).absoluteDir(), true);
+        project["scene"] = data;
+        text = QJsonDocument(project).toJson(QJsonDocument::Compact);
+    }
+    const auto fail = [&](const QString &message) {
+        setError(error, message);
+        return false;
+    };
+    if (text.isEmpty())
+        return fail(tr("Could not write the complete file. Check available disk space."));
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return fail(file.errorString());
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    bool written = true;
+    const auto put = [&](QByteArrayView bytes) {
+        hash.addData(bytes);
+        written = written && file.write(bytes.data(), bytes.size()) == bytes.size();
+    };
+    // JSON members are sorted, so the pictures appear in another order than
+    // they were collected in. Find each token in the text.
+    struct Slot {
+        qsizetype pos, size, image;
+    };
+    QList<Slot> places;
+    const QByteArray prefix = art.token(-1);
+    for (qsizetype pos = text.indexOf(prefix); pos >= 0;) {
+        const qsizetype digits = pos + prefix.size();
+        const qsizetype end = text.indexOf('@', digits);
+        places.append({ pos, end + 1 - pos, text.mid(digits, end - digits).toLongLong() });
+        pos = text.indexOf(prefix, end);
+    }
+    const qsizetype window = 4 * codecPool()->maxThreadCount();
+    qsizetype at = 0;
+    for (qsizetype i = 0; i < places.size(); i += window) {
+        if (progress && !progress(double(i) / double(places.size())))
+            return fail(tr("Cancelled."));
+        const auto batch = places.mid(i, window);
+        const auto encoded = QtConcurrent::blockingMapped<QList<QByteArray>>(codecPool(), batch,
+            [&art](const Slot &slot) { return encodedPng(art.images.at(slot.image)).toBase64(); });
+        for (qsizetype k = 0; k < batch.size(); ++k) {
+            if (encoded.at(k).isEmpty())
+                return fail(tr("An embedded image is too large or could not be encoded. The file "
+                               "was left unchanged."));
+            put(QByteArrayView(text).sliced(at, batch[k].pos - at));
+            put(encoded.at(k));
+            at = batch[k].pos + batch[k].size;
+        }
+    }
+    // The checksum covers the project without the checksum itself.
+    put(QByteArrayView(text).sliced(at, text.size() - 1 - at));
+    hash.addData("}");
+    const QByteArray tail = ",\"sha256\":\"" + hash.result().toHex() + "\"}";
+    written = written && file.write(tail) == tail.size();
+    if (!written) {
+        file.cancelWriting();
+        return fail(tr("Could not write the complete file. Check available disk space."));
+    }
+    if (!file.commit())
+        return fail(file.errorString());
+    if (progress)
+        progress(1.0);
+    return true;
+}
+
+// Finds the checksum member near the end of a project file and compares it
+// with the bytes around it. Files this app wrote pass without parsing.
+static bool rawChecksumMatches(const QByteArray &bytes)
+{
+    constexpr int kMember = 10 + 64 + 2; // "sha256":"<64 hex>" with its comma
+    const qsizetype key = bytes.lastIndexOf(",\"sha256\":\"");
+    if (key < 0 || key + kMember > bytes.size() || bytes.at(key + 11 + 64) != '"')
+        return false;
+    const QByteArray saved = bytes.mid(key + 11, 64);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(QByteArrayView(bytes).first(key));
+    hash.addData(QByteArrayView(bytes).sliced(key + 11 + 65));
+    return hash.result().toHex() == saved;
+}
+
+std::unique_ptr<Scene> loadScene(const QString &path, QString *error, const Progress &progress)
+{
+    const auto fail = [&](const QString &message) -> std::unique_ptr<Scene> {
+        setError(error, message);
         return nullptr;
+    };
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return fail(file.errorString());
+    QByteArray bytes = file.readAll();
+    file.close();
+    const bool verified = rawChecksumMatches(bytes);
+
+    // Lift the pictures out of the text before parsing: they are nearly all
+    // of a painted project, and this way they decode in parallel. A quote
+    // inside a JSON string is always escaped, so the pattern only matches a
+    // real member.
+    EmbeddedImages art;
+    QList<QByteArrayView> pictures;
+    QByteArray text;
+    {
+        const QByteArray pattern = "\"png\":\"iVBORw0KGgo";
+        constexpr qsizetype kMemberStart = 7; // "png":"
+        qsizetype at = 0;
+        for (;;) {
+            const qsizetype hit = bytes.indexOf(pattern, at);
+            const qsizetype start = hit + kMemberStart;
+            const qsizetype end = hit < 0 ? -1 : bytes.indexOf('"', start);
+            if (end < 0)
+                break;
+            text.append(QByteArrayView(bytes).sliced(at, start - at));
+            text.append(art.token(pictures.size()));
+            pictures.append(QByteArrayView(bytes).sliced(start, end - start));
+            at = end;
+        }
+        text.append(QByteArrayView(bytes).sliced(at));
+    }
+    QJsonParseError parse;
+    QJsonObject obj = QJsonDocument::fromJson(text, &parse).object();
+    if (parse.error != QJsonParseError::NoError)
+        return fail(tr("The file is damaged: %1").arg(parse.errorString()));
+    text.clear();
     if (obj.contains("sha256")) {
         const QString saved = obj.take("sha256").toString();
-        if (saved != digest(obj)) {
-            setError(error, tr("Project integrity check failed. Try a backup or an earlier numbered save."));
-            return nullptr;
+        if (!verified) {
+            // Not our exact bytes (reformatted by another program, perhaps):
+            // compare the canonical form before calling it damaged.
+            auto whole = QJsonDocument::fromJson(bytes).object();
+            whole.remove("sha256");
+            if (saved != digest(whole))
+                return fail(tr("Project integrity check failed. Try a backup or an earlier "
+                               "numbered save."));
         }
     }
     auto data = obj.value("scene").toObject();
-    if (!data.value("layers").isArray()) {
-        setError(error, tr("The project is missing its layer list."));
-        return nullptr;
+    if (!data.value("layers").isArray())
+        return fail(tr("The project is missing its layer list."));
+
+    const qsizetype window = 8 * codecPool()->maxThreadCount();
+    for (qsizetype i = 0; i < pictures.size(); i += window) {
+        if (progress && !progress(double(i) / double(pictures.size())))
+            return fail(tr("Cancelled."));
+        art.images += QtConcurrent::blockingMapped<QList<QImage>>(codecPool(),
+            pictures.mid(i, window), [](QByteArrayView base64) {
+                return decodePng(QByteArray::fromBase64(
+                    QByteArray::fromRawData(base64.data(), base64.size())));
+            });
     }
+    pictures.clear();
+    bytes = {};
     mapSources(data, QFileInfo(path).absoluteDir(), false);
     obj["scene"] = data;
-    return sceneFromJson(obj, error);
+    const QScopedValueRollback<const EmbeddedImages *> decode(decodedImages, &art);
+    auto scene = sceneFromJson(obj, error);
+    if (progress)
+        progress(1.0);
+    return scene;
 }
 
 bool saveTemplate(

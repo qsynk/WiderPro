@@ -1,10 +1,13 @@
 #include "core/Document.h"
 
 #include "core/Commands.h"
+#include "core/DrawingDelta.h"
 
 #include <QCoreApplication>
 
 #include <atomic>
+#include <functional>
+#include <utility>
 
 namespace wp {
 
@@ -497,27 +500,82 @@ void Document::clearSelection(const QString &text)
     setSelection(SelectionMask(), text.isEmpty() ? tr("Deselect") : text);
 }
 
+namespace {
+// Redoes or undoes one drawing. The first redo comes from push(), when the
+// scene already holds the result.
+class DrawingCommand : public QUndoCommand {
+public:
+    using Apply = std::function<void(const DrawingDelta &, bool redo)>;
+    DrawingCommand(const QString &text, DrawingDelta delta, Apply apply)
+        : QUndoCommand(text)
+        , m_delta(std::move(delta))
+        , m_apply(std::move(apply))
+    {
+    }
+    void redo() override { m_apply(m_delta, true); }
+    void undo() override { m_apply(m_delta, false); }
+
+private:
+    DrawingDelta m_delta;
+    Apply m_apply;
+};
+} // namespace
+
 void Document::commitDrawing(
     Uid layerUid, const QString &name, const std::optional<Drawing> &before, const QString &text)
 {
     Layer *l = m_scene->findLayer(layerUid);
     if (!l)
         return;
+    if (m_batch && m_batch->layer == layerUid && m_batch->name == name) {
+        notifyDrawingChanged(layerUid, name);
+        return;
+    }
     std::optional<Drawing> after;
     if (const Drawing *d = l->findDrawing(name))
         after = *d;
 
-    auto apply = [this, layerUid, name](const std::optional<Drawing> &state) {
+    const auto apply = [this, layerUid, name, first = true](
+                           const DrawingDelta &delta, bool redo) mutable {
         Layer *layer = m_scene->findLayer(layerUid);
         if (!layer)
             return;
-        if (state)
-            layer->drawings[name] = *state;
-        else
-            layer->drawings.erase(name);
+        // push() redoes at once, and the scene already holds that result.
+        if (!std::exchange(first, false)) {
+            const Drawing *current = layer->findDrawing(name);
+            if (auto state = redo ? delta.after(current) : delta.before(current))
+                layer->drawings[name] = std::move(*state);
+            else
+                layer->drawings.erase(name);
+        }
         notifyDrawingChanged(layerUid, name);
     };
-    m_undo.push(new SnapshotCommand<std::optional<Drawing>>(text, before, after, apply));
+    m_undo.push(new DrawingCommand(text, DrawingDelta(before, std::move(after)), apply));
+}
+
+DrawingBatch::DrawingBatch(Document &doc, Uid layer, const QString &name, const QString &text)
+    : m_doc(doc)
+    , m_text(text)
+{
+    if (doc.m_batch)
+        return; // Already inside one
+    Document::Batch batch { layer, name, {} };
+    if (const Layer *l = doc.layer(layer))
+        if (const Drawing *d = l->findDrawing(name))
+            batch.before = *d;
+    if (batch.before)
+        doc.m_batch = std::move(batch);
+}
+
+DrawingBatch::~DrawingBatch()
+{
+    if (!m_doc.m_batch)
+        return;
+    const Document::Batch batch = *std::exchange(m_doc.m_batch, std::nullopt);
+    const Layer *l = m_doc.layer(batch.layer);
+    const Drawing *now = l ? l->findDrawing(batch.name) : nullptr;
+    if (now && !sameArtwork(*batch.before, *now))
+        m_doc.commitDrawing(batch.layer, batch.name, batch.before, m_text);
 }
 
 void Document::setDrawing(Uid layerUid, const Drawing &drawing, const QString &text)

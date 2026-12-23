@@ -7,12 +7,15 @@
 #include "core/Document.h"
 #include "render/Renderer.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPainter>
+#include <QScrollBar>
+#include <QSet>
 #include <QSlider>
 #include <QTimer>
 #include <QToolButton>
@@ -97,6 +100,10 @@ QToolButton *makeButton(
 
 } // namespace
 
+namespace {
+constexpr int kShown = Qt::UserRole + 1; // The item's icon is up to date
+}
+
 // ---------------------------------------------------------------------------
 // Panel
 
@@ -157,12 +164,15 @@ DrawingSubstitutionsPanel::DrawingSubstitutionsPanel(const AppContext &ctx, QWid
     connect(bI, &QToolButton::clicked, this, [this]() { toggleMark(DrawingMark::InBetween); });
     connect(m_slider, &QSlider::valueChanged, this, &DrawingSubstitutionsPanel::setThumbnailSize);
 
-    auto schedule = [this]() {
-        if (m_dirty)
-            return;
-        m_dirty = true;
-        QTimer::singleShot(0, this, &DrawingSubstitutionsPanel::flush);
-    };
+    m_updateTimer.setSingleShot(true);
+    m_updateTimer.setInterval(0);
+    connect(&m_updateTimer, &QTimer::timeout, this, &DrawingSubstitutionsPanel::refresh);
+    m_thumbTimer.setSingleShot(true);
+    m_thumbTimer.setInterval(0);
+    connect(&m_thumbTimer, &QTimer::timeout, this, [this] { fillThumbnails(8); });
+    connect(m_list->verticalScrollBar(), &QScrollBar::valueChanged, this,
+        [this] { m_thumbTimer.start(); });
+    auto schedule = [this] { this->schedule(); };
     connect(m_doc, &Document::drawingChanged, this, [this, schedule](Uid layer, const QString &name) {
         if (layer == m_cacheLayer)
             m_cache.remove(name);
@@ -185,14 +195,69 @@ DrawingSubstitutionsPanel::DrawingSubstitutionsPanel(const AppContext &ctx, QWid
     connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this, [this, schedule]() {
         schedule();
     });
+    m_dirty = true; // Filled when the panel is first shown
+}
+
+void DrawingSubstitutionsPanel::schedule()
+{
+    m_dirty = true;
+    if (isVisible() && !m_updateTimer.isActive())
+        m_updateTimer.start();
+}
+
+void DrawingSubstitutionsPanel::refresh()
+{
+    if (!m_dirty || !isVisible())
+        return;
     rebuild();
+    m_thumbTimer.start();
+}
+
+void DrawingSubstitutionsPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    m_updateTimer.start();
+}
+
+void DrawingSubstitutionsPanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    m_thumbTimer.start();
 }
 
 void DrawingSubstitutionsPanel::flush()
 {
-    if (!m_dirty)
+    if (m_dirty)
+        rebuild();
+    fillThumbnails(-1);
+}
+
+void DrawingSubstitutionsPanel::fillThumbnails(int budgetMs)
+{
+    if (budgetMs >= 0 && !isVisible())
         return;
-    rebuild();
+    QElapsedTimer timer;
+    timer.start();
+    const QRect view = m_list->viewport()->rect();
+    for (int i = 0; i < m_list->count(); ++i) {
+        QListWidgetItem *item = m_list->item(i);
+        const QString name = item->data(Qt::UserRole).toString();
+        if (item->data(kShown).toBool() && m_cache.contains(name))
+            continue;
+        if (budgetMs >= 0) {
+            const QRect where = m_list->visualItemRect(item);
+            if (where.top() > view.bottom())
+                break; // The rest is below the view
+            if (!where.intersects(view))
+                continue;
+            if (timer.elapsed() >= budgetMs) {
+                m_thumbTimer.start();
+                break;
+            }
+        }
+        item->setIcon(QIcon(thumbnail(name)));
+        item->setData(kShown, true);
+    }
 }
 
 int DrawingSubstitutionsPanel::itemCount()
@@ -213,6 +278,10 @@ void DrawingSubstitutionsPanel::setThumbnailSize(int size)
     }
     m_cache.clear();
     rebuild();
+    if (isVisible())
+        m_thumbTimer.start();
+    else
+        fillThumbnails(-1);
 }
 
 QString DrawingSubstitutionsPanel::exposedName() const
@@ -249,51 +318,79 @@ void DrawingSubstitutionsPanel::rebuild()
         m_cache.clear();
         m_cacheLayer = uid;
     }
+    const QStringList names = uid ? l->drawingNames() : QStringList();
+    const QSet<QString> present(names.cbegin(), names.cend());
+    m_cache.removeIf([&](const auto &entry) { return !present.contains(entry.key()); });
     m_list->setUpdatesEnabled(false);
-    m_list->clear();
-    m_list->setIconSize(QSize(m_size, m_size));
-    m_list->setGridSize(QSize(m_size + 14, m_size + 36));
-    if (uid) {
-        const QStringList names = l->drawingNames();
-        // Drop cache entries of drawings that no longer exist.
-        for (auto it = m_cache.begin(); it != m_cache.end();) {
-            if (!names.contains(it.key()))
-                it = m_cache.erase(it);
-            else
-                ++it;
-        }
-        for (const QString &name : names) {
-            const Drawing *d = l->findDrawing(name);
-            QString label = name;
-            if (d && d->mark != DrawingMark::None)
-                label += QStringLiteral("  ") + drawingMarkShortName(d->mark);
-            auto *item = new QListWidgetItem(QIcon(thumbnail(name)), label);
-            item->setData(Qt::UserRole, name);
+    if (m_list->iconSize().width() != m_size) {
+        m_list->setIconSize(QSize(m_size, m_size));
+        m_list->setGridSize(QSize(m_size + 14, m_size + 36));
+        m_list->clear();
+    }
+    // Reuse the items: one edit must not rebuild a list of thousands.
+    while (m_list->count() > names.size())
+        delete m_list->takeItem(m_list->count() - 1);
+    for (int i = 0; i < names.size(); ++i) {
+        const QString &name = names[i];
+        const Drawing *d = l->findDrawing(name);
+        QString label = name;
+        if (d && d->mark != DrawingMark::None)
+            label += QStringLiteral("  ") + drawingMarkShortName(d->mark);
+        QListWidgetItem *item = m_list->item(i);
+        if (!item) {
+            item = new QListWidgetItem;
             item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
             item->setSizeHint(QSize(m_size + 10, m_size + 32));
             m_list->addItem(item);
         }
+        if (item->data(Qt::UserRole).toString() != name) {
+            item->setData(Qt::UserRole, name);
+            item->setData(kShown, false);
+            item->setIcon({});
+        } else if (!m_cache.contains(name) && item->data(kShown).toBool()) {
+            item->setData(kShown, false); // Keep the old picture until the new one is ready
+        }
+        if (item->text() != label)
+            item->setText(label);
     }
     m_list->setUpdatesEnabled(true);
+    m_highlighted = -1;
     updateHighlight();
 }
 
 void DrawingSubstitutionsPanel::updateHighlight()
 {
+    if (m_dirty)
+        return; // rebuild() calls this again
     const QString cur = exposedName();
-    const ThemeColors &c = Theme::colors();
-    QColor a = c.accent;
-    a.setAlpha(90);
-    for (int i = 0; i < m_list->count(); ++i) {
-        QListWidgetItem *it = m_list->item(i);
-        const bool on = !cur.isEmpty() && it->data(Qt::UserRole).toString() == cur;
+    const auto mark = [this](int row, bool on) {
+        QListWidgetItem *it = m_list->item(row);
+        if (!it)
+            return;
+        QColor a = Theme::colors().accent;
+        a.setAlpha(90);
         it->setBackground(on ? QBrush(a) : QBrush());
         QFont f = it->font();
         f.setBold(on);
         it->setFont(f);
-        if (on)
-            m_list->scrollToItem(it);
+    };
+    int row = -1;
+    for (int i = 0; i < m_list->count() && row < 0 && !cur.isEmpty(); ++i)
+        if (m_list->item(i)->data(Qt::UserRole).toString() == cur)
+            row = i;
+    if (m_highlighted < 0) { // Unknown after a rebuild: clear them all
+        for (int i = 0; i < m_list->count(); ++i)
+            if (i != row && m_list->item(i)->font().bold())
+                mark(i, false);
+    } else if (m_highlighted != row) {
+        mark(m_highlighted, false);
     }
+    m_highlighted = row;
+    if (row < 0)
+        return;
+    mark(row, true);
+    if (isVisible())
+        m_list->scrollToItem(m_list->item(row));
 }
 
 void DrawingSubstitutionsPanel::newDrawing()

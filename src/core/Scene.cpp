@@ -167,6 +167,41 @@ QString Scene::uniqueLayerName(const QString &base) const
     return prefix + QString::number(i);
 }
 
+namespace {
+std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame)
+{
+    auto c = std::make_unique<Scene>();
+    c->name = src.name;
+    c->width = src.width;
+    c->height = src.height;
+    c->fps = src.fps;
+    c->frameCount = src.frameCount;
+    c->backgroundColor = src.backgroundColor;
+    c->palettes = src.palettes;
+    c->camera = src.camera;
+    c->cameraShake = src.cameraShake;
+    c->guides = src.guides;
+    c->timesheet = src.timesheet;
+    c->cut = src.cut;
+    c->colourModel = src.colourModel;
+    c->timelineName = src.timelineName;
+    c->root = onlyFrame ? src.root->cloneForFrame(*onlyFrame) : src.root->clone(false);
+    for (const auto &[name, other] : src.otherTimelines)
+        c->otherTimelines.emplace(name, copyScene(*other, onlyFrame));
+    return c;
+}
+} // namespace
+
+std::unique_ptr<Scene> Scene::snapshot() const
+{
+    return copyScene(*this, nullptr);
+}
+
+std::unique_ptr<Scene> Scene::snapshotForFrame(int frame) const
+{
+    return copyScene(*this, &frame);
+}
+
 std::unique_ptr<Scene> Scene::createDefault()
 {
     auto scene = std::make_unique<Scene>();

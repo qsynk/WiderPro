@@ -3,7 +3,9 @@
 #include "app/Theme.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
+#include "core/Scene.h"
 #include "render/Renderer.h"
+#include "tools/inkpaint/FillOps.h"
 
 #include <QCheckBox>
 #include <QHBoxLayout>
@@ -15,6 +17,7 @@
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <cmath>
@@ -208,7 +211,14 @@ NavigatorPanel::NavigatorPanel(const AppContext &ctx, QWidget *parent)
 
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(250);
-    connect(&m_debounce, &QTimer::timeout, this, &NavigatorPanel::renderThumbnail);
+    connect(&m_debounce, &QTimer::timeout, this, &NavigatorPanel::renderInBackground);
+    connect(&m_render, &QFutureWatcher<QImage>::finished, this, [this] {
+        if (m_render.isCanceled())
+            return;
+        showImage(m_render.result());
+        if (m_dirty && isVisible())
+            m_debounce.start();
+    });
 
     if (m_doc) {
         connect(m_doc, &Document::sceneChanged, this, &NavigatorPanel::scheduleRender);
@@ -335,21 +345,42 @@ void NavigatorPanel::scheduleRender()
     }
 }
 
+double NavigatorPanel::renderScale() const
+{
+    return thumbRect().width() * devicePixelRatioF() / std::max(1, m_doc->scene().width);
+}
+
+// The whole frame with its effects can take long, and playback asks for it
+// again and again. Draw it from a copy on another thread, one at a time.
+void NavigatorPanel::renderInBackground()
+{
+    if (!m_doc || thumbRect().isEmpty() || m_render.isRunning())
+        return; // Still dirty: runs again when the current one is ready
+    m_dirty = false;
+    const int frame = m_doc->currentFrame();
+    std::shared_ptr<Scene> copy = m_doc->scene().snapshotForFrame(frame);
+    fillops::detachScenePaths(*copy);
+    m_render.setFuture(QtConcurrent::run([copy, frame, scale = renderScale()] {
+        return Renderer::renderFrame(*copy, frame, scale);
+    }));
+}
+
 void NavigatorPanel::renderThumbnail()
 {
     m_debounce.stop();
     m_dirty = false;
     if (!m_doc)
         return;
-    const QRectF r = thumbRect();
-    if (r.isEmpty()) {
+    if (thumbRect().isEmpty()) {
         m_image = QImage();
         return;
     }
-    const Scene &scene = m_doc->scene();
-    const double dpr = devicePixelRatioF();
-    const double scale = r.width() * dpr / std::max(1, scene.width);
-    m_image = Renderer::renderFrame(scene, m_doc->currentFrame(), scale);
+    showImage(Renderer::renderFrame(m_doc->scene(), m_doc->currentFrame(), renderScale()));
+}
+
+void NavigatorPanel::showImage(QImage image)
+{
+    m_image = std::move(image);
     if (m_valueCheck->isChecked()) {
         // Rec. 709 luma is linear in the premultiplied channels. Preserve alpha.
         for (int y = 0; y < m_image.height(); ++y) {
@@ -361,7 +392,7 @@ void NavigatorPanel::renderThumbnail()
             }
         }
     }
-    m_image.setDevicePixelRatio(dpr);
+    m_image.setDevicePixelRatio(devicePixelRatioF());
     m_thumb->update();
 }
 

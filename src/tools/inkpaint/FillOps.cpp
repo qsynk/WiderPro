@@ -376,6 +376,11 @@ void detachDrawingPaths(Drawing &d)
         detachFillPaths(sub.second);
 }
 
+void detachScenePaths(Scene &scene)
+{
+    detachLayerPaths(*scene.root);
+}
+
 std::shared_ptr<Scene> snapshotScene(const Scene &scene)
 {
     return copyScene(scene);

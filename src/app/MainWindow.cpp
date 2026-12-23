@@ -6,6 +6,7 @@
 #include "app/CommandRegistry.h"
 #include "app/PlaybackController.h"
 #include "app/Preferences.h"
+#include "app/shell/CanvasOnlyMode.h"
 #include "app/Theme.h"
 #include "app/cspui/PanelStrip.h"
 #include "app/cspui/ToolSliders.h"
@@ -27,8 +28,10 @@
 #include "core/Document.h"
 #include "io/package/Package.h"
 #include "io/ProjectIO.h"
+#include "io/ProjectProgress.h"
 #include "io/FileObjects.h"
 #include "tools/ToolManager.h"
+#include "tools/inkpaint/FillOps.h"
 #include "version.h"
 
 #include <QAction>
@@ -41,6 +44,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QLabel>
+#include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -48,12 +52,14 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QThreadPool>
 #include <QTemporaryFile>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUndoStack>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 
@@ -145,6 +151,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_doc, &Document::modifiedChanged, this, &MainWindow::updateTitle);
     connect(m_doc, &Document::filePathChanged, this, &MainWindow::updateTitle);
     connect(m_doc, &Document::documentReset, this, &MainWindow::updateTitle);
+    // A running autosave belongs to the scene that was just closed.
+    connect(m_doc, &Document::documentReset, this, [this] { finishAutosave(true); });
     connect(m_doc, &Document::sceneSettingsChanged, this, &MainWindow::updateTitle);
     // The undo stack is cleared on every new/opened scene: apply the preferred limit then.
     connect(m_doc, &Document::documentReset, this, [this]() {
@@ -258,7 +266,10 @@ MainWindow::MainWindow(QWidget *parent)
     });
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    finishAutosave(true);
+}
 
 AppContext MainWindow::context() const
 {
@@ -880,6 +891,7 @@ bool MainWindow::openFile(const QString &path)
                        .arg(report.warnings.size()));
         return true;
     }
+    finishAutosave(true); // It may be writing the autosave of this same file
     // Offer the autosave if it is newer than the file.
     QString source = path;
     const QString backup = path + QStringLiteral(".autosave");
@@ -891,10 +903,11 @@ bool MainWindow::openFile(const QString &path)
         if (answer == QMessageBox::Yes)
             source = backup;
     }
-    std::unique_ptr<Scene> scene = io::loadScene(source, &error);
+    std::unique_ptr<Scene> scene = io::loadSceneWithProgress(this, source, &error);
     if (!scene) {
-        QMessageBox::warning(this, tr("Open Scene"),
-            tr("Could not open %1.\n%2").arg(QFileInfo(path).fileName(), error));
+        if (!error.isEmpty()) // Empty: the user cancelled
+            QMessageBox::warning(this, tr("Open Scene"),
+                tr("Could not open %1.\n%2").arg(QFileInfo(path).fileName(), error));
         return false;
     }
     m_playback->stop();
@@ -943,16 +956,21 @@ bool MainWindow::saveIncremental()
 
 void MainWindow::clearOwnedAutosave()
 {
-    if (m_ownsUntitledAutosave)
-        QFile::remove(untitledAutosavePath());
-    m_ownsUntitledAutosave = false;
+    finishAutosave(true);
+    if (m_untitledAutosave.isEmpty())
+        return;
+    QFile::remove(m_untitledAutosave);
+    m_untitledAutosave.clear();
+    m_untitledLock.reset();
 }
 
 bool MainWindow::writeProject(const QString &path, bool numbered)
 {
+    finishAutosave(true); // It must not write after this save removed its file
     const QFileInfo info(path);
     const auto oldName = m_doc->scene().name;
     m_doc->scene().name = info.completeBaseName();
+    const quint64 savedState = m_doc->editSerial();
     QString error;
     bool saved = false;
     if (numbered) {
@@ -970,7 +988,7 @@ bool MainWindow::writeProject(const QString &path, bool numbered)
             }
         }
         if (!tmp.isEmpty()) {
-            if (io::saveScene(m_doc->scene(), tmp, &error)) {
+            if (io::saveSceneWithProgress(this, m_doc->scene(), tmp, &error)) {
                 QFile completed(tmp);
                 saved = completed.rename(path);
                 if (!saved)
@@ -980,20 +998,28 @@ bool MainWindow::writeProject(const QString &path, bool numbered)
                 QFile::remove(tmp);
         }
     } else {
-        saved = io::saveScene(m_doc->scene(), path, &error);
+        saved = io::saveSceneWithProgress(this, m_doc->scene(), path, &error);
     }
     if (!saved) {
         m_doc->scene().name = oldName;
-        QMessageBox::warning(this, tr("Save Scene"), tr("Could not save the scene.\n%1").arg(error));
+        if (!error.isEmpty()) // Empty: the user cancelled
+            QMessageBox::warning(
+                this, tr("Save Scene"), tr("Could not save the scene.\n%1").arg(error));
         return false;
     }
     m_doc->setFilePath(path);
-    m_doc->markSaved();
+    // A script can edit the scene behind the progress dialog.
+    if (m_doc->editSerial() == savedState)
+        m_doc->markSaved();
     QFile::remove(path + QStringLiteral(".autosave"));
     clearOwnedAutosave();
     Preferences::instance()->addRecentFile(path);
     Preferences::instance()->setLastDirectory(info.absolutePath());
-    WelcomeDialog::saveThumbnail(m_doc->scene(), m_doc->currentFrame(), path);
+    std::shared_ptr<Scene> shown = m_doc->scene().snapshotForFrame(m_doc->currentFrame());
+    fillops::detachScenePaths(*shown);
+    QThreadPool::globalInstance()->start([shown, frame = m_doc->currentFrame(), path] {
+        WelcomeDialog::saveThumbnail(*shown, frame, path);
+    });
     showStatus(tr("Saved %1").arg(info.fileName()));
     return true;
 }
@@ -1025,29 +1051,66 @@ QString MainWindow::untitledAutosavePath()
     return QDir(dir).filePath(QStringLiteral("Untitled.%1.autosave").arg(io::kProjectExtension));
 }
 
+// Every window autosaves unsaved scenes to a file of its own. A file left by a
+// crash, or used by another running copy, is never overwritten.
+QString MainWindow::claimUntitledAutosave()
+{
+    if (!m_untitledAutosave.isEmpty())
+        return m_untitledAutosave;
+    const QFileInfo base(untitledAutosavePath());
+    QDir().mkpath(base.absolutePath());
+    for (int n = 1; n < 1000; ++n) {
+        const QString path = n == 1
+            ? base.filePath()
+            : base.dir().filePath(QStringLiteral("Untitled-%1.%2.autosave").arg(n).arg(io::kProjectExtension));
+        auto lock = std::make_unique<QLockFile>(path + QStringLiteral(".lock"));
+        lock->setStaleLockTime(0); // Only a program that ended loses its lock
+        if (QFileInfo::exists(path) || !lock->tryLock(0) || QFileInfo::exists(path))
+            continue;
+        m_untitledAutosave = path;
+        m_untitledLock = std::move(lock);
+        break;
+    }
+    return m_untitledAutosave;
+}
+
 bool MainWindow::recoverUntitledAutosave(bool prompt)
 {
-    const QString backup = untitledAutosavePath();
-    if (!QFileInfo::exists(backup))
-        return false;
-    if (prompt
-        && QMessageBox::question(this, tr("Recover Autosave"),
-               tr("An autosaved copy of an unsaved scene was found. Open it?"))
-            != QMessageBox::Yes) {
-        QFile::remove(backup);
-        return false;
+    const QDir dir = QFileInfo(untitledAutosavePath()).dir();
+    const auto files = dir.entryInfoList(
+        { QStringLiteral("Untitled*.%1.autosave").arg(io::kProjectExtension) }, QDir::Files,
+        QDir::Time);
+    for (const QFileInfo &file : files) {
+        const QString backup = file.filePath();
+        auto lock = std::make_unique<QLockFile>(backup + QStringLiteral(".lock"));
+        lock->setStaleLockTime(0);
+        if (!lock->tryLock(0))
+            continue; // Another running copy is using it
+        if (prompt
+            && QMessageBox::question(this, tr("Recover Autosave"),
+                   tr("An autosaved copy of an unsaved scene from %1 was found. Open it?")
+                       .arg(QLocale().toString(file.lastModified(), QLocale::ShortFormat)))
+                != QMessageBox::Yes) {
+            QFile::remove(backup);
+            continue;
+        }
+        QString error;
+        std::unique_ptr<Scene> scene = io::loadSceneWithProgress(this, backup, &error);
+        if (!scene) {
+            if (!error.isEmpty())
+                QMessageBox::warning(
+                    this, tr("Open Scene"), tr("Could not open the autosave.\n%1").arg(error));
+            continue;
+        }
+        clearOwnedAutosave();
+        m_playback->stop();
+        m_doc->resetScene(std::move(scene));
+        m_untitledAutosave = backup;
+        m_untitledLock = std::move(lock);
+        m_doc->undoStack()->resetClean(); // Recovered content is unsaved
+        return true;
     }
-    QString error;
-    std::unique_ptr<Scene> scene = io::loadScene(backup, &error);
-    if (!scene) {
-        QMessageBox::warning(this, tr("Open Scene"), tr("Could not open the autosave.\n%1").arg(error));
-        return false;
-    }
-    m_playback->stop();
-    m_doc->resetScene(std::move(scene));
-    m_ownsUntitledAutosave = true;
-    m_doc->undoStack()->resetClean(); // Recovered content is unsaved
-    return true;
+    return false;
 }
 
 bool MainWindow::maybeSave()
@@ -1062,44 +1125,66 @@ bool MainWindow::maybeSave()
     return answer == QMessageBox::Discard;
 }
 
+// Runs in the background from a copy that shares the artwork. Drawing goes on.
 void MainWindow::autosave()
 {
-    if (!m_doc->isModified())
+    if (!m_doc->isModified() || m_autosave.isRunning())
         return;
-    QString path = m_doc->filePath();
-    if (path.isEmpty()) {
-        QDir().mkpath(QFileInfo(untitledAutosavePath()).absolutePath());
-        path = untitledAutosavePath();
-    } else {
-        path += QStringLiteral(".autosave");
-    }
-    QString error;
-    if (io::saveScene(m_doc->scene(), path, &error)) {
-        if (m_doc->filePath().isEmpty())
-            m_ownsUntitledAutosave = true;
-        showStatus(tr("Autosaved"), 1500);
-    } else {
-        showStatus(tr("Autosave failed. %1").arg(error), 8000);
-    }
+    const QString path = m_doc->filePath().isEmpty() ? claimUntitledAutosave()
+                                                     : m_doc->filePath() + QStringLiteral(".autosave");
+    if (path.isEmpty())
+        return;
+    m_cancelAutosave = false;
+    const std::shared_ptr<const Scene> copy = m_doc->scene().snapshot();
+    m_autosave = QtConcurrent::run([this, copy, path] {
+        QString error;
+        const bool ok = io::saveScene(
+            *copy, path, &error, [this](double) { return !m_cancelAutosave; });
+        if (!m_cancelAutosave)
+            QMetaObject::invokeMethod(
+                this,
+                [this, ok, error] {
+                    showStatus(ok ? tr("Autosaved") : tr("Autosave failed. %1").arg(error),
+                        ok ? 1500 : 8000);
+                },
+                Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::finishAutosave(bool cancel)
+{
+    if (cancel)
+        m_cancelAutosave = true;
+    m_autosave.waitForFinished();
 }
 
 // ---------------------------------------------------------------------------
 // Pages
 
+// Layouts are saved and applied with every panel in place, never with the
+// panels hidden by canvas-only mode.
+void MainWindow::leaveCanvasOnly()
+{
+    CanvasOnlyController::forWindow(this, m_canvas)->setCanvasOnly(false);
+}
+
 void MainWindow::switchPage(const QString &id)
 {
+    leaveCanvasOnly();
     m_pages->switchTo(id);
     m_canvas->setFocus();
 }
 
 void MainWindow::savePageLayout()
 {
+    leaveCanvasOnly();
     m_pages->saveCurrent();
     showStatus(tr("Page layout saved"));
 }
 
 void MainWindow::resetPage()
 {
+    leaveCanvasOnly();
     m_pages->resetPage(m_pages->currentPage());
     showStatus(tr("Page reset"));
 }
@@ -1124,6 +1209,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return;
     }
     m_playback->stop();
+    leaveCanvasOnly();
     clearOwnedAutosave();
     m_tools->saveSettings();
     Preferences *prefs = Preferences::instance();

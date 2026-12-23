@@ -102,7 +102,7 @@ bool Store::flush()
     m_pending = false;
     return true;
 }
-bool Store::append(const Step &s, const Scene &scene, const QString &phase)
+bool Store::append(const Step &s, const Scene *picture, const QString &phase)
 {
     if (!m_good || !m_writing || s.number != m_count + 1)
         return false;
@@ -110,10 +110,19 @@ bool Store::append(const Step &s, const Scene &scene, const QString &phase)
         return fail();
     m_pending = true;
     QSqlQuery q(m_db);
+    const auto keep = [&](const QByteArray &id, const QByteArray &bytes) {
+        q.prepare("INSERT OR IGNORE INTO images VALUES(?,?)");
+        q.addBindValue(id);
+        q.addBindValue(bytes);
+        return q.exec();
+    };
+    for (auto it = s.blobs.cbegin(); it != s.blobs.cend(); ++it)
+        if (!keep(it.key(), it.value()))
+            return fail();
     QByteArray image;
-    if (s.checkpoint || !s.pen.isEmpty()) {
-        double scale = s.checkpoint ? 1. : 512. / qMax(scene.width, scene.height);
-        auto frame = Renderer::renderFrame(scene, s.frame, scale);
+    if (picture && (s.checkpoint || !s.pen.isEmpty())) {
+        double scale = s.checkpoint ? 1. : 512. / qMax(picture->width, picture->height);
+        auto frame = Renderer::renderFrame(*picture, s.frame, scale);
         QBuffer buffer;
         buffer.open(QIODevice::WriteOnly);
         if (frame.isNull())
@@ -125,10 +134,7 @@ bool Store::append(const Step &s, const Scene &scene, const QString &phase)
                 return fail();
         }
         image = sha(buffer.data());
-        q.prepare("INSERT OR IGNORE INTO images VALUES(?,?)");
-        q.addBindValue(image);
-        q.addBindValue(buffer.data());
-        if (!q.exec())
+        if (!keep(image, buffer.data()))
             return fail();
     }
     q.prepare("INSERT INTO steps VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
@@ -194,12 +200,29 @@ bool Store::seek(Replay &r, int n) const
     int first = checkpoint(n);
     if (!first)
         return false;
+    r.setSource([this](const QByteArray &id) { return picture(id); });
     if (r.number() >= first && r.number() < n)
         first = r.number() + 1;
     for (int i = first; i <= n; ++i)
         if (!r.apply(read(i)))
             return false;
     return true;
+}
+QByteArray Store::picture(const QByteArray &id) const
+{
+    if (!m_good)
+        return { };
+    QSqlQuery q(m_db);
+    q.prepare("SELECT bytes FROM images WHERE id=?");
+    q.addBindValue(id);
+    return q.exec() && q.next() ? q.value(0).toByteArray() : QByteArray();
+}
+bool Store::hasSnapshot(int n) const
+{
+    QSqlQuery q(m_db);
+    q.prepare("SELECT length(image)>0 FROM steps WHERE n=?");
+    q.addBindValue(n);
+    return m_good && q.exec() && q.next() && q.value(0).toBool();
 }
 QByteArray Store::snapshot(int n) const
 {

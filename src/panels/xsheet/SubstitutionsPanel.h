@@ -5,6 +5,7 @@
 #include "panels/PanelRegistry.h"
 
 #include <QHash>
+#include <QTimer>
 #include <QPixmap>
 #include <QWidget>
 
@@ -32,7 +33,9 @@ public:
     int thumbnailSize() const { return m_size; }
     void setThumbnailSize(int size);
     int itemCount();
-    // Applies pending (coalesced) updates immediately.
+    // Applies pending updates and renders every missing thumbnail now. The
+    // panel itself only works while it is visible, and only on the thumbnails
+    // in view, a few per event loop pass.
     void flush();
     // Number of thumbnails rendered so far (cache misses), for tests.
     int renderCount() const { return m_renderCount; }
@@ -40,8 +43,17 @@ public:
     // Same as clicking the thumbnail of `name`.
     void substitute(const QString &name) { substituteDrawing(m_doc, name); }
 
+protected:
+    void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+
 private:
+    void schedule();
+    void refresh();
     void rebuild();
+    // Renders missing thumbnails in view until `budgetMs` is used up
+    // (negative = all of them, in view or not).
+    void fillThumbnails(int budgetMs);
     void updateHighlight();
     QPixmap thumbnail(const QString &name);
     QString exposedName() const;
@@ -59,6 +71,8 @@ private:
     int m_size = 72;
     int m_renderCount = 0;
     bool m_dirty = false;
+    QTimer m_updateTimer, m_thumbTimer;
+    int m_highlighted = -1;
 };
 
 } // namespace wp

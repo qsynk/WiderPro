@@ -5,8 +5,10 @@
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
+#include "core/DrawingDelta.h"
 #include "io/ProjectIO.h"
 #include "tools/ToolManager.h"
+#include "tools/inkpaint/FillOps.h"
 
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -14,30 +16,15 @@
 #include <QJsonDocument>
 #include <QTimer>
 
+#include <set>
+#include <utility>
+
 namespace wp::agent {
 namespace {
     QHash<Document *, Journal *> journals;
     QByteArray digest(const QByteArray &state)
     {
         return QCryptographicHash::hash(state, QCryptographicHash::Sha256);
-    }
-
-    // Common prefix/suffix keeps a new stroke small even when the project embeds PNGs.
-    QByteArray patch(const QByteArray &before, const QByteArray &after)
-    {
-        if (before == after)
-            return { };
-        qsizetype first = 0, last = 0, limit = qMin(before.size(), after.size());
-        while (first < limit && before[first] == after[first])
-            ++first;
-        while (last < limit - first
-            && before[before.size() - 1 - last] == after[after.size() - 1 - last])
-            ++last;
-        QByteArray bytes;
-        QDataStream stream(&bytes, QIODevice::WriteOnly);
-        stream << quint32(first) << quint32(last);
-        bytes.append(after.constData() + first, after.size() - first - last);
-        return bytes;
     }
 
     QByteArray encode(const QVector<ToolEvent> &points)
@@ -78,6 +65,28 @@ bool Replay::apply(const Step &s)
 {
     if (s.number <= 0 || (!s.checkpoint && (s.number != m_number + 1 || !m_number)))
         return false;
+    if (ProjectState::isEncoded(s.delta) || (s.delta.isEmpty() && m_state.isEmpty())) {
+        // The hash of a step covers its bytes and, through the previous hash,
+        // everything since the checkpoint. A step without changes keeps it.
+        const auto hash = s.delta.isEmpty() ? m_hash
+            : digest(s.checkpoint ? s.delta : m_hash + s.delta);
+        if (hash.isEmpty() || hash != s.hash)
+            return false;
+        const auto find = [&](const QByteArray &id) {
+            auto png = s.blobs.value(id);
+            if (png.isEmpty())
+                png = m_blobs.value(id);
+            return png.isEmpty() && m_find ? m_find(id) : png;
+        };
+        if (!s.delta.isEmpty() && !m_parts.apply(s.delta, find))
+            return false;
+        m_blobs.insert(s.blobs);
+        m_state.clear();
+        m_hash = hash;
+        m_number = s.number;
+        return true;
+    }
+    // Recordings from before the format above: one text for the whole project.
     auto next = m_state;
     if (s.checkpoint)
         next = s.delta;
@@ -92,8 +101,22 @@ bool Replay::apply(const Step &s)
     if (next.isEmpty() || digest(next) != s.hash)
         return false;
     m_state = std::move(next);
+    m_parts = {};
+    m_hash = s.hash;
     m_number = s.number;
     return true;
+}
+
+QByteArray Replay::project() const
+{
+    return m_state.isEmpty() ? m_parts.projectJson() : m_state;
+}
+
+std::unique_ptr<Scene> Replay::scene(int frame) const
+{
+    return m_state.isEmpty()
+        ? m_parts.scene(frame)
+        : io::sceneFromJson(QJsonDocument::fromJson(m_state).object());
 }
 
 Journal *Journal::active(Document *doc)
@@ -114,13 +137,15 @@ AgentScope::~AgentScope()
         m_journal->ai = m_previous;
 }
 
-Journal::Journal(AppContext c, Sink sink)
+Journal::Journal(AppContext c, Sink sink, Executor run)
     : m_doc(c.doc)
-    , m_sink(std::move(sink))
+    , m_run(std::move(run))
 {
     auto *d = c.doc;
-    if (!d || !m_sink || active(d))
+    if (!d || !sink || active(d))
         return;
+    m_work = std::make_shared<Work>();
+    m_work->sink = std::move(sink);
     m_clock.start();
     m_good = true;
     journals.insert(d, this);
@@ -179,7 +204,7 @@ Journal::Journal(AppContext c, Sink sink)
     connect(BrushLibrary::instance(), &BrushLibrary::currentPresetChanged, this,
         [this](QString, QString id) { note("br " + id); });
     connect(BrushLibrary::instance(), &BrushLibrary::presetChanged, this, [this](QString id) {
-        if (!m_good || m_paused)
+        if (!good() || m_paused)
             return;
         if (auto *b = BrushLibrary::instance()->preset(id)) {
             auto o = b->toJson();
@@ -232,9 +257,115 @@ void Journal::checkpoint(QString action)
     append(action, true, true);
 }
 
+// Compares the drawings with those of the previous step. Unchanged artwork is
+// recognised by its shared data, and layers whose change counter did not move
+// are skipped, so this costs microseconds in a project of any size.
+StateChange Journal::takeChange(bool full)
+{
+    StateChange change;
+    change.checkpoint = full;
+    const Scene &scene = m_doc->scene();
+    const bool everything = full || m_doc->sceneGeneration() != m_sceneGeneration;
+    m_sceneGeneration = m_doc->sceneGeneration();
+    if (full)
+        m_known.clear();
+    std::set<std::pair<QString, Uid>> seen;
+    const auto keep = [](Drawing d) {
+        // Paths compute and store their bounds when first asked, so another
+        // thread needs its own copies.
+        fillops::detachDrawingPaths(d);
+        return d;
+    };
+    const auto visit = [&](const Scene &s) {
+        s.forEachLayer([&](Layer *layer) {
+            const auto id = std::pair(s.timelineName, layer->uid);
+            const auto generation = m_doc->layerGeneration(layer->uid);
+            KnownLayer &known = m_known[id];
+            if (everything)
+                seen.insert(id);
+            else if (known.generation == generation)
+                return;
+            known.generation = generation;
+            for (auto it = known.drawings.begin(); it != known.drawings.end();) {
+                if (layer->drawings.contains(it->first)) {
+                    ++it;
+                } else {
+                    change.drawings.append(
+                        StateChange::Item { { s.timelineName, layer->uid, it->first }, std::nullopt });
+                    it = known.drawings.erase(it);
+                }
+            }
+            for (const auto &[name, drawing] : layer->drawings) {
+                const auto old = known.drawings.find(name);
+                if (old != known.drawings.end() && sameArtwork(old->second, drawing))
+                    continue;
+                known.drawings.insert_or_assign(name, drawing);
+                change.drawings.append(
+                    StateChange::Item { { s.timelineName, layer->uid, name }, keep(drawing) });
+            }
+        });
+    };
+    visit(scene);
+    for (const auto &[name, other] : scene.otherTimelines)
+        visit(*other);
+    if (everything) { // Deleted layers and timelines
+        for (auto it = m_known.begin(); it != m_known.end();) {
+            if (seen.contains(it->first)) {
+                ++it;
+                continue;
+            }
+            for (const auto &[name, drawing] : it->second.drawings)
+                change.drawings.append(
+                    StateChange::Item { { it->first.first, it->first.second, name }, std::nullopt });
+            it = m_known.erase(it);
+        }
+    }
+    auto copy = scene.snapshotForFrame(m_doc->currentFrame());
+    fillops::detachScenePaths(*copy);
+    change.scene = std::move(copy);
+    return change;
+}
+
+// About how much artwork `change` keeps alive once the document moves on.
+int Journal::heldKb(const StateChange &change)
+{
+    qint64 bytes = 16 * 1024;
+    const auto add = [&](const ArtContent &art) {
+        bytes += art.bitmap.image.sizeInBytes()
+            + (art.strokes.size() + art.fills.size()) * qint64(sizeof(VectorStroke));
+    };
+    if (!change.checkpoint) // A checkpoint shares the document's own artwork
+        for (const auto &item : change.drawings) {
+            if (!item.drawing)
+                continue;
+            for (const ArtContent &art : item.drawing->art)
+                add(art);
+            for (const auto &[uid, art] : item.drawing->subArt)
+                add(art);
+        }
+    return int(std::min<qint64>(bytes / 1024, kMaxWaitingKb));
+}
+
+void Journal::process(Work &work, Step &step, StateChange &change)
+{
+    if (!work.good)
+        return;
+    if (change.scene) {
+        step.delta = work.state.encode(change, &step.blobs);
+        if (step.delta.isEmpty()) {
+            work.good = false;
+            return;
+        }
+        work.hash = digest(step.checkpoint ? step.delta : work.hash + step.delta);
+    }
+    step.hash = work.hash;
+    if (!work.sink(step))
+        work.good = false;
+}
+
 void Journal::append(QString action, bool changed, bool full, QByteArray pen)
 {
-    if (!m_good || m_paused || !m_doc)
+    if (!good() || m_paused || !m_doc)
         return;
     const auto now = m_clock.elapsed();
     full |= now - m_full >= 600000;
@@ -248,25 +379,36 @@ void Journal::append(QString action, bool changed, bool full, QByteArray pen)
     step.checkpoint = full;
     step.pen = std::move(pen);
     m_last = now;
+    StateChange change;
     if (changed || full) {
-        auto bytes
-            = QJsonDocument(io::replayCheckpoint(m_doc->scene())).toJson(QJsonDocument::Compact);
-        if (full) {
-            step.delta = bytes;
+        if (full)
             m_full = now;
-        } else
-            step.delta = patch(m_state, bytes);
-        m_state = std::move(bytes);
-        m_hash = digest(m_state);
+        change = takeChange(full);
+        // One picture per stroke and checkpoint. In a fast batch (a script
+        // draws hundreds of strokes per second) only some strokes get one.
+        if (full || (!step.pen.isEmpty() && m_work->waiting < 8))
+            step.picture = change.scene;
     }
-    step.hash = m_hash;
-    m_good = m_sink(step);
+    const int kb = heldKb(change);
+    m_work->room.acquire(kb);
+    ++m_work->waiting;
+    auto job = [work = m_work, kb, step = std::move(step), change = std::move(change)]() mutable {
+        process(*work, step, change);
+        step = {};
+        change = {};
+        --work->waiting;
+        work->room.release(kb);
+    };
+    if (m_run)
+        m_run(std::move(job));
+    else
+        job();
 }
 
 void Journal::dispatch(Tool *tool, void (Tool::*method)(const ToolEvent &), const ToolEvent &e)
 {
     QPointer<Journal> j = active(tool->document());
-    if (!j || !j->m_good || j->m_paused) {
+    if (!j || !j->good() || j->m_paused) {
         (tool->*method)(e);
         return;
     }

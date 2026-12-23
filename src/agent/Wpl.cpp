@@ -71,16 +71,20 @@ namespace {
                     || !layer->fileSource.isEmpty()
                     || layer->playback.mode != CelPlayback::Mode::Normal)
                     return error("layer unavailable");
-                const auto name = layer->exposure.value(frame);
-                if (!name.isEmpty()
-                    && (!layer->findDrawing(name) || layer->exposure.count(name) > 1))
-                    return error("held or missing cel");
+                // Looks through every frame: once per cel, not per stroke.
+                if (inCel == 1) {
+                    const auto name = layer->exposure.value(frame);
+                    if (!name.isEmpty()
+                        && (!layer->findDrawing(name) || layer->exposure.count(name) > 1))
+                        return error("held or missing cel");
+                }
                 if (layer->artMode[int(ArtLayer::Line)] == ArtMode::Bitmap) {
                     if (path.fill)
                         return error("vector fills require vector layer");
-                    // Each undo record can retain a detached copy of the bitmap.
+                    // Each stroke works on a copy of the whole bitmap. Keep one
+                    // batch well under a second (about 190 strokes in full HD).
                     bitmapPixels += qint64(doc.scene().width) * doc.scene().height;
-                    if (bitmapPixels > 32000000)
+                    if (bitmapPixels > 400000000)
                         return error("split raster batch or use ly+");
                 }
                 if (!layer->worldTransform(frame).isInvertible())
@@ -532,6 +536,9 @@ Reply draw(
     const auto original = doc.currentColor();
     QElapsedTimer refresh;
     refresh.start();
+    // Show progress, but spend at most a fifth of the time on it: one repaint
+    // of a heavy scene can take longer than hundreds of strokes.
+    qint64 nextRepaint = 16;
     for (const auto &frame : std::as_const(plan.frames)) {
         if (frame.paths.isEmpty())
             continue;
@@ -546,6 +553,8 @@ Reply draw(
             doc.setDrawing(plan.layer, cel, label);
             doc.exposeDrawing(plan.layer, frame.number, frame.number, cel.name);
         }
+        // One undo step for the whole cel, however many strokes it gets.
+        const DrawingBatch batch(doc, plan.layer, doc.currentDrawing()->name, label);
         const auto toStage = QTransform::fromScale(
                                  double(scene.width) / plan.grid, double(scene.height) / plan.grid)
             * scene.cameraToOutput(frame.number).inverted();
@@ -599,10 +608,11 @@ Reply draw(
                 paint(pen, path, toStage);
             if (canvas) {
                 canvas->update();
-                if ((plan.live || refresh.elapsed() >= 16) && canvas->isVisible()
+                if ((plan.live || refresh.elapsed() >= nextRepaint) && canvas->isVisible()
                     && !canvas->window()->isMinimized()) {
-                    canvas->repaint();
                     refresh.restart();
+                    canvas->repaint();
+                    nextRepaint = std::max<qint64>(16, 5 * refresh.elapsed());
                 }
             }
         }

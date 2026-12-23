@@ -7,7 +7,8 @@
 #include <QPointer>
 #include <QScopeGuard>
 #include <QThread>
-#if QT_CONFIG(opengl) && !defined(QT_OPENGL_ES_2)
+// Compute shaders need OpenGL 4.3 and macOS stops at 4.1: it blurs on the CPU.
+#if QT_CONFIG(opengl) && !defined(QT_OPENGL_ES_2) && !defined(Q_OS_MACOS)
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>

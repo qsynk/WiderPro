@@ -2,6 +2,7 @@
 #include "app/CommandRegistry.h"
 #include "core/Document.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -15,8 +16,12 @@
 #include <QSlider>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QThread>
 #include <QUuid>
 #include <QVBoxLayout>
+
+#include <atomic>
+#include <utility>
 
 namespace wp::agent {
 namespace {
@@ -130,6 +135,72 @@ namespace {
         dlg.exec();
     }
 
+    // One recording: a journal on the UI thread and a thread that serializes
+    // its steps and owns the database. Drawing never waits for the disk.
+    class Recording {
+    public:
+        Recording(AppContext c, const QString &path, std::function<QString()> phase)
+            : m_worker(new QObject)
+            , m_store(std::make_shared<std::unique_ptr<Store>>())
+        {
+            m_worker->moveToThread(&m_thread);
+            m_thread.setObjectName("wpRecording");
+            m_thread.start();
+            // A database connection belongs to the thread that opened it.
+            QMetaObject::invokeMethod(
+                m_worker,
+                [store = m_store, path] {
+                    *store = std::make_unique<Store>(path, true);
+                    if (!(*store)->good())
+                        store->reset();
+                },
+                Qt::BlockingQueuedConnection);
+            if (!*m_store)
+                return;
+            m_journal = std::make_unique<Journal>(
+                c,
+                [store = m_store, phase = std::move(phase)](const Step &s) {
+                    return (*store)->append(s, s.picture.get(), phase());
+                },
+                [worker = m_worker](std::function<void()> job) {
+                    QMetaObject::invokeMethod(worker, std::move(job), Qt::QueuedConnection);
+                });
+        }
+        ~Recording()
+        {
+            close({ });
+            m_thread.wait();
+        }
+        Journal *journal() const { return m_journal.get(); }
+        // Ends the recording. The remaining steps are written in the
+        // background; `done(saved)` then runs on that thread.
+        void close(std::function<void(bool)> done)
+        {
+            m_journal.reset();
+            if (std::exchange(m_closed, true))
+                return; // The worker object may be gone already
+            QMetaObject::invokeMethod(
+                m_worker,
+                [this, store = m_store, worker = m_worker, done = std::move(done)] {
+                    const bool saved = *store && (*store)->flush();
+                    store->reset();
+                    if (done)
+                        done(saved);
+                    worker->deleteLater();
+                    m_thread.quit();
+                },
+                Qt::QueuedConnection);
+        }
+        bool finished() const { return m_thread.isFinished(); }
+
+    private:
+        QThread m_thread;
+        QObject *m_worker; // Lives in the thread and is deleted there
+        bool m_closed = false;
+        std::shared_ptr<std::unique_ptr<Store>> m_store; // Used only in the thread
+        std::unique_ptr<Journal> m_journal;
+    };
+
     class Training : public QObject {
     public:
         explicit Training(AppContext ctx)
@@ -139,42 +210,50 @@ namespace {
             setObjectName("wpTraining");
             connect(c.doc, &Document::documentReset, this, [this] { stop(false); });
             connect(&health, &QTimer::timeout, this, [this] {
-                if (journal && (!journal->good() || !db->good())) {
+                if (auto *j = journal(); j && !j->good()) {
                     stop(false);
                     fail(c.window);
                 }
             });
         }
+        ~Training() override { closing.reset(); }
+        Journal *journal() const { return recording ? recording->journal() : nullptr; }
+        // True while the last steps of a stopped recording are being written.
+        bool busy() const { return closing && !closing->finished(); }
         void stop(bool finish)
         {
             health.stop();
-            if (journal && finish && !journal->paused())
-                journal->checkpoint("end");
-            journal.reset();
-            bool saved = !db || db->flush();
-            db.reset();
+            if (auto *j = journal(); j && finish && !j->paused())
+                j->checkpoint("end");
+            if (recording) {
+                closing = std::move(recording);
+                closing->close([self = QPointer(this), window = c.window, finish](bool saved) {
+                    if (finish && !saved)
+                        QMetaObject::invokeMethod(
+                            qApp, [self, window] { if (self) fail(window); }, Qt::QueuedConnection);
+                });
+            }
             if (badge)
                 badge->deleteLater();
             badge = nullptr;
-            if (finish && !saved)
-                fail(c.window);
         }
         void toggle()
         {
-            if (!journal)
+            auto *j = journal();
+            if (!j)
                 return;
-            journal->pause(!journal->paused());
-            badge->setText(journal->paused() ? tr("Recording paused") : tr("Recording · Pause"));
+            j->pause(!j->paused());
+            badge->setText(j->paused() ? tr("Recording paused") : tr("Recording · Pause"));
         }
         void note()
         {
-            if (!journal || journal->paused())
+            if (!journal() || journal()->paused())
                 return;
             bool ok;
             auto text = QInputDialog::getText(
                 c.window, tr("Intent"), tr("What are you drawing?"), QLineEdit::Normal, { }, &ok);
-            if (ok && journal && !text.isEmpty())
-                journal->note("note " + text.left(512));
+            if (ok && journal() && !text.isEmpty())
+                journal()->note("note " + text.left(512));
         }
         void open()
         {
@@ -211,12 +290,12 @@ namespace {
             layout.addWidget(&close);
             close.setDefault(true);
             start.setEnabled(false);
-            start.setVisible(!journal);
-            adult.setVisible(!journal);
-            stopBtn.setVisible(bool(journal));
-            pause.setVisible(bool(journal));
-            view.setEnabled(!journal);
-            remove.setEnabled(!journal);
+            start.setVisible(!journal());
+            adult.setVisible(!journal());
+            stopBtn.setVisible(journal() != nullptr);
+            pause.setVisible(journal() != nullptr);
+            view.setEnabled(!journal() && !busy());
+            remove.setEnabled(!journal() && !busy());
             connect(&adult, &QCheckBox::toggled, &start, &QPushButton::setEnabled);
             connect(&phases, &QComboBox::currentIndexChanged, &dlg, [this](int n) { phase = n; });
             connect(&close, &QPushButton::clicked, &dlg, &QDialog::reject);
@@ -229,20 +308,18 @@ namespace {
                 dlg.accept();
             });
             connect(&start, &QPushButton::clicked, &dlg, [&] {
-                if (!adult.isChecked() || journal || root().isEmpty()
+                if (!adult.isChecked() || journal() || busy() || root().isEmpty()
                     || QFileInfo(root()).isSymLink() || !QDir().mkpath(root())) {
                     fail(&dlg);
                     return;
                 }
                 auto path = root() + "/" + QUuid::createUuid().toString(QUuid::Id128) + ".db";
-                db = std::make_unique<Store>(path, true);
-                if (db->good())
-                    journal = std::make_unique<Journal>(c, [this](const Step &s) {
-                        static const QStringList phases = { "construction", "rough", "line",
-                            "flats", "shadow", "highlight", "effects", "timing" };
-                        return db->append(s, c.doc->scene(), phases.value(phase));
-                    });
-                if (!journal || !journal->good()) {
+                recording = std::make_unique<Recording>(c, path, [this] {
+                    static const QStringList phases = { "construction", "rough", "line", "flats",
+                        "shadow", "highlight", "effects", "timing" };
+                    return phases.value(phase);
+                });
+                if (!journal() || !journal()->good()) {
                     stop(false);
                     fail(&dlg);
                     return;
@@ -293,10 +370,10 @@ namespace {
     private:
         AppContext c;
         QTimer health;
-        int phase = 0;
+        std::atomic<int> phase { 0 }; // Also read by the recording thread
         QPointer<QPushButton> badge;
-        std::unique_ptr<Store> db;
-        std::unique_ptr<Journal> journal;
+        std::unique_ptr<Recording> recording;
+        std::unique_ptr<Recording> closing; // Stopped, still writing
     };
 
     Training *training(AppContext c)

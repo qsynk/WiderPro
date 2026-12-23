@@ -2,10 +2,15 @@
 
 #include "panels/PanelRegistry.h"
 
+#include <QFuture>
 #include <QHash>
+#include <QLockFile>
 #include <QMainWindow>
 #include <QPointer>
 #include <QTimer>
+
+#include <atomic>
+#include <memory>
 
 class QLabel;
 class QMenu;
@@ -93,11 +98,18 @@ private:
     void updateMenuStates(QMenu *menu);
 public:
     void autosave();
+    // Waits for an autosave that is still being written (or stops it).
+    void leaveCanvasOnly();
+    void finishAutosave(bool cancel = false);
 
 private:
     bool writeProject(const QString &path, bool numbered);
     void clearOwnedAutosave();
-    bool m_ownsUntitledAutosave = false;
+    QString claimUntitledAutosave();
+    QString m_untitledAutosave; // This window's autosave of an unsaved scene
+    std::unique_ptr<QLockFile> m_untitledLock;
+    QFuture<void> m_autosave;
+    std::atomic<bool> m_cancelAutosave { false };
     QMenu *menuFor(const QString &path);
 
     Document *m_doc;

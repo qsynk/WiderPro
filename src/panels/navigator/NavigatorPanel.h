@@ -2,6 +2,7 @@
 
 #include "panels/PanelRegistry.h"
 
+#include <QFutureWatcher>
 #include <QImage>
 #include <QPointer>
 #include <QPolygonF>
@@ -66,6 +67,9 @@ private:
     class Thumb;
     void scheduleRender();
     void renderThumbnail();
+    void renderInBackground();
+    double renderScale() const;
+    void showImage(QImage image);
     void syncControls();
     QRectF stageRect() const; // The thumbnail's source rectangle (output pixel space)
     QTransform stageToOutput() const;
@@ -77,6 +81,7 @@ private:
     QCheckBox *m_valueCheck = nullptr;
     bool m_dirty = true;
     QTimer m_debounce;
+    QFutureWatcher<QImage> m_render;
     QSlider *m_zoomSlider = nullptr;
     QSpinBox *m_zoomField = nullptr;
     QSlider *m_rotSlider = nullptr;

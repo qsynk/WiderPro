@@ -4,6 +4,7 @@
 
 #include <QJsonObject>
 
+#include <functional>
 #include <memory>
 
 namespace wp::io {
@@ -15,8 +16,35 @@ inline constexpr const char *kProjectExtension = "wpro";
 inline constexpr const char *kTemplateExtension = "wptl";
 inline constexpr const char *kPaletteExtension = "wppl";
 
-bool saveScene(const Scene &scene, const QString &path, QString *error = nullptr);
-std::unique_ptr<Scene> loadScene(const QString &path, QString *error = nullptr);
+// Called from the working thread with 0..1. Return false to cancel.
+using Progress = std::function<bool(double)>;
+
+// Both may run on a worker thread (save from Scene::snapshot()). Images are
+// coded in parallel, and an image that did not change since it was loaded or
+// last saved is not encoded again.
+bool saveScene(const Scene &scene, const QString &path, QString *error = nullptr,
+    const Progress &progress = {});
+std::unique_ptr<Scene> loadScene(
+    const QString &path, QString *error = nullptr, const Progress &progress = {});
+
+// Artwork taken out of a piece of project JSON. In the text, image i is the
+// string token(i); expand() puts the encoded pictures back.
+struct EmbeddedImages {
+    EmbeddedImages();
+    QVector<QImage> images;
+    QByteArray nonce; // Random, so no text in a project can look like a token
+    QByteArray token(qsizetype i) const;
+};
+// The PNG file of an image, from the cache when its pixels did not change.
+// Empty when the image is too large for the reader.
+QByteArray encodedPng(const QImage &image);
+QImage decodedPng(const QByteArray &png); // Null when damaged or too large
+// Project pieces for the training recorder, at full coordinate precision. The
+// skeleton is the whole project with every layer's "drawings" left empty.
+QByteArray sceneSkeleton(const Scene &scene, EmbeddedImages *images);
+QByteArray drawingFragment(const Drawing &drawing, EmbeddedImages *images);
+std::unique_ptr<Scene> sceneFromSkeleton(const QByteArray &text, const EmbeddedImages &images);
+Drawing drawingFromFragment(const QByteArray &text, const EmbeddedImages &images);
 
 QJsonObject replayCheckpoint(const Scene &scene); // Full coordinate precision
 QJsonObject sceneToJson(const Scene &scene);

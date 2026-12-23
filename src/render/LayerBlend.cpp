@@ -1,5 +1,7 @@
 #include "render/LayerBlend.h"
 
+#include "render/fx/FxUtil.h"
+
 #include <algorithm>
 #include <array>
 #include <type_traits>
@@ -168,12 +170,17 @@ void compositeLayer(QPainter &p, QImage source, BlendMode mode)
         QImage result = dst.copy();
         if (result.isNull())
             return;
-        for (int y = 0; y < result.height(); ++y) {
-            auto *row = reinterpret_cast<QRgba64 *>(result.scanLine(y));
-            const auto *src = reinterpret_cast<const QRgb *>(source.constScanLine(y));
-            for (int x = 0; x < result.width(); ++x)
-                row[x] = composite(row[x], src[x], mode, opacity);
-        }
+        uchar *rows = result.bits(); // Detaches here, not in the threads
+        const qsizetype stride = result.bytesPerLine();
+        fx::parallelRows(result.height(), [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                auto *row = reinterpret_cast<QRgba64 *>(rows + y * stride);
+                const auto *src = reinterpret_cast<const QRgb *>(source.constScanLine(y));
+                for (int x = 0; x < result.width(); ++x)
+                    if (qAlpha(src[x]))
+                        row[x] = composite(row[x], src[x], mode, opacity);
+            }
+        });
         source = std::move(result);
     } else {
         const QImage converted = dst.format() == QImage::Format_ARGB32_Premultiplied
@@ -182,12 +189,17 @@ void compositeLayer(QPainter &p, QImage source, BlendMode mode)
         const QImage &back = converted.isNull() ? dst : converted;
         if (back.format() != QImage::Format_ARGB32_Premultiplied)
             return;
-        for (int y = 0; y < source.height(); ++y) {
-            auto *row = reinterpret_cast<QRgb *>(source.scanLine(y));
-            const auto *base = reinterpret_cast<const QRgb *>(back.constScanLine(y));
-            for (int x = 0; x < source.width(); ++x)
-                row[x] = composite(base[x], row[x], mode, opacity);
-        }
+        uchar *rows = source.bits(); // Detaches here, not in the threads
+        const qsizetype stride = source.bytesPerLine();
+        const int width = source.width();
+        fx::parallelRows(source.height(), [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                auto *row = reinterpret_cast<QRgb *>(rows + y * stride);
+                const auto *base = reinterpret_cast<const QRgb *>(back.constScanLine(y));
+                for (int x = 0; x < width; ++x)
+                    row[x] = qAlpha(row[x]) ? composite(base[x], row[x], mode, opacity) : base[x];
+            }
+        });
     }
     // Replace through the painter so the device's clip is still respected.
     p.setCompositionMode(QPainter::CompositionMode_Source);
