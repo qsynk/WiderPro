@@ -155,6 +155,56 @@ private slots:
         QVERIFY(!doc.currentDrawing());
     }
 
+    void snapToGridIsIgnored()
+    {
+        Document plain, snapping;
+        auto view = snapping.viewOptions();
+        view.snapToGrid = true;
+        view.gridSpacing = 100;
+        snapping.setViewOptions(view);
+        for (auto *doc : { &plain, &snapping })
+            QVERIFY(!agent::draw(*doc, "ly+ s\nP 103 107 300 300").error);
+        auto first = [](Document &doc) {
+            return doc.currentDrawing()->layer(ArtLayer::Line).strokes.first().points.first().pos;
+        };
+        QCOMPARE(first(snapping), first(plain));
+    }
+
+    void posesAreParsedOncePerScript()
+    {
+        Document doc;
+        QMap<QString, QString> library;
+        auto run = [&](QString text) { return agent::draw(doc, text, nullptr, &library); };
+        QVERIFY(!run("def p\n" + QString("sz 3\n").repeated(12000) + "P 10 10 30 30").error);
+        QElapsedTimer timer;
+        timer.start();
+        // The bad last line stops before painting, so only parsing is measured.
+        const auto result = run("ly+ t\n" + QString("use p 0 0\n").repeated(500) + "bad");
+        QCOMPARE(result.text, QString("E502 unknown verb"));
+        QVERIFY2(timer.elapsed() < 5000, qPrintable(QString::number(timer.elapsed())));
+
+        // A pose that is defined again is read again.
+        QVERIFY(!run("def p\nP 500 500 600 600\nP 1 1 9 9").error);
+        QVERIFY(!run("ly+ u\nuse p 0 0").error);
+        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).strokes.size(), 2);
+    }
+
+    void posesIgnoreEditorState()
+    {
+        Document doc;
+        QMap<QString, QString> library;
+        auto run = [&](QString text) { return agent::draw(doc, text, nullptr, &library); };
+        QPainterPath area;
+        area.addRect(0, 0, 50, 50);
+        doc.setSelection(SelectionMask::fromPath(area), "Select");
+        QVERIFY(!run("def dot\nP 10 10 30 30").error);
+        QCOMPARE(run("use dot 0 0").text, QString("E1 exit selection/mask/sub-layer editing"));
+        doc.clearSelection();
+        // The reason a pose cannot be read is passed on.
+        library.insert("broken", "P 1 2 3");
+        QCOMPARE(run("use broken 0 0").text, QString("E1 pose broken: E2 point arity"));
+    }
+
     void thirtySeconds()
     {
         Document doc;

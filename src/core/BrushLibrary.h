@@ -43,6 +43,9 @@ public:
 
     // Adds a user preset (a new id is made if empty or taken); returns the id.
     QString addPreset(BrushPreset preset);
+    // Adds many with one presetsChanged. `unsaved` counts the files that could not
+    // be written; lastSaveError() then holds the last reason.
+    QStringList addPresets(const QVector<BrushPreset> &presets, int *unsaved = nullptr);
     // Replaces the preset with preset.id (built-ins become modified built-ins).
     bool updatePreset(const BrushPreset &preset);
     // Why the last write of a preset file failed (empty if it succeeded); the in-memory

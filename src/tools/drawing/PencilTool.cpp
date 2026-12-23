@@ -197,7 +197,7 @@ void PencilTool::press(const ToolEvent &e)
     m_stagePoints.clear();
 
     StrokePoint first;
-    first.pos = snapToGrid(*document(), e.stagePos);
+    first.pos = m_gridSnap ? snapToGrid(*document(), e.stagePos) : e.stagePos;
     if (document()->viewOptions().alignWithGuides)
         first.pos = guides::constrain(document()->scene().guides, first.pos, first.pos);
     first.pressure = m_settings.pressureSize ? e.pressure : 1.0f;

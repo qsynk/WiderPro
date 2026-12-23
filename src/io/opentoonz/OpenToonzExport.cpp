@@ -15,6 +15,9 @@
 #include <QTextStream>
 
 #include <cmath>
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
 namespace wp {
 namespace {
     struct Run {
@@ -82,6 +85,19 @@ namespace {
                "xsheet></tnz>\n";
         out.flush();
         return out.status() == QTextStream::Ok && file.flush();
+    }
+    // A temporary folder is private. Give the published one the usual access.
+    void useNormalPermissions(const QString &folder)
+    {
+#ifdef Q_OS_UNIX
+        const QString probe = folder + "-mode";
+        struct stat usual { };
+        if (QDir().mkdir(probe) && stat(QFile::encodeName(probe).constData(), &usual) == 0)
+            chmod(QFile::encodeName(folder).constData(), usual.st_mode & 07777);
+        QDir().rmdir(probe);
+#else
+        Q_UNUSED(folder);
+#endif
     }
 }
 QString io::exportOpenToonz(
@@ -154,6 +170,7 @@ QString io::exportOpenToonz(
         return QObject::tr("Cannot write the scene.");
     if (progress && !progress(total, total))
         return QObject::tr("Cancelled");
+    useNormalPermissions(tmp.path());
     if (!QDir().rename(tmp.path(), dest.absoluteFilePath()))
         return QObject::tr("Cannot publish folder. Choose a new name and check permissions.");
     tmp.setAutoRemove(false);

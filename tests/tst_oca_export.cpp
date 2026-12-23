@@ -80,6 +80,40 @@ private slots:
         s.width = 0;
         QVERIFY(!io::exportOca(s, tmp.filePath("invalid")).isEmpty());
     }
+    void clippingAndBlend()
+    {
+        QTemporaryDir tmp;
+        Document doc;
+        auto &s = doc.scene();
+        s.width = 16;
+        s.height = 16;
+        s.setFrameCount(1);
+        auto *base = s.drawingLayers().first();
+        auto shade = std::make_unique<Layer>(LayerType::Drawing, QStringLiteral("Shade"));
+        shade->clipToBelow = true;
+        shade->blend = BlendMode::LinearBurn;
+        auto *parent = base->parent;
+        parent->addChild(std::move(shade), base->indexInParent());
+        auto glow = std::make_unique<Layer>(LayerType::Drawing, QStringLiteral("Glow"));
+        glow->blend = BlendMode::GlowDodge;
+        parent->addChild(std::move(glow), 0);
+        const QString path = tmp.filePath("Clip.oca");
+        QStringList warnings;
+        QVERIFY(io::exportOca(s, path, {}, &warnings).isEmpty());
+        QFile file(path + "/Clip.oca");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto layers = QJsonDocument::fromJson(file.readAll()).object()["layers"].toArray();
+        QCOMPARE(layers.size(), 3);
+        QVERIFY(!layers[0].toObject()["inheritAlpha"].toBool());
+        QVERIFY(layers[1].toObject()["inheritAlpha"].toBool());
+        QCOMPARE(layers[1].toObject()["blendingMode"].toString(), "linear_burn");
+        QCOMPARE(warnings.size(), 1);
+        QVERIFY(warnings.first().contains("Glow"));
+#ifdef Q_OS_UNIX
+        QVERIFY(QDir(tmp.path()).mkdir("usual"));
+        QCOMPARE(QFileInfo(path).permissions(), QFileInfo(tmp.filePath("usual")).permissions());
+#endif
+    }
 };
 QTEST_MAIN(OcaTest)
 #include "tst_oca_export.moc"

@@ -123,6 +123,17 @@ private slots:
         QCOMPARE(drawing->layer(ArtLayer::Colour).bitmap.image.pixelColor(1, 1), QColor(Qt::red));
     }
 
+    void networkLinksAreNotContacted()
+    {
+        QTemporaryDir dir;
+        const auto missing = dir.filePath("gone.png");
+        const QStringList sources { "//untrusted-host/share/a.png",
+            "\\\\untrusted-host\\share\\b.png", missing };
+        const auto result = io::checkLinkedFiles(sources, dir.filePath("scene.wpro"));
+        QCOMPARE(result.unchecked, sources.mid(0, 2));
+        QCOMPARE(result.missing, QStringList { missing });
+    }
+
     void reloadAfterResample()
     {
         Document doc;
@@ -188,6 +199,14 @@ private slots:
         auto intact = io::loadScene(path, &error);
         QVERIFY(intact);
         QCOMPARE(intact->width, 777);
+        // The same for a filter mask that cannot be encoded.
+        doc.scene().colourModel.image = { };
+        LayerEffect effect;
+        effect.mask.emplace();
+        effect.mask->art.bitmap.image = QImage(32768, 1, QImage::Format_ARGB32_Premultiplied);
+        effect.mask->art.bitmap.image.fill(Qt::white);
+        doc.currentLayer()->effects.append(effect);
+        QVERIFY(!io::saveScene(doc.scene(), path, &error));
     }
 
     void resizeAndCrop()

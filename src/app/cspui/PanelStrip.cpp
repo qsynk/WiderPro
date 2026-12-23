@@ -26,6 +26,7 @@ namespace {
             { "xsheet", "timeline" },
             { "functions", "effects" },
             { "substitutions", "library" },
+            { "colourModel", "colourmodel" },
         };
         const QString base = alias.value(id, id);
         const QString name = QStringLiteral("cspui/panel-") + base;

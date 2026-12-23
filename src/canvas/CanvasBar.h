@@ -26,6 +26,7 @@ protected:
 
 private:
     void refresh();
+    void elideLayerText();
     QToolButton *makeToggle(const QString &iconName, const QString &tip);
 
     Document *m_doc;
@@ -40,6 +41,7 @@ private:
     QComboBox *m_zoom = nullptr;
     QLabel *m_rotation = nullptr;
     QLabel *m_layerLabel = nullptr;
+    QString m_layerText; // The label shows it elided to the room there is
 };
 
 } // namespace wp

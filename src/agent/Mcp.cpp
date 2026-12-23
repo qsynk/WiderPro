@@ -25,7 +25,7 @@ namespace {
             { "isError", error } };
     }
 
-    QJsonArray tools()
+    QJsonArray makeTools()
     {
         const QJsonObject str { { "type", "string" } };
         const QJsonObject num { { "type", "integer" } };
@@ -57,6 +57,12 @@ namespace {
                 "Next MCP script after step, default latest. Page by offset or find text after "
                 "since.",
                 { { "since", num }, { "offset", num }, { "find", str } }) };
+    }
+
+    const QJsonArray &tools()
+    {
+        static const QJsonArray list = makeTools();
+        return list;
     }
 
     QJsonObject see(Document &doc, const QJsonObject &args)

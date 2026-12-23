@@ -271,8 +271,8 @@ class TestWindowResponsive : public QObject {
 private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
 
-    void paintedCutStaysResponsive() { drive(paintedCut(168, 3), "168 paintings", 1000); }
-    void longCutStaysResponsive() { drive(longVectorCut(2372), "2372 frames", 1000); }
+    void paintedCutStaysResponsive() { drive(paintedCut(168, 3), "168 paintings", 500); }
+    void longCutStaysResponsive() { drive(longVectorCut(2372), "2372 frames", 500); }
 };
 
 QTEST_MAIN(TestWindowResponsive)

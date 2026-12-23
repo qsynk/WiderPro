@@ -1,6 +1,7 @@
 #include "panels/profiler/RenderProfilerPanel.h"
 
 #include "app/MainWindow.h"
+#include "app/PlaybackController.h"
 #include "app/Theme.h"
 #include "core/Document.h"
 
@@ -12,6 +13,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -100,10 +102,20 @@ RenderProfilerPanel::RenderProfilerPanel(const AppContext &ctx, QWidget *parent)
         });
 
     if (m_ctx.doc) {
-        connect(m_ctx.doc, &Document::currentFrameChanged, this, [this](int) {
-            if (m_autoCheck->isChecked() && isVisible())
+        // A profile is several full renders: run it only once the frame settles.
+        m_autoTimer = new QTimer(this);
+        m_autoTimer->setSingleShot(true);
+        m_autoTimer->setInterval(200);
+        connect(m_autoTimer, &QTimer::timeout, this, [this]() {
+            const bool playing = m_ctx.playback && m_ctx.playback->isPlaying();
+            if (!playing && m_autoCheck->isChecked() && isVisible())
                 runProfile();
         });
+        connect(m_ctx.doc, &Document::currentFrameChanged, this,
+            &RenderProfilerPanel::scheduleAutoProfile);
+        if (m_ctx.playback)
+            connect(m_ctx.playback, &PlaybackController::playingChanged, this,
+                &RenderProfilerPanel::scheduleAutoProfile);
         connect(m_ctx.doc, &Document::documentReset, this, [this]() {
             m_tree->clear();
             m_last = {};
@@ -116,6 +128,12 @@ RenderProfilerPanel::RenderProfilerPanel(const AppContext &ctx, QWidget *parent)
         if (!m_last.layers.isEmpty())
             populateTree();
     });
+}
+
+void RenderProfilerPanel::scheduleAutoProfile()
+{
+    if (m_autoTimer && m_autoCheck->isChecked() && isVisible())
+        m_autoTimer->start();
 }
 
 double RenderProfilerPanel::selectedScale() const

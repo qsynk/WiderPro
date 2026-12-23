@@ -17,7 +17,7 @@ namespace {
     bool pathFor(const QString &edges, QPainterPath &path)
     {
         static const QRegularExpression token(
-            R"(\s*([!|/\[]|#[0-9A-Fa-f]{1,6}(?:\.[0-9A-Fa-f]{1,2})?|-?(?:\d+(?:\.\d*)?|\.\d+)))");
+            R"(\s*([!|/\[]|S[0-7]|#[0-9A-Fa-f]{1,6}(?:\.[0-9A-Fa-f]{1,2})?|-?(?:\d+(?:\.\d*)?|\.\d+)))");
         qsizetype pos = 0;
         auto next = [&] {
             const auto match = token.match(edges, pos, QRegularExpression::NormalMatch,
@@ -50,6 +50,8 @@ namespace {
         };
         while (pos < edges.size()) {
             auto op = next();
+            if (op.startsWith('S')) // Editor selection state, not geometry.
+                continue;
             if (op == "!")
                 path.moveTo(point());
             else if (op == "|" || op == "/")

@@ -185,6 +185,42 @@ private slots:
             QVERIFY(result.layers.empty());
         }
     }
+    void selectionMarkersInEdges()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("selected.fla");
+        auto manifest = xml;
+        manifest.replace("! 0 0| 640 0|", "! 0 0S2| 640 0S4|");
+        manifest.replace("visible=\"false\" ", "");
+        QVERIFY(save(path, package(manifest)));
+        AnimateImport result;
+        const auto error = readAnimate(path, result);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(result.layers[1]->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image.pixelColor(
+                     5, 5),
+            QColor(Qt::blue));
+    }
+    void manyFullFrameCels()
+    {
+        // 40 full HD drawings are more pixels than the old fixed cel limit.
+        QByteArray frames;
+        for (int i = 0; i < 40; ++i)
+            frames += "<DOMFrame index=\"" + QByteArray::number(i)
+                + "\"><elements><DOMShape><fills><FillStyle index=\"1\"><SolidColor "
+                  "color=\"#0000ff\"/></FillStyle></fills><edges><Edge fillStyle1=\"1\" "
+                  "edges=\"!0 0|38400 0|38400 21600|0 21600|0 0\"/></edges></DOMShape>"
+                  "</elements></DOMFrame>";
+        QTemporaryDir dir;
+        const auto path = dir.filePath("DOMDocument.xml");
+        QVERIFY(save(path,
+            "<DOMDocument width=\"1920\" height=\"1080\"><timelines><DOMTimeline><layers>"
+            "<DOMLayer><frames>"
+                + frames + "</frames></DOMLayer></layers></DOMTimeline></timelines></DOMDocument>"));
+        AnimateImport result;
+        const auto error = readAnimate(path, result);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(result.layers.front()->drawings.size(), 40u);
+    }
     void compressedSymbol()
     {
         // Python zipfile, ZIP_DEFLATED, independent of WiderPro's stored ZIP writer.

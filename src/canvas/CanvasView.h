@@ -18,6 +18,7 @@
 
 #include <functional>
 #include <memory>
+#include <utility>
 
 namespace wp {
 
@@ -141,6 +142,10 @@ private:
     void onSceneChanged();
     Renderer::Options renderOptions() const;
     std::function<bool(const Layer &)> soloFilter() const;
+    // The drawing layer shown at another frame (flip playback or a pinned cel).
+    std::pair<Uid, int> shownOverride() const;
+    void drawOnion(QPainter &p, const Scene &scene, int frame, const Layer *current) const;
+    QImage renderPreview() const;
     void verifyShown(const QImage &shown);
     // The view moved (pan/zoom/rotate/mirror): show the cached images moved
     // along at once, and render properly once the view rests.
@@ -188,6 +193,7 @@ private:
     std::shared_ptr<Scene> m_blendPreview;
     Uid m_overrideLayer = 0;
     int m_overrideFrame = -1;
+    std::pair<Uid, int> m_renderedOverride { 0, -1 }; // Override in the cached images
     LayerRunCache m_runCache; // Runs of layers that are the same on every frame
     bool m_dirty = true; // Re-render all three
     bool m_dirtyCurrent = false; // Re-render the current layer only

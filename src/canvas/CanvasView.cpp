@@ -34,6 +34,7 @@
 #include <atomic>
 #include <cmath>
 #include <functional>
+#include <tuple>
 
 namespace wp {
 
@@ -436,14 +437,18 @@ Renderer::Options CanvasView::renderOptions() const
         base.focusLayer = m_doc->currentLayerUid();
         base.focusArtLayer = m_doc->currentArtLayer();
     }
-    base.frameOverrideLayer = m_overrideLayer;
-    base.frameOverride = m_overrideFrame;
-    if (!m_overrideLayer) {
-        const auto pin = pinnedCel(tool());
-        base.frameOverrideLayer = pin.layer;
-        base.frameOverride = pin.frame;
-    }
+    std::tie(base.frameOverrideLayer, base.frameOverride) = shownOverride();
     return base;
+}
+
+std::pair<Uid, int> CanvasView::shownOverride() const
+{
+    if (m_overrideLayer)
+        return { m_overrideLayer, m_overrideFrame };
+    const auto pin = pinnedCel(tool());
+    if (!pin.layer)
+        return { 0, -1 };
+    return { pin.layer, pin.frame };
 }
 
 void CanvasView::previewBlend(int index)
@@ -587,6 +592,60 @@ void CanvasView::verifyShown(const QImage &shown)
     }
 }
 
+void CanvasView::drawOnion(QPainter &p, const Scene &scene, int frame, const Layer *current) const
+{
+    const OnionSkinSettings &onion = m_doc->onionSkin();
+    if (!onion.enabled)
+        return;
+    if (onion.allLayers) {
+        for (Layer *l : scene.drawingLayers())
+            Renderer::drawOnionSkins(p, scene, *l, frame, onion);
+    } else if (current) {
+        Renderer::drawOnionSkins(p, scene, *current, frame, onion);
+    }
+}
+
+QImage CanvasView::renderPreview() const
+{
+    const qreal dpr = devicePixelRatioF();
+    QImage img(QSize(int(width() * dpr), int(height() * dpr)), QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio(dpr);
+    img.fill(Theme::colors().pasteboard);
+    const auto *take = performing(tool());
+    const auto *preview = toolPreview(tool());
+    const Scene &scene = preview ? *preview : (m_blendPreview ? *m_blendPreview : m_doc->scene());
+    const int frame = take ? take->performanceFrame() : m_doc->currentFrame();
+    const QTransform xf = stageToView();
+    const bool smooth = m_zoom < 2.0;
+    auto prepare = [&](QPainter &p) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, smooth);
+        p.setTransform(xf);
+    };
+    Renderer::Options opt = renderOptions();
+    opt.filter = soloFilter();
+    auto paint = [&](QPainter &p) {
+        prepare(p);
+        Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+    };
+    {
+        QPainter p(&img);
+        prepare(p);
+        Renderer::paintCheckBackground(p,
+            scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
+            m_doc->viewOptions().checkView, scene.backgroundColor);
+    }
+    if (!Renderer::canRenderInBands(scene, opt)
+        || !Renderer::renderInBands(img, scene, frame, paint, opt.filter)) {
+        QPainter p(&img);
+        paint(p);
+    }
+    QPainter p(&img);
+    prepare(p);
+    drawOnion(p, scene, frame, scene.findLayer(m_doc->currentLayerUid()));
+    return img;
+}
+
 void CanvasView::renderScene()
 {
     // Everything below is rendered with the current view.
@@ -597,7 +656,9 @@ void CanvasView::renderScene()
     const qreal dpr = devicePixelRatioF();
     const QSize px(int(width() * dpr), int(height() * dpr));
     auto ensure = [&](QImage &img) {
-        if (img.size() != px || img.devicePixelRatio() != dpr) {
+        // Every caller clears the image next. One still shared with the frame
+        // cache or the presenter would first be copied just to be overwritten.
+        if (img.size() != px || img.devicePixelRatio() != dpr || !img.isDetached()) {
             img = QImage(px, QImage::Format_ARGB32_Premultiplied);
             img.setDevicePixelRatio(dpr);
         }
@@ -616,17 +677,6 @@ void CanvasView::renderScene()
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
         p.setTransform(stageToView());
-    };
-    auto drawOnion = [&](QPainter &p) {
-        const OnionSkinSettings &onion = m_doc->onionSkin();
-        if (!onion.enabled)
-            return;
-        if (onion.allLayers) {
-            for (Layer *l : scene.drawingLayers())
-                Renderer::drawOnionSkins(p, scene, *l, frame, onion);
-        } else if (current) {
-            Renderer::drawOnionSkins(p, scene, *current, frame, onion);
-        }
     };
     auto drawBackground = [&](QPainter &p) {
         const QPolygonF camPoly = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
@@ -678,14 +728,18 @@ void CanvasView::renderScene()
         Renderer::Options opt = base;
         opt.filter = soloFilter;
         Renderer::drawLayer(p, scene, *current, frame, opt);
-        drawOnion(p);
+        drawOnion(p, scene, frame, current);
         p.end();
         m_dirtyCurrent = false;
         return;
     }
 
     // Leaf layers back to front, classified for the run cache.
-    const QVector<LayerRunCache::Leaf> leaves = m_runCache.leaves(*m_doc);
+    QVector<LayerRunCache::Leaf> leaves = m_runCache.leaves(*m_doc);
+    // A pinned or flipped layer shows another cel than the run keys record.
+    for (LayerRunCache::Leaf &leaf : leaves)
+        if (base.frameOverrideLayer && leaf.layer->uid == base.frameOverrideLayer)
+            leaf.cacheable = leaf.holdable = false;
     QHash<const Layer *, int> order;
     order.reserve(leaves.size());
     for (int i = 0; i < leaves.size(); ++i)
@@ -732,7 +786,7 @@ void CanvasView::renderScene()
         m_runCache.compose(m_current, live, 0, int(live.size()), viewKey, renderRange);
         QPainter p;
         begin(m_current, p);
-        drawOnion(p);
+        drawOnion(p, scene, frame, current);
         p.end();
         m_below = QImage();
         m_above = QImage();
@@ -764,7 +818,7 @@ void CanvasView::renderScene()
         Renderer::Options opt = base;
         opt.filter = rangeFilter([cur](int i) { return i == cur; });
         Renderer::drawLayer(p, scene, *scene.root, frame, opt);
-        drawOnion(p);
+        drawOnion(p, scene, frame, current);
         p.end();
     }
     m_split = true;
@@ -880,26 +934,25 @@ namespace {
 
 void CanvasView::paintEvent(QPaintEvent *)
 {
-    const bool overridden = toolPreview(tool()) || m_blendPreview || m_overrideLayer != 0
-        || pinnedCel(tool()).layer != 0;
-    if (overridden) {
-        const QImage shown = renderDirect();
-        QPainter op(this);
-        op.drawImage(QPointF(0, 0), shown);
-        op.setRenderHint(QPainter::Antialiasing, true);
-        paintCameraFrame(op);
-        paintGrid(op);
-        if (!m_overrideLayer && tool())
-            tool()->paintOverlay(op, *this);
-        return;
+    // Tool and blend previews draw a private scene, outside every cache.
+    const bool scenePreview = toolPreview(tool()) || m_blendPreview;
+    // A pinned or flipped cel goes through the normal caches, which are redone
+    // when it changes. Its pictures stay out of the frame cache.
+    const std::pair<Uid, int> override = shownOverride();
+    if (!scenePreview && override != m_renderedOverride) {
+        m_renderedOverride = override;
+        m_dirty = true;
     }
+    const bool overridden = override.first != 0;
     // While the view moves, show the cached images moved along with it
     // (instant on any scene) and render properly once it rests.
-    const bool preview = m_viewMoved && !m_dirty && !m_dirtyCurrent && !m_current.isNull();
+    const bool preview
+        = !scenePreview && m_viewMoved && !m_dirty && !m_dirtyCurrent && !m_current.isNull();
     // A frame shown before, with nothing changed since: one blit. The split
     // caches stay outdated (m_dirty stays set) until a real render.
     const QImage *cachedFrame = nullptr;
-    if (!preview && m_dirty && !m_dirtyCurrent && frameCacheFlag()) {
+    if (!preview && !scenePreview && !overridden && m_dirty && !m_dirtyCurrent
+        && frameCacheFlag()) {
         const qreal dpr = devicePixelRatioF();
         auto it = m_frames.constFind(m_doc->currentFrame());
         static const bool reuseHolds = !qEnvironmentVariableIntValue("WIDERPRO_NO_HOLD_REUSE");
@@ -915,16 +968,16 @@ void CanvasView::paintEvent(QPaintEvent *)
             }
         }
     }
-    if (!cachedFrame && !preview
+    if (!cachedFrame && !preview && !scenePreview
         && (m_dirty || m_dirtyCurrent || m_viewMoved || m_current.isNull())) {
         const bool newFrame = m_frameChanged;
         renderScene();
-        if (newFrame)
+        if (newFrame && !overridden)
             storeFrame(m_doc->currentFrame());
     }
     m_frameChanged = false;
 
-    if (verifyFlag() && !preview) {
+    if (verifyFlag() && !preview && !scenePreview) {
         if (cachedFrame) {
             verifyShown(*cachedFrame);
         } else if (m_below.isNull()) {
@@ -944,7 +997,9 @@ void CanvasView::paintEvent(QPaintEvent *)
     // scene graph presents the same split planes, including onion skins. Widget
     // grabs and redirected painters still need the complete CPU picture.
     QList<QImage> planes;
-    if (cachedFrame) {
+    if (scenePreview) {
+        planes << renderPreview();
+    } else if (cachedFrame) {
         planes << *cachedFrame;
     } else {
         if (!m_below.isNull())
@@ -990,7 +1045,7 @@ void CanvasView::paintEvent(QPaintEvent *)
     p.restore();
     paintSelection(p);
 
-    if (Tool *t = tool()) {
+    if (Tool *t = m_overrideLayer ? nullptr : tool()) {
         p.save();
         t->paintOverlay(p, *this);
         p.restore();

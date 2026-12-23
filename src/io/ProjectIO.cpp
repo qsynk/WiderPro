@@ -1134,7 +1134,8 @@ static bool artworkEncoded(const QJsonObject &obj)
         if (v.isObject() && !artworkEncoded(v.toObject()))
             return false;
     }
-    for (auto key : {"otherTimelines", "layers", "children", "drawings", "art"}) {
+    for (auto key : {"otherTimelines", "layers", "children", "drawings", "art", "effects",
+             "references"}) {
         for (const auto &v : obj.value(key).toArray())
             if (!artworkEncoded(v.toObject()))
                 return false;

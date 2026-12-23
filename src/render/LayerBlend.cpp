@@ -217,26 +217,69 @@ bool directGroupBlend(const Layer &layer)
     return !opacity.isAnimated() && opacity.baseValue() == 100;
 }
 
+namespace {
+
+    // Whether anything in `layer`, looking through Pass Through folders, reads
+    // what lies below it. Hidden layers count: matte renders can draw them.
+    bool readsBackdrop(const Layer &layer, bool direct)
+    {
+        return std::any_of(layer.children.begin(), layer.children.end(), [direct](const auto &c) {
+            if (c->blend != BlendMode::Normal && c->blend != BlendMode::PassThrough)
+                return true;
+            // A direct adjustment child is composited apart by the folder itself.
+            if (!direct && c->type == LayerType::Adjustment
+                && std::any_of(c->effects.begin(), c->effects.end(),
+                    [](const LayerEffect &e) { return e.enabled; }))
+                return true;
+            return c->blend == BlendMode::PassThrough && c->isContainer() && readsBackdrop(*c, false);
+        });
+    }
+
+    bool hasPassThroughChild(const Layer &layer)
+    {
+        return std::any_of(layer.children.begin(), layer.children.end(),
+            [](const auto &c) { return c->blend == BlendMode::PassThrough; });
+    }
+
+    // Below full opacity an isolated group fades as one picture; keep that look.
+    bool fullyOpaque(const Layer &layer)
+    {
+        for (const Layer *l = &layer; l; l = l->parent) {
+            const auto &opacity = l->transform.channel(Channel::Opacity);
+            if (opacity.isAnimated() || opacity.baseValue() != 100)
+                return false;
+        }
+        return true;
+    }
+
+} // namespace
+
 // A plain group only needs a separate surface if a child can read the
 // backdrop. The invisible scene root always draws onto the canvas itself.
 bool isolatesChildBlends(const Layer &layer)
 {
     return layer.parent && layer.type == LayerType::Group && layer.blend == BlendMode::Normal
-        && std::any_of(layer.children.begin(), layer.children.end(),
-            [](const auto &c) { return c->blend != BlendMode::Normal; });
+        && (readsBackdrop(layer, true) || (hasPassThroughChild(layer) && !fullyOpaque(layer)));
 }
 
 void thresholdMonochrome(QImage &image)
 {
-    for (int y = 0; y < image.height(); ++y) {
-        auto *row = reinterpret_cast<QRgb *>(image.scanLine(y));
-        for (int x = 0; x < image.width(); ++x) {
-            const QRgb v = row[x];
-            row[x] = qAlpha(v) < 128        ? 0
-                : qGray(v) * 2 >= qAlpha(v) ? qRgb(255, 255, 255)
-                                            : qRgb(0, 0, 0);
+    if (image.isNull())
+        return;
+    uchar *const rows = image.bits(); // Detaches here, not in the threads
+    const qsizetype stride = image.bytesPerLine();
+    const int width = image.width();
+    fx::parallelRows(image.height(), [&](int y0, int y1) {
+        for (int y = y0; y < y1; ++y) {
+            auto *row = reinterpret_cast<QRgb *>(rows + y * stride);
+            for (int x = 0; x < width; ++x) {
+                const QRgb v = row[x];
+                row[x] = qAlpha(v) < 128        ? 0
+                    : qGray(v) * 2 >= qAlpha(v) ? qRgb(255, 255, 255)
+                                                : qRgb(0, 0, 0);
+            }
         }
-    }
+    });
 }
 
 } // namespace wp

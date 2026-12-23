@@ -9,7 +9,9 @@ VFX. Targets: Windows x64/ARM64 (primary), macOS universal, Linux x64/ARM64.
 
 ## Decisions (from the owner)
 
-- Personal, private project; never distributed. The repo must stay private.
+- Personal project, not released as a product. The GitHub repo is public by the
+  owner's choice (2026-12-23): never commit secrets, private data or third-party
+  assets that may not be shared.
   GPL code (including Blender's core) may be used directly.
 - Push directly to `main`. Every push must keep the 5 CI builds green
   (`.github/workflows/build.yml`).

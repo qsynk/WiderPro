@@ -3,6 +3,7 @@
 #include "agent/Wpl.h"
 #include "app/CommandRegistry.h"
 #include "core/Document.h"
+#include "io/ProjectIO.h"
 #include "io/export/ExportWriters.h"
 #include "render/Renderer.h"
 
@@ -13,6 +14,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 using namespace wp;
 using namespace wp::agent;
 class TestStore : public QObject {
@@ -70,6 +72,8 @@ private slots:
         if (io::findFfmpeg().isEmpty())
             QSKIP("ffmpeg unavailable");
         auto video = dir.filePath("test.mkv");
+        QVERIFY(!exportReplay(db, video, 2, [](double) { return false; }));
+        QVERIFY(!QFileInfo::exists(video));
         QVERIFY(exportReplay(db, video, 2));
         QProcess process;
         process.start(io::findFfmpeg(),
@@ -82,6 +86,67 @@ private slots:
         QCOMPARE(bytes.size(), final.sizeInBytes() * (1 + 3 * (db.count() - 1)));
         QCOMPARE(bytes.right(final.sizeInBytes()),
             QByteArray(reinterpret_cast<const char *>(final.constBits()), final.sizeInBytes()));
+    }
+    void datasetPrivacy()
+    {
+        qputenv("USER", "art");
+        QTemporaryDir dir;
+        Document doc;
+        doc.setSceneSettings(320, 180, 24, 48, Qt::white);
+        auto &scene = doc.scene();
+        auto *layer = scene.drawingLayers().first();
+        const Uid uid = layer->uid;
+        for (int i = 0; i < 2; ++i) {
+            const auto name = doc.createDrawing(uid, i);
+            doc.renameDrawing(uid, name, i ? "1/b" : "1/a");
+        }
+        layer->name = "art by Jane Roe, party";
+        layer->cellNotes.insert(0, "call Jane");
+        scene.cut.artist = "Jane Roe";
+        scene.cut.memo = "private memo";
+        scene.timesheet.memos.insert(1, "sheet memo");
+        Store db(dir.filePath("session.db"), true);
+        Journal log({ &doc }, [&](const Step &s) { return db.append(s, doc.scene(), "line"); });
+        log.note("note see C:\\Users\\John Smith\\a.png");
+        log.note("note Jane Roe starts");
+        log.checkpoint("end");
+        QVERIFY(db.flush());
+
+        const auto out = dir.filePath("dataset");
+        QVERIFY(!exportDataset(db, out, "lesson", 4, [](double) { return false; }));
+        QVERIFY(!QFileInfo::exists(out));
+        // As the desktop does it: a worker thread with its own connection.
+        bool ok = false;
+        std::unique_ptr<QThread> worker(QThread::create([&] {
+            Store own(dir.filePath("session.db"), false);
+            ok = exportDataset(own, out, "art of Jane Roe", 4);
+        }));
+        worker->start();
+        QVERIFY(worker->wait());
+        QVERIFY(ok);
+
+        auto start = io::loadScene(out + "/start.wpro");
+        QVERIFY(start);
+        auto *copy = start->drawingLayers().first();
+        QCOMPARE(copy->name, "[private] by [private], party");
+        QCOMPARE(copy->drawings.size(), layer->drawings.size());
+        QVERIFY(copy->drawings.contains("1/a") && copy->drawings.contains("1/b"));
+        QVERIFY(copy->cellNotes.isEmpty());
+        QVERIFY(start->cut.artist.isEmpty() && start->cut.memo.isEmpty());
+        QVERIFY(start->timesheet.memos.isEmpty());
+        QFile notes(out + "/notes.wpl");
+        QVERIFY(notes.open(QIODevice::ReadOnly));
+        const auto text = notes.readAll();
+        QVERIFY(text.contains("see [path]") && text.contains("[private] starts"));
+        QVERIFY(!text.contains("Smith"));
+    }
+    void idleGaps()
+    {
+        Step step;
+        step.ms = 3600000;
+        QCOMPARE(replayDelay(step, 0), 5000);
+        step.ms = 700;
+        QCOMPARE(replayDelay(step, 0), 700);
     }
     void reopen()
     {

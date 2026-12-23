@@ -132,7 +132,7 @@ namespace {
             const auto error = validate(*c.doc, plan);
             hint->setText(error.isEmpty()
                     ? QObject::tr("Frames %1–%2 must be empty. Review and crop before insertion. "
-                                  "The batch limit is 64 megapixels.")
+                                  "The batch limit is 64 megapixels; later pages are left out.")
                           .arg(plan.start + 1)
                           .arg(plan.start + plan.limit * plan.hold)
                     : error);
@@ -242,6 +242,12 @@ namespace {
                 .arg(plan.hold));
         info->setWordWrap(true);
         form->addWidget(info);
+        if (!batch.warning.isEmpty()) {
+            auto *notice = new QLabel(batch.warning);
+            notice->setObjectName("scanNotice");
+            notice->setWordWrap(true);
+            form->addWidget(notice);
+        }
         auto *preview = new Preview;
         form->addWidget(preview, 1);
         auto *row = new QHBoxLayout;

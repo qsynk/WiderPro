@@ -73,6 +73,15 @@ private:
     QPointer<QPlainTextEdit> m_editor;
     QPointF m_anchorStage;
     Uid m_editFill = 0;
+    // Where the open editor's text goes, whatever is current when it is committed.
+    struct Target {
+        Uid layer = 0;
+        Uid subLayer = 0;
+        int frame = 0;
+        QString drawing; // Empty for an empty cell
+    };
+    Target m_target;
+    bool writeAtTarget(const QString &text, const QPointF &stagePos, Uid fill, const Target &at);
     bool writeText(const QString &text, const QPointF &stagePos, Uid target);
 };
 

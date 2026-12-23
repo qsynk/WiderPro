@@ -95,8 +95,9 @@ namespace {
                 uint32_t *line = reinterpret_cast<uint32_t *>(bits + qsizetype(y) * bpl);
                 std::copy(line, line + w, tmp.begin());
                 int sa = 0, sr = 0, sg = 0, sb = 0;
-                for (int i = 0; i <= radius && i < w; ++i) {
-                    const uint32_t c = tmp[size_t(i)];
+                // The edge pixel repeats beyond the image (also in the GPU kernel).
+                for (int i = -radius; i <= radius; ++i) {
+                    const uint32_t c = tmp[size_t(std::clamp(i, 0, w - 1))];
                     sa += qAlpha(c);
                     sr += qRed(c);
                     sg += qGreen(c);
@@ -106,21 +107,12 @@ namespace {
                     line[x] = qRgba(int((uint64_t(sr) * inv) >> 24),
                         int((uint64_t(sg) * inv) >> 24), int((uint64_t(sb) * inv) >> 24),
                         int((uint64_t(sa) * inv) >> 24));
-                    const int out = x - radius, in = x + radius + 1;
-                    if (out >= 0) {
-                        const uint32_t c = tmp[size_t(out)];
-                        sa -= qAlpha(c);
-                        sr -= qRed(c);
-                        sg -= qGreen(c);
-                        sb -= qBlue(c);
-                    }
-                    if (in < w) {
-                        const uint32_t c = tmp[size_t(in)];
-                        sa += qAlpha(c);
-                        sr += qRed(c);
-                        sg += qGreen(c);
-                        sb += qBlue(c);
-                    }
+                    const uint32_t out = tmp[size_t(std::max(x - radius, 0))];
+                    const uint32_t in = tmp[size_t(std::min(x + radius + 1, w - 1))];
+                    sa += qAlpha(in) - qAlpha(out);
+                    sr += qRed(in) - qRed(out);
+                    sg += qGreen(in) - qGreen(out);
+                    sb += qBlue(in) - qBlue(out);
                 }
             }
         });
@@ -152,8 +144,8 @@ namespace {
                     s[3] += sign * qBlue(c);
                 }
             };
-            for (int y = 0; y <= radius && y < h; ++y)
-                add(y, 1);
+            for (int y = -radius; y <= radius; ++y)
+                add(std::clamp(y, 0, h - 1), 1);
             for (int y = 0; y < h; ++y) {
                 uint32_t *dst = base + y * stride + x0;
                 for (int i = 0; i < n; ++i) {
@@ -162,10 +154,8 @@ namespace {
                         int((uint64_t(s[2]) * inv) >> 24), int((uint64_t(s[3]) * inv) >> 24),
                         int((uint64_t(s[0]) * inv) >> 24));
                 }
-                if (y - radius >= 0)
-                    add(y - radius, -1);
-                if (y + radius + 1 < h)
-                    add(y + radius + 1, 1);
+                add(std::max(y - radius, 0), -1);
+                add(std::min(y + radius + 1, h - 1), 1);
             }
         });
     }

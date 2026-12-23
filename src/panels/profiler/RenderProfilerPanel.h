@@ -11,6 +11,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPushButton;
+class QTimer;
 class QTreeWidget;
 
 namespace wp {
@@ -27,6 +28,7 @@ public:
 
 private:
     void populateTree();
+    void scheduleAutoProfile();
     double selectedScale() const;
 
     AppContext m_ctx;
@@ -38,6 +40,7 @@ private:
     QPushButton *m_copyBtn = nullptr;
     QLabel *m_summary = nullptr;
     QTreeWidget *m_tree = nullptr;
+    QTimer *m_autoTimer = nullptr;
 };
 
 } // namespace wp

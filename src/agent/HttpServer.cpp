@@ -27,6 +27,8 @@ namespace {
     constexpr int headerLimit = 16 * 1024;
     constexpr int bodyLimit = 512 * 1024;
     constexpr int connectionLimit = 16;
+    constexpr int headerTimeout = 2000; // ms, until the request has shown the token
+    constexpr int bodyTimeout = 15000;
     constexpr auto version = "2025-11-25";
 
     QByteArray randomId()
@@ -172,16 +174,18 @@ namespace {
         {
             while (hasPendingConnections()) {
                 auto *socket = nextPendingConnection();
-                if (!current.running || sockets.size() >= connectionLimit
-                    || socket->peerAddress() != QHostAddress(QHostAddress::LocalHost)) {
+                if (!current.running
+                    || socket->peerAddress() != QHostAddress(QHostAddress::LocalHost)
+                    || (sockets.size() >= connectionLimit && !evictStranger())) {
                     socket->abort();
                     socket->deleteLater();
                     continue;
                 }
-                sockets.insert(socket);
+                sockets.append(socket);
                 socket->setReadBufferSize(headerLimit + bodyLimit + 1);
                 connect(socket, &QTcpSocket::disconnected, this, [this, socket] {
-                    sockets.remove(socket);
+                    sockets.removeOne(socket);
+                    authorized.remove(socket);
                     socket->deleteLater();
                 });
                 // A complete tool call may take longer than the input timeout.
@@ -189,7 +193,7 @@ namespace {
                 auto *deadline = new QTimer(socket);
                 deadline->setSingleShot(true);
                 connect(deadline, &QTimer::timeout, socket, &QTcpSocket::abort);
-                deadline->start(15000);
+                deadline->start(headerTimeout);
                 auto request = std::make_shared<Request>();
                 auto read = [this, socket, request, deadline] {
                     if (current.running && socket->state() == QAbstractSocket::ConnectedState)
@@ -200,6 +204,21 @@ namespace {
                 if (socket->bytesAvailable())
                     QTimer::singleShot(0, socket, read);
             }
+        }
+
+        // Without the token a connection must not keep the real client out.
+        bool evictStranger()
+        {
+            for (int i = 0; i < sockets.size(); ++i) {
+                auto *socket = sockets.at(i);
+                if (authorized.contains(socket))
+                    continue;
+                sockets.removeAt(i);
+                socket->abort();
+                socket->deleteLater();
+                return true;
+            }
+            return false;
         }
 
         QByteArray validate(Request &r)
@@ -264,6 +283,8 @@ namespace {
                 auto error = validate(r);
                 if (!error.isEmpty())
                     return reply(socket, error);
+                authorized.insert(socket);
+                deadline->start(bodyTimeout);
             }
             if (socket->bytesAvailable() < r.length)
                 return;
@@ -320,7 +341,8 @@ namespace {
         AppContext context;
         QPointer<QPushButton> indicator;
         QByteArray authHash, authority;
-        QSet<QTcpSocket *> sockets;
+        QList<QTcpSocket *> sockets; // Oldest first
+        QSet<QTcpSocket *> authorized;
         QHash<QByteArray, std::shared_ptr<McpSession>> clients;
         bool busy = false;
     };

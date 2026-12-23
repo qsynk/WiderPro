@@ -286,7 +286,11 @@ void TextTool::activate()
     if (!document())
         return;
     connect(document(), &Document::currentArtLayerChanged, this, &TextTool::cancel);
-    connect(document(), &Document::currentSubLayerChanged, this, &TextTool::cancel);
+    connect(document(), &Document::currentSubLayerChanged, this, [this]() {
+        // Changing layer also leaves the sub-layer: that keeps the text for its own layer.
+        if (m_editor && document()->currentLayerUid() == m_target.layer)
+            cancel();
+    });
     connect(document(), &Document::editingMaskChanged, this, &TextTool::cancel);
     connect(document(), &Document::documentReset, this, &TextTool::cancel);
 }
@@ -341,6 +345,11 @@ void TextTool::openEditor(const QPointF &, const QPointF &stagePos)
     if (!canvas())
         return;
     m_anchorStage = stagePos;
+    if (auto *doc = document()) {
+        const Layer *l = doc->currentLayer();
+        m_target = { doc->currentLayerUid(), doc->currentSubLayer(), doc->currentFrame(),
+            l ? l->drawingNameAt(doc->currentFrame()) : QString() };
+    }
     auto *ed = new QPlainTextEdit(canvas());
     m_editor = ed;
     ed->setFrameShape(QFrame::NoFrame);
@@ -399,9 +408,48 @@ void TextTool::commitEditor()
     if (!m_editor)
         return;
     const QString text = m_editor->toPlainText();
-    const auto target = m_editFill;
+    const auto fill = m_editFill;
+    const auto at = m_target;
     closeEditor();
-    writeText(text, m_anchorStage, target);
+    writeAtTarget(text, m_anchorStage, fill, at);
+}
+
+bool TextTool::writeAtTarget(
+    const QString &text, const QPointF &stagePos, Uid fill, const Target &at)
+{
+    auto *doc = document();
+    if (!doc || text.trimmed().isEmpty())
+        return false;
+    const Layer *l = doc->scene().findLayer(at.layer);
+    if (!l) {
+        showMessage(tr("The layer of this text no longer exists."));
+        return false;
+    }
+    const Uid layerBefore = doc->currentLayerUid();
+    const Uid subBefore = doc->currentSubLayer();
+    const int frameBefore = doc->currentFrame();
+    int frame = at.frame;
+    // The timing may have changed: follow the drawing that was being edited.
+    if (!at.drawing.isEmpty() && l->drawingNameAt(frame) != at.drawing) {
+        for (int i = 0; i < doc->scene().frameCount; ++i)
+            if (l->drawingNameAt(i) == at.drawing) {
+                frame = i;
+                break;
+            }
+    }
+    const bool sameCel = layerBefore == at.layer && subBefore == at.subLayer
+        && (frameBefore == frame
+            || (!at.drawing.isEmpty() && l->drawingNameAt(frameBefore) == at.drawing));
+    if (sameCel)
+        return writeText(text, stagePos, fill);
+    doc->setCurrentLayer(at.layer);
+    doc->setCurrentSubLayer(at.subLayer);
+    doc->setCurrentFrame(frame);
+    const bool written = writeText(text, stagePos, fill);
+    doc->setCurrentLayer(layerBefore);
+    doc->setCurrentSubLayer(subBefore);
+    doc->setCurrentFrame(frameBefore);
+    return written;
 }
 
 void TextTool::closeEditor()

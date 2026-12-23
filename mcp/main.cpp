@@ -32,14 +32,16 @@ int main(int argc, char **argv)
         const auto msg = QJsonDocument::fromJson(bytes).object();
         if (socket.write(bytes + '\n') < 0)
             return 1;
+        // The app can be busy for a long time (a big batch, an open dialog).
+        // Leaving then would lose the reply to an edit that still happens.
         while (socket.bytesToWrite())
-            if (!socket.waitForBytesWritten(5000))
+            if (!socket.waitForBytesWritten(5000) && socket.state() != QLocalSocket::ConnectedState)
                 return 1;
         if (!msg.contains("id") && msg.value("jsonrpc") == "2.0"
             && !msg.value("method").toString().isEmpty())
             continue;
         while (!socket.canReadLine())
-            if (!socket.waitForReadyRead(60000))
+            if (!socket.waitForReadyRead(60000) && socket.state() != QLocalSocket::ConnectedState)
                 return 1;
         std::cout << socket.readLine().toStdString() << std::flush;
     }

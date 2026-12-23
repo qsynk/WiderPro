@@ -21,6 +21,7 @@ namespace scan {
         QVector<QImage> pages;
         int received = 0;
         QString error;
+        QString warning; // Why a usable batch is incomplete.
         bool cancelled = false;
         bool ready() const { return !cancelled && error.isEmpty() && !pages.isEmpty(); }
     };

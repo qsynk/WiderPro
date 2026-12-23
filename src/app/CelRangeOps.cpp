@@ -100,7 +100,7 @@ namespace {
         }
         // Drawing units to pixels: the blur centre is given in drawing units.
         const QTransform toPixel(ppu, 0, 0, ppu, -b.origin.x() * ppu + pad, -b.origin.y() * ppu + pad);
-        Renderer::applyEffect(img, effect, ppu, 0, &toPixel);
+        Renderer::applyEffect(img, effect, ppu, 0, &toPixel, true);
         if (img.isNull())
             return false;
         b.image = img;

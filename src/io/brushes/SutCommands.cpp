@@ -29,11 +29,14 @@ namespace {
         QStringList importedIds;
         QStringList allWarnings;
         QStringList errors;
+        int unsaved = 0;
 
         for (const QString &path : paths) {
             QStringList fileWarnings;
             QString err;
-            const QStringList ids = importSutFile(path, lib, &fileWarnings, &err);
+            int failed = 0;
+            const QStringList ids = importSutFile(path, lib, &fileWarnings, &err, &failed);
+            unsaved += failed;
             importedIds += ids;
             for (const QString &w : fileWarnings)
                 allWarnings << QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), w);
@@ -67,9 +70,15 @@ namespace {
         if (!allWarnings.isEmpty() || !errors.isEmpty()) {
             QStringList notes = errors;
             notes += allWarnings;
-            QMessageBox box(QMessageBox::Information, QObject::tr("Import Clip Studio Brushes"),
-                QObject::tr("Imported %n brush(es) with some notes.", "", int(importedIds.size())),
-                QMessageBox::Ok, ctx.window);
+            QString text
+                = QObject::tr("Imported %n brush(es) with some notes.", "", int(importedIds.size()));
+            if (unsaved)
+                text += QLatin1Char('\n')
+                    + QObject::tr("%n brush(es) could not be saved and will be lost when the "
+                                  "application closes.",
+                        "", unsaved);
+            QMessageBox box(unsaved ? QMessageBox::Warning : QMessageBox::Information,
+                QObject::tr("Import Clip Studio Brushes"), text, QMessageBox::Ok, ctx.window);
             box.setDetailedText(notes.join(QLatin1Char('\n')));
             box.exec();
         }

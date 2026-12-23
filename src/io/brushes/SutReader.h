@@ -49,8 +49,9 @@ SutFile readSut(const QByteArray &data, const QString &fallbackName = {});
 SutFile readSutFile(const QString &path);
 
 // Imports all brushes from a .sut / .sutg file into `library` (defaults to
-// BrushLibrary::instance()). Returns the imported preset ids.
+// BrushLibrary::instance()). Returns the imported preset ids. `unsaved` counts
+// the brushes that are in the library but could not be written to disk.
 QStringList importSutFile(const QString &path, BrushLibrary *library = nullptr,
-    QStringList *warnings = nullptr, QString *error = nullptr);
+    QStringList *warnings = nullptr, QString *error = nullptr, int *unsaved = nullptr);
 
 } // namespace wp

@@ -458,6 +458,7 @@ bool AutoActionStore::isRecordableCommand(const QString &commandId)
         QStringLiteral("file.saveIncremental"),
         QStringLiteral("file.new"),
         QStringLiteral("file.open"),
+        QStringLiteral("file.openPackage"),
         QStringLiteral("file.save"),
         QStringLiteral("file.saveAs"),
         QStringLiteral("file.quit"),
@@ -577,6 +578,13 @@ int AutoActionStore::play(const AutoAction &action, const AppContext &ctx, QStri
         return nullptr;
     };
 
+    // A command that replaces the document also clears the undo stack and our open macro.
+    bool replaced = false;
+    QMetaObject::Connection resetConn;
+    if (ctx.doc)
+        resetConn
+            = connect(ctx.doc, &Document::documentReset, this, [&replaced]() { replaced = true; });
+
     bool started = false;
     const auto start = [&] {
         if (ctx.doc && !started) {
@@ -586,6 +594,11 @@ int AutoActionStore::play(const AutoAction &action, const AppContext &ctx, QStri
     };
 
     for (const AutoActionStep &step : action.steps) {
+        if (replaced) {
+            if (errors)
+                *errors << tr("Stopped: the document was replaced.");
+            break;
+        }
         if (!step.enabled)
             continue;
         // Imported JSON and manually added steps bypass the recorder.
@@ -623,7 +636,8 @@ int AutoActionStore::play(const AutoAction &action, const AppContext &ctx, QStri
             *errors << tr("Command \"%1\" was not found.").arg(step.commandId);
     }
 
-    if (started)
+    disconnect(resetConn);
+    if (started && !replaced)
         ctx.doc->endMacro();
     if (auto *mw = qobject_cast<MainWindow *>(ctx.window))
         mw->updateAllMenuStates();

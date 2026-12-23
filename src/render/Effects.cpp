@@ -312,7 +312,7 @@ namespace {
         });
     }
 
-    void filmGrain(QImage &img, const Params &p, double ppu, int frame)
+    void filmGrain(QImage &img, const Params &p, double ppu, int frame, bool keepAlpha)
     {
         const double amount = std::clamp(p.num("amount", 0.08), 0.0, 1.0);
         if (amount <= 0.0)
@@ -347,9 +347,12 @@ namespace {
                         continue;
                     const uint32_t c = d[x];
                     const int inv = 255 - a;
-                    d[x] = qRgba(mul255(qRed(c), inv) + (wr ? a : 0),
-                        mul255(qGreen(c), inv) + (wg ? a : 0), mul255(qBlue(c), inv) + (wb ? a : 0),
-                        mul255(qAlpha(c), inv) + a);
+                    const int ca = qAlpha(c);
+                    const int add = keepAlpha ? mul255(a, ca) : a; // Grain only on the art
+                    const int na = keepAlpha ? ca : mul255(ca, inv) + a;
+                    d[x] = qRgba(std::min(na, mul255(qRed(c), inv) + (wr ? add : 0)),
+                        std::min(na, mul255(qGreen(c), inv) + (wg ? add : 0)),
+                        std::min(na, mul255(qBlue(c), inv) + (wb ? add : 0)), na);
                 }
             }
         });
@@ -506,7 +509,7 @@ namespace {
         });
     }
 
-    void vignette(QImage &img, const Params &p)
+    void vignette(QImage &img, const Params &p, bool keepAlpha)
     {
         const double amount = std::clamp(p.num("amount", 0.4), 0.0, 1.0);
         const double softness = std::clamp(p.num("softness", 0.6), 0.0, 1.0);
@@ -533,8 +536,14 @@ namespace {
                     const int ta = int(t * 256.0 + 0.5);
                     const int inv = 256 - ta;
                     const uint32_t c = d[x];
-                    d[x] = qRgba((qRed(c) * inv + cr * ta) >> 8, (qGreen(c) * inv + cg * ta) >> 8,
-                        (qBlue(c) * inv + cb * ta) >> 8, std::min(255, (qAlpha(c) * inv + 255 * ta) >> 8));
+                    const int a = qAlpha(c);
+                    const int na = keepAlpha ? a : std::min(255, (a * inv + 255 * ta) >> 8);
+                    const int vr = keepAlpha ? mul255(cr, a) : cr;
+                    const int vg = keepAlpha ? mul255(cg, a) : cg;
+                    const int vb = keepAlpha ? mul255(cb, a) : cb;
+                    d[x] = qRgba(std::min(na, (qRed(c) * inv + vr * ta) >> 8),
+                        std::min(na, (qGreen(c) * inv + vg * ta) >> 8),
+                        std::min(na, (qBlue(c) * inv + vb * ta) >> 8), na);
                 }
             }
         });
@@ -1133,7 +1142,7 @@ bool effectChangesOverTime(const LayerEffect &effect)
 }
 
 bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame,
-    const QTransform *stageToPixel)
+    const QTransform *stageToPixel, bool keepAlpha)
 {
     using T = LayerEffect::Type;
     switch (effect.type) {
@@ -1186,7 +1195,7 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
         chromaticAberration(image, p, ppu);
         break;
     case T::FilmGrain:
-        filmGrain(image, p, ppu, frame);
+        filmGrain(image, p, ppu, frame, keepAlpha);
         break;
     case T::PaperTexture:
         if (p.flag("followZone", false))
@@ -1195,7 +1204,7 @@ bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixels
             paperTexture(image, p, ppu);
         break;
     case T::Vignette:
-        vignette(image, p);
+        vignette(image, p, keepAlpha);
         break;
     case T::MotionBlur:
         motionBlur(image, p, ppu);

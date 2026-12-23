@@ -68,7 +68,7 @@ void parallelRows(int height, const std::function<void(int, int)> &fn);
 // Runs fn(x0, x1) over column bands.
 void parallelBands(int width, int bandWidth, const std::function<void(int, int)> &fn);
 
-// Blur with the given extent in pixels (three box passes ~ gaussian). Edges are transparent.
+// Blur with the given extent in pixels (three box passes ~ gaussian). Edge pixels repeat beyond the image.
 void blur(QImage &image, double radiusPx);
 
 // Box blur with the exact per-pass radii (horizontal, vertical), `passes` times.

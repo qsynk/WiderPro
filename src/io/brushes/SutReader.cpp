@@ -687,6 +687,30 @@ namespace {
         return nullptr;
     }
 
+    // Masks already made from each material, so that brushes sharing one are
+    // decoded and charged against the pixel budget once.
+    struct MaskCache {
+        std::map<const MaterialEntry *, QImage> tips, textures;
+        std::set<const MaterialEntry *> charged;
+
+        QImage mask(const MaterialEntry *material, bool texture, qint64 *pixelBudget,
+            QStringList *warnings, const QString &label)
+        {
+            auto &cache = texture ? textures : tips;
+            const auto it = cache.find(material);
+            if (it != cache.end())
+                return it->second;
+            qint64 spent = 0; // The other kind of mask already paid for this material.
+            const QImage decoded = decodeBoundedImage(material->data,
+                charged.contains(material) ? &spent : pixelBudget, warnings, label);
+            if (!decoded.isNull())
+                charged.insert(material);
+            const QImage result = texture ? toTextureMask(decoded) : toTipMask(decoded);
+            cache.emplace(material, result);
+            return result;
+        }
+    };
+
     QString inferBrushGroup(const BrushPreset &preset, const QString &folder)
     {
         if (!folder.isEmpty())
@@ -709,7 +733,7 @@ namespace {
     // Maps one CSP Variant pair (current + init fallback) to a WiderPro BrushPreset.
     BrushPreset buildPresetFromVariant(const QString &name, const QString &folder,
         const Row *var, const Row *initVar, const std::vector<MaterialEntry> &materials,
-        bool singleBrushFallback, qint64 *pixelBudget, QStringList *warnings)
+        bool singleBrushFallback, MaskCache &masks, qint64 *pixelBudget, QStringList *warnings)
     {
         BrushPreset p = BrushPreset::defaultPen();
         p.id.clear();
@@ -933,10 +957,10 @@ namespace {
             if (texRef)
                 textureMat = matchMaterial(materials, extractMaterialTokens(*texRef));
             if (textureMat) {
-                const QImage decoded = decodeBoundedImage(textureMat->data, pixelBudget, warnings,
+                const QImage mask = masks.mask(textureMat, true, pixelBudget, warnings,
                     textureMat->originalPath.isEmpty() ? p.name : textureMat->originalPath);
-                if (!decoded.isNull()) {
-                    p.texture.image = toTextureMask(decoded);
+                if (!mask.isNull()) {
+                    p.texture.image = mask;
                     double texDensity = 50.0;
                     if (readReal(var, initVar, "brushtexturedensity", &texDensity))
                         p.texture.strength = normalizeFraction(texDensity);
@@ -978,11 +1002,11 @@ namespace {
             }
         }
         if (tipMat) {
-            const QImage decoded = decodeBoundedImage(tipMat->data, pixelBudget, warnings,
+            const QImage mask = masks.mask(tipMat, false, pixelBudget, warnings,
                 tipMat->originalPath.isEmpty() ? p.name : tipMat->originalPath);
-            if (!decoded.isNull()) {
+            if (!mask.isNull()) {
                 p.tip.shape = BrushTip::Shape::Image;
-                p.tip.image = toTipMask(decoded);
+                p.tip.image = mask;
             }
         }
 
@@ -1013,6 +1037,7 @@ namespace {
         QString fallbackName;
         SutFile *out = nullptr;
         qint64 pixelBudget = 0;
+        MaskCache masks;
         std::set<size_t> visited;
 
         const NodeRecord *resolveChild(const NodeRecord &n, size_t *outIdx) const
@@ -1093,7 +1118,7 @@ namespace {
                         SutBrush b;
                         b.folder = folder;
                         b.preset = buildPresetFromVariant(brushName, folder, var, initVar,
-                            materials, singleBrushHint, &pixelBudget, &out->warnings);
+                            materials, singleBrushHint, masks, &pixelBudget, &out->warnings);
                         out->brushes.push_back(std::move(b));
                     }
                 }
@@ -1241,7 +1266,7 @@ SutFile readSut(const QByteArray &data, const QString &fallbackName)
             }
             SutBrush b;
             b.preset = buildPresetFromVariant(fallbackName, {}, &v, nullptr, walker.materials,
-                variantRows.size() == 1, &walker.pixelBudget, &out.warnings);
+                variantRows.size() == 1, walker.masks, &walker.pixelBudget, &out.warnings);
             out.brushes.push_back(std::move(b));
         }
     }
@@ -1272,9 +1297,11 @@ SutFile readSutFile(const QString &path)
     return readSut(data, QFileInfo(path).completeBaseName());
 }
 
-QStringList importSutFile(
-    const QString &path, BrushLibrary *library, QStringList *warnings, QString *error)
+QStringList importSutFile(const QString &path, BrushLibrary *library, QStringList *warnings,
+    QString *error, int *unsaved)
 {
+    if (unsaved)
+        *unsaved = 0;
     BrushLibrary *lib = library ? library : BrushLibrary::instance();
     const SutFile sut = readSutFile(path);
     if (warnings)
@@ -1291,14 +1318,22 @@ QStringList importSutFile(
             == 0
         || sut.brushes.size() > 1;
 
-    QStringList ids;
-    ids.reserve(sut.brushes.size());
+    QVector<BrushPreset> presets;
+    presets.reserve(sut.brushes.size());
     for (const SutBrush &sb : sut.brushes) {
         BrushPreset preset = sb.preset;
         if (isGroupFile && sb.folder.isEmpty() && !fallbackGroup.isEmpty())
             preset.group = fallbackGroup;
-        ids.push_back(lib->addPreset(std::move(preset)));
+        presets.push_back(std::move(preset));
     }
+    int failed = 0;
+    const QStringList ids = lib->addPresets(presets, &failed);
+    if (failed && warnings)
+        *warnings << QCoreApplication::translate(
+                         "wp::SutReader", "%n brush(es) could not be saved: %1", "", failed)
+                         .arg(lib->lastSaveError());
+    if (unsaved)
+        *unsaved = failed;
     return ids;
 }
 

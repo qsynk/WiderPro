@@ -458,6 +458,70 @@ private slots:
         BrushLibrary::instance()->setUserFolder(prevFolder);
     }
 
+    void sharedMaterialIsChargedOnce()
+    {
+        // 40 brushes on one 4 megapixel paper would exceed the budget if each paid.
+        QImage paper(2048, 2048, QImage::Format_RGB32);
+        paper.fill(QColor(150, 150, 150));
+        const QByteArray png = pngBytes(paper);
+        const QByteArray db = buildSqliteDb([&](QSqlDatabase &d) {
+            QSqlQuery q(d);
+            q.exec("CREATE TABLE Variant (VariantID INTEGER PRIMARY KEY, BrushUseTexture INT, "
+                   "BrushTextureImage BLOB)");
+            for (int i = 1; i <= 40; ++i) {
+                QSqlQuery v(d);
+                v.prepare("INSERT INTO Variant VALUES (?, 1, ?)");
+                v.addBindValue(i);
+                v.addBindValue(QByteArray("paper.png"));
+                QVERIFY(v.exec());
+            }
+            q.exec("CREATE TABLE MaterialFile (_PW_ID INTEGER PRIMARY KEY, OriginalPath TEXT, "
+                   "FileData BLOB)");
+            QSqlQuery m(d);
+            m.prepare("INSERT INTO MaterialFile VALUES (1, 'paper.png', ?)");
+            m.addBindValue(png);
+            QVERIFY(m.exec());
+        });
+        const SutFile res = readSut(db);
+        QCOMPARE(res.brushes.size(), 40);
+        for (const SutBrush &b : res.brushes)
+            QVERIFY(!b.preset.texture.isNull());
+        QVERIFY2(!res.warnings.join(QLatin1Char('\n')).contains("budget"),
+            qPrintable(res.warnings.join(QLatin1Char('\n'))));
+    }
+
+    void importSignalsOnceAndReportsUnsaved()
+    {
+        QTemporaryDir dir;
+        BrushLibrary *lib = BrushLibrary::instance();
+        const QString previous = lib->userFolder();
+        const QByteArray db = buildSqliteDb([&](QSqlDatabase &d) {
+            QSqlQuery q(d);
+            q.exec("CREATE TABLE Variant (VariantID INTEGER PRIMARY KEY, BrushSize REAL)");
+            q.exec("INSERT INTO Variant VALUES (1, 5.0)");
+            q.exec("INSERT INTO Variant VALUES (2, 9.0)");
+        });
+        QFile file(dir.filePath("pair.sutg"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(db);
+        file.close();
+        // A file where the brush folder should be, so that nothing can be written.
+        QFile blocker(dir.filePath("blocked"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        lib->setUserFolder(blocker.fileName());
+        QSignalSpy spy(lib, &BrushLibrary::presetsChanged);
+        QStringList warnings;
+        int unsaved = 0;
+        const QStringList ids
+            = importSutFile(file.fileName(), lib, &warnings, nullptr, &unsaved);
+        QCOMPARE(ids.size(), 2);
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(unsaved, 2);
+        QVERIFY(!warnings.isEmpty());
+        lib->setUserFolder(previous);
+    }
+
     void hostileAndMalformedInputs()
     {
         // Empty and garbage buffers.

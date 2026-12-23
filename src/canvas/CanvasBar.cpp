@@ -6,13 +6,14 @@
 
 #include <QComboBox>
 #include <QEvent>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QTextDocument>
 #include <QToolButton>
 
-#include <algorithm>
 #include <cmath>
 
 namespace wp {
@@ -31,8 +32,11 @@ CanvasBar::CanvasBar(Document *doc, CanvasView *canvas, QWidget *parent)
 
     m_layerLabel = new QLabel(this);
     m_layerLabel->setProperty("dim", true);
-    m_layerLabel->setMinimumWidth(180);
-    h->addWidget(m_layerLabel);
+    // A long layer name must not widen the bar: the label takes only the room left over.
+    m_layerLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_layerLabel->setTextFormat(Qt::PlainText);
+    m_layerLabel->installEventFilter(this);
+    h->addWidget(m_layerLabel, 100);
 
     // Art layer switcher, front to back: O L C U
     const ArtLayer order[]
@@ -186,7 +190,18 @@ bool CanvasBar::eventFilter(QObject *watched, QEvent *event)
         m_canvas->resetRotation();
         return true;
     }
+    if (watched == m_layerLabel
+        && (event->type() == QEvent::Resize || event->type() == QEvent::FontChange))
+        elideLayerText();
     return QWidget::eventFilter(watched, event);
+}
+
+void CanvasBar::elideLayerText()
+{
+    const QFontMetrics fm = m_layerLabel->fontMetrics();
+    m_layerLabel->setMaximumWidth(fm.horizontalAdvance(m_layerText) + 2);
+    m_layerLabel->setText(
+        fm.elidedText(m_layerText, Qt::ElideMiddle, m_layerLabel->contentsRect().width()));
 }
 
 void CanvasBar::refresh()
@@ -228,8 +243,9 @@ void CanvasBar::refresh()
             layerText += mode == ArtMode::Bitmap ? tr("  ·  bitmap") : tr("  ·  vector");
         }
     }
-    m_layerLabel->setText(layerText);
-    m_layerLabel->setMinimumWidth(std::max(180, m_layerLabel->fontMetrics().horizontalAdvance(layerText)));
+    m_layerText = layerText;
+    m_layerLabel->setToolTip(Qt::convertFromPlainText(layerText));
+    elideLayerText();
 }
 
 } // namespace wp

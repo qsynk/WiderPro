@@ -10,6 +10,7 @@
 #include "widgets/OptionsForm.h"
 
 #include <QCheckBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLineF>
 #include <QPainter>
@@ -69,7 +70,13 @@ ColorizeMaskTool::ColorizeMaskTool(QObject *parent)
 {
     m_notify.setSingleShot(true);
     m_notify.setInterval(250);
-    connect(&m_notify, &QTimer::timeout, this, &Tool::optionsChanged);
+    connect(&m_notify, &QTimer::timeout, this, [this]() {
+        // Listeners rebuild their controls: wait until a slider drag has ended.
+        if (QGuiApplication::mouseButtons() != Qt::NoButton)
+            changed();
+        else
+            emit optionsChanged();
+    });
 }
 
 void ColorizeMaskTool::setBrushSize(double s)
@@ -78,7 +85,7 @@ void ColorizeMaskTool::setBrushSize(double s)
     if (std::abs(settings().brushSize - clamped) < 1e-6)
         return;
     settings().brushSize = clamped;
-    emit optionsChanged();
+    changed();
 }
 
 bool ColorizeMaskTool::addKeyStroke(const QVector<QPointF> &stagePoints, bool transparent)

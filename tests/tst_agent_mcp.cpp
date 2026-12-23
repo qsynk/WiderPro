@@ -1,6 +1,10 @@
+#include "agent/Controls.h"
+#include "agent/HttpServer.h"
 #include "agent/Mcp.h"
-#include "core/Document.h"
 #include "app/CommandRegistry.h"
+#include "canvas/CanvasView.h"
+#include "core/Document.h"
+#include "tools/ToolManager.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -13,6 +17,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
+#include <QtNetwork/QNetworkProxy>
+#include <QtNetwork/QTcpSocket>
+
+#include <memory>
+#include <vector>
 
 using namespace wp;
 
@@ -56,6 +65,66 @@ private slots:
         emit doc.documentReset();
         QTRY_VERIFY(config->toPlainText().isEmpty());
         QVERIFY(!copy->isEnabled());
+    }
+
+    void gestureReportsRefusal()
+    {
+        Document doc;
+        CanvasView canvas(&doc);
+        ToolManager tools(&doc, &canvas);
+        canvas.setToolManager(&tools);
+        AppContext ctx { &doc, &tools, &canvas };
+        const QString stroke = "pen 50 80 9 240 250 9";
+        QVERIFY(!agent::control(ctx, "tool pencil")->error);
+        doc.currentLayer()->visible = false;
+        const auto revision = doc.editSerial();
+        const auto hidden = agent::control(ctx, stroke);
+        QVERIFY(hidden->error);
+        QVERIFY(!hidden->text.startsWith("ok"));
+        doc.currentLayer()->visible = true;
+        doc.currentLayer()->playback.mode = CelPlayback::Mode::Reverse;
+        QVERIFY(agent::control(ctx, stroke)->error);
+        QCOMPARE(doc.editSerial(), revision);
+        doc.currentLayer()->playback.mode = CelPlayback::Mode::Normal;
+        QVERIFY(!agent::control(ctx, "tool eraser")->error);
+        QVERIFY(agent::control(ctx, stroke)->error); // Nothing drawn here yet
+        QVERIFY(!agent::control(ctx, "tool pencil")->error);
+        QVERIFY(!agent::control(ctx, stroke)->error);
+        QVERIFY(doc.editSerial() != revision);
+    }
+
+    void idleConnectionsDoNotBlockClients()
+    {
+        Document doc;
+        const auto info = agent::http::start({ &doc });
+        QVERIFY(info.running);
+        auto open = [&] {
+            auto socket = std::make_unique<QTcpSocket>();
+            socket->setProxy(QNetworkProxy::NoProxy);
+            socket->connectToHost(QHostAddress::LocalHost, info.port);
+            return socket;
+        };
+        std::vector<std::unique_ptr<QTcpSocket>> idle;
+        for (int i = 0; i < 20; ++i) {
+            idle.push_back(open());
+            QVERIFY(idle.back()->waitForConnected(1000));
+            idle.back()->write("POST /mcp HTTP/1.1\r\n"); // No token
+        }
+        QTest::qWait(50);
+        const QByteArray body = R"({"jsonrpc":"2.0","id":1,"method":"initialize"})";
+        const QByteArray wire
+            = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + QByteArray::number(info.port)
+            + "\r\nAuthorization: Bearer " + agent::http::bearerToken(&doc).toLatin1()
+            + "\r\nContent-Type: application/json\r\nContent-Length: "
+            + QByteArray::number(body.size()) + "\r\n\r\n" + body;
+        auto client = open();
+        QVERIFY(client->waitForConnected(1000));
+        client->write(wire);
+        QTRY_COMPARE_WITH_TIMEOUT(client->state(), QAbstractSocket::UnconnectedState, 1500);
+        QVERIFY(client->readAll().startsWith("HTTP/1.1 200"));
+        // Connections that never show the token are dropped soon.
+        QTRY_COMPARE_WITH_TIMEOUT(idle.back()->state(), QAbstractSocket::UnconnectedState, 5000);
+        agent::http::stop(&doc);
     }
 
     void protocol()

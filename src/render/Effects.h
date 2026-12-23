@@ -13,9 +13,10 @@ namespace wp {
 // effect sizes from scene units to pixels; `frame` drives animated effects.
 // Returns false when the effect type isn't handled here.
 // `stageToPixel`, when given, maps stage units to image pixels (blur centres);
-// without it the stage origin is the image centre.
+// without it the stage origin is the image centre. With `keepAlpha`, vignette
+// and film grain stay inside the image's own alpha.
 bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame,
-    const QTransform *stageToPixel = nullptr);
+    const QTransform *stageToPixel = nullptr, bool keepAlpha = false);
 
 // MatteTone: darkens (tone) or lightens (highlight) `image` where `matte`
 // (same size, premultiplied; only its alpha is used) is opaque. The result

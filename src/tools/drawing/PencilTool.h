@@ -71,6 +71,8 @@ public:
     // Quick trace-line selector: 0 = normal pencil, 1..3 = red/blue/green
     // trace line drawn into the layer's ColourTrace sub-layer.
     void setTraceLine(int index);
+    // Off for scripted strokes, which must land exactly where they are given.
+    void setGridSnap(bool on) { m_gridSnap = on; }
     // Colour strokes are drawn with (a trace swatch while a trace line is selected).
     ColorId strokeColor() const;
 
@@ -110,6 +112,7 @@ private:
     bool m_straight = false;
     bool m_bitmap = false;
     bool m_active = false;
+    bool m_gridSnap = true;
 };
 
 } // namespace wp

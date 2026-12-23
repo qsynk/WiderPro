@@ -272,6 +272,26 @@ QString BrushLibrary::addPreset(BrushPreset preset)
     return id;
 }
 
+QStringList BrushLibrary::addPresets(const QVector<BrushPreset> &presets, int *unsaved)
+{
+    QStringList ids;
+    QString error;
+    int failed = 0;
+    for (const BrushPreset &preset : presets) {
+        ids.push_back(addPresetQuiet(preset));
+        if (!m_lastSaveError.isEmpty()) {
+            error = m_lastSaveError;
+            ++failed;
+        }
+    }
+    m_lastSaveError = error;
+    if (unsaved)
+        *unsaved = failed;
+    if (!ids.isEmpty())
+        emit presetsChanged();
+    return ids;
+}
+
 QString BrushLibrary::addPresetQuiet(BrushPreset preset)
 {
     if (preset.id.isEmpty() || this->preset(preset.id))

@@ -220,9 +220,15 @@ private slots:
         QVERIFY(!acquire(scanner, "adf", plan, cancel).ready());
         scanner.pages = { page(Qt::red) };
         scanner.finish = { Status::Transfer, 20 };
+        // A jam keeps the pages already received and says what happened.
+        auto jammed = acquire(scanner, "adf", plan, cancel);
+        QVERIFY(jammed.ready() && !jammed.warning.isEmpty());
+        QCOMPARE(jammed.pages.size(), 1);
+        scanner.pages.clear();
         auto failed = acquire(scanner, "adf", plan, cancel);
         QVERIFY(!failed.error.isEmpty() && failed.pages.isEmpty());
         QVERIFY(!commit(doc, plan, failed).isEmpty());
+        scanner.pages = { page(Qt::red) };
         scanner.finish = { Status::Cancelled };
         QVERIFY(acquire(scanner, "adf", plan, cancel).cancelled);
         scanner.finish = { };
@@ -238,6 +244,24 @@ private slots:
         QVERIFY(!acquire(scanner, "adf", plan, cancel).ready());
         QCOMPARE(doc.undoStack()->count(), 0);
         QVERIFY(doc.currentLayer()->drawings.empty());
+    }
+    void pagesBeyondTheBudget()
+    {
+        Plan plan;
+        plan.feeder = true;
+        plan.limit = 4;
+        Fake scanner;
+        // Each page is 25 megapixels: two fit in the 64 megapixel batch.
+        const auto large = page(Qt::red, { 5000, 5000 });
+        scanner.pages = { large, large, large, page(Qt::blue) };
+        std::atomic_bool cancel { false };
+        int progress = 0;
+        const auto batch = acquire(scanner, "adf", plan, cancel, [&](int n) { progress = n; });
+        QVERIFY2(batch.ready(), qPrintable(batch.error));
+        QCOMPARE(batch.pages.size(), 2);
+        QCOMPARE(batch.received, 2);
+        QCOMPARE(progress, 4);
+        QVERIFY(batch.warning.contains("2 page"));
     }
     void dib()
     {

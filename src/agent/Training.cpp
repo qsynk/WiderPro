@@ -1,6 +1,7 @@
 #include "agent/Dataset.h"
 #include "app/CommandRegistry.h"
 #include "core/Document.h"
+#include "io/ProjectProgress.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -35,6 +36,22 @@ namespace {
         QMessageBox::warning(parent, QObject::tr("Training data"),
             QObject::tr("Operation failed. Check recording integrity, free space and destination. "
                         "Choose a new filename for exports."));
+    }
+    // Runs an export on a worker thread. A database connection belongs to the
+    // thread that opened it, so the job gets its own.
+    void exportRecording(QWidget *parent, const QString &label, const QString &path,
+        const std::function<bool(const Store &, const io::Progress &)> &job)
+    {
+        bool cancelled = false;
+        const bool ok = io::runWithProgress(
+            parent, label,
+            [&](const io::Progress &progress) {
+                Store store(path, false);
+                return store.good() && job(store, progress);
+            },
+            &cancelled);
+        if (!ok && !cancelled)
+            fail(parent);
     }
     void viewer(QWidget *parent, const QString &path)
     {
@@ -102,15 +119,20 @@ namespace {
             timer.stop();
             auto out = QFileDialog::getSaveFileName(
                 &dlg, QObject::tr("New video file"), "replay.mkv", "Matroska (*.mkv)");
-            if (!out.isEmpty() && !exportReplay(db, out, timing.currentIndex()))
-                fail(&dlg);
+            if (!out.isEmpty())
+                exportRecording(&dlg, QObject::tr("Exporting video..."), path,
+                    [out, mode = timing.currentIndex()](
+                        const Store &store, const io::Progress &progress) {
+                        return exportReplay(store, out, mode, progress);
+                    });
         });
         QObject::connect(&dataset, &QPushButton::clicked, &dlg, [&] {
             timer.stop();
             if (QMessageBox::question(&dlg, QObject::tr("Export training data?"),
                     QObject::tr("This creates a separate local copy of the project, input, notes "
-                                "and pictures. Only export work you have rights to use. Review "
-                                "text and images for personal information before sharing. Deleting "
+                                "and pictures. Only export work you have rights to use. Artist, "
+                                "author, memo and timesheet text is left out; review other text and "
+                                "images for personal information before sharing. Deleting "
                                 "recordings will not delete exported copies."),
                     QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
                 != QMessageBox::Yes)
@@ -126,10 +148,12 @@ namespace {
                 return;
             auto out
                 = QFileDialog::getExistingDirectory(&dlg, QObject::tr("Dataset parent folder"));
-            if (!out.isEmpty()
-                && !exportDataset(
-                    db, out + "/lesson-" + QFileInfo(path).baseName(), lesson, rating))
-                fail(&dlg);
+            if (!out.isEmpty())
+                exportRecording(&dlg, QObject::tr("Exporting dataset..."), path,
+                    [folder = out + "/lesson-" + QFileInfo(path).baseName(), lesson, rating](
+                        const Store &store, const io::Progress &progress) {
+                        return exportDataset(store, folder, lesson, rating, progress);
+                    });
         });
         show(1);
         dlg.exec();

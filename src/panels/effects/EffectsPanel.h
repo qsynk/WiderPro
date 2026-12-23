@@ -43,6 +43,9 @@ private:
     void refreshShake();
     void edit(const QString &text, const std::function<void(Layer &)> &fn,
         const QString &mergeKey = {});
+    // edit() that moves or removes effects; keeps the painted filter mask on its effect.
+    void editEffectList(
+        const QString &text, int editing, int nextEditing, const std::function<void(Layer &)> &fn);
     void editShake(const std::function<void(CameraShake &)> &fn, const QString &key);
     Layer *layer() const;
 

@@ -124,7 +124,7 @@ QString describe(Result result)
         break;
     case Status::Transfer:
         if (result.condition == 20)
-            return QObject::tr("Paper jam. Clear the feeder and rescan the batch.");
+            return QObject::tr("Paper jam. Clear the feeder and scan the remaining pages.");
         if (result.condition == 29)
             return QObject::tr("No paper detected.");
         s = QObject::tr("The scanner could not transfer a page.");
@@ -174,34 +174,48 @@ Batch acquire(Scanner &scanner, const std::string &id, const Plan &plan,
         return failed(QObject::tr("Select a scanner and valid page count."));
     Batch batch;
     qint64 budget = maxPixels;
+    int leftOut = 0;
+    QString problem;
+    bool overLimit = false;
     auto receive = [&](const unsigned char *data, std::size_t length) {
-        if (cancel.load() || !batch.error.isEmpty())
+        if (cancel.load() || overLimit || !problem.isEmpty())
             return false;
-        if (batch.received >= plan.limit) {
-            batch.error = describe({ Status::Rejected });
-            return false;
-        }
-        auto page = decode(data, length, budget, cancel);
-        if (page.isNull()) {
-            batch.error = QObject::tr(
-                "Unsupported, damaged or oversized page. The batch limit is 64 megapixels.");
+        if (batch.received + leftOut >= plan.limit) {
+            overLimit = true;
             return false;
         }
-        batch.pages.append(std::move(page));
-        ++batch.received;
+        // Once a page does not fit, only count the rest, so the order has no holes.
+        auto page = leftOut ? QImage() : decode(data, length, budget, cancel);
+        if (leftOut || budget < 0)
+            ++leftOut;
+        else if (page.isNull()) {
+            problem = QObject::tr("Unsupported or damaged page.");
+            return false;
+        } else {
+            batch.pages.append(std::move(page));
+            ++batch.received;
+        }
         if (progress)
-            progress(batch.received);
+            progress(batch.received + leftOut);
         return !cancel.load();
     };
     auto result = scanner.scan(id, plan.feeder, plan.limit, receive, cancel);
     if (cancel.load() || result.status == Status::Cancelled)
         return aborted();
-    if (!batch.error.isEmpty())
-        return failed(batch.error);
-    if (result.status != Status::Ok)
-        return failed(describe(result));
+    if (overLimit)
+        return failed(describe({ Status::Rejected }));
+    if (problem.isEmpty() && result.status != Status::Ok)
+        problem = describe(result);
+    const auto tooLarge = QObject::tr(
+        "%n page(s) did not fit the 64 megapixel batch limit and were left out.", "", leftOut);
     if (!batch.received)
-        return failed(QObject::tr("No pages received."));
+        return failed(!problem.isEmpty() ? problem
+                : leftOut                ? tooLarge
+                                          : QObject::tr("No pages received."));
+    if (!problem.isEmpty())
+        batch.warning = problem + ' ' + QObject::tr("The pages received before it are kept.");
+    if (leftOut)
+        batch.warning += (batch.warning.isEmpty() ? QString() : QStringLiteral(" ")) + tooLarge;
     return batch;
 }
 Batch prepare(Batch batch, const QRect &crop, bool skipWhite, const std::atomic_bool &cancel)

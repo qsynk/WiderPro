@@ -75,14 +75,30 @@ namespace {
     thread_local BandSlot *t_slot = nullptr; // Set while a band task paints
     thread_local const BoundsTable *t_bounds = nullptr;
 
-    const QPainterPath &cachedOutline(const VectorStroke &s)
+    // Everything modifiedOutline() reads. Age only counts while it moves the
+    // outline, so still dashed or thickened lines hit the cache on every frame.
+    quint64 modifiedKey(const VectorStroke &s, int age)
+    {
+        const auto &m = s.modifiers;
+        const int boilPhase = m.boil > 0 && age >= std::max(1, m.boilStep)
+            ? age / std::max(1, m.boilStep)
+            : 0;
+        const int buildAge = age >= 0 && m.buildFrames > 1 && age + 1 < m.buildFrames ? age : -1;
+        const size_t h = qHashMulti(size_t(strokeKey(s)), m.thickness, m.dash, m.gap, m.boil,
+            boilPhase, boilPhase ? quint64(s.uid) : quint64(0), m.buildFrames, buildAge);
+        return quint64(h);
+    }
+
+    const QPainterPath &cachedOutline(const VectorStroke &s, int age)
     {
         thread_local QCache<quint64, QPainterPath> serialCache(40000);
         QCache<quint64, QPainterPath> &cache = t_slot ? t_slot->outlines : serialCache;
-        const quint64 key = strokeKey(s);
+        const bool modified = s.modifiers.changesOutline();
+        const quint64 key = modified ? modifiedKey(s, age) : strokeKey(s);
         if (QPainterPath *p = cache.object(key))
             return *p;
-        auto *path = new QPainterPath(geom::strokeOutline(s));
+        auto *path = new QPainterPath(
+            modified ? geom::modifiedOutline(s, age) : geom::strokeOutline(s));
         cache.insert(key, path, 1);
         return *cache.object(key);
     }
@@ -254,6 +270,29 @@ namespace {
         thread_local QImage fallback;
         fallback = map.remapBitmap(src);
         return fallback;
+    }
+
+    // Onion skins draw the same bitmaps in the same colour on every repaint.
+    QImage tintedBitmap(const QImage &src, const QColor &tint)
+    {
+        thread_local QCache<quint64, QImage> cache(96 * 1024 * 1024);
+        thread_local unsigned cacheGeneration = 0;
+        const unsigned gen = g_threadCacheGeneration.load(std::memory_order_relaxed);
+        if (cacheGeneration != gen) {
+            cache.clear();
+            cacheGeneration = gen;
+        }
+        const quint64 key = quint64(qHashMulti(size_t(src.cacheKey()), quint64(tint.rgba64())));
+        if (const QImage *hit = cache.object(key))
+            return *hit;
+        QImage tinted = src;
+        QPainter p(&tinted);
+        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        p.fillRect(tinted.rect(), tint);
+        p.end();
+        cache.insert(key, new QImage(tinted),
+            int(std::min<qsizetype>(tinted.sizeInBytes(), 90 * 1024 * 1024)));
+        return tinted;
     }
 
 } // namespace
@@ -501,12 +540,7 @@ void Renderer::drawArt(
             ? overriddenBitmap(art.bitmap.image, *style.colorOverride)
             : art.bitmap.image;
         if (style.tint) {
-            QImage tinted = bitmapImage;
-            QPainter tp(&tinted);
-            tp.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            tp.fillRect(tinted.rect(), *style.tint);
-            tp.end();
-            p.drawImage(art.bitmap.bounds(), tinted);
+            p.drawImage(art.bitmap.bounds(), tintedBitmap(bitmapImage, *style.tint));
         } else {
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             p.drawImage(art.bitmap.bounds(), bitmapImage);
@@ -564,10 +598,7 @@ void Renderer::drawArt(
         }
         if (s.modifiers.animated() && age < 0 && style.timingLayer && style.frame >= 0)
             age = style.frame - style.timingLayer->exposureStart(style.frame);
-        QPainterPath modified;
-        if (s.modifiers.changesOutline())
-            modified = geom::modifiedOutline(s, age);
-        const QPainterPath &outline = s.modifiers.changesOutline() ? modified : cachedOutline(s);
+        const QPainterPath &outline = cachedOutline(s, age);
         if (outside(outline.controlPointRect())) // Exact box, cached per outline
             continue;
         const Resolved rc = resolveColor(s.color);
@@ -745,28 +776,33 @@ namespace {
         cov.fill(Qt::white);
         applyMask(cov, mask, maskToDevice);
 
-        for (int y = 0; y < after.height(); ++y) {
-            QRgb *a = reinterpret_cast<QRgb *>(after.scanLine(y));
-            const QRgb *b = reinterpret_cast<const QRgb *>(src.constScanLine(y));
-            const QRgb *c = reinterpret_cast<const QRgb *>(cov.constScanLine(y));
-            for (int x = 0; x < after.width(); ++x) {
-                const int ca = qAlpha(c[x]);
-                if (ca == 0) {
-                    a[x] = b[x];
-                    continue;
+        uchar *const rows = after.bits(); // Detaches here, not in the threads
+        const qsizetype stride = after.bytesPerLine();
+        const int width = after.width();
+        fx::parallelRows(after.height(), [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                QRgb *a = reinterpret_cast<QRgb *>(rows + y * stride);
+                const QRgb *b = reinterpret_cast<const QRgb *>(src.constScanLine(y));
+                const QRgb *c = reinterpret_cast<const QRgb *>(cov.constScanLine(y));
+                for (int x = 0; x < width; ++x) {
+                    const int ca = qAlpha(c[x]);
+                    if (ca == 0) {
+                        a[x] = b[x];
+                        continue;
+                    }
+                    if (ca == 255)
+                        continue;
+                    const double t = ca / 255.0;
+                    auto mix = [&](int from, int to) {
+                        return std::clamp(int(std::lround(from + (to - from) * t)), 0, 255);
+                    };
+                    const int al = mix(qAlpha(b[x]), qAlpha(a[x]));
+                    a[x] = qRgba(std::min(mix(qRed(b[x]), qRed(a[x])), al),
+                        std::min(mix(qGreen(b[x]), qGreen(a[x])), al),
+                        std::min(mix(qBlue(b[x]), qBlue(a[x])), al), al);
                 }
-                if (ca == 255)
-                    continue;
-                const double t = ca / 255.0;
-                auto mix = [&](int from, int to) {
-                    return std::clamp(int(std::lround(from + (to - from) * t)), 0, 255);
-                };
-                const int al = mix(qAlpha(b[x]), qAlpha(a[x]));
-                a[x] = qRgba(std::min(mix(qRed(b[x]), qRed(a[x])), al),
-                    std::min(mix(qGreen(b[x]), qGreen(a[x])), al),
-                    std::min(mix(qBlue(b[x]), qBlue(a[x])), al), al);
             }
-        }
+        });
     }
 
     // Blends the adjusted image `adjusted` back towards `before` by `amount`
@@ -791,21 +827,27 @@ namespace {
             applyMask(cov, *adj.mask,
                 (adj.mask->linked ? adj.worldTransform(frame) : QTransform()) * stageToDevice);
         }
-        for (int y = 0; y < adjusted.height(); ++y) {
-            QRgb *a = reinterpret_cast<QRgb *>(adjusted.scanLine(y));
-            const QRgb *b = reinterpret_cast<const QRgb *>(before.constScanLine(y));
-            const QRgb *c = masked ? reinterpret_cast<const QRgb *>(cov.constScanLine(y)) : nullptr;
-            for (int x = 0; x < adjusted.width(); ++x) {
-                const double t = amount * (c ? qAlpha(c[x]) / 255.0 : 1.0);
-                auto mix = [&](int from, int to) {
-                    return std::clamp(int(std::lround(from + (to - from) * t)), 0, 255);
-                };
-                const int al = mix(qAlpha(b[x]), qAlpha(a[x]));
-                a[x] = qRgba(std::min(mix(qRed(b[x]), qRed(a[x])), al),
-                    std::min(mix(qGreen(b[x]), qGreen(a[x])), al),
-                    std::min(mix(qBlue(b[x]), qBlue(a[x])), al), al);
+        uchar *const rows = adjusted.bits(); // Detaches here, not in the threads
+        const qsizetype stride = adjusted.bytesPerLine();
+        const int width = adjusted.width();
+        fx::parallelRows(adjusted.height(), [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                QRgb *a = reinterpret_cast<QRgb *>(rows + y * stride);
+                const QRgb *b = reinterpret_cast<const QRgb *>(before.constScanLine(y));
+                const QRgb *c
+                    = masked ? reinterpret_cast<const QRgb *>(cov.constScanLine(y)) : nullptr;
+                for (int x = 0; x < width; ++x) {
+                    const double t = amount * (c ? qAlpha(c[x]) / 255.0 : 1.0);
+                    auto mix = [&](int from, int to) {
+                        return std::clamp(int(std::lround(from + (to - from) * t)), 0, 255);
+                    };
+                    const int al = mix(qAlpha(b[x]), qAlpha(a[x]));
+                    a[x] = qRgba(std::min(mix(qRed(b[x]), qRed(a[x])), al),
+                        std::min(mix(qGreen(b[x]), qGreen(a[x])), al),
+                        std::min(mix(qBlue(b[x]), qBlue(a[x])), al), al);
+                }
             }
-        }
+        });
     }
 
     // Clipped onto a base drawn with it (Renderer::drawClipGroup).
@@ -959,6 +1001,9 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
 {
     const qreal dpr = image.devicePixelRatio();
     const QTransform stageToPixel = stageToDevice * QTransform::fromScale(dpr, dpr);
+    // A layer's or folder's own effects stay on its art; adjustment and
+    // generator layers cover the whole frame.
+    const bool keepAlpha = owner.type == LayerType::Drawing || owner.isContainer();
     // Matte layers being rendered right now: a matte that reads itself (directly
     // or through another matte) is skipped instead of recursing.
     thread_local std::vector<Uid> active;
@@ -1014,9 +1059,9 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
         } else if (e.type == LayerEffect::Type::PaperTexture
             && e.params.value("followZone").toBool()) {
             const auto localToPixel = owner.worldTransform(frame) * stageToPixel;
-            applyEffect(image, e, ppu, frame, &localToPixel);
+            applyEffect(image, e, ppu, frame, &localToPixel, keepAlpha);
         } else {
-            applyEffect(image, e, ppu, frame, &stageToPixel);
+            applyEffect(image, e, ppu, frame, &stageToPixel, keepAlpha);
         }
 
         if (needsMaskBlend) {
@@ -1621,6 +1666,36 @@ namespace {
         bi = chan(h - 1.0f / 3.0f);
     }
 
+    // A box radius below one pixel: mix in a one-pixel blur in proportion to
+    // the variance asked for, so small radii and small renders still soften.
+    void faintBlur(QImage &image, double extent)
+    {
+        const int weight = qRound((extent * extent + extent) * 0.5 * 256);
+        if (weight <= 0 || image.isNull())
+            return;
+        fx::ensurePremultiplied(image);
+        QImage soft = image.copy();
+        if (soft.isNull())
+            return;
+        fx::boxBlur(soft, 1, 1, 3);
+        uchar *const rows = image.bits(); // Detaches here, not in the threads
+        const qsizetype stride = image.bytesPerLine();
+        const int width = image.width();
+        fx::parallelRows(image.height(), [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                QRgb *a = reinterpret_cast<QRgb *>(rows + y * stride);
+                const QRgb *b = reinterpret_cast<const QRgb *>(soft.constScanLine(y));
+                for (int x = 0; x < width; ++x) {
+                    auto mix = [&](int from, int to) {
+                        return (from * (256 - weight) + to * weight + 128) >> 8;
+                    };
+                    a[x] = qRgba(mix(qRed(a[x]), qRed(b[x])), mix(qGreen(a[x]), qGreen(b[x])),
+                        mix(qBlue(a[x]), qBlue(b[x])), mix(qAlpha(a[x]), qAlpha(b[x])));
+                }
+            }
+        });
+    }
+
 } // namespace
 
 void Renderer::boxBlur(QImage &image, int radius)
@@ -1632,9 +1707,9 @@ void Renderer::boxBlur(QImage &image, int radius)
 }
 
 void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu, int frame,
-    const QTransform *stageToPixel)
+    const QTransform *stageToPixel, bool keepAlpha)
 {
-    if (applyExtendedEffect(image, effect, ppu, frame, stageToPixel))
+    if (applyExtendedEffect(image, effect, ppu, frame, stageToPixel, keepAlpha))
         return;
     const auto num = [&](const char *key, double def) {
         return effect.params.value(QLatin1String(key), def).toDouble();
@@ -1647,8 +1722,12 @@ void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu,
 
     switch (effect.type) {
     case LayerEffect::Type::Blur: {
-        const int r = safeRound(num("radius", 6) * ppu / 3.0, 0, 200);
-        boxBlur(image, std::clamp(r, 0, 200));
+        const double extent = num("radius", 6) * ppu / 3.0;
+        const int r = safeRound(extent, 0, 200);
+        if (r > 0)
+            boxBlur(image, r);
+        else if (extent > 0.0)
+            faintBlur(image, extent);
         break;
     }
     case LayerEffect::Type::Glow: {

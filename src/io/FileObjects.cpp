@@ -77,20 +77,45 @@ bool replaceFileObject(Document &doc, Uid uid, const QString &path, const Bitmap
     return true;
 }
 
-QStringList missingFileObjects(const Scene &scene)
+QStringList linkedFileSources(const Scene &scene)
 {
-    QStringList missing;
+    QStringList sources;
     const auto scan = [&](const Scene &s) {
         for (const auto *l : s.drawingLayers()) {
-            if (!l->fileSource.isEmpty() && !QFileInfo(l->fileSource).isFile())
-                missing.append(l->fileSource);
+            if (!l->fileSource.isEmpty())
+                sources.append(l->fileSource);
         }
     };
     scan(scene);
     for (const auto &[name, s] : scene.otherTimelines)
         scan(*s);
-    missing.removeDuplicates();
-    return missing;
+    sources.removeDuplicates();
+    return sources;
+}
+
+LinkedFiles checkLinkedFiles(const QStringList &sources, const QString &projectPath)
+{
+    // The server of a UNC path, or an empty string for any other path.
+    const auto server = [](QString path) {
+        path.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        return path.startsWith(QLatin1String("//")) ? path.section(QLatin1Char('/'), 2, 2)
+                                                    : QString();
+    };
+    const QString own = server(projectPath);
+    LinkedFiles result;
+    for (const auto &source : sources) {
+        const QString host = server(source);
+        if (!host.isEmpty() && host.compare(own, Qt::CaseInsensitive) != 0)
+            result.unchecked.append(source);
+        else if (!QFileInfo(source).isFile())
+            result.missing.append(source);
+    }
+    return result;
+}
+
+QStringList missingFileObjects(const Scene &scene)
+{
+    return checkLinkedFiles(linkedFileSources(scene), { }).missing;
 }
 
 QString nextSavePath(const QString &current)

@@ -52,12 +52,12 @@ void main() {
     if(line>=dims.y || start>=dims.x) return;
     uint inv=(1u<<24)/uint(2*radius+1)+1u;
     uvec4 sum=uvec4(0);
-    for(int i=max(0,start-radius);i<=min(start+radius,dims.x-1);++i)
-        sum+=imageLoad(src,pointAt(i,line));
+    for(int i=start-radius;i<=start+radius;++i)
+        sum+=imageLoad(src,pointAt(clamp(i,0,dims.x-1),line));
     for(int i=start;i<min(start+32,dims.x);++i) {
         imageStore(dst,pointAt(i,line),(sum*inv)>>24u);
-        if(i>=radius) sum-=imageLoad(src,pointAt(i-radius,line));
-        if(i+radius+1<dims.x) sum+=imageLoad(src,pointAt(i+radius+1,line));
+        sum-=imageLoad(src,pointAt(max(i-radius,0),line));
+        sum+=imageLoad(src,pointAt(min(i+radius+1,dims.x-1),line));
     }
 }
 )glsl";

@@ -9,9 +9,31 @@
 #include <cmath>
 #include <map>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace wp::io {
 namespace {
     using namespace xfl;
+    // Pixels of trimmed cels the import may keep: a quarter of the physical memory.
+    qint64 celBudget()
+    {
+        qint64 bytes = 0;
+#ifdef Q_OS_WIN
+        MEMORYSTATUSEX status;
+        status.dwLength = sizeof(status);
+        if (GlobalMemoryStatusEx(&status))
+            bytes = qint64(status.ullTotalPhys);
+#else
+        const qint64 pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
+        if (pages > 0 && size > 0)
+            bytes = pages * size;
+#endif
+        return std::max<qint64>(bytes / 16, 64000000);
+    }
     struct Reader {
         Source source;
         AnimateImport scene;
@@ -20,7 +42,8 @@ namespace {
         QMap<QString, QString> includes;
         std::map<QString, Node> symbols;
         QSet<QString> active;
-        qint64 work = 5000000, raster = 512000000, stored = 64000000;
+        // Raster counts temporary pixels and only bounds the run time; stored bounds memory.
+        qint64 work = 5000000, raster = Q_INT64_C(100000000000), stored = celBudget();
         int drawings = 0;
         explicit Reader(const std::atomic_bool *c)
             : source(c)

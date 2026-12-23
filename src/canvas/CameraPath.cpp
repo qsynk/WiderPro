@@ -8,9 +8,44 @@
 #include <QPainterPath>
 #include <QPolygonF>
 
+#include <algorithm>
 #include <utility>
 
 namespace wp {
+namespace {
+    // At most `limit` entries spread evenly, keeping the first and last.
+    QVector<int> spread(const QVector<int> &all, int limit)
+    {
+        if (all.size() <= limit)
+            return all;
+        QVector<int> out;
+        for (int i = 0; i < limit; ++i)
+            out.push_back(all[qsizetype(i) * (all.size() - 1) / (limit - 1)]);
+        return out;
+    }
+}
+
+QVector<int> cameraFieldFrames(const Scene &scene)
+{
+    // Every rectangle is stroked on every paint: keep them few.
+    constexpr int limit = 48;
+    QVector<int> moves, keys;
+    QTransform previous;
+    for (int frame = 0; frame < scene.frameCount; ++frame) {
+        const auto camera = scene.cameraMatrixAt(frame);
+        if (frame == 0 || camera != previous) {
+            moves.push_back(frame);
+            if (scene.camera.hasKeyAt(frame))
+                keys.push_back(frame);
+        }
+        previous = camera;
+    }
+    QVector<int> out = spread(moves, limit) + spread(keys, limit);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 // Cache stage-space geometry so repeated scrubs, pans and zooms do not
 // evaluate all camera keys for every paint.
 class CameraPath final : public QObject {
@@ -35,6 +70,17 @@ public:
             m_fields.clear();
             m_labels.clear();
             QTransform previous;
+            const auto rect = s.cameraRect();
+            for (const int frame : cameraFieldFrames(s)) {
+                const auto camera = s.cameraMatrixAt(frame);
+                m_fields.addPolygon(camera.map(QPolygonF(rect)));
+                const auto addLine = [&](QPointF a, QPointF b) {
+                    m_fields.moveTo(camera.map(a));
+                    m_fields.lineTo(camera.map(b));
+                };
+                addLine({ rect.left(), 0 }, { rect.right(), 0 });
+                addLine({ 0, rect.top() }, { 0, rect.bottom() });
+            }
             for (int frame = 0; frame < s.frameCount; ++frame) {
                 const auto camera = s.cameraMatrixAt(frame);
                 const auto centre = camera.map(QPointF());
@@ -42,16 +88,6 @@ public:
                     m_path.moveTo(centre);
                 else if (camera != previous)
                     m_path.lineTo(centre);
-                if (frame == 0 || camera != previous) {
-                    const auto rect = s.cameraRect();
-                    m_fields.addPolygon(camera.map(QPolygonF(rect)));
-                    const auto addLine = [&](QPointF a, QPointF b) {
-                        m_fields.moveTo(camera.map(a));
-                        m_fields.lineTo(camera.map(b));
-                    };
-                    addLine({ rect.left(), 0 }, { rect.right(), 0 });
-                    addLine({ 0, rect.top() }, { 0, rect.bottom() });
-                }
                 if (frame == 0 || frame == s.frameCount - 1 || s.camera.hasKeyAt(frame))
                     m_labels.append({ centre, frame + 1 });
                 previous = camera;

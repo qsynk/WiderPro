@@ -34,6 +34,8 @@
 #include "tools/inkpaint/FillOps.h"
 #include "version.h"
 
+#include <memory>
+
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -52,6 +54,7 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QThread>
 #include <QThreadPool>
 #include <QTemporaryFile>
 #include <QToolBar>
@@ -917,15 +920,32 @@ bool MainWindow::openFile(const QString &path)
     Preferences::instance()->addRecentFile(path);
     Preferences::instance()->setLastDirectory(QFileInfo(path).absolutePath());
     showStatus(tr("Opened %1").arg(QFileInfo(path).fileName()));
-    const auto missing = io::missingFileObjects(m_doc->scene());
-    if (!missing.isEmpty()) {
-        QMessageBox warning(QMessageBox::Warning, tr("Missing Linked Files"),
+    // On a worker: a slow or offline drive can block a file check for a long time.
+    auto linked = std::make_shared<io::LinkedFiles>();
+    auto *check = QThread::create(
+        [linked, sources = io::linkedFileSources(m_doc->scene()), path] {
+            *linked = io::checkLinkedFiles(sources, path);
+        });
+    connect(check, &QThread::finished, check, &QObject::deleteLater);
+    connect(check, &QThread::finished, this, [this, linked, path] {
+        if (m_doc->filePath() != path)
+            return; // Another scene was opened meanwhile.
+        if (!linked->unchecked.isEmpty())
+            showStatus(tr("%n linked file(s) on the network were not checked", "",
+                           int(linked->unchecked.size())),
+                6000);
+        if (linked->missing.isEmpty())
+            return;
+        auto *warning = new QMessageBox(QMessageBox::Warning, tr("Missing Linked Files"),
             tr("%1 linked file(s) could not be found. The saved artwork is still available. "
-               "Use Layer > File Object > Relink File Object to choose a new source.").arg(missing.size()),
+               "Use Layer > File Object > Relink File Object to choose a new source.")
+                .arg(linked->missing.size()),
             QMessageBox::Ok, this);
-        warning.setDetailedText(missing.join(QLatin1Char('\n')));
-        warning.exec();
-    }
+        warning->setAttribute(Qt::WA_DeleteOnClose);
+        warning->setDetailedText(linked->missing.join(QLatin1Char('\n')));
+        warning->open();
+    });
+    check->start();
     return true;
 }
 

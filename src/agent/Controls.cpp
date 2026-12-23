@@ -399,6 +399,12 @@ namespace {
                 + (stride == 3 ? 8 : qint64(a[6]));
             events << e;
         }
+        // A tool that cannot draw here says why in the status bar.
+        const auto before = d.editSerial();
+        QString said;
+        QObject listener;
+        QObject::connect(c.tools, &ToolManager::message, &listener,
+            [&](const QString &message) { said = message; });
         wp::agent::Journal::dispatch(t, &Tool::press, events.first());
         for (int i = 1; i < events.size(); ++i) {
             events[i].button = Qt::NoButton;
@@ -409,6 +415,8 @@ namespace {
         e.buttons = Qt::NoButton;
         wp::agent::Journal::dispatch(t, &Tool::release, e);
         c.canvas->update();
+        if (!said.isEmpty() && d.editSerial() == before)
+            return bad(said);
         return ok();
     }
 } // namespace

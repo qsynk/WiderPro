@@ -1,7 +1,10 @@
 // Regression tests for render/effect defects found by the audit and review.
+#include "canvas/CameraPath.h"
+#include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "panels/effects/EffectPresets.h"
 #include "render/Effects.h"
+#include "render/LayerBlend.h"
 #include "render/Renderer.h"
 
 #include <QPainter>
@@ -27,6 +30,23 @@ LayerEffect fxWith(LayerEffect::Type t, const QVariantMap &over)
     for (auto it = over.begin(); it != over.end(); ++it)
         e.params[it.key()] = it.value();
     return e;
+}
+
+VectorStroke lineAt(double y)
+{
+    VectorStroke s;
+    s.points = { { QPointF(10, y), 1.0f }, { QPointF(110, y), 1.0f } };
+    s.width = 6;
+    s.minWidth = 6;
+    return s;
+}
+
+QImage drawn(const ArtContent &art, const DrawingStyle &style = {})
+{
+    QImage img = blank(128, 64);
+    QPainter p(&img);
+    Renderer::drawArt(p, art, PaletteList(), style);
+    return img;
 }
 
 } // namespace
@@ -121,6 +141,131 @@ private slots:
             QVERIFY2(std::abs(qGreen(got) - adj(ref.green())) <= 3, qPrintable(c.name()));
             QVERIFY2(std::abs(qBlue(got) - adj(ref.blue())) <= 3, qPrintable(c.name()));
         }
+    }
+    void blurKeepsOpaqueEdges()
+    {
+        QImage img = blank(64, 48, Qt::white);
+        Renderer::applyEffect(img, fxWith(LayerEffect::Type::Blur, { { "radius", 12.0 } }), 1.0, 0);
+        QCOMPARE(img, blank(64, 48, Qt::white));
+    }
+    void smallBlurRadiusStillSoftens()
+    {
+        // One unit at full size, and six units in a 20% render.
+        for (const auto &[radius, ppu] : { std::pair { 1.0, 1.0 }, std::pair { 6.0, 0.2 } }) {
+            QImage img = blank(32, 32);
+            QPainter(&img).fillRect(8, 8, 16, 16, Qt::white);
+            Renderer::applyEffect(
+                img, fxWith(LayerEffect::Type::Blur, { { "radius", radius } }), ppu, 0);
+            QVERIFY(qAlpha(img.pixel(7, 16)) > 0);
+            QVERIFY(qAlpha(img.pixel(8, 16)) < 255);
+            QCOMPARE(qAlpha(img.pixel(16, 16)), 255);
+        }
+    }
+    void overlayEffectsStayOnLayerArt()
+    {
+        for (const LayerEffect &e : { fxWith(LayerEffect::Type::Vignette, { { "amount", 1.0 } }),
+                 fxWith(LayerEffect::Type::FilmGrain, { { "amount", 0.5 } }) }) {
+            QImage art = blank(64, 64);
+            QPainter(&art).fillRect(0, 0, 32, 64, QColor(200, 100, 50));
+            Renderer::applyEffect(art, e, 1.0, 0, nullptr, true);
+            QCOMPARE(qAlpha(art.pixel(63, 0)), 0);
+            QCOMPARE(qAlpha(art.pixel(0, 0)), 255);
+            // Opaque pixels look the same either way.
+            QImage layer = blank(64, 64, QColor(200, 100, 50));
+            QImage frame = layer;
+            Renderer::applyEffect(layer, e, 1.0, 0, nullptr, true);
+            Renderer::applyEffect(frame, e, 1.0, 0);
+            QCOMPARE(layer, frame);
+        }
+    }
+    void passThroughFolderNeedsNoIsolation()
+    {
+        Document doc;
+        Layer *outer = doc.addLayer(LayerType::Group);
+        const Uid outerUid = outer->uid;
+        outer->blend = BlendMode::Normal;
+        Layer *inner = doc.addLayer(LayerType::Group, {}, outerUid);
+        const Uid innerUid = inner->uid;
+        QCOMPARE(inner->blend, BlendMode::PassThrough);
+        Layer *art = doc.addLayer(LayerType::Drawing, {}, innerUid);
+        const Uid artUid = art->uid;
+        auto isolated = [&] { return isolatesChildBlends(*doc.scene().findLayer(outerUid)); };
+        QVERIFY(!isolated());
+        doc.scene().findLayer(artUid)->blend = BlendMode::Multiply;
+        QVERIFY(isolated());
+        doc.scene().findLayer(artUid)->blend = BlendMode::Normal;
+        Layer *adjust = doc.addLayer(LayerType::Adjustment, {}, innerUid);
+        adjust->effects = { LayerEffect::create(LayerEffect::Type::InvertColours) };
+        QVERIFY(isolated());
+    }
+    void modifiedOutlineCacheFollowsModifiers()
+    {
+        ArtContent art;
+        art.strokes = { lineAt(32) };
+        art.strokes[0].modifiers.dash = 10;
+        art.strokes[0].modifiers.gap = 10;
+        const QImage dashed = drawn(art);
+        QVERIFY(dashed != blank(128, 64));
+        QCOMPARE(drawn(art), dashed);
+        art.strokes[0].modifiers.gap = 30;
+        QVERIFY(drawn(art) != dashed);
+        art.strokes[0].modifiers.gap = 10;
+        art.strokes[0].modifiers.thickness = 3;
+        QVERIFY(drawn(art) != dashed);
+    }
+    void tintedBitmapCacheFollowsColour()
+    {
+        ArtContent art;
+        art.bitmap.image = blank(16, 16, Qt::black);
+        DrawingStyle style;
+        style.tint = QColor(Qt::red);
+        const QImage red = drawn(art, style);
+        QCOMPARE(red.pixelColor(4, 4), QColor(Qt::red));
+        style.tint = QColor(Qt::blue);
+        QCOMPARE(drawn(art, style).pixelColor(4, 4), QColor(Qt::blue));
+    }
+    void cameraPathDrawsFewFields()
+    {
+        const auto scene = Scene::createDefault();
+        QCOMPARE(cameraFieldFrames(*scene), QVector<int> { 0 });
+        scene->frameCount = 2000;
+        scene->camera.channel(Channel::PosX).setKey(0, 0);
+        scene->camera.channel(Channel::PosX).setKey(1999, 4000);
+        const QVector<int> frames = cameraFieldFrames(*scene);
+        QVERIFY(frames.size() <= 96);
+        QVERIFY(frames.size() > 2);
+        QCOMPARE(frames.first(), 0);
+        QCOMPARE(frames.last(), 1999);
+    }
+    void frameOverrideKeepsOnionSkins()
+    {
+        Document doc;
+        Layer *layer = doc.addLayer(LayerType::Drawing);
+        const Uid uid = layer->uid;
+        for (int frame : { 0, 1 }) {
+            const QString name = doc.createDrawing(uid, frame);
+            Drawing *d = doc.scene().findLayer(uid)->drawingAt(frame);
+            QVERIFY(d);
+            VectorStroke stroke = lineAt(frame * 80.0);
+            stroke.color = doc.currentColor();
+            d->layer(ArtLayer::Line).strokes = { stroke };
+            doc.notifyDrawingChanged(uid, name);
+        }
+        doc.setCurrentFrame(1);
+        OnionSkinSettings onion = doc.onionSkin();
+        onion.enabled = true;
+        onion.previous = 1;
+        doc.setOnionSkin(onion);
+        CanvasView canvas(&doc);
+        canvas.resize(640, 480);
+        const QImage normal = canvas.grab().toImage();
+        // Showing the cel already on screen must look no different.
+        canvas.setFrameOverride(uid, 1);
+        QCOMPARE(canvas.grab().toImage(), normal);
+        canvas.setFrameOverride(uid, 0);
+        QVERIFY(canvas.grab().toImage() != normal);
+        canvas.setFrameOverride(0, -1);
+        QCOMPARE(canvas.grab().toImage(), normal);
     }
 };
 

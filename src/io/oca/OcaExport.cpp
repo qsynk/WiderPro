@@ -16,7 +16,11 @@
 #include <QProgressDialog>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <cmath>
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
 namespace wp {
 namespace {
     QString mode(BlendMode blend)
@@ -56,6 +60,10 @@ namespace {
             return "saturation";
         case BlendMode::Color:
             return "color";
+        case BlendMode::Brightness:
+            return "luminosity";
+        case BlendMode::LinearBurn:
+            return "linear_burn";
         default:
             return "normal";
         }
@@ -68,9 +76,56 @@ namespace {
                 return true;
         return false;
     }
+    // Clipping is written only when the layer it clips to is in the package.
+    bool clipped(const Layer *l, const QVector<Layer *> &exported)
+    {
+        const Layer *base = l->clipBase();
+        return base && exported.contains(const_cast<Layer *>(base));
+    }
+    QStringList losses(const Scene &s, const QVector<Layer *> &exported)
+    {
+        QStringList out;
+        s.forEachLayer([&](Layer *l) {
+            if (excluded(l) || !l->isEffectivelyVisible())
+                return;
+            if (l->type == LayerType::Adjustment || l->type == LayerType::Generator)
+                out << QObject::tr("%1 is not exported.").arg(l->name);
+            else if (l->isContainer()) {
+                const bool effects = std::any_of(l->effects.cbegin(), l->effects.cend(),
+                    [](const LayerEffect &e) { return e.enabled; });
+                if ((l->blend != BlendMode::Normal && l->blend != BlendMode::PassThrough)
+                    || l->hasActiveMask() || effects || l->clipToBelow)
+                    out << QObject::tr("Group %1: blend mode, mask, effects and clipping are not "
+                                       "exported.")
+                               .arg(l->name);
+            }
+        });
+        for (const Layer *l : exported) {
+            if (l->blend != BlendMode::Normal && mode(l->blend) == "normal")
+                out << QObject::tr("%1 uses Normal in place of %2.")
+                           .arg(l->name, blendModeName(l->blend));
+            if (l->clipBase() && !clipped(l, exported))
+                out << QObject::tr("%1 is exported unclipped: its base layer is not in the package.")
+                           .arg(l->name);
+        }
+        return out;
+    }
+    // A temporary folder is private. Give the published one the usual access.
+    void useNormalPermissions(const QString &folder)
+    {
+#ifdef Q_OS_UNIX
+        const QString probe = folder + "-mode";
+        struct stat usual { };
+        if (QDir().mkdir(probe) && stat(QFile::encodeName(probe).constData(), &usual) == 0)
+            chmod(QFile::encodeName(folder).constData(), usual.st_mode & 07777);
+        QDir().rmdir(probe);
+#else
+        Q_UNUSED(folder);
+#endif
+    }
 }
-QString io::exportOca(
-    const Scene &s, const QString &folder, const std::function<bool(int, int)> &progress)
+QString io::exportOca(const Scene &s, const QString &folder,
+    const std::function<bool(int, int)> &progress, QStringList *warnings)
 {
     auto layers = s.outputDrawingLayers();
     layers.removeIf(excluded);
@@ -143,7 +198,7 @@ QString io::exportOca(
             { "childLayers", QJsonArray { } }, { "position", center }, { "width", s.width },
             { "height", s.height }, { "opacity", 1.0 }, { "visible", l->isEffectivelyVisible() },
             { "reference", l->reference }, { "blendingMode", mode(l->blend) },
-            { "passThrough", false }, { "inheritAlpha", false }, { "label", -1 } });
+            { "passThrough", false }, { "inheritAlpha", clipped(l, layers) }, { "label", -1 } });
     }
     root["layers"] = stack;
     const auto json = QJsonDocument(root).toJson();
@@ -153,9 +208,12 @@ QString io::exportOca(
     file.close();
     if (progress && !progress(total, total))
         return QObject::tr("Cancelled");
+    useNormalPermissions(tmp.path());
     if (!QDir().rename(tmp.path(), dest.absoluteFilePath()))
         return QObject::tr("Cannot publish OCA package. Check the destination.");
     tmp.setAutoRemove(false);
+    if (warnings)
+        *warnings = losses(s, layers);
     return { };
 }
 namespace {
@@ -177,13 +235,21 @@ namespace {
         bar.setWindowModality(Qt::WindowModal);
         bar.setMinimumDuration(0);
         bar.setAutoReset(false);
-        auto error = io::exportOca(*snap, dialog.selectedFiles().first(), [&](int n, int total) {
-            bar.setMaximum(total);
-            bar.setValue(n);
-            return !bar.wasCanceled();
-        });
+        QStringList warnings;
+        auto error = io::exportOca(
+            *snap, dialog.selectedFiles().first(),
+            [&](int n, int total) {
+                bar.setMaximum(total);
+                bar.setValue(n);
+                return !bar.wasCanceled();
+            },
+            &warnings);
         if (!error.isEmpty() && !bar.wasCanceled())
             QMessageBox::warning(ctx.window, title, error);
+        else if (error.isEmpty() && !warnings.isEmpty()) {
+            bar.close();
+            QMessageBox::information(ctx.window, title, warnings.join('\n'));
+        }
     }
 }
 WP_REGISTER_COMMAND(

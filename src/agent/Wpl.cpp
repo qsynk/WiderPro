@@ -43,8 +43,9 @@ namespace {
         int samples = 0;
     };
 
-    QString parse(
-        Document &doc, const QString &script, Plan &plan, const QMap<QString, QString> *library)
+    // poseOnly: the script is a stored pose, so the editor's state does not matter.
+    QString parse(Document &doc, const QString &script, Plan &plan,
+        const QMap<QString, QString> *library, bool poseOnly = false)
     {
         if (script.size() > 65536)
             return "E0 script>64K";
@@ -55,6 +56,7 @@ namespace {
         bool layerChosen = false;
         qint64 bitmapPixels = 0;
         int inCel = 0;
+        QMap<QString, Plan> poses; // Parsed once however many lines use them
         const auto lines = script.split('\n');
         int line = 0;
         auto error = [&](QString reason) { return QString("E%1 %2").arg(line).arg(reason); };
@@ -176,28 +178,31 @@ namespace {
                 if (repeat < 1 || repeat > 720 || (tween && repeat < 2) || scale < 1
                     || scale > 1000)
                     return error("count/scale");
-                QMap<QString, QVector<Path>> loaded;
                 QStringList wanted = names;
                 if (tween)
                     wanted << target;
                 for (const auto &name : wanted) {
-                    if (loaded.contains(name))
-                        continue;
-                    if (!library->contains(name))
-                        return error("unknown pose " + name.left(32));
-                    Plan pose;
-                    auto issue = parse(doc, "ly+ pose\n" + library->value(name), pose, nullptr);
-                    if (!issue.isEmpty() || pose.grid != plan.grid || pose.frames.size() != 1)
+                    if (!poses.contains(name)) {
+                        if (!library->contains(name))
+                            return error("unknown pose " + name.left(32));
+                        Plan pose;
+                        const auto issue
+                            = parse(doc, "ly+ pose\n" + library->value(name), pose, nullptr, true);
+                        if (!issue.isEmpty())
+                            return error("pose " + name.left(32) + ": " + issue);
+                        poses.insert(name, std::move(pose));
+                    }
+                    const Plan &pose = poses[name];
+                    if (pose.grid != plan.grid || pose.frames.size() != 1)
                         return error("pose/grid");
-                    loaded.insert(name, pose.frames.first().paths);
                 }
                 for (int i = 0; i < repeat; ++i) {
                     if (i) {
                         plan.frames.append(Frame { plan.frames.last().number + 1, { } });
                         inCel = 0;
                     }
-                    auto paths = loaded.value(names[i % names.size()]);
-                    auto dest = loaded.value(target);
+                    auto paths = poses[names[i % names.size()]].frames.first().paths;
+                    const auto dest = tween ? poses[target].frames.first().paths : QVector<Path>();
                     if (tween && dest.size() != paths.size())
                         return error("pose topology");
                     const double t = tween ? double(i) / (repeat - 1) : 0;
@@ -377,7 +382,7 @@ namespace {
         }
         if (!plan.strokes)
             return error("no strokes");
-        if (!doc.selection().isEmpty() || doc.editingMask() || doc.currentSubLayer())
+        if (!poseOnly && (!doc.selection().isEmpty() || doc.editingMask() || doc.currentSubLayer()))
             return error("exit selection/mask/sub-layer editing");
         return { };
     }
@@ -503,7 +508,7 @@ Reply draw(
             if (!line.isEmpty() && !allowed.contains(line.section(' ', 0, 0)))
                 return { "pose path expected", true };
         }
-        if (auto issue = parse(doc, "ly+ pose\n" + body, plan, nullptr); !issue.isEmpty())
+        if (auto issue = parse(doc, "ly+ pose\n" + body, plan, nullptr, true); !issue.isEmpty())
             return { issue, true };
         if (plan.strokes > 512)
             return { "pose too large", true };
@@ -518,6 +523,7 @@ Reply draw(
     pen.settings().stabilizerMode = 0;
     pen.settings().lineBuilding = false;
     pen.settings().smoothing = 0;
+    pen.setGridSnap(false);
     const auto label = QObject::tr("MCP drawing");
     doc.beginMacro(label);
     const Scene &scene = doc.scene();

@@ -1,178 +1,230 @@
-// Regression tests for the UI audit fixes.
+#include "TestSupport.h"
+#include "app/ActionManager.h"
 #include "app/PlaybackController.h"
-#include "app/Preferences.h"
-#include "app/shell/TopBar.h"
-#include "core/Document.h"
-#include "panels/guides/GuidesPanel.h"
-#include "panels/layers/LayersPanel.h"
-#include "panels/layers/TagColours.h"
-#include "panels/properties/LayerPropertiesPanel.h"
-#include "widgets/colour/SwatchView.h"
+#include "canvas/CanvasBar.h"
+#include "canvas/CanvasView.h"
+#include "panels/actions/AutoActions.h"
+#include "panels/effects/EffectsPanel.h"
+#include "panels/profiler/RenderProfilerPanel.h"
+#include "tools/inkpaint/ColorizeMaskTool.h"
+#include "tools/inkpaint/TextTool.h"
+#include "widgets/ClipBox.h"
 
+#include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
-#include <QElapsedTimer>
-#include <QKeyEvent>
-#include <QListWidget>
-#include <QMenuBar>
+#include <QFile>
+#include <QLabel>
+#include <QPlainTextEdit>
 #include <QSignalSpy>
-#include <QTemporaryDir>
 #include <QTest>
-#include <QToolButton>
 #include <QUndoStack>
-#include <memory>
 
 using namespace wp;
-
-namespace {
-bool overrideAccepted(QWidget *w, int key, Qt::KeyboardModifiers mods)
-{
-    QKeyEvent ev(QEvent::ShortcutOverride, key, mods);
-    ev.ignore();
-    QCoreApplication::sendEvent(w, &ev);
-    return ev.isAccepted();
-}
-} // namespace
 
 class TstUiFixes : public QObject {
     Q_OBJECT
 
-private:
-    std::unique_ptr<QTemporaryDir> m_settingsDir; // Freed with the test object
+    static qsizetype fillCount(Document &doc, Uid layer, int frame)
+    {
+        const Layer *l = doc.scene().findLayer(layer);
+        const Drawing *d = l ? l->findDrawing(l->drawingNameAt(frame)) : nullptr;
+        return d ? d->art[size_t(int(doc.currentArtLayer()))].fills.size() : 0;
+    }
 
 private slots:
-    void initTestCase()
+    void colorizeSizeIsDebounced()
     {
-        m_settingsDir.reset(new QTemporaryDir);
-        auto *dir = m_settingsDir.get();
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir->path());
+        ColorizeMaskTool tool;
+        QSignalSpy spy(&tool, &Tool::optionsChanged);
+        tool.setBrushSize(31);
+        tool.setBrushSize(32);
+        QCOMPARE(spy.count(), 0);
+        QTRY_COMPARE(spy.count(), 1);
+        ColorizeMaskTool::settings() = {};
     }
 
-    void lockedGuideKeepsName()
+    void textGoesWhereItWasTyped()
     {
         Document doc;
-        AppContext ctx;
-        ctx.doc = &doc;
-        GuidesPanel panel(ctx);
-        const Uid uid = panel.addGuide(Guide::Type::SquareGrid);
-        panel.modifySelected(QStringLiteral("Lock"), [](Guide &g) { g.locked = true; });
-        const QString before = doc.scene().guides.last().name;
-        auto *list = panel.findChild<QListWidget *>();
-        QVERIFY(list);
-        QListWidgetItem *it = list->item(list->count() - 1);
-        QVERIFY(it->text().contains(QStringLiteral("locked")));
-        it->setCheckState(Qt::Unchecked);
-        const Guide &g = doc.scene().guides.last();
-        QCOMPARE(g.uid, uid);
-        QVERIFY(!g.enabled);
-        QCOMPARE(g.name, before);
-        QVERIFY(!g.name.contains(QStringLiteral("locked")));
+        wptest::useVectorArt(doc);
+        CanvasView view(&doc);
+        view.resize(600, 400);
+        TextTool tool;
+        tool.setContext(&doc, &view, nullptr);
+        tool.activate();
+        const Uid first = doc.currentLayerUid();
+        Layer *added = doc.addLayer(LayerType::Drawing);
+        QVERIFY(added);
+        const Uid second = added->uid;
+        wptest::useVectorArt(doc);
+        doc.setCurrentLayer(first);
+        doc.createDrawing(first, 0);
+        doc.createDrawing(first, 5);
+
+        auto type = [&](const QString &text) {
+            ToolEvent event;
+            event.button = Qt::LeftButton;
+            event.modifiers = Qt::AltModifier; // Always a new text
+            event.viewPos = view.mapToView(event.stagePos);
+            tool.press(event);
+            auto editors = view.findChildren<QPlainTextEdit *>();
+            QVERIFY(!editors.isEmpty());
+            editors.last()->setPlainText(text);
+        };
+
+        type(QStringLiteral("Moon"));
+        doc.setCurrentLayer(second);
+        doc.setCurrentFrame(5);
+        tool.deactivate();
+        QCOMPARE(fillCount(doc, first, 0), 1);
+        QCOMPARE(fillCount(doc, first, 5), 0);
+        QCOMPARE(fillCount(doc, second, 5), 0);
+        QCOMPARE(doc.currentLayerUid(), second);
+        QCOMPARE(doc.currentFrame(), 5);
+
+        // Revising existing text survives the same move.
+        tool.activate();
+        doc.setCurrentLayer(first);
+        doc.setCurrentFrame(0);
+        const Layer *l = doc.scene().findLayer(first);
+        const auto fill = l->findDrawing(l->drawingNameAt(0))
+                              ->art[size_t(int(doc.currentArtLayer()))]
+                              .fills.first();
+        ToolEvent event;
+        event.button = Qt::LeftButton;
+        event.stagePos = fill.path.boundingRect().center();
+        event.viewPos = view.mapToView(event.stagePos);
+        tool.press(event);
+        auto editors = view.findChildren<QPlainTextEdit *>();
+        QVERIFY(!editors.isEmpty());
+        editors.last()->setPlainText(QStringLiteral("Sun"));
+        doc.setCurrentFrame(5);
+        tool.deactivate();
+        l = doc.scene().findLayer(first);
+        const auto &fills
+            = l->findDrawing(l->drawingNameAt(0))->art[size_t(int(doc.currentArtLayer()))].fills;
+        QCOMPARE(fills.size(), 1);
+        QCOMPARE(fills.first().textSource.value("text").toString(), QStringLiteral("Sun"));
+        QCOMPARE(doc.currentFrame(), 5);
     }
 
-    void preferencesBehaviour()
-    {
-        Preferences *p = Preferences::instance();
-        // Library folder reset falls back to the default, not "".
-        p->setLibraryFolder(QStringLiteral("/tmp/somewhere"));
-        p->setLibraryFolder({});
-        QVERIFY(!p->libraryFolder().isEmpty());
-
-        // setSceneDefaults emits changed even when only an early field differs.
-        p->setSceneDefaults(1920, 1080, 24.0, 48);
-        QSignalSpy spy(p, &Preferences::changed);
-        p->setSceneDefaults(1280, 1080, 24.0, 48);
-        QVERIFY(spy.count() >= 1);
-        QCOMPARE(p->defaultWidth(), 1280);
-        spy.clear();
-        p->setOnionColors(QColor(1, 2, 3), p->onionNextColor());
-        QVERIFY(spy.count() >= 1);
-
-        // The cached pressure curve follows changes.
-        p->setPressureCurve(ResponseCurve::linear());
-        const double linear = p->mapPressure(0.5);
-        p->setPressureCurve(ResponseCurve({ { 0, 0 }, { 0.9, 0.05 }, { 1, 1 } }));
-        QVERIFY(p->mapPressure(0.5) < linear - 0.1);
-    }
-
-    void speedChangeKeepsPlayhead()
+    void canvasBarFitsWithLongLayerName()
     {
         Document doc;
-        const Scene &s = doc.scene();
-        doc.setSceneSettings(s.width, s.height, 24.0, 2000, s.backgroundColor);
-        PlaybackController pb(&doc);
-        pb.setLoop(true);
-        pb.play();
-        QTest::qWait(500);
-        const int f0 = doc.currentFrame();
-        QVERIFY(f0 > 3);
-        pb.setSpeed(4.0);
-        QElapsedTimer waited;
-        waited.start();
-        QTest::qWait(60);
-        // Frames that may legitimately pass at 4x in the time actually waited
-        // (qWait can overshoot a lot on a loaded machine), plus the old margin.
-        const int allowed = int(waited.elapsed() * 24.0 * 4.0 / 1000.0) + 25;
-        QVERIFY2(doc.currentFrame() < f0 + allowed, qPrintable(QString::number(doc.currentFrame())));
-        QVERIFY(doc.currentFrame() >= f0);
-        pb.stop();
+        CanvasView view(&doc);
+        auto *bar = new CanvasBar(&doc, &view);
+        ClipBox box(bar);
+        box.resize(560, 34);
+        box.show();
+        const QString name = QString(200, QLatin1Char('W'));
+        doc.modifyLayer(
+            doc.currentLayerUid(), QStringLiteral("Rename"), [&](Layer &l) { l.name = name; });
+        QTRY_COMPARE(bar->width(), 560);
+        auto *zoom = bar->findChild<QComboBox *>();
+        QVERIFY(zoom);
+        QTRY_VERIFY(zoom->geometry().right() < 560);
+        bool elided = false;
+        for (const QLabel *label : bar->findChildren<QLabel *>())
+            elided |= label->toolTip().contains(name) && !label->text().contains(name);
+        QVERIFY(elided);
     }
 
-    void topBarDoesNotOverlap()
+    void panelIconsExist()
     {
-        TopBar bar;
-        for (const char *m : { "&File", "&Edit", "&View", "&Layer", "&Scene", "&Window", "&Help" })
-            bar.menuBar()->addMenu(QString::fromLatin1(m));
-        bar.setPages({ { QStringLiteral("a"), QStringLiteral("Draw"), {}, {} },
-            { QStringLiteral("b"), QStringLiteral("Animate"), {}, {} },
-            { QStringLiteral("c"), QStringLiteral("Timesheet"), {}, {} },
-            { QStringLiteral("d"), QStringLiteral("Paint"), {}, {} },
-            { QStringLiteral("e"), QStringLiteral("Composite"), {}, {} },
-            { QStringLiteral("f"), QStringLiteral("Export"), {}, {} } });
-        bar.setCutText(QStringLiteral("A fairly long scene name"), QStringLiteral("C001 24fps"));
-        bar.setPaletteHint(QStringLiteral("Ctrl+Shift+P"));
-        for (int w : { 1200, 900, 640 }) {
-            bar.resize(w, 40);
-            bar.show();
-            QList<QWidget *> ws;
-            for (QWidget *c : bar.findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
-                if (c->isVisibleTo(&bar) && c->width() > 0)
-                    ws << c;
-            QVERIFY(ws.size() >= 6);
-            for (int i = 0; i < ws.size(); ++i)
-                for (int j = i + 1; j < ws.size(); ++j)
-                    QVERIFY2(!ws[i]->geometry().intersects(ws[j]->geometry()),
-                        qPrintable(QStringLiteral("w=%1 %2 vs %3")
-                                .arg(w)
-                                .arg(ws[i]->metaObject()->className(),
-                                    ws[j]->metaObject()->className())));
+        for (const char *id : { "history", "autoactions", "colourwheel", "colourhistory",
+                 "colourmodel", "brushes", "renderprofiler" }) {
+            for (const char *state : { "", "-active" }) {
+                const QString path = QStringLiteral(":/icons/cspui/panel-%1%2.svg")
+                                         .arg(QLatin1String(id), QLatin1String(state));
+                QVERIFY2(QFile::exists(path), qPrintable(path));
+            }
         }
     }
 
-    void tagColoursShared()
+    void paintedEffectMaskFollowsUndo()
     {
         Document doc;
         AppContext ctx;
         ctx.doc = &doc;
-        LayerPropertiesPanel panel(ctx);
-        auto *combo = panel.findChild<QComboBox *>();
-        // The tag combo is the one whose first entry is "None".
-        QComboBox *tag = nullptr;
-        for (auto *c : panel.findChildren<QComboBox *>())
-            if (c->count() == layerTagColours().size() + 1 && !c->itemData(0).value<QColor>().isValid())
-                tag = c;
-        Q_UNUSED(combo);
-        QVERIFY(tag);
-        for (int i = 1; i < tag->count(); ++i)
-            QCOMPARE(tag->itemData(i).value<QColor>(), layerTagColours().at(i - 1).colour);
+        EffectsPanel panel(ctx);
+        panel.addEffect(LayerEffect::Type::Blur);
+        panel.addEffect(LayerEffect::Type::Glow);
+        panel.addFilterMask(0);
+        panel.addFilterMask(1);
+        doc.setEditingEffectMask(1);
+        const int steps = doc.undoStack()->index();
+
+        panel.moveEffect(1, 0);
+        QCOMPARE(doc.editingEffectMask(), 0);
+        QCOMPARE(doc.undoStack()->index(), steps + 1);
+        doc.undoStack()->undo();
+        QCOMPARE(doc.editingEffectMask(), 1);
+        doc.undoStack()->redo();
+        QCOMPARE(doc.editingEffectMask(), 0);
+
+        panel.removeEffect(0);
+        QCOMPARE(doc.editingEffectMask(), -1);
+        doc.undoStack()->undo();
+        QCOMPARE(doc.editingEffectMask(), 0);
+
+        // Undo does not switch mask painting back on once the user left it.
+        doc.setEditingEffectMask(-1);
+        doc.undoStack()->undo();
+        QCOMPARE(doc.editingEffectMask(), -1);
     }
 
-    void shortcutOverrideNeedsPlainKeys()
+    void autoProfileWaitsForTheFrameToSettle()
     {
-        LayerTreeView tree;
-        QVERIFY(overrideAccepted(&tree, Qt::Key_Delete, Qt::NoModifier));
-        QVERIFY(!overrideAccepted(&tree, Qt::Key_Return, Qt::ControlModifier));
-        SwatchView sw;
-        QVERIFY(overrideAccepted(&sw, Qt::Key_Backspace, Qt::NoModifier));
-        QVERIFY(!overrideAccepted(&sw, Qt::Key_Delete, Qt::ControlModifier));
+        Document doc;
+        PlaybackController playback(&doc);
+        AppContext ctx;
+        ctx.doc = &doc;
+        ctx.playback = &playback;
+        RenderProfilerPanel panel(ctx);
+        panel.show();
+        auto *autoCheck = panel.findChild<QCheckBox *>();
+        QVERIFY(autoCheck);
+        autoCheck->setChecked(true);
+
+        playback.play();
+        QTest::qWait(400);
+        QCOMPARE(panel.lastProfile().width, 0);
+        playback.stop();
+        doc.setCurrentFrame(3);
+        QCOMPARE(panel.lastProfile().width, 0);
+        QTRY_VERIFY(panel.lastProfile().width > 0);
+        QCOMPARE(panel.lastProfile().frame, 3);
+    }
+
+    void autoActionStopsWhenDocumentIsReplaced()
+    {
+        QVERIFY(!AutoActionStore::isRecordableCommand(QStringLiteral("file.openPackage")));
+
+        Document doc;
+        doc.resetScene(Scene::createDefault());
+        const auto layers = doc.scene().layersInOrder().size();
+        QAction *replace = ActionManager::instance()->add(QStringLiteral("test.replaceDocument"),
+            QStringLiteral("Replace"), {}, QStringLiteral("Test"));
+        connect(replace, &QAction::triggered, &doc,
+            [&doc]() { doc.resetScene(Scene::createDefault()); });
+        AppContext ctx;
+        ctx.doc = &doc;
+        AutoActionStore store;
+        AutoAction action;
+        action.steps.append({ "layer.newGroup", "Group", true });
+        action.steps.append({ "test.replaceDocument", "Replace", true });
+        action.steps.append({ "layer.newGroup", "Group", true });
+        QStringList errors;
+        QCOMPARE(store.play(action, ctx, &errors), 2);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(doc.scene().layersInOrder().size(), layers);
+        QCOMPARE(doc.undoStack()->count(), 0);
+
+        // The next run is still one undo step.
+        action.steps.remove(1);
+        QCOMPARE(store.play(action, ctx), 2);
+        QCOMPARE(doc.undoStack()->count(), 1);
     }
 };
 

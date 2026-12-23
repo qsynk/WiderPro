@@ -17,22 +17,62 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
-#include <QSet>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
+#include <QSet>
 #include <QTimer>
 #include <QToolButton>
+#include <QUndoStack>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <memory>
 
 namespace wp {
 
 namespace {
 
     const char *kMime = "application/x-widerpro-effect-index";
+
+    // Which filter mask is painted is not document data, so undo does not restore it. One of
+    // these goes on each side of the list edit: on undo and redo the first to run checks that the
+    // user still paints that mask, the second moves the index once the list has changed.
+    class FollowMaskCommand : public QUndoCommand {
+    public:
+        FollowMaskCommand(Document *doc, Uid layer, std::shared_ptr<bool> follow, int before,
+            int after, bool beforeEdit)
+            : m_doc(doc)
+            , m_layer(layer)
+            , m_follow(std::move(follow))
+            , m_before(before)
+            , m_after(after)
+            , m_beforeEdit(beforeEdit)
+        {
+        }
+        void redo() override { m_beforeEdit ? check(m_before) : apply(m_after); }
+        void undo() override { m_beforeEdit ? apply(m_before) : check(m_after); }
+
+    private:
+        void check(int index)
+        {
+            *m_follow = m_doc->currentLayerUid() == m_layer && m_doc->editingEffectMask() == index
+                && (index >= 0 || !m_doc->editingMask());
+        }
+        void apply(int index)
+        {
+            if (*m_follow)
+                m_doc->setEditingEffectMask(index);
+        }
+
+        Document *m_doc; // Owns the undo stack that owns this command
+        Uid m_layer;
+        std::shared_ptr<bool> m_follow;
+        int m_before;
+        int m_after;
+        bool m_beforeEdit;
+    };
 
     // Small drag handle on an effect card.
     class GripLabel : public QLabel {
@@ -456,6 +496,27 @@ void EffectsPanel::edit(
     m_selfEdit = false;
 }
 
+void EffectsPanel::editEffectList(
+    const QString &text, int editing, int nextEditing, const std::function<void(Layer &)> &fn)
+{
+    Layer *l = layer();
+    if (!l || !m_doc)
+        return;
+    if (editing < 0 || editing == nextEditing) {
+        edit(text, fn);
+        return;
+    }
+    // The painted mask is chosen by index, so it has to move with the list on undo and redo too.
+    const Uid uid = l->uid;
+    const auto follow = std::make_shared<bool>(false);
+    m_doc->beginMacro(text);
+    m_doc->undoStack()->push(new FollowMaskCommand(m_doc, uid, follow, editing, nextEditing, true));
+    edit(text, fn);
+    m_doc->undoStack()->push(
+        new FollowMaskCommand(m_doc, uid, follow, editing, nextEditing, false));
+    m_doc->endMacro();
+}
+
 void EffectsPanel::editShake(const std::function<void(CameraShake &)> &fn, const QString &key)
 {
     if (!m_doc || m_shakeUpdating)
@@ -777,13 +838,9 @@ void EffectsPanel::removeEffect(int index)
     QVector<bool> &col = m_collapsed[l->uid];
     if (index < col.size())
         col.removeAt(index);
-    edit(tr("Remove Effect"), [index](Layer &x) { x.effects.removeAt(index); });
-    if (m_doc && editing >= 0) {
-        if (editing == index)
-            m_doc->setEditingEffectMask(-1);
-        else if (editing > index)
-            m_doc->setEditingEffectMask(editing - 1);
-    }
+    const int nextEditing = editing == index ? -1 : (editing > index ? editing - 1 : editing);
+    editEffectList(tr("Remove Effect"), editing, nextEditing,
+        [index](Layer &x) { x.effects.removeAt(index); });
     scheduleRebuild();
 }
 
@@ -805,9 +862,8 @@ void EffectsPanel::moveEffect(int from, int to)
     QVector<bool> &col = m_collapsed[l->uid];
     if (from < col.size() && to < col.size())
         col.move(from, to);
-    edit(tr("Reorder Effects"), [from, to](Layer &x) { x.effects.move(from, to); });
-    if (m_doc && editing >= 0 && nextEditing != editing)
-        m_doc->setEditingEffectMask(nextEditing);
+    editEffectList(tr("Reorder Effects"), editing, nextEditing,
+        [from, to](Layer &x) { x.effects.move(from, to); });
     scheduleRebuild();
 }
 
