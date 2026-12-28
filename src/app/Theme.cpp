@@ -23,16 +23,16 @@ namespace {
         ThemeColors c;
         if (theme == QLatin1String("light")) {
             c.dark = false;
-            c.window = QColor("#eef0f3");
-            c.panel = QColor("#f7f8fa");
-            c.panelAlt = QColor("#eceef2");
+            c.window = QColor("#ececee");
+            c.panel = QColor("#f6f6f7");
+            c.panelAlt = QColor("#e6e6e9");
             c.base = QColor("#ffffff");
-            c.border = QColor("#d5d9e0");
-            c.text = QColor("#1f2329");
-            c.textDim = QColor("#6b7280");
-            c.accent = QColor("#2f6fed");
+            c.border = QColor("#d2d2d7");
+            c.text = QColor("#1c1c1f");
+            c.textDim = QColor("#76767e");
+            c.accent = QColor("#3f8fdc");
             c.accentText = QColor("#ffffff");
-            c.pasteboard = QColor("#c9cdd4");
+            c.pasteboard = QColor("#dcdcdf");
             c.keyframe = QColor("#e0a100");
             c.exposure = QColor("#c9dcff");
             c.warning = QColor("#d97706");
@@ -51,17 +51,18 @@ namespace {
             c.exposure = QColor("#2d2a52");
             c.warning = QColor("#f59e0b");
         } else {
-            // DESIGN-v2 section 2
-            c.window = QColor("#17181b");
-            c.panel = QColor("#1d1e22");
-            c.panelAlt = QColor("#25272c");
-            c.base = QColor("#16171a");
-            c.border = QColor("#2e3036");
-            c.text = QColor("#e1e3e8");
-            c.textDim = QColor("#8b909c");
-            c.accent = QColor("#4f8cff");
-            c.accentText = QColor("#ffffff");
-            c.pasteboard = QColor("#141518");
+            // Neutral greys: a tinted interface shifts how colours on the
+            // canvas are seen.
+            c.window = QColor("#1b1b1d");
+            c.panel = QColor("#222224");
+            c.panelAlt = QColor("#2c2c2f");
+            c.base = QColor("#171719");
+            c.border = QColor("#3a3a3e");
+            c.text = QColor("#ededf0");
+            c.textDim = QColor("#8e8e96");
+            c.accent = QColor("#66b3f6");
+            c.accentText = QColor("#0e1a26");
+            c.pasteboard = QColor("#333336");
             c.keyframe = QColor("#f5b13d");
             c.exposure = QColor("#2b4468");
             c.warning = QColor("#f59e0b");
@@ -80,13 +81,6 @@ namespace {
         // Clean, minimal: flat panels, thin borders, accent for selection.
         QString qss = QStringLiteral(R"(
 QMainWindow, QDialog { background: %window; }
-QMainWindow::separator { background: %window; width: 4px; height: 4px; }
-QMainWindow::separator:hover { background: %accent; }
-QDockWidget { color: %textDim; font-weight: 600; }
-QDockWidget::title { background: %window; padding: 6px 8px 4px 8px; text-align: left; }
-QDockWidget > QWidget { background: %panel; border: 1px solid %border; border-radius: 6px; }
-QDockWidget > QWidget#dockTitle { background: transparent; border: none; border-radius: 0; }
-QDockWidget QLabel#dockTitleLabel { color: %textDim; }
 QToolBar { background: %window; border: none; spacing: 2px; padding: 4px; }
 QToolBar::separator { background: %border; width: 1px; height: 1px; margin: 4px; }
 QToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px; color: %text; }
@@ -95,10 +89,9 @@ QToolButton:checked, QToolButton:pressed { background: %accentSoft; border-color
 QToolButton:disabled { color: %textDim; }
 QToolButton[popupMode="1"] { padding-right: 3px; }
 QToolButton::menu-indicator { image: none; width: 0px; }
-QToolButton#cutChip { background: %base; border: 1px solid %border; border-radius: 7px; padding: 0 10px; color: %text; }
-QToolButton#cutChip:hover { border-color: %accent; }
-QPushButton#paletteButton { background: %base; border: 1px solid %border; border-radius: 7px; padding: 0 10px; color: %textDim; text-align: left; min-height: 0px; }
-QPushButton#paletteButton:hover { border-color: %accent; color: %text; }
+QToolButton#topChip { background: transparent; border: none; border-radius: 7px; padding: 3px 10px; color: %text; }
+QToolButton#topChip:hover { background: %panelAlt; }
+QLabel#toast { background: rgba(40,40,43,235); color: #f2f2f4; border-radius: 6px; padding: 6px 12px; }
 QFrame#barSeparator { background: %border; border: none; }
 QMenuBar { background: transparent; color: %text; padding: 0px; spacing: 0px; }
 QMenuBar::item { padding: 5px 8px; margin: 0px 1px; border-radius: 6px; background: transparent; }
@@ -111,9 +104,9 @@ QMenu::icon { left: 8px; }
 QMenu::separator { height: 1px; background: %border; margin: 5px 8px; }
 QMenu::indicator { width: 14px; height: 14px; left: 8px; }
 QMenu::right-arrow { margin-right: 6px; }
-QStatusBar { background: %window; color: %textDim; border-top: 1px solid %border; }
-QStatusBar::item { border: none; }
 QLabel { color: %text; background: transparent; }
+QScrollArea { background: transparent; border: none; }
+QScrollArea > QWidget > QWidget { background: transparent; }
 QLabel[dim="true"] { color: %textDim; }
 QPushButton { background: %panelAlt; color: %text; border: 1px solid %border; border-radius: 6px; padding: 3px 14px; min-height: 18px; }
 QPushButton:hover { border-color: %accent; }
@@ -162,8 +155,8 @@ QHeaderView::section { background: %panelAlt; color: %textDim; border: none; bor
 QToolTip { background: %panel; color: %text; border: 1px solid %border; border-radius: 6px; padding: 4px 8px; }
 QSplitter::handle { background: %border; }
 QLineEdit#paletteEdit { background: transparent; border: none; border-radius: 0px; padding: 0px 18px; }
+QAbstractItemView[flat="true"] { background: transparent; border: none; border-radius: 0px; padding: 0px; }
 QListView#paletteList { background: transparent; border: none; border-radius: 0px; padding: 4px 0px; }
-QWidget#toolOptionsRow { background: transparent; }
 )");
         QColor soft = c.accent;
         soft.setAlpha(c.dark ? 70 : 45);

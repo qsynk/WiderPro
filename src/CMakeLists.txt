@@ -55,6 +55,14 @@ else()
     target_compile_options(widerpro_core PUBLIC -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 endif()
 
+if(WIDERPRO_PCH)
+    # Most of the time to compile a file goes into Qt's headers.
+    target_precompile_headers(widerpro_core PRIVATE
+        <QtWidgets/QtWidgets> <algorithm> <cmath> <functional> <memory> <optional> <vector>)
+    # Has definitions of its own, which a shared header cannot follow.
+    set_source_files_properties(io/export/AnimatedImage.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif()
+
 set(RES_DIR "${PROJECT_SOURCE_DIR}/resources")
 file(GLOB_RECURSE wp_icons CONFIGURE_DEPENDS "${RES_DIR}/icons/*.svg" "${RES_DIR}/icons/*.png")
 file(GLOB wp_shortcut_presets CONFIGURE_DEPENDS "${RES_DIR}/shortcuts/*.json")

@@ -1,13 +1,13 @@
 #include "app/CommandRegistry.h"
 #include "app/MainWindow.h"
 #include "app/shell/CanvasOnlyMode.h"
-#include "app/shell/ToolOptionsBar.h"
+#include "app/shell/CanvasFrame.h"
+#include "app/shell/PanelHost.h"
+#include "app/shell/QuickBar.h"
+#include "app/shell/ToolStrip.h"
 #include "app/shell/TopBar.h"
 #include "canvas/CanvasView.h"
 
-#include <QDockWidget>
-#include <QStatusBar>
-#include <QToolBar>
 #include <QToolButton>
 #include <QtTest>
 
@@ -23,46 +23,36 @@ private slots:
         win.show();
         QCoreApplication::processEvents();
 
-        // Snapshot exact initial visibility of docks, toolbars, topBar, optionsBar, statusBar.
-        QDockWidget *layersDock = win.panelDock(QStringLiteral("layers"));
-        QDockWidget *guidesDock = win.panelDock(QStringLiteral("guides"));
-        QVERIFY(layersDock != nullptr);
-        QVERIFY(guidesDock != nullptr);
-        layersDock->show();
-        guidesDock->hide();
-
-        const bool topBarWasShown = !win.topBar()->isHidden();
-        const bool optBarWasShown = !win.optionsBar()->isHidden();
-        const bool layersWasShown = !layersDock->isHidden();
-        const bool guidesWasShown = !guidesDock->isHidden();
-        QVERIFY(topBarWasShown);
-        QVERIFY(optBarWasShown);
-        QVERIFY(layersWasShown);
-        QVERIFY(!guidesWasShown);
+        win.panels()->open(QStringLiteral("layers"));
+        win.panels()->close(QStringLiteral("guides"));
+        const QJsonObject layout = win.panels()->layout();
+        const QList<QWidget *> chrome { win.topBar(), win.quickBar(), win.toolStrip(),
+            win.canvasFrame()->pill(), win.panels()->panel(QStringLiteral("layers")) };
+        for (QWidget *w : chrome)
+            QVERIFY(w->isVisible());
 
         CanvasOnlyController *ctrl = CanvasOnlyController::forWindow(&win, win.canvas());
         QVERIFY(ctrl != nullptr);
         QVERIFY(!ctrl->isActive());
 
-        // Enter Canvas-Only Mode: all chrome hidden, canvas stays visible, exit pill shown.
+        // Only the canvas and the button that leads back.
         ctrl->toggleCanvasOnly();
         QVERIFY(ctrl->isActive());
         QVERIFY(!ctrl->isFullScreenMode());
-        QVERIFY(win.topBar()->isHidden());
-        QVERIFY(win.optionsBar()->isHidden());
-        QVERIFY(layersDock->isHidden());
-        QVERIFY(guidesDock->isHidden());
-        QVERIFY(!win.canvas()->isHidden());
+        for (QWidget *w : chrome)
+            QVERIFY(!w->isVisible());
+        QVERIFY(win.canvas()->isVisible());
         QVERIFY(ctrl->exitButton() != nullptr);
-        QVERIFY(!ctrl->exitButton()->isHidden());
+        QVERIFY(ctrl->exitButton()->isVisible());
 
-        // Clicking exit button restores exact prior state (layers shown, guides still hidden!).
+        // Everything comes back as it was, and what was closed stays closed.
         ctrl->exitButton()->click();
         QVERIFY(!ctrl->isActive());
-        QCOMPARE(!win.topBar()->isHidden(), topBarWasShown);
-        QCOMPARE(!win.optionsBar()->isHidden(), optBarWasShown);
-        QCOMPARE(!layersDock->isHidden(), layersWasShown);
-        QCOMPARE(!guidesDock->isHidden(), guidesWasShown);
+        for (QWidget *w : chrome)
+            QVERIFY(w->isVisible());
+        QVERIFY(!win.panels()->isOpen(QStringLiteral("guides")));
+        QCoreApplication::processEvents();
+        QCOMPARE(win.panels()->layout().keys(), layout.keys());
         QVERIFY(ctrl->exitButton()->isHidden());
     }
 

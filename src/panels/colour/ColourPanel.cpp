@@ -656,7 +656,7 @@ void ColourPanel::showRecolourDialog()
         m_ctx.window->statusBar()->showMessage(msg, 4000);
 }
 
-WP_REGISTER_PANEL({ "colour", QT_TRANSLATE_NOOP("wp::Panels", "Colour"), Qt::RightDockWidgetArea,
+WP_REGISTER_PANEL({ "colour", QT_TRANSLATE_NOOP("wp::Panels", "Palettes"), Qt::RightDockWidgetArea,
     true, 30, "right-bottom", [](const AppContext &ctx, QWidget *parent) -> QWidget * {
         return new ColourPanel(ctx, parent);
     } })

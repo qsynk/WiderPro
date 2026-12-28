@@ -1,14 +1,12 @@
 #include "TestSupport.h"
 #include "app/ActionManager.h"
 #include "app/PlaybackController.h"
-#include "canvas/CanvasBar.h"
 #include "canvas/CanvasView.h"
 #include "panels/actions/AutoActions.h"
 #include "panels/effects/EffectsPanel.h"
 #include "panels/profiler/RenderProfilerPanel.h"
 #include "tools/inkpaint/ColorizeMaskTool.h"
 #include "tools/inkpaint/TextTool.h"
-#include "widgets/ClipBox.h"
 
 #include <QAction>
 #include <QCheckBox>
@@ -107,27 +105,6 @@ private slots:
         QCOMPARE(fills.size(), 1);
         QCOMPARE(fills.first().textSource.value("text").toString(), QStringLiteral("Sun"));
         QCOMPARE(doc.currentFrame(), 5);
-    }
-
-    void canvasBarFitsWithLongLayerName()
-    {
-        Document doc;
-        CanvasView view(&doc);
-        auto *bar = new CanvasBar(&doc, &view);
-        ClipBox box(bar);
-        box.resize(560, 34);
-        box.show();
-        const QString name = QString(200, QLatin1Char('W'));
-        doc.modifyLayer(
-            doc.currentLayerUid(), QStringLiteral("Rename"), [&](Layer &l) { l.name = name; });
-        QTRY_COMPARE(bar->width(), 560);
-        auto *zoom = bar->findChild<QComboBox *>();
-        QVERIFY(zoom);
-        QTRY_VERIFY(zoom->geometry().right() < 560);
-        bool elided = false;
-        for (const QLabel *label : bar->findChildren<QLabel *>())
-            elided |= label->toolTip().contains(name) && !label->text().contains(name);
-        QVERIFY(elided);
     }
 
     void panelIconsExist()

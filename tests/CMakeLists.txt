@@ -1,11 +1,23 @@
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
+# One precompiled header for all tests: they have the same definitions.
+if(WIDERPRO_PCH)
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/pch.cpp" CONTENT "// Only carries the header\n")
+    add_library(widerpro_test_pch OBJECT "${CMAKE_CURRENT_BINARY_DIR}/pch.cpp")
+    target_link_libraries(widerpro_test_pch PRIVATE widerpro_core Qt6::Test)
+    target_precompile_headers(widerpro_test_pch PRIVATE
+        <QtWidgets/QtWidgets> <QtTest/QtTest> <algorithm> <cmath> <functional> <memory> <optional> <vector>)
+endif()
+
 # One executable per tests/tst_*.cpp file.
 file(GLOB test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tst_*.cpp")
 foreach(src IN LISTS test_sources)
     get_filename_component(name "${src}" NAME_WE)
     qt_add_executable(${name} "${src}")
     target_link_libraries(${name} PRIVATE widerpro_core Qt6::Test)
+    if(WIDERPRO_PCH)
+        target_precompile_headers(${name} REUSE_FROM widerpro_test_pch)
+    endif()
     add_test(NAME ${name} COMMAND ${name})
     # Run without a display, so tests work on CI machines too.
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

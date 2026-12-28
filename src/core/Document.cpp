@@ -308,6 +308,21 @@ void Document::setCurrentColor(ColorId id)
     emit currentColorChanged(id);
 }
 
+void Document::setSecondaryColor(ColorId id)
+{
+    if (id == m_secondColor)
+        return;
+    m_secondColor = id;
+    emit secondaryColorChanged(id);
+}
+
+void Document::swapColors()
+{
+    const ColorId first = m_color;
+    setCurrentColor(m_secondColor);
+    setSecondaryColor(first);
+}
+
 void Document::setViewOptions(const ViewOptions &options)
 {
     m_view = options;

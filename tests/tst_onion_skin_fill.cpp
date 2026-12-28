@@ -242,7 +242,7 @@ private slots:
         QVERIFY(dropper.pick(QPointF(-50, 0)));
         QCOMPARE(doc.currentColor(), red);
 
-        // Switch to KeyColours mode: still picks untinted bitmap colour and adds a swatch.
+        // Switch to KeyColours mode: still picks the untinted bitmap colour.
         os.mode = OnionSkinSettings::Mode::KeyColours;
         doc.setOnionSkin(os);
         const int swatchesBefore = doc.scene().palettes.palettes.first().swatches.size();
@@ -252,8 +252,8 @@ private slots:
         QCOMPARE(bmSample.id, ColorId(0));
         QCOMPARE(bmSample.color, unswatchedGreen);
         QVERIFY(dropper.pick(QPointF(50, 0)));
-        QCOMPARE(doc.scene().palettes.palettes.first().swatches.size(), swatchesBefore + 1);
-        QCOMPARE(doc.scene().palettes.colorOf(doc.currentColor()), unswatchedGreen);
+        QCOMPARE(doc.scene().palettes.palettes.first().swatches.size(), swatchesBefore);
+        QCOMPARE(doc.currentColor(), freeColor(unswatchedGreen));
 
         // Add current-frame blue fill on frame 1 at (-50, 0):
         // Fallback picks current-frame blue, while Shift/Prefer still picks onion-skin red!

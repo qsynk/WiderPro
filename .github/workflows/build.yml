@@ -18,50 +18,35 @@ env:
   QT_VERSION: 6.8.3
 
 jobs:
+  # macOS machines are often not available for a long time. An ordinary push
+  # does without them; tags, pull requests and manual runs build everything.
+  targets:
+    name: Choose platforms
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.pick.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pick
+        env:
+          ALL: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}
+        run: |
+          list=$(jq -c --argjson all "$ALL" 'map(select($all or .id != "macos-universal"))' .github/targets.json)
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: targets
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux x64
-            id: linux-x64
-            runner: ubuntu-22.04        # older glibc = runs on more distros
-            qt_host: linux
-            qt_arch: linux_gcc_64
-            qt_archives: qtbase qtsvg icu
-
-          - name: Linux ARM64
-            id: linux-arm64
-            runner: ubuntu-24.04-arm    # Qt's ARM64 build needs glibc 2.38+
-            qt_host: linux_arm64
-            qt_arch: linux_gcc_arm64
-            qt_archives: qtbase qtsvg icu
-
-          - name: Windows x64
-            id: windows-x64
-            runner: windows-2025
-            qt_host: windows
-            qt_arch: win64_msvc2022_64
-            qt_archives: qtbase qtsvg
-            cmake_platform: x64
-
-          - name: Windows ARM64
-            id: windows-arm64
-            runner: windows-11-arm
-            qt_host: windows_arm64
-            qt_arch: win64_msvc2022_arm64
-            qt_archives: qtbase qtsvg
-            cmake_platform: ARM64
-            python_arch: x64            # x64 Python (emulated) has wheels for every aqt dependency
-
-          - name: macOS Universal
-            id: macos-universal
-            runner: macos-15
-            qt_host: mac
-            qt_arch: clang_64           # Qt's macOS build already contains arm64 + x86_64
-            qt_archives: qtbase qtsvg
+        # One entry per platform, see .github/targets.json. Notes on them:
+        # Linux x64 uses the older glibc of 22.04 to run on more distributions,
+        # Qt's Linux ARM64 build needs glibc 2.38 or later, x64 Python on Windows
+        # ARM64 (emulated) has wheels for every aqt dependency, and Qt's macOS
+        # build already contains arm64 and x86_64.
+        include: ${{ fromJSON(needs.targets.outputs.list) }}
 
     defaults:
       run:

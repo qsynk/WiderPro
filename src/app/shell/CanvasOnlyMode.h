@@ -46,10 +46,6 @@ private:
     void positionExitButton();
     void styleExitButton();
 
-    struct SavedWidget {
-        QPointer<QWidget> widget;
-        bool wasShown = false;
-    };
 
     QPointer<QMainWindow> m_window;
     QPointer<CanvasView> m_canvas;
@@ -59,8 +55,6 @@ private:
     bool m_fullScreen = false;
     bool m_wasFullScreen = false;
     bool m_wasMaximized = false;
-    QByteArray m_savedWindowState;
-    QVector<SavedWidget> m_savedWidgets;
 };
 
 } // namespace wp

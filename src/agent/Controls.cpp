@@ -9,6 +9,7 @@
 #include "core/Document.h"
 #include "core/EffectParams.h"
 #include "tools/ToolManager.h"
+#include "widgets/kit/Kit.h"
 
 #include <QJsonDocument>
 #include <QMessageBox>
@@ -214,7 +215,7 @@ namespace {
     QVariantMap preferences()
     {
         auto *p = Preferences::instance();
-        return { { "appearance/theme", p->theme() }, { "appearance/flatToolbar", p->flatToolbar() },
+        return { { "appearance/theme", p->theme() }, { "interface/touch", kit::touch() },
             { "appearance/uiScale", p->uiScale() }, { "pen/useWintab", p->useWintab() },
             { "pen/stabilizerMode", p->stabilizerMode() },
             { "pen/stabilizerAmount", p->stabilizerAmount() },

@@ -192,7 +192,7 @@ private slots:
         QVERIFY(!fx.view->isEditing());
         const QString before = fx.doc.scene().findLayer(uid)->name;
         // Click the eye icon area
-        const QPoint eye(fx.view->treeWidth() - 34, fx.view->treeRowCenter(0).y());
+        const QPoint eye(fx.view->treeWidth() - 16, fx.view->treeRowCenter(0).y());
         QTest::mouseClick(fx.view, Qt::LeftButton, {}, eye);
         QVERIFY(!fx.doc.scene().findLayer(uid)->visible);
         fx.doc.undoStack()->undo();

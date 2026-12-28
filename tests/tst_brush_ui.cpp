@@ -1,14 +1,17 @@
 // Brush sub-tool panel list model and the brush settings editor.
 
+#include "app/Preferences.h"
 #include "core/BrushLibrary.h"
 #include "panels/brushes/BrushListModel.h"
 #include "panels/brushes/BrushSettingsDialog.h"
 #include "panels/brushes/BrushesPanel.h"
 #include "widgets/OptionsForm.h"
 
-#include <QDoubleSpinBox>
 #include <QFile>
+#include <QLineEdit>
+#include <QListView>
 #include <QMimeData>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -109,6 +112,48 @@ private slots:
         QCOMPARE(panel.model()->rowCount(), before);
     }
 
+    void chipsSearchAndRecent()
+    {
+        auto *lib = BrushLibrary::instance();
+        Preferences::instance()->setValue(QStringLiteral("brushes/recent"), QStringList());
+        BrushesPanel panel{ AppContext {} };
+        BrushListModel *m = panel.model();
+        panel.setGroup(BrushListModel::allGroup());
+        QCOMPARE(m->rowCount(), int(lib->allPresets().size()));
+        // The brush in use is marked in a mix of groups too.
+        const QString ink = lib->presets(QString::fromLatin1(brushgroup::Ink)).last()->id;
+        panel.activatePreset(ink);
+        QCOMPARE(m->idAt(m->currentRow()), ink);
+        QVERIFY(m->data(m->index(m->rowOfId(ink)), BrushListModel::CurrentRole).toBool());
+
+        const QString pencil = lib->presets(QString::fromLatin1(brushgroup::Pencil)).first()->id;
+        panel.activatePreset(pencil);
+        panel.setGroup(BrushListModel::recentGroup());
+        QCOMPARE(m->rowCount(), 2);
+        QCOMPARE(m->idAt(0), pencil);
+
+        m->setFilter(m->data(m->index(0), Qt::DisplayRole).toString().left(4).toUpper());
+        QVERIFY(m->rowOfId(pencil) >= 0);
+        m->setFilter(QStringLiteral("no brush has this name"));
+        QCOMPARE(m->rowCount(), 0);
+        m->setFilter({});
+        QCOMPARE(m->rowCount(), 2);
+
+        // Tiles fill the width; rows are one below the other.
+        panel.resize(250, 400);
+        panel.setGroup(BrushListModel::allGroup());
+        panel.show();
+        panel.setGrid(true);
+        auto *view = panel.findChild<QListView *>();
+        QTRY_COMPARE(view->visualRect(m->index(0)).top(), view->visualRect(m->index(1)).top());
+        panel.setGrid(false);
+        QTRY_VERIFY(view->visualRect(m->index(0)).top() < view->visualRect(m->index(1)).top());
+        QCOMPARE(view->horizontalScrollBar()->maximum(), 0);
+        // The other test programs share the settings.
+        Preferences::instance()->setValue(QStringLiteral("brushes/recent"), QStringList());
+        panel.activatePreset(lib->presets(QString::fromLatin1(brushgroup::Pen)).first()->id);
+    }
+
     void importExportRoundTrip()
     {
         auto *lib = BrushLibrary::instance();
@@ -134,9 +179,16 @@ private slots:
         dlg.setPresetId(id);
         auto *size = dlg.findChild<SliderSpin *>(QStringLiteral("size"));
         QVERIFY(size);
-        auto *spin = size->findChild<QDoubleSpinBox *>();
-        QVERIFY(spin);
-        spin->setValue(42.0);
+        // As a user: click, type, Enter.
+        auto type = [](SliderSpin *slider, const QString &text) {
+            slider->edit();
+            for (auto *field : slider->findChildren<QLineEdit *>())
+                if (!field->isHidden()) {
+                    field->setText(text);
+                    QTest::keyClick(field, Qt::Key_Return);
+                }
+        };
+        type(size, QStringLiteral("21*2"));
         QSignalSpy changed(lib, &BrushLibrary::presetChanged);
         dlg.flush();
         QCOMPARE(changed.size(), 1);
@@ -144,7 +196,7 @@ private slots:
         QVERIFY(lib->isModifiedBuiltin(id));
 
         auto *hard = dlg.findChild<SliderSpin *>(QStringLiteral("hardness"));
-        hard->findChild<QDoubleSpinBox *>()->setValue(0.25);
+        type(hard, QStringLiteral("0.25"));
         const int renders = dlg.previewRenderCount();
         dlg.flush();
         QCOMPARE(lib->preset(id)->tip.hardness, 0.25);
@@ -152,7 +204,7 @@ private slots:
 
         // Dynamic: the minimum.
         auto *min = dlg.findChild<SliderSpin *>(QStringLiteral("sizeDynMin"));
-        min->findChild<QDoubleSpinBox *>()->setValue(0.6);
+        type(min, QStringLiteral("0.6"));
         dlg.flush();
         QCOMPARE(lib->preset(id)->sizeDynamic.minimum, 0.6);
 

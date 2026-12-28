@@ -5,11 +5,8 @@
 #include "app/Theme.h"
 #include "canvas/CanvasView.h"
 
-#include <QDockWidget>
 #include <QEvent>
 #include <QMainWindow>
-#include <QStatusBar>
-#include <QToolBar>
 #include <QToolButton>
 
 namespace wp {
@@ -94,41 +91,10 @@ void CanvasOnlyController::toggleFullScreenCanvas()
 
 void CanvasOnlyController::enter(bool fullScreen)
 {
-    m_savedWidgets.clear();
-    m_savedWindowState = m_window->saveState();
     m_wasFullScreen = m_window->isFullScreen();
     m_wasMaximized = m_window->isMaximized();
-
-    auto hideAndRecord = [this](QWidget *w) {
-        if (!w)
-            return;
-        for (const SavedWidget &sw : m_savedWidgets)
-            if (sw.widget == w)
-                return;
-        m_savedWidgets.push_back({ w, !w->isHidden() });
-        w->hide();
-    };
-
-    // Hide all docks and toolbars (tools rail, panel strips).
-    for (QDockWidget *dock : m_window->findChildren<QDockWidget *>(Qt::FindDirectChildrenOnly))
-        hideAndRecord(dock);
-    for (QToolBar *tb : m_window->findChildren<QToolBar *>(Qt::FindDirectChildrenOnly))
-        hideAndRecord(tb);
-
-    // Hide TopBar / menu widget and status bar.
-    hideAndRecord(m_window->menuWidget());
-    if (QStatusBar *sb = m_window->findChild<QStatusBar *>(Qt::FindDirectChildrenOnly))
-        hideAndRecord(sb);
-
-    // Hide sibling chrome inside centralWidget() (ToolOptionsBar, ToolSliders, CanvasBar/ClipBox)
-    // while keeping CanvasView and any ancestor of CanvasView visible.
-    if (QWidget *central = m_window->centralWidget()) {
-        for (QWidget *child : central->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
-            if (child == m_canvas || (m_canvas && child->isAncestorOf(m_canvas)))
-                continue;
-            hideAndRecord(child);
-        }
-    }
+    if (auto *mw = qobject_cast<MainWindow *>(m_window))
+        mw->setChromeVisible(false);
 
     m_active = true;
     m_fullScreen = fullScreen;
@@ -163,15 +129,8 @@ void CanvasOnlyController::leave()
             m_window->showNormal();
     }
 
-    if (!m_savedWindowState.isEmpty())
-        m_window->restoreState(m_savedWindowState);
-
-    for (const SavedWidget &sw : m_savedWidgets) {
-        if (sw.widget)
-            sw.widget->setVisible(sw.wasShown);
-    }
-    m_savedWidgets.clear();
-    m_savedWindowState.clear();
+    if (auto *mw = qobject_cast<MainWindow *>(m_window))
+        mw->setChromeVisible(true);
 
     if (m_canvas)
         m_canvas->setFocus();

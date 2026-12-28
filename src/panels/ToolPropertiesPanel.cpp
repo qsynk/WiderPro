@@ -1,4 +1,4 @@
-// Tool Properties: shows the options widget of the active tool.
+// Options: shows the options widget of the active tool.
 
 #include "app/Theme.h"
 #include "panels/PanelRegistry.h"
@@ -82,7 +82,7 @@ private:
 };
 
 WP_REGISTER_PANEL(
-    { "toolproperties", QT_TRANSLATE_NOOP("wp::Panels", "Tool Properties"), Qt::RightDockWidgetArea,
+    { "toolproperties", QT_TRANSLATE_NOOP("wp::Panels", "Options"), Qt::RightDockWidgetArea,
         true, 10, "right-top", [](const AppContext &ctx, QWidget *parent) -> QWidget * {
             return new ToolPropertiesPanel(ctx, parent);
         } })

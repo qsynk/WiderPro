@@ -13,8 +13,10 @@ VFX. Targets: Windows x64/ARM64 (primary), macOS universal, Linux x64/ARM64.
   owner's choice (2026-12-23): never commit secrets, private data or third-party
   assets that may not be shared.
   GPL code (including Blender's core) may be used directly.
-- Push directly to `main`. Every push must keep the 5 CI builds green
-  (`.github/workflows/build.yml`).
+- Push directly to `main`. Every push must keep the CI builds green
+  (`.github/workflows/build.yml`; platforms in `.github/targets.json`). The
+  owner paused macOS for ordinary pushes (2026-12-28); tags, pull requests and
+  manual runs still build it.
 - Sub-agents: **Haiku** for searching/exploration/research, **Sonnet** for
   writing, editing and reviewing code. The lead session does the core
   architecture and integration.
@@ -43,7 +45,8 @@ pushed, so a "cancelled" run is not a failure.
 
 ## Code rules
 
-Read `docs/ARCHITECTURE.md` before changing code. In short: all scene edits go
+Read `docs/ARCHITECTURE.md` before changing code, and `docs/UI.md` before
+changing anything the user sees. In short: all scene edits go
 through `Document` (undoable), features register themselves
 (`WP_REGISTER_TOOL`, `WP_REGISTER_PANEL`, `WP_REGISTER_COMMAND`), no edits to
 `src/CMakeLists.txt` for new files, MSVC-portable C++, `tr()` for UI text,

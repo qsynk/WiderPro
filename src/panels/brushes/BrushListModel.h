@@ -8,7 +8,7 @@
 
 namespace wp {
 
-// The presets of one brush group, with lazily rendered stroke previews. A
+// The presets of one brush group, or a mix of groups, with lazily rendered stroke previews. A
 // preview is cached per preset id and re-rendered when the preset's settings,
 // the preview size, the device pixel ratio or the theme change.
 class BrushListModel : public QAbstractListModel {
@@ -28,7 +28,14 @@ public:
     // The tool that uses presets of `group` ("eraser" for the eraser group).
     static QString toolIdForGroup(const QString &group);
 
+    // Two groups are not real ones: all presets, and those used last.
+    static QString allGroup() { return QStringLiteral("*all"); }
+    static QString recentGroup() { return QStringLiteral("*recent"); }
     void setGroup(const QString &group);
+    // Only presets with `text` in their name, from every group; empty: the group.
+    void setFilter(const QString &text);
+    QString filter() const { return m_filter; }
+    static void rememberUse(const QString &id);
     QString group() const { return m_group; }
     void setPreviewSize(const QSize &logicalSize, qreal dpr);
     QSize previewSize() const { return m_size; }
@@ -61,7 +68,7 @@ private:
     };
     void reload();
 
-    QString m_group;
+    QString m_group, m_filter;
     QVector<QString> m_ids;
     QSize m_size { 240, 40 };
     qreal m_dpr = 1.0;

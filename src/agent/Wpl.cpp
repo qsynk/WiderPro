@@ -574,15 +574,8 @@ Reply draw(
             combined = *doc.currentDrawing();
         for (const auto &path : frame.paths) {
             ColorId ink = original;
-            if (path.ink.isValid()) {
-                ink = scene.palettes.findColor(path.ink);
-                if (!ink)
-                    doc.modifyPalettes(label, [&](PaletteList &list) {
-                        if (list.isEmpty())
-                            list.palettes.append(Palette::createDefault());
-                        ink = list.palettes.first().addSolid(path.ink.name(), path.ink);
-                    });
-            }
+            if (path.ink.isValid())
+                ink = scene.palettes.idFor(path.ink);
             if (!combine)
                 doc.setCurrentColor(ink);
             if (path.fill) {

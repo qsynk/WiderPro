@@ -15,6 +15,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+option(WIDERPRO_PCH "Precompile the Qt headers: builds are much faster" ON)
 option(WIDERPRO_BUILD_TESTS "Build the unit tests" ON)
 option(WIDERPRO_DEPLOY "Bundle the Qt runtime into the install tree (Windows and macOS)" OFF)
 

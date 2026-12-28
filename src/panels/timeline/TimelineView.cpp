@@ -3,9 +3,12 @@
 
 #include "app/ActionManager.h"
 #include "panels/CelPreview.h"
+#include "panels/timeline/CelThumbs.h"
+#include "widgets/kit/Kit.h"
 #include <QHelpEvent>
 #include <QToolTip>
 #include "app/PlaybackController.h"
+#include "app/Preferences.h"
 #include "app/Theme.h"
 
 #include <QContextMenuEvent>
@@ -15,12 +18,14 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPolygonF>
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <set>
 
@@ -111,7 +116,10 @@ TimelineView::TimelineView(Document *doc, PlaybackController *playback, QWidget 
 {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
-    setMinimumHeight(kRulerHeight + kRowHeight * 2 + kScrollBar);
+    m_rowHeight = std::clamp(Preferences::instance()->value("timeline/rowHeight", 36).toInt(), 22, 96);
+    m_thumbs = new CelThumbs(doc, this);
+    connect(m_thumbs, &CelThumbs::ready, this, &TimelineView::updateRow);
+    setMinimumHeight(rulerHeight() + 36 + kScrollBar);
     setAttribute(Qt::WA_OpaquePaintEvent);
 
     m_vbar = new QScrollBar(Qt::Vertical, this);
@@ -220,13 +228,13 @@ Layer *TimelineView::layerAtRow(int row) const
 
 QRect TimelineView::gridViewport() const
 {
-    return QRect(m_treeWidth, kRulerHeight, std::max(0, width() - m_treeWidth - kScrollBar),
-        std::max(0, height() - kRulerHeight - kScrollBar));
+    return QRect(m_treeWidth, rulerHeight(), std::max(0, width() - m_treeWidth - kScrollBar),
+        std::max(0, height() - rulerHeight() - kScrollBar));
 }
 
 QRect TimelineView::treeViewport() const
 {
-    return QRect(0, kRulerHeight, m_treeWidth, std::max(0, height() - kRulerHeight - kScrollBar));
+    return QRect(0, rulerHeight(), m_treeWidth, std::max(0, height() - rulerHeight() - kScrollBar));
 }
 
 int TimelineView::frameX(int frame) const
@@ -242,8 +250,8 @@ int TimelineView::frameAtX(int x) const
 
 int TimelineView::rowAtY(int y) const
 {
-    const int v = y - kRulerHeight + m_vbar->value();
-    return v < 0 ? -1 : v / kRowHeight;
+    const int v = y - rulerHeight() + m_vbar->value();
+    return v < 0 ? -1 : v / m_rowHeight;
 }
 
 int TimelineView::clampRow(int row) const
@@ -259,13 +267,13 @@ int TimelineView::clampFrame(int frame) const
 
 QRect TimelineView::cellRect(int row, int frame) const
 {
-    return QRect(frameX(frame), kRulerHeight + row * kRowHeight - m_vbar->value(), m_frameWidth,
-        kRowHeight);
+    return QRect(frameX(frame), rulerHeight() + row * m_rowHeight - m_vbar->value(), m_frameWidth,
+        m_rowHeight);
 }
 
 QPoint TimelineView::treeRowCenter(int row) const
 {
-    return QPoint(m_treeWidth / 2, kRulerHeight + row * kRowHeight - m_vbar->value() + kRowHeight / 2);
+    return QPoint(m_treeWidth / 2, rulerHeight() + row * m_rowHeight - m_vbar->value() + m_rowHeight / 2);
 }
 
 bool TimelineView::cellAt(const QPoint &pos, int *row, int *frame) const
@@ -302,9 +310,9 @@ void TimelineView::updateScrollRanges()
     layoutScrollBars();
     const QRect gv = gridViewport();
     const int frames = m_doc ? m_doc->scene().frameCount : 0;
-    m_vbar->setRange(0, std::max(0, rowCount() * kRowHeight - gv.height()));
+    m_vbar->setRange(0, std::max(0, rowCount() * m_rowHeight - gv.height()));
     m_vbar->setPageStep(std::max(1, gv.height()));
-    m_vbar->setSingleStep(kRowHeight);
+    m_vbar->setSingleStep(m_rowHeight);
     m_hbar->setRange(0, std::max(0, (frames + 8) * m_frameWidth - gv.width()));
     m_hbar->setPageStep(std::max(1, gv.width()));
     m_hbar->setSingleStep(m_frameWidth * 2);
@@ -312,8 +320,8 @@ void TimelineView::updateScrollRanges()
 
 void TimelineView::layoutScrollBars()
 {
-    m_vbar->setGeometry(width() - kScrollBar, kRulerHeight, kScrollBar,
-        std::max(0, height() - kRulerHeight - kScrollBar));
+    m_vbar->setGeometry(width() - kScrollBar, rulerHeight(), kScrollBar,
+        std::max(0, height() - rulerHeight() - kScrollBar));
     m_hbar->setGeometry(m_treeWidth, height() - kScrollBar,
         std::max(0, width() - m_treeWidth - kScrollBar), kScrollBar);
 }
@@ -339,22 +347,46 @@ void TimelineView::updateRow(Uid uid)
     const int row = rowOfLayer(uid);
     if (row < 0)
         return update();
-    update(QRect(0, kRulerHeight + row * kRowHeight - m_vbar->value(), width(), kRowHeight));
+    update(QRect(0, rulerHeight() + row * m_rowHeight - m_vbar->value(), width(), m_rowHeight));
+}
+
+int TimelineView::rulerHeight() const
+{
+    return kit::px(30);
+}
+
+void TimelineView::setRowHeight(int height)
+{
+    height = std::clamp(height, 22, 96);
+    if (height == m_rowHeight)
+        return;
+    m_rowHeight = height;
+    Preferences::instance()->setValue("timeline/rowHeight", height);
+    updateScrollRanges();
+    update();
 }
 
 TimelineView::RowRects TimelineView::rowRects(int row, const Layer *l) const
 {
     RowRects r;
-    const int y = kRulerHeight + row * kRowHeight - m_vbar->value();
-    const int x = 8 + l->depth() * 14;
-    r.tag = QRect(0, y + 2, 3, kRowHeight - 4);
-    r.arrow = QRect(x, y, 14, kRowHeight);
-    r.icon = QRect(x + 15, y + 4, 16, 16);
-    r.lock = QRect(m_treeWidth - 22, y + 4, 16, 16);
-    r.eye = QRect(m_treeWidth - 42, y + 4, 16, 16);
-    r.badge = l->isDrawingLayer() ? QRect(m_treeWidth - 58, y + 6, 12, 12) : QRect();
-    const int nameRight = (r.badge.isNull() ? r.eye.left() : r.badge.left()) - 4;
-    r.name = QRect(x + 34, y, std::max(10, nameRight - (x + 34)), kRowHeight);
+    const int y = rulerHeight() + row * m_rowHeight - m_vbar->value();
+    const int s = kit::px(16);
+    const int mid = y + (m_rowHeight - s) / 2;
+    const int x = 6 + l->depth() * kit::px(14);
+    r.tag = QRect(0, y + 1, 4, m_rowHeight - 2);
+    r.arrow = QRect(x, y, kit::px(14), m_rowHeight);
+    // Only what can be opened has an arrow; other rows start further left.
+    const int left = l->isContainer() ? r.arrow.right() + 2 : x + 2;
+    r.icon = QRect(left, mid, s, s);
+    int next = r.icon.right() + 5;
+    if (l->isDrawingLayer() && m_rowHeight >= 32) {
+        const int h = m_rowHeight - 6;
+        r.thumb = QRect(next, y + 3, h * 4 / 3, h);
+        next = r.thumb.right() + 6;
+    }
+    r.eye = QRect(m_treeWidth - s - 8, mid, s, s);
+    r.lock = r.eye.translated(-s - 5, 0);
+    r.name = QRect(next, y, std::max(10, r.lock.left() - 4 - next), m_rowHeight);
     return r;
 }
 
@@ -365,24 +397,19 @@ void TimelineView::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
     const ThemeColors &c = Theme::colors();
-    p.fillRect(rect(), c.panel);
+    p.fillRect(rect(), c.window);
     if (!m_doc)
         return;
     p.setFont(font());
     paintGrid(p);
     paintTree(p);
     paintRuler(p);
-    // Corner above the tree
-    p.fillRect(QRect(0, 0, m_treeWidth, kRulerHeight), c.panelAlt);
-    p.setPen(c.border);
-    p.drawLine(0, kRulerHeight - 1, m_treeWidth, kRulerHeight - 1);
-    p.drawLine(m_treeWidth - 1, 0, m_treeWidth - 1, height());
-    p.setPen(c.textDim);
-    p.drawText(QRect(10, 0, m_treeWidth - 20, kRulerHeight), Qt::AlignVCenter | Qt::AlignLeft,
-        tr("Layers"));
-    // Scrollbar corner
-    p.fillRect(QRect(0, height() - kScrollBar, m_treeWidth, kScrollBar), c.panel);
-    p.fillRect(QRect(width() - kScrollBar, height() - kScrollBar, kScrollBar, kScrollBar), c.panel);
+    p.fillRect(QRect(0, 0, m_treeWidth, rulerHeight()), c.window);
+    kit::drawLabel(p, QRectF(12, 0, m_treeWidth - 24, rulerHeight()),
+        m_doc->scene().otherTimelines.empty() ? tr("Layers") : m_doc->scene().timelineName, c.textDim);
+    // Where the scroll bars meet
+    p.fillRect(QRect(0, height() - kScrollBar, m_treeWidth, kScrollBar), c.window);
+    p.fillRect(QRect(width() - kScrollBar, height() - kScrollBar, kScrollBar, kScrollBar), c.window);
 }
 
 void TimelineView::paintTree(QPainter &p) const
@@ -391,69 +418,62 @@ void TimelineView::paintTree(QPainter &p) const
     const QRect tv = treeViewport();
     p.save();
     p.setClipRect(tv);
-    p.fillRect(tv, c.panel);
-    const int first = std::max(0, m_vbar->value() / kRowHeight);
-    const int last = std::min(rowCount() - 1, (m_vbar->value() + tv.height()) / kRowHeight);
-    QFont small = font();
+    p.fillRect(tv, c.window);
+    const int first = std::max(0, m_vbar->value() / m_rowHeight);
+    const int last = std::min(rowCount() - 1, (m_vbar->value() + tv.height()) / m_rowHeight);
     for (int row = first; row <= last; ++row) {
         const Layer *l = m_rows[row];
-        const int y = tv.top() + row * kRowHeight - m_vbar->value();
-        const QRect rr(0, y, m_treeWidth - 1, kRowHeight);
+        const int y = tv.top() + row * m_rowHeight - m_vbar->value();
+        const QRect rr(0, y, m_treeWidth - 1, m_rowHeight - 1);
         const bool current = l->uid == m_doc->currentLayerUid();
-        p.fillRect(rr, current ? withAlpha(c.accent, 60) : (row % 2 ? c.panelAlt : c.panel));
-        p.setPen(withAlpha(c.border, 120));
-        p.drawLine(rr.bottomLeft(), rr.bottomRight());
+        p.fillRect(rr, current ? kit::selected() : (row == m_hoverRow ? kit::hover() : c.panel));
         const RowRects r = rowRects(row, l);
         if (l->tagColor.isValid())
             p.fillRect(r.tag, l->tagColor);
-        const bool hidden = !l->visible;
-        p.setOpacity(hidden ? 0.5 : 1.0);
+        p.setOpacity(l->visible ? 1.0 : 0.45);
 
         if (l->isContainer()) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(c.textDim);
-            const QPointF m = r.arrow.center();
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(c.text, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
+            const QPointF m = QRectF(r.arrow).center();
             if (l->expanded)
-                p.drawPolygon(QPolygonF({ m + QPointF(-4, -2), m + QPointF(4, -2), m + QPointF(0, 3) }));
+                p.drawPolyline(QPolygonF({ m + QPointF(-3.5, -1.5), m + QPointF(0, 2), m + QPointF(3.5, -1.5) }));
             else
-                p.drawPolygon(QPolygonF({ m + QPointF(-2, -4), m + QPointF(3, 0), m + QPointF(-2, 4) }));
+                p.drawPolyline(QPolygonF({ m + QPointF(-1.5, -3.5), m + QPointF(2, 0), m + QPointF(-1.5, 3.5) }));
+            p.setRenderHint(QPainter::Antialiasing, false);
         }
-        const QString iconName = l->type == LayerType::Drawing ? QStringLiteral("actions/layer-drawing")
-            : l->type == LayerType::Peg                        ? QStringLiteral("actions/layer-peg")
-                                                               : QStringLiteral("actions/layer-group");
-        if (!drawIcon(p, iconName, r.icon)) {
-            p.setPen(c.textDim);
+        // What the layer is: painted, lines, folder, peg, effects...
+        QString iconName = QStringLiteral("actions/layer-group");
+        if (l->isDrawingLayer())
+            iconName = l->artMode[size_t(int(m_doc->currentArtLayer()))] == ArtMode::Bitmap
+                ? QStringLiteral("actions/bitmap")
+                : QStringLiteral("actions/vector");
+        else if (l->type == LayerType::Peg)
+            iconName = QStringLiteral("actions/layer-peg");
+        else if (l->type == LayerType::Adjustment)
+            iconName = QStringLiteral("layers/adjustment");
+        else if (l->type == LayerType::Generator)
+            iconName = QStringLiteral("layers/generator");
+        drawIcon(p, iconName, r.icon);
+        if (!r.thumb.isNull()) {
+            const QString name = l->drawingNameAt(m_doc->currentFrame());
+            const QPixmap pm = m_thumbs->get(l, name, r.thumb.size());
+            p.fillRect(r.thumb, pm.isNull() ? c.base : QColor(250, 250, 249));
+            if (!pm.isNull())
+                p.drawPixmap(r.thumb.topLeft(), pm);
+            p.setPen(c.border);
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(r.icon.adjusted(2, 2, -2, -2), 2, 2);
+            p.drawRect(r.thumb.adjusted(0, 0, -1, -1));
         }
-        p.setPen(c.text);
-        const QString name = p.fontMetrics().elidedText(l->name, Qt::ElideRight, r.name.width());
         if (!(m_editMode == EditMode::LayerName && m_editLayer == l->uid))
-            p.drawText(r.name, Qt::AlignVCenter | Qt::AlignLeft, name);
-        if (l->isDrawingLayer()) {
-            const bool bmp = l->artMode[int(m_doc->currentArtLayer())] == ArtMode::Bitmap;
-            p.setPen(c.textDim);
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(r.badge, 2, 2);
-            QFont f = font();
-            f.setPixelSize(9);
-            p.setFont(f);
-            p.drawText(r.badge, Qt::AlignCenter, bmp ? QStringLiteral("B") : QStringLiteral("V"));
-            p.setFont(small);
-        }
+            kit::drawLabel(p, r.name, l->name, c.text);
         p.setOpacity(1.0);
-        // Eye and lock toggles
-        if (!drawIcon(p, l->visible ? QStringLiteral("actions/eye") : QStringLiteral("actions/eye-off"), r.eye)) {
-            p.setPen(l->visible ? c.text : c.textDim);
-            p.setBrush(l->visible ? withAlpha(c.text, 90) : Qt::NoBrush);
-            p.drawEllipse(r.eye.adjusted(3, 5, -3, -5));
-        }
-        p.setOpacity(l->locked ? 1.0 : 0.35);
-        if (!drawIcon(p, l->locked ? QStringLiteral("actions/lock") : QStringLiteral("actions/unlock"), r.lock)) {
-            p.setPen(c.text);
-            p.setBrush(l->locked ? withAlpha(c.text, 120) : Qt::NoBrush);
-            p.drawRect(r.lock.adjusted(4, 6, -4, -3));
-        }
+        // The usual state is quiet: only what differs stands out.
+        p.setOpacity(l->visible ? 0.55 : 1.0);
+        drawIcon(p, l->visible ? QStringLiteral("actions/eye") : QStringLiteral("actions/eye-off"), r.eye);
+        p.setOpacity(l->locked ? 1.0 : (current || row == m_hoverRow ? 0.55 : 0.18));
+        drawIcon(p, l->locked ? QStringLiteral("actions/lock") : QStringLiteral("actions/unlock"), r.lock);
         p.setOpacity(1.0);
     }
     // Drop indicator
@@ -461,18 +481,18 @@ void TimelineView::paintTree(QPainter &p) const
         const int row = rowOfLayer(m_dropTarget);
         if (row >= 0) {
             const Layer *t = m_rows[row];
-            const int y = tv.top() + row * kRowHeight - m_vbar->value();
+            const int y = tv.top() + row * m_rowHeight - m_vbar->value();
             p.setBrush(Qt::NoBrush);
             if (m_dropPos == DropPos::Into) {
                 p.setPen(QPen(c.accent, 2));
-                p.drawRoundedRect(QRect(2, y + 1, m_treeWidth - 6, kRowHeight - 2), 4, 4);
+                p.drawRoundedRect(QRect(2, y + 1, m_treeWidth - 6, m_rowHeight - 3), 4, 4);
             } else {
                 const int x = 6 + (m_dropPos == DropPos::Below && t->isContainer() && t->expanded
                                           && !t->children.empty()
                                       ? t->depth() + 1
                                       : t->depth())
                         * 14;
-                const int ly = m_dropPos == DropPos::Above ? y : y + kRowHeight - 1;
+                const int ly = m_dropPos == DropPos::Above ? y : y + m_rowHeight - 1;
                 p.setPen(QPen(c.accent, 2));
                 p.drawLine(x, ly, m_treeWidth - 6, ly);
                 p.setBrush(c.accent);
@@ -480,7 +500,93 @@ void TimelineView::paintTree(QPainter &p) const
             }
         }
     }
+    p.setPen(c.border);
+    p.drawLine(m_treeWidth - 1, tv.top(), m_treeWidth - 1, tv.bottom());
     p.restore();
+}
+
+// One drawing and how long it is held.
+void TimelineView::paintCel(
+    QPainter &p, const Layer *l, const QString &name, int from, int to, int y) const
+{
+    const ThemeColors &c = Theme::colors();
+    const int fw = m_frameWidth;
+    const int x0 = frameX(from), x1 = frameX(to + 1);
+    const QRectF block(x0 + 1, y + 1.5, x1 - x0 - 2, m_rowHeight - 4);
+    const Drawing *d = l->findDrawing(name);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath shape;
+    shape.addRoundedRect(block, 4, 4);
+    p.setPen(Qt::NoPen);
+    p.setBrush(c.exposure);
+    p.setOpacity(l->visible ? 1.0 : 0.5);
+    p.drawPath(shape);
+
+    // The drawing itself, when there is room to recognise it.
+    double textLeft = block.left() + 3;
+    if (m_rowHeight >= 32 && block.width() >= 24) {
+        const QSize size(int(block.height() * 4 / 3), int(block.height()));
+        const QPixmap pm = m_thumbs->get(l, name, size);
+        p.save();
+        p.setClipPath(shape, Qt::IntersectClip);
+        const QRectF where(block.left(), block.top(), std::min(block.width(), double(size.width())), size.height());
+        p.fillRect(where, QColor(250, 250, 249));
+        if (!pm.isNull()) {
+            // A narrow cell shows the middle of the picture.
+            const double cut = (size.width() - where.width()) / 2;
+            const double dpr = pm.devicePixelRatio();
+            p.drawPixmap(where, pm, QRectF(cut * dpr, 0, where.width() * dpr, size.height() * dpr));
+        }
+        p.restore();
+        textLeft = where.right() + 4;
+        if (textLeft + 10 > block.right()) {
+            textLeft = -1; // No room beside it: a small label on the picture
+            if (fw >= 12) {
+                const QString shown = p.fontMetrics().elidedText(name, Qt::ElideRight, int(block.width()) - 6);
+                const QRectF tag(block.left() + 1, block.bottom() - 12,
+                    p.fontMetrics().horizontalAdvance(shown) + 5, 12);
+                p.setBrush(QColor(20, 20, 22, 190));
+                p.drawRoundedRect(tag, 3, 3);
+                p.setPen(Qt::white);
+                p.drawText(tag, Qt::AlignCenter, shown);
+            }
+        }
+    }
+    if (textLeft >= 0 && fw >= 10) {
+        const QRectF room(textLeft, block.top(), block.right() - textLeft - 2, block.height());
+        kit::drawLabel(p, room, name, c.exposure.lightness() < 128 ? QColor(236, 238, 242) : QColor(30, 30, 32));
+        const double lineFrom = textLeft + p.fontMetrics().horizontalAdvance(name) + 6;
+        if (to > from && lineFrom < block.right() - 6) {
+            p.setPen(QPen(withAlpha(c.text, 70), 1));
+            p.drawLine(QPointF(lineFrom, block.center().y()), QPointF(block.right() - 6, block.center().y()));
+        }
+    }
+    p.setOpacity(1.0);
+    if (d) {
+        const QColor mark = markColor(d->mark);
+        if (mark.isValid()) {
+            // Key, breakdown and in-between as a coloured edge: seen at any zoom.
+            p.save();
+            p.setClipPath(shape, Qt::IntersectClip);
+            p.fillRect(QRectF(block.left(), block.top(), block.width(), 3), mark);
+            p.restore();
+        }
+        if (d->retake) {
+            const QRectF badge(x0 + fw - 12, y + m_rowHeight - 14, 11, 11);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(210, 40, 60));
+            p.drawRoundedRect(badge, 3, 3);
+            QFont f = p.font();
+            f.setPixelSize(8);
+            f.setBold(true);
+            p.save();
+            p.setFont(f);
+            p.setPen(Qt::white);
+            p.drawText(badge, Qt::AlignCenter, QStringLiteral("R"));
+            p.restore();
+        }
+    }
+    p.setRenderHint(QPainter::Antialiasing, false);
 }
 
 void TimelineView::paintGrid(QPainter &p) const
@@ -494,39 +600,37 @@ void TimelineView::paintGrid(QPainter &p) const
     const int fw = m_frameWidth;
     p.save();
     p.setClipRect(gv);
-    p.fillRect(gv, c.base);
+    p.fillRect(gv, c.window);
 
     const int f0 = std::max(0, m_hbar->value() / fw);
     const int f1 = std::min(frames - 1, (m_hbar->value() + gv.width()) / fw);
-    const int r0 = std::max(0, m_vbar->value() / kRowHeight);
-    const int r1 = std::min(rowCount() - 1, (m_vbar->value() + gv.height()) / kRowHeight);
+    const int r0 = std::max(0, m_vbar->value() / m_rowHeight);
+    const int r1 = std::min(rowCount() - 1, (m_vbar->value() + gv.height()) / m_rowHeight);
 
-    // Beyond the end of the scene
+    // Seconds take turns in two shades, so time can be read without counting.
+    const int second = std::max(1, int(std::lround(scene.fps)));
     const int endX = frameX(frames);
-    if (endX < gv.right())
-        p.fillRect(QRect(std::max(endX, gv.left()), gv.top(), gv.right() - endX + 1, gv.height()),
-            withAlpha(c.window, 140));
-
-    // Row backgrounds
+    const int rowsBottom
+        = std::min(gv.bottom(), gv.top() + rowCount() * m_rowHeight - m_vbar->value());
+    for (int s = f0 / second; s * second <= f1; ++s) {
+        const int x0 = frameX(s * second), x1 = std::min(frameX((s + 1) * second), endX);
+        p.fillRect(QRect(x0, gv.top(), x1 - x0, std::max(0, rowsBottom - gv.top())),
+            s % 2 ? c.panel : c.panelAlt);
+    }
     const Uid curLayer = m_doc->currentLayerUid();
     for (int row = r0; row <= r1; ++row) {
-        const int y = gv.top() + row * kRowHeight - m_vbar->value();
-        const Layer *l = m_rows[row];
-        if (l->uid == curLayer)
-            p.fillRect(QRect(gv.left(), y, gv.width(), kRowHeight), withAlpha(c.accent, 22));
-        else if (l->isContainer())
-            p.fillRect(QRect(gv.left(), y, gv.width(), kRowHeight), withAlpha(c.panelAlt, 160));
-        p.setPen(withAlpha(c.border, 110));
-        p.drawLine(gv.left(), y + kRowHeight - 1, gv.right(), y + kRowHeight - 1);
+        const int y = gv.top() + row * m_rowHeight - m_vbar->value();
+        if (m_rows[row]->uid == curLayer)
+            p.fillRect(QRect(gv.left(), y, std::min(endX, gv.right() + 1) - gv.left(), m_rowHeight - 1),
+                withAlpha(c.accent, 22));
+        p.fillRect(QRect(gv.left(), y + m_rowHeight - 1, gv.width(), 1), c.window);
     }
-    // Vertical frame lines
-    const int rowsBottom = std::min(gv.bottom(), gv.top() + rowCount() * kRowHeight - m_vbar->value());
     for (int f = f0; f <= f1 + 1; ++f) {
-        const int x = frameX(f);
-        const bool major = (f % 5) == 0;
+        const bool major = f % second == 0;
         if (fw < 9 && !major)
             continue;
-        p.setPen(withAlpha(c.border, major ? 150 : 70));
+        const int x = frameX(f);
+        p.setPen(withAlpha(c.window, major ? 255 : 130));
         p.drawLine(x, gv.top(), x, std::max(rowsBottom, gv.top()));
     }
     // Current frame column
@@ -542,8 +646,8 @@ void TimelineView::paintGrid(QPainter &p) const
             const int row = rowOfLayer(uid);
             if (row < r0 || row > r1)
                 continue;
-            const int y = gv.top() + row * kRowHeight - m_vbar->value();
-            const QRect sr(frameX(sel.from), y, (sel.to - sel.from + 1) * fw, kRowHeight);
+            const int y = gv.top() + row * m_rowHeight - m_vbar->value();
+            const QRect sr(frameX(sel.from), y, (sel.to - sel.from + 1) * fw, m_rowHeight);
             p.fillRect(sr, withAlpha(c.accent, 55));
         }
     }
@@ -558,29 +662,29 @@ void TimelineView::paintGrid(QPainter &p) const
                 const int row = rowOfLayer(uid);
                 if (row < r0 || row > r1)
                     continue;
-                const int y = gv.top() + row * kRowHeight - m_vbar->value();
+                const int y = gv.top() + row * m_rowHeight - m_vbar->value();
                 p.setPen(QPen(c.accent, 1, Qt::DashLine));
                 p.setBrush(withAlpha(c.accent, 30));
-                p.drawRect(QRect(frameX(sel.to + 1), y, (m_fillTo - sel.to) * fw, kRowHeight - 1));
+                p.drawRect(QRect(frameX(sel.to + 1), y, (m_fillTo - sel.to) * fw, m_rowHeight - 1));
             }
         }
     }
     if (m_drag == Drag::RippleEdge) {
         const int row = rowOfLayer(m_rippleLayer);
         if (row >= r0 && row <= r1) {
-            const int y = gv.top() + row * kRowHeight - m_vbar->value();
+            const int y = gv.top() + row * m_rowHeight - m_vbar->value();
             p.setPen(QPen(c.accent, 2));
-            p.drawLine(frameX(m_rippleEnd + 1), y, frameX(m_rippleEnd + 1), y + kRowHeight - 1);
+            p.drawLine(frameX(m_rippleEnd + 1), y, frameX(m_rippleEnd + 1), y + m_rowHeight - 1);
         }
     }
 
     // Exposure + keyframes
     QFont nameFont = font();
-    nameFont.setPixelSize(std::max(9, kRowHeight / 2 - 1));
+    nameFont.setPixelSize(kit::px(10));
     p.setFont(nameFont);
     for (int row = r0; row <= r1; ++row) {
         const Layer *l = m_rows[row];
-        const int y = gv.top() + row * kRowHeight - m_vbar->value();
+        const int y = gv.top() + row * m_rowHeight - m_vbar->value();
         if (l->isDrawingLayer()) {
             const int n = int(l->exposure.size());
             int f = f0;
@@ -592,58 +696,8 @@ void TimelineView::paintGrid(QPainter &p) const
                 int e = f;
                 while (e + 1 < n && l->exposure[e + 1] == name)
                     ++e;
-                if (!name.isEmpty()) {
-                    const int x0 = frameX(s);
-                    const int x1 = frameX(e + 1);
-                    const QRectF block(x0 + 0.5, y + 3, x1 - x0 - 1, kRowHeight - 11);
-                    p.setPen(Qt::NoPen);
-                    p.setBrush(l->visible ? c.exposure : withAlpha(c.exposure, 110));
-                    p.drawRoundedRect(block, 2, 2);
-                    if (fw >= 12) {
-                        p.setPen(c.accentText.isValid() && c.exposure.lightness() < 110
-                                ? c.accentText
-                                : (c.exposure.lightness() < 128 ? QColor(240, 240, 240)
-                                                                : QColor(30, 30, 30)));
-                        p.drawText(QRectF(x0 + 3, y + 3, std::max(1, (e - s + 1) * fw - 6), kRowHeight - 11),
-                            Qt::AlignVCenter | Qt::AlignLeft,
-                            p.fontMetrics().elidedText(name, Qt::ElideRight, std::max(1, (e - s + 1) * fw - 6)));
-                    }
-                    if (e > s) {
-                        const QString shown = name;
-                        const int tw = fw >= 12 ? p.fontMetrics().horizontalAdvance(shown) + 8 : 0;
-                        const int hx0 = x0 + tw;
-                        if (x1 - 4 > hx0) {
-                            p.setPen(withAlpha(c.text, 90));
-                            p.drawLine(hx0, y + 3 + (kRowHeight - 11) / 2, x1 - 4,
-                                y + 3 + (kRowHeight - 11) / 2);
-                        }
-                    }
-                    if (const Drawing *d = l->findDrawing(name)) {
-                        if (d->retake) {
-                            // "R" badge (retake), bottom right of the cel's first cell.
-                            p.setPen(Qt::NoPen);
-                            p.setBrush(QColor(210, 40, 60));
-                            p.drawRoundedRect(QRectF(x0 + fw - 11, y + kRowHeight - 12, 10, 10), 2, 2);
-                            QFont rf = p.font();
-                            rf.setPixelSize(8);
-                            rf.setBold(true);
-                            p.save();
-                            p.setFont(rf);
-                            p.setPen(Qt::white);
-                            p.drawText(QRectF(x0 + fw - 11, y + kRowHeight - 12, 10, 10),
-                                Qt::AlignCenter, QStringLiteral("R"));
-                            p.restore();
-                        }
-                        const QColor mc = markColor(d->mark);
-                        if (mc.isValid()) {
-                            const int cx = x0 + fw;
-                            p.setPen(Qt::NoPen);
-                            p.setBrush(mc);
-                            p.drawPolygon(QPolygonF({ QPointF(cx - 7, y + 3), QPointF(cx - 1, y + 3),
-                                QPointF(cx - 1, y + 9) }));
-                        }
-                    }
-                }
+                if (!name.isEmpty())
+                    paintCel(p, l, name, s, e, y);
                 f = e + 1;
             }
         }
@@ -651,7 +705,7 @@ void TimelineView::paintGrid(QPainter &p) const
         const QList<int> keys = l->transform.keyFrames();
         if (!keys.isEmpty()) {
             p.setRenderHint(QPainter::Antialiasing, true);
-            const double cy = l->isDrawingLayer() ? y + kRowHeight - 6.0 : y + kRowHeight / 2.0;
+            const double cy = l->isDrawingLayer() ? y + m_rowHeight - 6.0 : y + m_rowHeight / 2.0;
             const double rad = std::min(4.5, fw / 2.0 - 1.0);
             for (int k : keys) {
                 if (k < f0 || k > f1)
@@ -670,24 +724,24 @@ void TimelineView::paintGrid(QPainter &p) const
             const int row = rowOfLayer(uid);
             if (row < r0 || row > r1)
                 continue;
-            const int y = gv.top() + row * kRowHeight - m_vbar->value();
+            const int y = gv.top() + row * m_rowHeight - m_vbar->value();
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(c.accent, delta ? 1 : 1.5, delta ? Qt::DotLine : Qt::SolidLine));
-            p.drawRect(QRect(frameX(sel.from), y, (sel.to - sel.from + 1) * fw, kRowHeight - 1));
+            p.drawRect(QRect(frameX(sel.from), y, (sel.to - sel.from + 1) * fw, m_rowHeight - 1));
             if (delta) {
                 p.setPen(QPen(c.accent, 2));
                 p.setBrush(withAlpha(c.accent, 50));
                 p.drawRect(QRect(frameX(sel.from + delta), y, (sel.to - sel.from + 1) * fw,
-                    kRowHeight - 1));
+                    m_rowHeight - 1));
             }
         }
     }
     if (m_drag == Drag::MoveKey) {
         const int row = rowOfLayer(m_keyLayer);
         if (row >= 0) {
-            const int y = gv.top() + row * kRowHeight - m_vbar->value();
+            const int y = gv.top() + row * m_rowHeight - m_vbar->value();
             const Layer *l = m_rows[row];
-            const double cy = l->isDrawingLayer() ? y + kRowHeight - 6.0 : y + kRowHeight / 2.0;
+            const double cy = l->isDrawingLayer() ? y + m_rowHeight - 6.0 : y + m_rowHeight / 2.0;
             p.setRenderHint(QPainter::Antialiasing, true);
             drawKeyShape(p, QPointF(frameX(m_keyFrom + m_dragDelta) + fw / 2.0, cy),
                 keyInterpolation(l->transform, m_keyFrom), 4.5, c.accent);
@@ -696,11 +750,11 @@ void TimelineView::paintGrid(QPainter &p) const
     }
     // Playhead line
     const int cur = m_doc->currentFrame();
-    p.setPen(QPen(c.accent, 1));
-    p.drawLine(frameX(cur) + fw / 2, gv.top(), frameX(cur) + fw / 2, gv.bottom());
+    p.setPen(QPen(withAlpha(c.accent, 150), 1));
+    p.drawLine(frameX(cur), gv.top(), frameX(cur), gv.bottom());
+    p.drawLine(frameX(cur + 1), gv.top(), frameX(cur + 1), gv.bottom());
     // Scene end marker
-    p.setPen(QPen(withAlpha(c.warning, 200), 1, Qt::DashLine));
-    p.drawLine(endX, gv.top(), endX, gv.bottom());
+    p.fillRect(QRect(endX - 1, gv.top(), 2, gv.height()), c.warning);
     p.restore();
 }
 
@@ -708,10 +762,10 @@ void TimelineView::paintRuler(QPainter &p) const
 {
     const ThemeColors &c = Theme::colors();
     const QRect gv = gridViewport();
-    const QRect rr(gv.left(), 0, width() - gv.left(), kRulerHeight);
+    const QRect rr(gv.left(), 0, width() - gv.left(), rulerHeight());
     p.save();
     p.setClipRect(rr);
-    p.fillRect(rr, c.panelAlt);
+    p.fillRect(rr, c.window);
     const Scene &scene = m_doc->scene();
     const int fw = m_frameWidth;
     const int f0 = std::max(0, m_hbar->value() / fw);
@@ -720,43 +774,51 @@ void TimelineView::paintRuler(QPainter &p) const
     if (m_playback && m_playback->rangeStart() >= 0 && m_playback->rangeEnd() >= m_playback->rangeStart()) {
         const int a = frameX(m_playback->rangeStart());
         const int b = frameX(m_playback->rangeEnd() + 1);
-        p.fillRect(QRect(a, kRulerHeight - 6, b - a, 6), withAlpha(c.accent, 140));
+        p.fillRect(QRect(a, rulerHeight() - 6, b - a, 6), withAlpha(c.accent, 140));
     }
     QFont f = font();
-    f.setPixelSize(10);
+    f.setPixelSize(kit::px(10));
     p.setFont(f);
-    const int step = fw < 12 ? 10 : 5;
-    for (int fr = f0; fr <= f1; ++fr) {
-        const int x = frameX(fr);
-        const bool label = (fr + 1) % step == 0 || fr == 0;
-        const bool major = (fr + 1) % 5 == 0;
-        p.setPen(withAlpha(c.textDim, label ? 200 : (major ? 130 : 70)));
-        p.drawLine(x + fw / 2, kRulerHeight - (label ? 8 : (major ? 5 : 3)), x + fw / 2,
-            kRulerHeight - 1);
-        if (label) {
+    // Frame numbers below, seconds above them.
+    const int second = std::max(1, int(std::lround(scene.fps)));
+    int step = 1;
+    for (int wanted : { 1, 2, 4, 6, 12, 24, 48, 120 }) {
+        step = wanted;
+        if (wanted * fw >= kit::px(30))
+            break;
+    }
+    const int half = rulerHeight() / 2;
+    for (int fr = f0 / step * step; fr <= f1 + 1; ++fr) {
+        if (fr % second == 0 && fr > 0) {
             p.setPen(c.textDim);
-            p.drawText(QRect(x - 10, 1, fw + 20, kRulerHeight - 9), Qt::AlignHCenter | Qt::AlignTop,
-                QString::number(fr + 1));
+            p.drawText(QRect(frameX(fr) + 4, 1, 60, half), Qt::AlignLeft | Qt::AlignVCenter,
+                tr("%1 s").arg(fr / second));
         }
+        if (fr > f1)
+            break;
+        // Counted from 1: 1, then every step.
+        const bool label = fr == 0 || (fr + 1) % step == 0;
+        if (!label)
+            continue;
+        p.setPen(fr == m_doc->currentFrame() ? c.text : c.textDim);
+        const int x = frameX(fr);
+        p.drawText(QRect(x - 20, half - 2, fw + 40, half), Qt::AlignCenter, QString::number(fr + 1));
     }
     // Scene end
     const int endX = frameX(scene.frameCount);
-    p.fillRect(QRect(endX, 0, width() - endX, kRulerHeight), withAlpha(c.window, 140));
-    p.setPen(withAlpha(c.warning, 220));
-    p.drawLine(endX, 0, endX, kRulerHeight);
-    // Playhead
+    p.fillRect(QRect(endX - 1, half, 2, half), c.warning);
+    p.fillRect(QRect(endX - 5, half, 10, 5), c.warning);
+    // Playhead: the frame's number on the accent colour.
     const int cur = m_doc->currentFrame();
-    const int px = frameX(cur) + fw / 2;
+    const QString number = QString::number(cur + 1);
+    const int w = std::max(fw, p.fontMetrics().horizontalAdvance(number) + 8);
+    const QRectF tag(frameX(cur) + (fw - w) / 2.0, half - 1, w, half - 1);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setPen(Qt::NoPen);
     p.setBrush(c.accent);
-    p.drawRoundedRect(QRect(px - std::max(fw, 14) / 2, 0, std::max(fw, 14), 3), 1, 1);
-    p.drawPolygon(QPolygonF({ QPointF(px - 5, 3), QPointF(px + 5, 3), QPointF(px, 10) }));
-    p.setPen(QPen(c.accent, 1));
-    p.drawLine(px, 10, px, kRulerHeight);
-    p.setPen(c.border);
-    p.setRenderHint(QPainter::Antialiasing, false);
-    p.drawLine(rr.left(), kRulerHeight - 1, rr.right(), kRulerHeight - 1);
+    p.drawRoundedRect(tag, 4, 4);
+    p.setPen(c.accentText);
+    p.drawText(tag, Qt::AlignCenter, number);
     p.restore();
 }
 
@@ -963,7 +1025,7 @@ void TimelineView::beginRenameDrawing(int row, int frame)
     m_editDrawing = l->drawingNameAt(frame);
     startEdit(EditMode::DrawingName,
         QRect(cr.left(), cr.top() + 1, std::max(70, l->exposureLength(frame) * m_frameWidth),
-            kRowHeight - 2),
+            m_rowHeight - 2),
         m_editDrawing);
 }
 
@@ -1004,7 +1066,7 @@ QRect TimelineView::fillHandleRect() const
         return {};
     const QRect gv = gridViewport();
     const int x = frameX(sel.to + 1);
-    const int y = gv.top() + (lastRow + 1) * kRowHeight - m_vbar->value();
+    const int y = gv.top() + (lastRow + 1) * m_rowHeight - m_vbar->value();
     const QRect r(x - 6, y - 6, 7, 7);
     return gv.contains(r.center()) ? r : QRect();
 }
@@ -1047,7 +1109,7 @@ void TimelineView::mousePressEvent(QMouseEvent *e)
         m_drag = Drag::ResizeTree;
         return;
     }
-    if (pos.y() < kRulerHeight) {
+    if (pos.y() < rulerHeight()) {
         if (pos.x() >= m_treeWidth) {
             m_drag = Drag::Scrub;
             m_doc->setCurrentFrame(clampFrame(frameAtX(pos.x())));
@@ -1145,8 +1207,8 @@ void TimelineView::resolveDrop(const QPoint &pos)
     const Layer *t = layerAtRow(row);
     if (!t)
         return;
-    const int local = pos.y() - (kRulerHeight + row * kRowHeight - m_vbar->value());
-    const double frac = below ? 1.0 : double(local) / kRowHeight;
+    const int local = pos.y() - (rulerHeight() + row * m_rowHeight - m_vbar->value());
+    const double frac = below ? 1.0 : double(local) / m_rowHeight;
     DropPos dp;
     if (t->isContainer())
         dp = frac < 0.25 ? DropPos::Above : (frac > 0.75 ? DropPos::Below : DropPos::Into);
@@ -1164,6 +1226,10 @@ void TimelineView::mouseMoveEvent(QMouseEvent *e)
     const QPoint pos = e->position().toPoint();
     switch (m_drag) {
     case Drag::None:
+        if (const int row = pos.x() < m_treeWidth ? rowAtY(pos.y()) : -1; row != m_hoverRow) {
+            m_hoverRow = row;
+            update(treeViewport());
+        }
         if (std::abs(pos.x() - m_treeWidth) <= 3)
             setCursor(Qt::SplitHCursor);
         else if (fillHandleRect().contains(pos))
@@ -1209,9 +1275,9 @@ void TimelineView::mouseMoveEvent(QMouseEvent *e)
         else if (pos.x() < gv.left())
             m_hbar->setValue(m_hbar->value() - m_frameWidth);
         if (pos.y() > gv.bottom())
-            m_vbar->setValue(m_vbar->value() + kRowHeight / 2);
+            m_vbar->setValue(m_vbar->value() + m_rowHeight / 2);
         else if (pos.y() < gv.top())
-            m_vbar->setValue(m_vbar->value() - kRowHeight / 2);
+            m_vbar->setValue(m_vbar->value() - m_rowHeight / 2);
         const int row = clampRow(rowAtY(std::clamp(pos.y(), gv.top(), std::max(gv.top(), gv.bottom()))));
         const int frame = clampFrame(frameAtX(std::clamp(pos.x(), gv.left(), std::max(gv.left(), gv.right()))));
         if (m_anchorRow >= 0)
@@ -1327,7 +1393,7 @@ void TimelineView::mouseDoubleClickEvent(QMouseEvent *e)
     if (!m_doc || e->button() != Qt::LeftButton)
         return;
     const QPoint pos = e->position().toPoint();
-    if (pos.x() < m_treeWidth && pos.y() >= kRulerHeight) {
+    if (pos.x() < m_treeWidth && pos.y() >= rulerHeight()) {
         const int row = rowAtY(pos.y());
         Layer *l = layerAtRow(row);
         if (l && rowRects(row, l).name.contains(pos))
@@ -1357,11 +1423,15 @@ void TimelineView::wheelEvent(QWheelEvent *e)
         const double frameUnder = (px - gv.left() + m_hbar->value()) / double(m_frameWidth);
         setFrameWidth(m_frameWidth + (dy > 0 ? 2 : -2));
         m_hbar->setValue(int(frameUnder * m_frameWidth - (px - gv.left())));
-    } else if ((e->modifiers() & Qt::ShiftModifier) || (ad.x() != 0 && ad.y() == 0)) {
+    } else if ((e->modifiers() & Qt::ShiftModifier) || (ad.x() != 0 && ad.y() == 0
+                   && !(e->modifiers() & Qt::AltModifier))) {
         const int d = ad.x() != 0 ? ad.x() : ad.y();
         m_hbar->setValue(m_hbar->value() - d / 120 * m_frameWidth * 3);
+    } else if (e->modifiers() & Qt::AltModifier) {
+        const int dy = ad.y() != 0 ? ad.y() : ad.x(); // Alt turns the wheel sideways
+        setRowHeight(m_rowHeight + (dy > 0 ? 4 : -4));
     } else {
-        m_vbar->setValue(m_vbar->value() - ad.y() / 120 * kRowHeight);
+        m_vbar->setValue(m_vbar->value() - ad.y() * m_rowHeight / 120);
     }
     e->accept();
 }
@@ -1379,6 +1449,10 @@ bool TimelineView::event(QEvent *e)
             QToolTip::showText(help->globalPos(), text, this);
             return true;
         }
+    }
+    if (e->type() == QEvent::Leave && m_hoverRow >= 0) {
+        m_hoverRow = -1;
+        update();
     }
     if (e->type() == QEvent::ShortcutOverride) {
         const auto *ke = static_cast<QKeyEvent *>(e);
@@ -1435,7 +1509,7 @@ void TimelineView::contextMenuEvent(QContextMenuEvent *e)
         return;
     endEdit(true);
     const QPoint pos = e->pos();
-    if (pos.y() < kRulerHeight)
+    if (pos.y() < rulerHeight())
         return;
     if (pos.x() < m_treeWidth) {
         showTreeMenu(e->globalPos(), rowAtY(pos.y()));

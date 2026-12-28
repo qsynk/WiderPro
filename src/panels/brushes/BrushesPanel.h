@@ -4,17 +4,20 @@
 
 #include <QWidget>
 
-class QLabel;
 class QListView;
-class QToolButton;
-class QHBoxLayout;
 
 namespace wp {
 
 class BrushListModel;
 
-// Clip Studio style sub-tool palette: a row of group buttons and the group's
-// presets as rows with a stroke preview and the name on the right.
+namespace kit {
+    class Chips;
+    class IconButton;
+    class PanelBar;
+}
+
+// The brushes: chips choose a group, a click on a row or tile the brush. Each
+// shows a stroke made with it.
 class BrushesPanel : public QWidget {
     Q_OBJECT
 
@@ -29,7 +32,9 @@ public:
     // Makes the preset current for its group's tool and switches to that tool.
     void activatePreset(const QString &id);
 
-    // Actions (also used by the footer buttons and the context menu).
+    void setGrid(bool on); // Tiles instead of rows
+
+    // Actions (also used by the bar and the context menu).
     QString duplicateSelected(const QString &newName = {}); // Returns the new id
     QString newPreset(); // A copy of the selected preset to start from
     bool deleteSelected(bool confirm = true); // User presets only
@@ -50,16 +55,16 @@ private:
     void doImport();
     void doExport();
     void showContextMenu(const QPoint &pos);
+    void showMenu(const QPoint &global);
 
     AppContext m_ctx;
     BrushListModel *m_model = nullptr;
     QListView *m_view = nullptr;
     QString m_group;
-    QHBoxLayout *m_groupRow = nullptr;
-    QWidget *m_groupHost = nullptr;
-    QLabel *m_groupName = nullptr;
-    QToolButton *m_new = nullptr, *m_duplicate = nullptr, *m_delete = nullptr, *m_reset = nullptr,
-                *m_import = nullptr, *m_export = nullptr, *m_settings = nullptr;
+    kit::PanelBar *m_bar = nullptr;
+    kit::Chips *m_chips = nullptr;
+    kit::IconButton *m_new = nullptr, *m_reset = nullptr, *m_settings = nullptr, *m_grid = nullptr,
+                    *m_more = nullptr;
 };
 
 } // namespace wp

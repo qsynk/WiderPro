@@ -1,5 +1,10 @@
 #include "core/Palette.h"
 
+#include <QReadWriteLock>
+
+#include <memory>
+#include <unordered_map>
+
 #include <QCoreApplication>
 #include <QLinearGradient>
 #include <QRadialGradient>
@@ -121,8 +126,51 @@ Palette Palette::createDefault()
     return p;
 }
 
+namespace {
+
+    // The upper half marks a free colour, the lower is 0xAARRGGBB. Random ids
+    // hit this mark once in four thousand million.
+    constexpr ColorId kFreeMark = ColorId(0xC0104F00u) << 32;
+    constexpr ColorId kFreeMask = ColorId(0xFFFFFFFFu) << 32;
+
+    // Swatches for resolve(), made once for each colour and then kept: render
+    // threads hold on to them.
+    const Swatch *freeSwatch(ColorId id)
+    {
+        static QReadWriteLock lock;
+        static std::unordered_map<ColorId, std::unique_ptr<Swatch>> all;
+        {
+            QReadLocker read(&lock);
+            if (const auto it = all.find(id); it != all.end())
+                return it->second.get();
+        }
+        QWriteLocker write(&lock);
+        std::unique_ptr<Swatch> &s = all[id];
+        if (!s) {
+            s = std::make_unique<Swatch>();
+            s->id = id;
+            s->color = QColor::fromRgba(QRgb(id & 0xFFFFFFFFu));
+            s->name = s->color.name().toUpper();
+        }
+        return s.get();
+    }
+
+} // namespace
+
+ColorId freeColor(const QColor &color)
+{
+    return kFreeMark | ColorId(color.rgba());
+}
+
+bool isFreeColor(ColorId id)
+{
+    return (id & kFreeMask) == kFreeMark;
+}
+
 const Swatch *PaletteList::resolve(ColorId id) const
 {
+    if (isFreeColor(id))
+        return freeSwatch(id);
     for (const Palette &p : palettes)
         if (const Swatch *s = p.find(id))
             return s;
@@ -131,6 +179,8 @@ const Swatch *PaletteList::resolve(ColorId id) const
 
 QColor PaletteList::colorOf(ColorId id) const
 {
+    if (isFreeColor(id))
+        return QColor::fromRgba(QRgb(id & 0xFFFFFFFFu));
     if (const Swatch *s = resolve(id))
         return s->representativeColor();
     return QColor(255, 0, 255);
@@ -180,6 +230,12 @@ ColorId PaletteList::findColor(const QColor &c) const
             if (s.type == Swatch::Type::Solid && s.color.rgba() == c.rgba())
                 return s.id;
     return 0;
+}
+
+ColorId PaletteList::idFor(const QColor &c) const
+{
+    const ColorId id = findColor(c);
+    return id ? id : freeColor(c);
 }
 
 } // namespace wp

@@ -1,149 +1,173 @@
 #include "widgets/OptionsForm.h"
 
+#include "app/Preferences.h"
 #include "app/Theme.h"
 
-#include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
-#include <QDoubleSpinBox>
-#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QSlider>
+#include <QPainter>
 #include <QToolButton>
 #include <QVBoxLayout>
 
-#include <cmath>
-
 namespace wp {
+
+namespace {
+
+    // A round colour chip. Opens the colour dialog.
+    class ColorChip : public QToolButton {
+    public:
+        using QToolButton::QToolButton;
+        QSize sizeHint() const override { return QSize(kit::px(34), kit::px(20)); }
+
+    protected:
+        void paintEvent(QPaintEvent *) override
+        {
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+            const QColor c = property("color").value<QColor>();
+            p.setPen(QPen(underMouse() ? Theme::colors().accent : Theme::colors().border, 1.5));
+            if (c.alpha() < 255) {
+                p.setBrush(QBrush(QColor(235, 235, 235)));
+                p.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+                p.setBrush(QBrush(QColor(170, 170, 170), Qt::Dense4Pattern));
+                p.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+            }
+            p.setBrush(c);
+            p.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+        }
+    };
+
+} // namespace
 
 OptionsForm::OptionsForm(QWidget *parent)
     : QWidget(parent)
     , m_root(new QVBoxLayout(this))
-    , m_form(new QFormLayout)
+    , m_rows(m_root)
 {
-    m_root->setContentsMargins(10, 8, 10, 8);
-    m_root->setSpacing(6);
-    m_form->setContentsMargins(0, 0, 0, 0);
-    m_form->setHorizontalSpacing(10);
-    m_form->setVerticalSpacing(6);
-    m_form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    m_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    m_root->addLayout(m_form);
+    m_root->setContentsMargins(6, 6, 6, 6);
+    m_root->setSpacing(0);
 }
 
-void OptionsForm::addSection(const QString &title)
+void OptionsForm::addRow(QWidget *row)
 {
-    auto *l = new QLabel(title.toUpper(), this);
-    l->setProperty("dim", true);
-    QFont f = l->font();
-    f.setPointSizeF(f.pointSizeF() * 0.85);
-    f.setBold(true);
-    f.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
-    l->setFont(f);
-    l->setContentsMargins(0, m_form->rowCount() ? 8 : 0, 0, 0);
-    m_form->addRow(l);
+    m_rows->addWidget(row);
+}
+
+void OptionsForm::addSection(const QString &title, bool folded)
+{
+    auto *head = new kit::Section(title, this);
+    auto *body = new QWidget(this);
+    m_rows = new QVBoxLayout(body);
+    m_rows->setContentsMargins(0, 0, 0, 4);
+    m_rows->setSpacing(0);
+    m_root->addWidget(head);
+    m_root->addWidget(body);
+    head->setBody(body);
+    const QString key = QStringLiteral("interface/folded/") + title;
+    head->setFolded(Preferences::instance()->value(key, folded).toBool());
+    connect(head, &kit::Section::foldedChanged, this,
+        [key](bool on) { Preferences::instance()->setValue(key, on); });
 }
 
 SliderSpin *OptionsForm::addSlider(const QString &label, double min, double max, double value,
     int decimals, const std::function<void(double)> &onChange, const QString &suffix)
 {
     auto *s = new SliderSpin(min, max, value, decimals, this);
+    s->setLabel(label);
     if (!suffix.isEmpty())
         s->setSuffix(suffix);
     connect(s, &SliderSpin::valueChanged, this, [onChange](double v) { onChange(v); });
-    m_form->addRow(label, s);
+    addRow(s);
     return s;
 }
 
 QCheckBox *OptionsForm::addCheck(const QString &label, bool value,
     const std::function<void(bool)> &onChange, const QString &tooltip)
 {
-    auto *c = new QCheckBox(label, this);
+    auto *c = new kit::Toggle(label, this);
     c->setChecked(value);
     if (!tooltip.isEmpty())
         c->setToolTip(tooltip);
     connect(c, &QCheckBox::toggled, this, [onChange](bool v) { onChange(v); });
-    m_form->addRow(c);
+    addRow(c);
     return c;
 }
 
 QComboBox *OptionsForm::addCombo(const QString &label, const QStringList &items, int index,
     const std::function<void(int)> &onChange)
 {
-    auto *c = new QComboBox(this);
+    auto *c = new kit::Choice(label, this);
     c->addItems(items);
     c->setCurrentIndex(index);
     connect(c, &QComboBox::currentIndexChanged, this, [onChange](int i) { onChange(i); });
-    m_form->addRow(label, c);
+    addRow(c);
     return c;
 }
 
-void OptionsForm::addButtonRow(const QString &label, const QStringList &texts, int checked,
+kit::PillRow *OptionsForm::addButtonRow(const QString &label, const QStringList &texts, int checked,
     const std::function<void(int)> &onChange, const QStringList &icons)
 {
-    auto *row = new QWidget(this);
-    auto *h = new QHBoxLayout(row);
-    h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(2);
-    auto *group = new QButtonGroup(row);
-    group->setExclusive(true);
-    for (int i = 0; i < texts.size(); ++i) {
-        auto *b = new QToolButton(row);
-        b->setCheckable(true);
-        b->setChecked(i == checked);
-        if (i < icons.size() && !icons[i].isEmpty()) {
-            b->setIcon(icon(icons[i]));
-            b->setToolTip(texts[i]);
-        } else {
-            b->setText(texts[i]);
-        }
-        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        group->addButton(b, i);
-        h->addWidget(b);
-    }
-    connect(group, &QButtonGroup::idClicked, row, [onChange](int id) { onChange(id); });
-    m_form->addRow(label, row);
+    auto *row = new kit::PillRow(this);
+    QVector<QIcon> pictures;
+    for (const QString &name : icons)
+        pictures << (name.isEmpty() ? QIcon() : icon(name));
+    row->setItems(texts, pictures);
+    row->setIconsOnly(!icons.isEmpty());
+    row->setCurrent(checked);
+    connect(row, &kit::PillRow::picked, this, [onChange](int i) { onChange(i); });
+    if (label.isEmpty())
+        addRow(row);
+    else
+        addWidget(label, row);
+    return row;
 }
 
 QWidget *OptionsForm::addColor(
     const QString &label, const QColor &value, const std::function<void(const QColor &)> &onChange)
 {
-    auto *b = new QToolButton(this);
-    b->setFixedSize(40, 22);
-    auto paint = [b](const QColor &c) {
-        b->setStyleSheet(QStringLiteral(
-            "QToolButton { background: %1; border: 1px solid %2; border-radius: 4px; }")
-                             .arg(c.name(QColor::HexArgb), Theme::colors().border.name()));
-        b->setProperty("color", c);
-    };
-    paint(value);
-    // The border colour comes from the theme: repaint it on a theme switch.
+    auto *b = new ColorChip(this);
+    b->setProperty("color", value);
     connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, b,
-        [b, paint]() { paint(b->property("color").value<QColor>()); });
-    connect(b, &QToolButton::clicked, this, [b, paint, onChange]() {
+        qOverload<>(&QWidget::update));
+    connect(b, &QToolButton::clicked, this, [b, onChange]() {
         const QColor c = QColorDialog::getColor(
             b->property("color").value<QColor>(), b, QString(), QColorDialog::ShowAlphaChannel);
         if (c.isValid()) {
-            paint(c);
+            b->setProperty("color", c);
+            b->update();
             onChange(c);
         }
     });
-    m_form->addRow(label, b);
+    b->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    addWidget(label, b);
     return b;
 }
 
 void OptionsForm::addWidget(const QString &label, QWidget *widget)
 {
-    widget->setParent(this);
-    m_form->addRow(label, widget);
+    auto *row = new QWidget(this);
+    auto *h = new QHBoxLayout(row);
+    h->setContentsMargins(kit::px(8), 1, 0, 1);
+    h->setSpacing(kit::px(8));
+    auto *name = new QLabel(label, row);
+    name->setMinimumWidth(0);
+    row->setMinimumHeight(kit::rowHeight());
+    h->addWidget(name);
+    // A small control stands at the right, a wide one fills the row.
+    if (widget->sizePolicy().horizontalPolicy() == QSizePolicy::Fixed)
+        h->addStretch(1);
+    h->addWidget(widget, widget->sizePolicy().horizontalPolicy() == QSizePolicy::Fixed ? 0 : 1);
+    addRow(row);
 }
 
 void OptionsForm::addFullWidthWidget(QWidget *widget)
 {
     widget->setParent(this);
-    m_form->addRow(widget);
+    addRow(widget);
 }
 
 QLabel *OptionsForm::addNote(const QString &text)
@@ -151,72 +175,14 @@ QLabel *OptionsForm::addNote(const QString &text)
     auto *l = new QLabel(text, this);
     l->setWordWrap(true);
     l->setProperty("dim", true);
-    m_form->addRow(l);
+    l->setContentsMargins(kit::px(8), 3, kit::px(8), 3);
+    addRow(l);
     return l;
 }
 
 void OptionsForm::addStretch()
 {
     m_root->addStretch(1);
-}
-
-// ---------------------------------------------------------------------------
-
-SliderSpin::SliderSpin(double min, double max, double value, int decimals, QWidget *parent)
-    : QWidget(parent)
-    , m_slider(new QSlider(Qt::Horizontal, this))
-    , m_spin(new QDoubleSpinBox(this))
-    , m_min(min)
-    , m_max(max)
-    , m_value(value)
-    , m_decimals(decimals)
-{
-    auto *h = new QHBoxLayout(this);
-    h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(6);
-    m_slider->setRange(0, 1000);
-    m_spin->setRange(min, max);
-    m_spin->setDecimals(decimals);
-    m_spin->setSingleStep(decimals > 0 ? std::pow(10.0, -decimals) * 10 : 1);
-    m_spin->setFixedWidth(66);
-    m_spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    m_spin->setKeyboardTracking(false);
-    h->addWidget(m_slider, 1);
-    h->addWidget(m_spin);
-    setValue(value);
-    connect(m_slider, &QSlider::valueChanged, this, [this](int v) {
-        const double val = m_min + (m_max - m_min) * v / 1000.0;
-        const double rounded
-            = std::round(val * std::pow(10, m_decimals)) / std::pow(10, m_decimals);
-        if (std::abs(rounded - m_value) < 1e-9)
-            return;
-        m_value = rounded;
-        QSignalBlocker b(m_spin);
-        m_spin->setValue(rounded);
-        emit valueChanged(rounded);
-    });
-    connect(m_spin, &QDoubleSpinBox::valueChanged, this, [this](double v) {
-        if (std::abs(v - m_value) < 1e-9)
-            return;
-        m_value = v;
-        QSignalBlocker b(m_slider);
-        m_slider->setValue(int(std::lround((v - m_min) / (m_max - m_min) * 1000.0)));
-        emit valueChanged(v);
-    });
-}
-
-void SliderSpin::setValue(double value)
-{
-    m_value = std::clamp(value, m_min, m_max);
-    QSignalBlocker b1(m_slider), b2(m_spin);
-    m_spin->setValue(m_value);
-    m_slider->setValue(
-        m_max > m_min ? int(std::lround((m_value - m_min) / (m_max - m_min) * 1000.0)) : 0);
-}
-
-void SliderSpin::setSuffix(const QString &suffix)
-{
-    m_spin->setSuffix(suffix);
 }
 
 } // namespace wp

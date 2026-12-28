@@ -20,9 +20,7 @@ public:
     // Appearance
     QString theme() const; // "dark", "light", "midnight"
     void setTheme(const QString &theme);
-    bool flatToolbar() const; // Every tool as its own button (no flyouts)
-    void setFlatToolbar(bool flat);
-    double uiScale() const; // Extra icon scale for the toolbars (1.0 = default)
+    double uiScale() const; // Size of the interface (1.0 = default)
     void setUiScale(double scale);
 
     // Pen & tablet

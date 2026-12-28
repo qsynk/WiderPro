@@ -30,6 +30,12 @@ struct Swatch {
     QColor representativeColor() const;
 };
 
+// A colour that was picked freely, without a palette. The id holds the colour
+// itself, so there is nothing to store, undo or lose, and wherever an id is
+// used it works like a swatch. Palette colours stay linked to their swatch.
+ColorId freeColor(const QColor &color);
+bool isFreeColor(ColorId id);
+
 class Palette {
 public:
     Uid uid = 0;
@@ -57,6 +63,7 @@ class PaletteList {
 public:
     QVector<Palette> palettes;
 
+    // Also for free colours. The swatch lives as long as this list, or longer.
     const Swatch *resolve(ColorId id) const;
     QColor colorOf(ColorId id) const; // Magenta when the id is unknown
     QBrush brushOf(ColorId id, const QRectF &bounds) const;
@@ -69,6 +76,8 @@ public:
 
     // First solid swatch whose colour equals `c` (ignoring alpha if asked).
     ColorId findColor(const QColor &c) const;
+    // The swatch with this colour, or else the free colour.
+    ColorId idFor(const QColor &c) const;
     bool isEmpty() const { return palettes.isEmpty(); }
 };
 

@@ -177,8 +177,9 @@ bool DropperTool::apply(const Sample &s)
         return true;
     }
     if (!settings().addNewSwatch) {
-        showMessage(tr("No swatch matches %1").arg(s.color.name()));
-        return false;
+        doc->setCurrentColor(freeColor(s.color));
+        showMessage(tr("Picked %1%2").arg(s.color.name(), onionNote), 1500);
+        return true;
     }
     ColorId newId = 0;
     const QColor c = s.color;
@@ -306,8 +307,8 @@ QWidget *DropperTool::createOptionsWidget(QWidget *parent)
         int(s.onionSkinMode),
         [&s](int i) { s.onionSkinMode = OnionSkinMode(std::clamp(i, 0, 2)); });
     f->addCheck(
-        tr("Add new swatch when no match"), s.addNewSwatch, [&s](bool v) { s.addNewSwatch = v; },
-        tr("Pixels that match no swatch are added to the first palette."));
+        tr("Add new colours to the palette"), s.addNewSwatch, [&s](bool v) { s.addNewSwatch = v; },
+        tr("A colour that is in no palette gets a swatch in the first one."));
     f->addNote(tr("Hold Shift while clicking to pick directly from active onion skins."));
     f->addStretch();
     return f;
@@ -315,14 +316,14 @@ QWidget *DropperTool::createOptionsWidget(QWidget *parent)
 
 void DropperTool::saveSettings(QSettings &s) const
 {
-    s.setValue("addNewSwatch", settings().addNewSwatch);
+    s.setValue("keepPicked", settings().addNewSwatch);
     s.setValue("allLayers", settings().allLayers);
     s.setValue("onionSkinMode", int(settings().onionSkinMode));
 }
 
 void DropperTool::loadSettings(QSettings &s)
 {
-    settings().addNewSwatch = s.value("addNewSwatch", true).toBool();
+    settings().addNewSwatch = s.value("keepPicked", false).toBool();
     settings().allLayers = s.value("allLayers", true).toBool();
     settings().onionSkinMode
         = OnionSkinMode(std::clamp(s.value("onionSkinMode", int(OnionSkinMode::Fallback)).toInt(), 0, 2));

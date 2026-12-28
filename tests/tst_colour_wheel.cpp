@@ -2,10 +2,12 @@
 #include "core/Document.h"
 #include "panels/PanelRegistry.h"
 #include "panels/colour/ColourHistoryPanel.h"
+#include "panels/colour/ColourSliders.h"
 #include "panels/colour/ColourWheelPanel.h"
 #include "widgets/colour/ColourWheel.h"
 
 #include <QImage>
+#include <QLineEdit>
 #include <QPainter>
 #include <QSignalSpy>
 #include <QtTest>
@@ -154,6 +156,17 @@ private slots:
 
         const QColor orig = doc.scene().palettes.colorOf(firstId);
         const QColor edited(12, 180, 95);
+
+        // Choosing a colour is only that: the palette and the art stay.
+        panel.setEditsPalette(false);
+        panel.applyColor(edited, false);
+        QCOMPARE(doc.currentColor(), freeColor(edited));
+        QCOMPARE(doc.scene().palettes.colorOf(firstId), orig);
+        QCOMPARE(doc.undoStack()->count(), 0);
+
+        // Unless the panel is told to change the palette.
+        doc.setCurrentColor(firstId);
+        panel.setEditsPalette(true);
         panel.applyColor(edited, false);
         QCOMPARE(doc.scene().palettes.colorOf(firstId), edited);
         QCOMPARE(doc.undoStack()->count(), 1);
@@ -176,6 +189,57 @@ private slots:
         QCOMPARE(doc.scene().palettes.palettes.first().swatches.size(), beforeSwatches + 3);
         doc.undoStack()->undo();
         QCOMPARE(doc.scene().palettes.palettes.first().swatches.size(), beforeSwatches);
+        panel.setEditsPalette(false);
+    }
+
+    void slidersKnowTheirModels()
+    {
+        using Model = ColourSliders::Model;
+        const QColor samples[] = { Qt::black, Qt::white, QColor(255, 0, 0), QColor(0, 255, 255),
+            QColor(12, 34, 56), QColor(200, 180, 20), QColor(128, 128, 128), QColor(0, 0, 255) };
+        for (Model m : { Model::Rgb, Model::Hsv, Model::Hsl, Model::Cmyk, Model::Oklch })
+            for (const QColor &c : samples) {
+                const QColor back = ColourSliders::fromChannels(m, ColourSliders::toChannels(m, c));
+                const int off = std::max({ std::abs(back.red() - c.red()),
+                    std::abs(back.green() - c.green()), std::abs(back.blue() - c.blue()) });
+                QVERIFY2(off <= 2, qPrintable(QStringLiteral("model %1: %2 became %3")
+                                                  .arg(int(m)).arg(c.name(), back.name())));
+            }
+        // Every position of every slider is a colour the screen can show.
+        for (double chroma : { 0.0, 50.0, 100.0 })
+            for (double hue = 0; hue <= 360; hue += 30)
+                QVERIFY(ColourSliders::fromChannels(Model::Oklch, { 60, chroma, hue, 0 }).isValid());
+        QCOMPARE(ColourSliders::fromChannels(Model::Grey, { 100, 0, 0, 0 }), QColor(Qt::black));
+
+        // Grey has no hue. The slider keeps the one it had.
+        ColourSliders s;
+        s.setModel(Model::Hsv);
+        s.setColour(QColor::fromHsv(210, 200, 200));
+        s.setColour(QColor(90, 90, 90));
+        auto *hue = s.findChild<ChannelSlider *>();
+        QVERIFY(std::abs(hue->value() - 210) < 2);
+    }
+
+    void typedAndRecentColours()
+    {
+        Document doc;
+        AppContext ctx;
+        ctx.doc = &doc;
+        auto *prefs = Preferences::instance();
+        const QVariant before = prefs->value(QStringLiteral("colour/history"));
+        prefs->setValue(QStringLiteral("colour/history"), QStringList());
+        ColourWheelPanel panel(ctx);
+        auto *hex = panel.findChild<QLineEdit *>(QStringLiteral("colourHex"));
+        QVERIFY(hex);
+        hex->setText(QStringLiteral("ff8800")); // The # may be left out
+        QTest::keyClick(hex, Qt::Key_Return);
+        QCOMPARE(doc.scene().palettes.colorOf(doc.currentColor()), QColor(0xff, 0x88, 0));
+        QTRY_COMPARE(prefs->value(QStringLiteral("colour/history")).toStringList().value(0),
+            QStringLiteral("#ffff8800"));
+        hex->setText(QStringLiteral("nothing"));
+        QTest::keyClick(hex, Qt::Key_Return);
+        QCOMPARE(hex->text(), QStringLiteral("#FF8800"));
+        prefs->setValue(QStringLiteral("colour/history"), before);
     }
 
     void colourHistoryRecordDedupPickAndPersistence()
@@ -203,10 +267,12 @@ private slots:
         QCOMPARE(history.colors().size(), 2);
         QCOMPARE(history.colors()[0], QColor(230, 30, 30));
 
-        // Picking a brand-new colour not in the palette adds a swatch and selects it.
+        // A colour no swatch has is used as it is. A swatch is made on request.
         const QColor mint(40, 220, 170);
         const int beforeCount = doc.scene().palettes.palettes.first().swatches.size();
-        const ColorId pickedId = history.pickColor(mint);
+        QCOMPARE(history.pickColor(mint), freeColor(mint));
+        QCOMPARE(doc.scene().palettes.palettes.first().swatches.size(), beforeCount);
+        const ColorId pickedId = history.pickColor(mint, true);
         QVERIFY(pickedId != 0);
         QCOMPARE(doc.currentColor(), pickedId);
         QCOMPARE(doc.scene().palettes.palettes.first().swatches.size(), beforeCount + 1);

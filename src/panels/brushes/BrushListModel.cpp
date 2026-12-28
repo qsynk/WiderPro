@@ -1,5 +1,6 @@
 #include "panels/brushes/BrushListModel.h"
 
+#include "app/Preferences.h"
 #include "app/Theme.h"
 #include "core/BrushLibrary.h"
 #include "render/brush/BrushPreview.h"
@@ -11,6 +12,18 @@ namespace wp {
 
 namespace {
     const char *kMime = "application/x-widerpro-brush-id";
+    const char *kRecentKey = "brushes/recent";
+
+    QStringList recentIds()
+    {
+        return Preferences::instance()->value(QLatin1String(kRecentKey)).toStringList();
+    }
+
+    QString shownName(const BrushPreset &p)
+    {
+        return p.builtin ? QCoreApplication::translate("wp::Brush", p.name.toUtf8().constData())
+                         : p.name;
+    }
 
 } // namespace
 
@@ -50,8 +63,42 @@ QString BrushListModel::toolIdForGroup(const QString &group)
 void BrushListModel::reload()
 {
     m_ids.clear();
-    for (const BrushPreset *p : BrushLibrary::instance()->presets(m_group))
-        m_ids.push_back(p->id);
+    auto *lib = BrushLibrary::instance();
+    if (!m_filter.isEmpty()) {
+        for (const BrushPreset *p : lib->allPresets())
+            if (shownName(*p).contains(m_filter, Qt::CaseInsensitive))
+                m_ids.push_back(p->id);
+    } else if (m_group == recentGroup()) {
+        for (const QString &id : recentIds())
+            if (lib->preset(id))
+                m_ids.push_back(id);
+    } else {
+        const auto presets = m_group == allGroup() ? lib->allPresets() : lib->presets(m_group);
+        for (const BrushPreset *p : presets)
+            m_ids.push_back(p->id);
+    }
+}
+
+void BrushListModel::setFilter(const QString &text)
+{
+    if (text == m_filter)
+        return;
+    beginResetModel();
+    m_filter = text;
+    reload();
+    endResetModel();
+}
+
+void BrushListModel::rememberUse(const QString &id)
+{
+    QStringList ids = recentIds();
+    if (ids.value(0) == id)
+        return;
+    ids.removeAll(id);
+    ids.prepend(id);
+    while (ids.size() > 12)
+        ids.removeLast();
+    Preferences::instance()->setValue(QLatin1String(kRecentKey), ids);
 }
 
 void BrushListModel::setGroup(const QString &group)
@@ -84,8 +131,9 @@ int BrushListModel::rowOfId(const QString &id) const
 
 int BrushListModel::currentRow() const
 {
+    const bool mixed = !m_filter.isEmpty() || m_group.startsWith(QLatin1Char('*'));
     return rowOfId(BrushLibrary::instance()->currentPresetId(
-        toolIdForGroup(m_group), m_group));
+        toolIdForGroup(m_group), mixed ? QString() : m_group));
 }
 
 QPixmap BrushListModel::preview(int row) const
@@ -128,8 +176,7 @@ QVariant BrushListModel::data(const QModelIndex &index, int role) const
         return {};
     switch (role) {
     case Qt::DisplayRole:
-        return p->builtin ? QCoreApplication::translate("wp::Brush", p->name.toUtf8().constData())
-                          : p->name;
+        return shownName(*p);
     case Qt::ToolTipRole:
         return p->name;
     case IdRole:
@@ -139,7 +186,8 @@ QVariant BrushListModel::data(const QModelIndex &index, int role) const
     case BuiltinRole:
         return p->builtin;
     case CurrentRole:
-        return lib->currentPresetId(toolIdForGroup(m_group), m_group) == id;
+        // By the preset's own group: a mix has brushes and erasers.
+        return lib->currentPresetId(toolIdForGroup(p->group), p->group) == id;
     case PreviewRole:
         return preview(index.row());
     default:
@@ -183,6 +231,8 @@ bool BrushListModel::dropMimeData(
     const int to = row > from ? row - 1 : row;
     if (to == from)
         return true;
+    if (!m_filter.isEmpty() || m_group.startsWith(QLatin1Char('*')))
+        return false; // The order belongs to a group
     return BrushLibrary::instance()->movePreset(id, to);
 }
 

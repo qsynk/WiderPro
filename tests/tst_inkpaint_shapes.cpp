@@ -564,7 +564,9 @@ private slots:
         DropperTool dr;
         ctx(dr);
         DropperTool::settings().addNewSwatch = false;
-        QVERIFY(!dr.pick({ 120, 120 }));
+        // Drawing goes on with the picked colour. The palette stays as it is.
+        QVERIFY(dr.pick({ 120, 120 }));
+        QCOMPARE(doc->currentColor(), freeColor(QColor(0x12, 0x34, 0x56)));
         QCOMPARE(int(doc->scene().palettes.palettes[0].swatches.size()), before);
         DropperTool::settings().addNewSwatch = true;
         QVERIFY(dr.pick({ 120, 120 }));

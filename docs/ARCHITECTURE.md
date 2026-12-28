@@ -23,12 +23,12 @@ to add files.** Re-run the configure step after adding new files.
 | `src/geom` | Pure geometry: stroke outlines, smoothing, clipping (`StrokeGeometry`), paint-bucket region detection (`FillAlgorithm`) |
 | `src/render` | `Renderer`: draws drawings/layers/onion skins, applies layer effects, renders output frames and thumbnails; parallel band rendering (`canRenderInBands`, `renderInBands`). `Effects`/`Generators` and `render/fx/`: satsuei effects and procedural layers |
 | `src/io` | Project/template/palette files (`ProjectIO`), import and export. Studio formats: `io/psd` (PSD/PSB), `io/opentoonz` (.tnz import), `io/exr`, `io/package` (.wpkg), `io/xdts` (timesheet exchange) |
-| `src/canvas` | `CanvasView` (the Camera View: navigation, tablet input, overlays, render caches), `LayerRunCache` and `CanvasBar` |
+| `src/canvas` | `CanvasView` (the Camera View: navigation, tablet input, overlays, render caches) and `LayerRunCache` |
 | `src/tools` | `Tool` base class, `ToolManager`, `ToolRegistry`, `ToolSupport` (DrawingEdit, Stabilizer) and the tools |
-| `src/panels` | Dockable panels ("views") and `PanelRegistry` |
+| `src/panels` | Panels and `PanelRegistry` |
 | `src/guides` | Drawing guide maths/painting (`GuideMath`) |
-| `src/widgets` | Reusable widgets (`OptionsForm`, `SliderSpin`, `ClipBox`, ...) |
-| `src/app` | `MainWindow`, `Application`, `Theme`/`icon()`, `Preferences`, `ActionManager`, `CommandRegistry`, `PlaybackController`, `BuiltinCommands`. `app/shell`: top bar, pages (`PageManager`), tool options bar, command palette (Ctrl+Shift+P), radial menu, quick resize, dock title bars. `app/welcome`: welcome screen and scene presets |
+| `src/widgets` | Reusable widgets. `widgets/kit`: the controls everything is made of, see `docs/UI.md`. `OptionsForm`: settings as rows |
+| `src/app` | `MainWindow`, `Application`, `Theme`/`icon()`, `Preferences`, `ActionManager`, `CommandRegistry`, `PlaybackController`, `BuiltinCommands`. `app/shell`: the window around the canvas: `ToolStrip`, `QuickBar`, `CanvasFrame`, `PanelHost` with its layouts (`PageManager`), `TopBar`, command palette (Ctrl+Shift+P), radial menu, quick resize. `app/welcome`: welcome screen and scene presets |
 | `resources/icons` | SVG icons, auto-embedded as `:/icons/<path>.svg` |
 
 ## Extension points (no central file to edit)
@@ -37,7 +37,9 @@ to add files.** Re-run the configure step after adding new files.
 `WP_REGISTER_TOOL(MyTool)` inside `namespace wp` in the `.cpp`. Give it an
 `id()`, `name()`, `category()`, `order()`, optional `defaultShortcut()` and an
 icon at `resources/icons/tools/<id>.svg`. The toolbar, the Drawing > Tools menu,
-shortcuts (spring-loaded) and the Tool Properties panel pick it up automatically.
+shortcuts (spring-loaded), the option card and the Options panel pick it up
+automatically. `ToolStrip::defaultSlots()` puts tools of one family behind one
+button.
 
 **Panel** – a `QWidget` plus, in the `.cpp`:
 
@@ -49,12 +51,9 @@ WP_REGISTER_PANEL({"timeline", QT_TRANSLATE_NOOP("wp::Panels", "Timeline"),
                    }})
 ```
 
-Panels in the same `tabGroup` are tabbed together. Existing groups:
-`"right-top"` (Tool Properties, Layers, Layer Properties, Effects, Camera),
-`"right-bottom"` (Colour, Library, Reference, Onion Skin, Guides), `"bottom"`
-(Timeline, Xsheet, Function Curves, Drawing Substitutions), `"left"`
-(Timesheet), `"left-tools"` (Brushes), `"right-nav"` (Navigator). Pages
-(`PageManager`) decide which are shown.
+`PanelHost` creates a panel when it is first shown. `PageManager::builtinPages()`
+says which panels a workspace shows and where. A panel opened from the menu goes
+to where it was last, or to the area given here.
 
 **Menu command** – register in any `.cpp`:
 

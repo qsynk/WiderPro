@@ -8,22 +8,20 @@
 #include "app/Preferences.h"
 #include "app/shell/CanvasOnlyMode.h"
 #include "app/Theme.h"
-#include "app/cspui/PanelStrip.h"
-#include "app/cspui/ToolSliders.h"
 #include "app/shell/CanvasInteraction.h"
 #include "app/shell/CommandPalette.h"
 #include "app/shell/CutInfoDialog.h"
-#include "app/shell/DockTitleBar.h"
+#include "app/shell/CanvasFrame.h"
 #include "app/shell/PageManager.h"
+#include "app/shell/PanelHost.h"
+#include "app/shell/QuickBar.h"
 #include "app/shell/RadialMenu.h"
-#include "app/shell/RailWidgets.h"
-#include "app/shell/ToolOptionsBar.h"
+#include "app/shell/ToolStrip.h"
 #include "app/shell/TopBar.h"
 #include "app/welcome/ScenePresets.h"
 #include "app/welcome/WelcomeDialog.h"
-#include "canvas/CanvasBar.h"
-#include "widgets/ClipBox.h"
 #include "canvas/CanvasView.h"
+#include "widgets/kit/Kit.h"
 #include "render/gpu/Presentation.h"
 #include "core/Document.h"
 #include "io/package/Package.h"
@@ -40,7 +38,6 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
-#include <QDockWidget>
 #include <QDragEnterEvent>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -53,11 +50,9 @@
 #include <QMimeData>
 #include <QScreen>
 #include <QStandardPaths>
-#include <QStatusBar>
 #include <QThread>
 #include <QThreadPool>
 #include <QTemporaryFile>
-#include <QToolBar>
 #include <QToolButton>
 #include <QUndoStack>
 #include <QHBoxLayout>
@@ -102,11 +97,6 @@ MainWindow::MainWindow(QWidget *parent)
 {
     setObjectName(QStringLiteral("mainWindow"));
     setAcceptDrops(true);
-    setDockNestingEnabled(true);
-    setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
-    setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
-    setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks
-        | QMainWindow::AllowTabbedDocks | QMainWindow::GroupedDragging);
 
     Preferences *prefs = Preferences::instance();
     m_doc->undoStack()->setUndoLimit(prefs->undoLimit());
@@ -125,31 +115,22 @@ MainWindow::MainWindow(QWidget *parent)
     }
 
     m_playback = new PlaybackController(m_doc, this);
-    setupCanvas();
+    m_canvas = new CanvasView(m_doc);
     connect(m_playback, &PlaybackController::layerFrameOverride, m_canvas,
         &CanvasView::setFrameOverride);
     m_tools = new ToolManager(m_doc, m_canvas, this);
     m_canvas->setToolManager(m_tools);
-    m_toolSliders->setToolManager(m_tools);
     m_tools->createActions(this);
     m_tools->loadSettings();
     if (!m_tools->currentTool() && !m_tools->tools().isEmpty())
         m_tools->setCurrentTool(m_tools->tools().first());
-
-    {
-        // Tool options bar above the canvas; canvas gestures (radial menu, quick resize).
-        m_optionsBar = new ToolOptionsBar(m_tools, centralWidget());
-        static_cast<QVBoxLayout *>(centralWidget()->layout())->insertWidget(0, m_optionsBar);
-        connect(m_optionsBar, &ToolOptionsBar::toolPropertiesRequested, this,
-            [this]() { showPanel(QStringLiteral("toolproperties")); });
-        m_interaction = new CanvasInteraction(m_canvas, m_tools, &prefs->settings(), this);
-    }
-
-    rebuildToolbar();
-    setupDocks();
+    setupCanvas();
+    // Canvas gestures: radial menu, quick resize.
+    m_interaction = new CanvasInteraction(m_canvas, m_tools, &prefs->settings(), this);
+    setupPanels();
     setupTopBar();
     setupMenus();
-    setupStatusBar();
+    setupMessages();
 
     connect(m_doc, &Document::modifiedChanged, this, &MainWindow::updateTitle);
     connect(m_doc, &Document::filePathChanged, this, &MainWindow::updateTitle);
@@ -195,9 +176,6 @@ MainWindow::MainWindow(QWidget *parent)
             applyOverwrite();
         if (key == QLatin1String("editing/flipHoldKey"))
             applyHoldFlip();
-        if (key == QLatin1String("appearance/flatToolbar")
-            || key == QLatin1String("appearance/uiScale"))
-            rebuildToolbar();
         if (key == QLatin1String("editing/autosaveMinutes")) {
             const int minutes = Preferences::instance()->autosaveMinutes();
             if (minutes > 0)
@@ -218,7 +196,6 @@ MainWindow::MainWindow(QWidget *parent)
             if (!cmd.icon.isEmpty())
                 if (QAction *a = ActionManager::instance()->action(cmd.id))
                     a->setIcon(icon(cmd.icon));
-        rebuildToolbar();
         m_canvas->invalidate();
     });
 
@@ -230,29 +207,13 @@ MainWindow::MainWindow(QWidget *parent)
         const QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1440, 900);
         resize(std::min(1440, int(avail.width() * 0.92)), std::min(900, int(avail.height() * 0.9)));
     }
-    // Clip Studio style icon strips at the window edges (outside the docks).
-    m_rightStrip = new PanelStrip(
-        this, Qt::RightDockWidgetArea, &m_docks, &prefs->settings(), this);
-    addToolBar(Qt::RightToolBarArea, m_rightStrip);
-    m_leftStrip = new PanelStrip(this, Qt::LeftDockWidgetArea, &m_docks, &prefs->settings(), this);
-    if (m_leftStrip->hasPanels())
-        addToolBar(Qt::LeftToolBarArea, m_leftStrip);
-    else {
-        delete m_leftStrip;
-        m_leftStrip = nullptr;
-    }
-    m_defaultState = saveState();
     const QByteArray geometry = prefs->value("window/geometry").toByteArray();
     if (!geometry.isEmpty())
         restoreGeometry(geometry);
-    m_pages = new PageManager(this, &m_docks, &prefs->settings(), this);
-    m_pages->setBaseState(m_defaultState);
+    m_pages = new PageManager(m_panels, &prefs->settings(), this);
     m_topBar->setPages(m_pages->pages());
     connect(m_pages, &PageManager::pageChanged, m_topBar, &TopBar::setCurrentPage);
     m_pages->activate(PageManager::storedCurrentPage(prefs->settings()));
-    m_rightStrip->restoreCollapsed();
-    if (m_leftStrip)
-        m_leftStrip->restoreCollapsed();
     updateTitle();
     updateCutChip();
     m_canvas->setFocus();
@@ -287,175 +248,39 @@ AppContext MainWindow::context() const
 
 void MainWindow::setupCanvas()
 {
-    auto *central = new QWidget(this);
-    auto *v = new QVBoxLayout(central);
+    // Tools at the left, the bar on top, and the canvas in what is left.
+    auto *centre = new QWidget;
+    auto *v = new QVBoxLayout(centre);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
-    m_canvas = new CanvasView(m_doc, central);
-    m_canvasBar = new CanvasBar(m_doc, m_canvas, central);
-    // Brush size / opacity sliders (bound to the tool manager once it exists)
-    // sit between the tool rail and the canvas.
+    m_quickBar = new QuickBar(m_doc, m_tools, m_canvas, centre);
+    v->addWidget(m_quickBar);
     auto *row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(0);
-    m_toolSliders = new ToolSliders(nullptr, central);
-    row->addWidget(m_toolSliders);
+    v->addLayout(row, 1);
+    m_strip = new ToolStrip(m_doc, m_tools, centre);
+    row->addWidget(m_strip);
+
+    QWidget *surface = m_canvas;
     const auto options = gpu::Options::load();
     const auto devices = options.enabled && !gpu::supportedApis().isEmpty() ? gpu::detect() : gpu::Hardware();
-    if (auto *surface = gpu::Presentation::create(central, devices, options)) {
-        surface->attach(m_canvas);
-        row->addWidget(surface, 1);
-    } else {
-        row->addWidget(m_canvas, 1);
+    if (auto *presentation = gpu::Presentation::create(centre, devices, options)) {
+        presentation->attach(m_canvas);
+        surface = presentation;
     }
-    v->addLayout(row, 1);
-    // Clipped when narrow, so it never widens the canvas column.
-    v->addWidget(new ClipBox(m_canvasBar, central));
-    setCentralWidget(central);
+    m_frame = new CanvasFrame(m_doc, m_canvas, surface, centre);
+    row->addWidget(m_frame, 1);
+    m_panels = new PanelHost(context(), centre, this);
+    setCentralWidget(m_panels);
+    connect(m_strip, &ToolStrip::colourRequested, this,
+        [this]() { showPanel(QStringLiteral("colourwheel")); });
 }
 
-void MainWindow::rebuildToolbar()
+void MainWindow::setupPanels()
 {
-    if (!m_toolBar) {
-        m_toolBar = new QToolBar(tr("Tools"), this);
-        m_toolBar->setObjectName(QStringLiteral("toolsToolbar"));
-        m_toolBar->setMovable(false);
-        m_toolBar->setFloatable(false);
-        addToolBar(Qt::LeftToolBarArea, m_toolBar);
-    }
-    if (m_chips)
-        m_chips->deleteLater();
-    m_chips = nullptr;
-    m_toolBar->clear();
-    const int iconSize = int(22 * Preferences::instance()->uiScale());
-    m_toolBar->setIconSize(QSize(iconSize, iconSize));
-    const bool flat = Preferences::instance()->flatToolbar();
-    constexpr int kRailButton = 36;
-
-    Tool::Category lastCategory = Tool::Category(-1);
-    FlyoutToolButton *groupButton = nullptr;
-    QMenu *groupMenu = nullptr;
-    QVector<FlyoutToolButton *> groups;
-    for (Tool *t : m_tools->tools()) {
-        QAction *a = m_tools->actionFor(t->id());
-        if (!a)
-            continue;
-        if (t->category() != lastCategory) {
-            if (lastCategory != Tool::Category(-1))
-                m_toolBar->addSeparator();
-            lastCategory = t->category();
-            groupButton = nullptr;
-            groupMenu = nullptr;
-        }
-        if (flat) {
-            m_toolBar->addAction(a);
-            if (auto *b = qobject_cast<QToolButton *>(m_toolBar->widgetForAction(a)))
-                b->setFixedSize(kRailButton, kRailButton);
-            continue;
-        }
-        // Flyout: one button per category showing the last used tool; hold
-        // or right-click it to pick another tool of the category.
-        if (!groupButton) {
-            groupButton = new FlyoutToolButton(m_toolBar);
-            groupButton->setPopupMode(QToolButton::DelayedPopup);
-            groupButton->setAutoRaise(true);
-            groupButton->setIconSize(m_toolBar->iconSize());
-            groupButton->setFixedSize(kRailButton, kRailButton);
-            groupMenu = new QMenu(groupButton);
-            groupButton->setMenu(groupMenu);
-            groupButton->setDefaultAction(a);
-            groupButton->setContextMenuPolicy(Qt::CustomContextMenu);
-            FlyoutToolButton *gb = groupButton;
-            connect(groupButton, &QToolButton::customContextMenuRequested, groupButton,
-                [gb]() { gb->showMenu(); });
-            m_toolBar->addWidget(groupButton);
-            groups << groupButton;
-            // Tools chosen elsewhere (radial menu, command palette, shortcuts)
-            // show up on their flyout button too.
-            QMenu *menu = groupMenu;
-            connect(m_tools, &ToolManager::currentToolChanged, gb, [this, gb, menu](Tool *tool) {
-                if (!tool)
-                    return;
-                QAction *act = m_tools->actionFor(tool->id());
-                if (act && menu->actions().contains(act) && gb->defaultAction() != act)
-                    gb->setDefaultAction(act);
-            });
-        }
-        groupMenu->addAction(a);
-        QToolButton *button = groupButton;
-        connect(a, &QAction::triggered, button, [button, a]() {
-            if (button->defaultAction() != a)
-                button->setDefaultAction(a);
-        });
-        if (a->isChecked())
-            button->setDefaultAction(a);
-    }
-    for (FlyoutToolButton *g : groups) {
-        const bool more = g->menu() && g->menu()->actions().size() > 1;
-        g->setHasFlyout(more);
-        if (more)
-            g->setToolTip(g->defaultAction()->toolTip() + tr("\nHold for more tools"));
-    }
-
-    // Foreground / background colour chips at the bottom of the rail.
-    auto *spacer = new QWidget(m_toolBar);
-    spacer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    m_toolBar->addWidget(spacer);
-    m_chips = new ColourChips(m_doc, m_toolBar);
-    connect(m_chips, &ColourChips::clicked, this,
-        [this]() { showPanel(QStringLiteral("colour")); });
-    m_toolBar->addWidget(m_chips);
-}
-
-void MainWindow::setupDocks()
-{
-    const AppContext ctx = context();
-    QHash<QString, QDockWidget *> firstInGroup;
-    for (const PanelInfo &info : PanelRegistry::panels()) {
-        if (!info.create)
-            continue;
-        auto *dock = new QDockWidget(QCoreApplication::translate("wp::Panels", info.title), this);
-        dock->setObjectName(QStringLiteral("dock_") + info.id);
-        dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable
-            | QDockWidget::DockWidgetClosable);
-        QWidget *content = info.create(ctx, dock);
-        if (!content) {
-            delete dock;
-            continue;
-        }
-        dock->setWidget(content);
-        dock->setTitleBarWidget(new DockTitleBar(dock));
-        if (!info.tabGroup.isEmpty() && firstInGroup.contains(info.tabGroup)) {
-            tabifyDockWidget(firstInGroup.value(info.tabGroup), dock);
-        } else {
-            addDockWidget(info.area, dock);
-            if (!info.tabGroup.isEmpty())
-                firstInGroup.insert(info.tabGroup, dock);
-        }
-        dock->setVisible(info.visibleByDefault);
-        m_docks.insert(info.id, dock);
-    }
-    // Raise the first panel of each tab group.
-    for (QDockWidget *d : firstInGroup)
-        d->raise();
-    // Comfortable default sizes: panels at the side wide enough for option
-    // forms, timeline tall enough for a few layers.
-    for (QDockWidget *d : m_docks)
-        if (dockWidgetArea(d) == Qt::RightDockWidgetArea
-            || dockWidgetArea(d) == Qt::LeftDockWidgetArea)
-            d->setMinimumWidth(240);
-    QList<QDockWidget *> side, bottom;
-    for (QDockWidget *d : firstInGroup) {
-        const Qt::DockWidgetArea area = dockWidgetArea(d);
-        if (area == Qt::RightDockWidgetArea)
-            side << d;
-        else if (area == Qt::BottomDockWidgetArea)
-            bottom << d;
-    }
-    if (!side.isEmpty())
-        resizeDocks(side, QList<int>(side.size(), 320), Qt::Horizontal);
-    if (!bottom.isEmpty())
-        resizeDocks(bottom, QList<int>(bottom.size(), 250), Qt::Vertical);
+    for (const PanelInfo &info : PanelRegistry::panels())
+        m_panels->add(info);
 }
 
 QMenu *MainWindow::menuFor(const QString &path)
@@ -533,15 +358,12 @@ void MainWindow::setupMenus()
     // Window menu: panels and workspaces.
     QMenu *window = menuFor(QStringLiteral("Window"));
     window->addSeparator();
-    QStringList ids = m_docks.keys();
+    QStringList ids = m_panels->ids();
     std::sort(ids.begin(), ids.end(), [this](const QString &a, const QString &b) {
-        return m_docks[a]->windowTitle() < m_docks[b]->windowTitle();
+        return QString::localeAwareCompare(m_panels->title(a), m_panels->title(b)) < 0;
     });
-    for (const QString &id : ids) {
-        QAction *toggle = m_docks[id]->toggleViewAction();
-        toggle->setObjectName(QStringLiteral("panel.") + id);
-        window->addAction(toggle);
-    }
+    for (const QString &id : std::as_const(ids))
+        window->addAction(m_panels->toggleAction(id));
     window->addSeparator();
     QMenu *radial = window->addMenu(tr("Radial Menu"));
     for (int i = 0; i < RadialSlots::kCount; ++i)
@@ -550,19 +372,35 @@ void MainWindow::setupMenus()
     radial->addSeparator();
     radial->addAction(tr("Reset Radial Menu"), this, [this]() { m_interaction->resetRadialSlots(); });
 
-    if (QAction *palette = ActionManager::instance()->action(QStringLiteral("shell.palette"))) {
-        auto updateHint = [this, palette]() {
-            m_topBar->setPaletteHint(palette->shortcut().toString(QKeySequence::NativeText));
+    // The bar above the canvas: the panels that are not open by default, then
+    // search, files, settings and full screen.
+    for (const char *id : { "layers", "library", "effects", "navigator" })
+        if (QAction *a = m_panels->toggleAction(QString::fromLatin1(id)))
+            m_quickBar->addAction(a);
+    m_quickBar->addGap();
+    auto command = [this](const char *id, const QString &iconName, const QString &tip) {
+        auto *b = m_quickBar->addButton(iconName, tip);
+        connect(b, &QToolButton::clicked, this, [id]() {
+            if (QAction *a = ActionManager::instance()->action(QString::fromLatin1(id)))
+                a->trigger();
+        });
+        auto hint = [b, id, tip]() {
+            const QAction *a = ActionManager::instance()->action(QString::fromLatin1(id));
+            const QString keys = a ? a->shortcut().toString(QKeySequence::NativeText) : QString();
+            b->setToolTip(keys.isEmpty() ? tip : QStringLiteral("%1  (%2)").arg(tip, keys));
         };
-        connect(ActionManager::instance(), &ActionManager::shortcutsChanged, this, updateHint);
-        updateHint();
-    }
-
-    QAction *flat = window->addAction(tr("Flat Tools Toolbar"));
-    flat->setCheckable(true);
-    flat->setChecked(Preferences::instance()->flatToolbar());
-    connect(flat, &QAction::toggled, this,
-        [](bool on) { Preferences::instance()->setFlatToolbar(on); });
+        connect(ActionManager::instance(), &ActionManager::shortcutsChanged, b, hint);
+        hint();
+        return b;
+    };
+    command("shell.palette", QStringLiteral("actions/search"), tr("Search commands, tools and panels"));
+    auto *file = m_quickBar->addButton(QStringLiteral("actions/new"), tr("File"));
+    connect(file, &QToolButton::clicked, this, [this, file]() {
+        QMenu *menu = menuFor(QStringLiteral("File"));
+        menu->popup(file->mapToGlobal(QPoint(0, file->height() + 2)));
+    });
+    command("edit.preferences", QStringLiteral("actions/settings"), tr("Preferences"));
+    command("view.canvasOnly", QStringLiteral("shell/fullscreen"), tr("Hide everything but the canvas"));
 }
 
 void MainWindow::updateMenuStates(QMenu *menu)
@@ -592,29 +430,13 @@ void MainWindow::setupTopBar()
     m_topBar = new TopBar(this);
     setMenuWidget(m_topBar);
     connect(m_topBar, &TopBar::pageRequested, this, &MainWindow::switchPage);
-    connect(m_topBar, &TopBar::paletteRequested, this, &MainWindow::showCommandPalette);
+    connect(m_topBar, &TopBar::pageSaveRequested, this, &MainWindow::savePageLayout);
+    connect(m_topBar, &TopBar::pageResetRequested, this, &MainWindow::resetPage);
     connect(m_topBar, &TopBar::cutInfoRequested, this, &MainWindow::showCutInfo);
-    connect(m_topBar, &TopBar::settingsRequested, this, []() {
-        if (QAction *a = ActionManager::instance()->action(QStringLiteral("edit.preferences")))
-            a->trigger();
-    });
-    QUndoStack *stack = m_doc->undoStack();
-    connect(m_topBar, &TopBar::undoRequested, stack, &QUndoStack::undo);
-    connect(m_topBar, &TopBar::redoRequested, stack, &QUndoStack::redo);
-    auto refreshUndo = [this, stack]() {
-        m_topBar->setUndoState(
-            stack->canUndo(), stack->undoText(), stack->canRedo(), stack->redoText());
-    };
-    connect(stack, &QUndoStack::indexChanged, this, refreshUndo);
-    connect(stack, &QUndoStack::canUndoChanged, this, refreshUndo);
-    connect(stack, &QUndoStack::canRedoChanged, this, refreshUndo);
-    connect(stack, &QUndoStack::undoTextChanged, this, refreshUndo);
-    connect(stack, &QUndoStack::redoTextChanged, this, refreshUndo);
-    refreshUndo();
-
     connect(m_doc, &Document::cutInfoChanged, this, &MainWindow::updateCutChip);
     connect(m_doc, &Document::documentReset, this, &MainWindow::updateCutChip);
     connect(m_doc, &Document::filePathChanged, this, &MainWindow::updateCutChip);
+    connect(m_doc, &Document::modifiedChanged, this, &MainWindow::updateCutChip);
 }
 
 void MainWindow::updateCutChip()
@@ -625,7 +447,7 @@ void MainWindow::updateCutChip()
     QString name = path.isEmpty() ? m_doc->scene().name : QFileInfo(path).completeBaseName();
     if (name.isEmpty())
         name = tr("Untitled");
-    m_topBar->setCutText(name, CutInfoDialog::chipText(m_doc->scene().cut));
+    m_topBar->setDocument(name, m_doc->isModified(), CutInfoDialog::chipText(m_doc->scene().cut));
 }
 
 void MainWindow::showCutInfo()
@@ -636,8 +458,7 @@ void MainWindow::showCutInfo()
 
 void MainWindow::swapColours()
 {
-    if (m_chips && !m_chips->swap())
-        showStatus(tr("No background colour yet: pick another colour first"), 2500);
+    m_doc->swapColors();
 }
 
 void MainWindow::updateAllMenuStates()
@@ -707,10 +528,11 @@ void MainWindow::showCommandPalette()
         e.icon = icon(t->iconName());
         entries.push_back(e);
     }
-    for (auto it = m_docks.cbegin(); it != m_docks.cend(); ++it) {
+    for (const QString &id : m_panels->ids()) {
         PaletteEntry e;
-        e.key = QStringLiteral("panel:") + it.key();
-        e.title = tr("Show %1").arg(it.value()->windowTitle());
+        e.key = QStringLiteral("panel:") + id;
+        e.title = tr("Show %1").arg(m_panels->title(id));
+        e.icon = icon(panelIconName(id));
         e.category = tr("Panels");
         e.kind = PaletteEntry::Kind::Panel;
         entries.push_back(e);
@@ -755,39 +577,18 @@ void MainWindow::showCommandPalette()
     m_palette->popup(this);
 }
 
-void MainWindow::setupStatusBar()
+void MainWindow::setupMessages()
 {
-    m_frameLabel = new QLabel(this);
-    m_frameLabel->setProperty("dim", true);
-    m_posLabel = new QLabel(this);
-    m_posLabel->setProperty("dim", true);
-    m_posLabel->setMinimumWidth(140);
-    statusBar()->addPermanentWidget(m_frameLabel);
-    statusBar()->addPermanentWidget(m_posLabel);
-    statusBar()->setSizeGripEnabled(false);
-    auto updateFrame = [this]() {
-        m_frameLabel->setText(tr("Frame %1 / %2  ·  %3 fps")
-                                  .arg(m_doc->currentFrame() + 1)
-                                  .arg(m_doc->scene().frameCount)
-                                  .arg(m_doc->scene().fps));
-    };
-    connect(m_doc, &Document::currentFrameChanged, this, updateFrame);
-    connect(m_doc, &Document::sceneSettingsChanged, this, updateFrame);
-    connect(m_doc, &Document::documentReset, this, updateFrame);
-    updateFrame();
-    connect(m_canvas, &CanvasView::hoverPositionChanged, this, [this](const QPointF &p) {
-        m_posLabel->setText(
-            QStringLiteral("X %1  Y %2").arg(p.x(), 0, 'f', 1).arg(-p.y(), 0, 'f', 1));
-    });
+    // The name of a tool chosen by its key, where the eyes are already.
     connect(m_tools, &ToolManager::currentToolChanged, this, [this](Tool *t) {
-        if (t && !t->description().isEmpty())
-            showStatus(t->name() + QStringLiteral(" — ") + t->description(), 4000);
+        if (t && isVisible())
+            showStatus(t->name(), 1200);
     });
 }
 
 void MainWindow::showStatus(const QString &message, int timeoutMs)
 {
-    statusBar()->showMessage(message, timeoutMs);
+    m_frame->showMessage(message, timeoutMs);
 }
 
 void MainWindow::updateTitle()
@@ -1211,12 +1012,17 @@ void MainWindow::resetPage()
 
 void MainWindow::showPanel(const QString &id)
 {
-    if (QDockWidget *d = m_docks.value(id)) {
-        d->show();
-        d->raise();
-        if (d->isFloating())
-            d->activateWindow();
-    }
+    leaveCanvasOnly();
+    m_panels->open(id);
+}
+
+void MainWindow::setChromeVisible(bool visible)
+{
+    m_topBar->setVisible(visible);
+    m_quickBar->setVisible(visible);
+    m_strip->setVisible(visible);
+    m_frame->pill()->setVisible(visible);
+    m_panels->setPanelsHidden(!visible);
 }
 
 // ---------------------------------------------------------------------------

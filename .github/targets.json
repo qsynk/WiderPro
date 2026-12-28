@@ -1,0 +1,45 @@
+[
+  {
+    "name": "Linux x64",
+    "id": "linux-x64",
+    "runner": "ubuntu-22.04",
+    "qt_host": "linux",
+    "qt_arch": "linux_gcc_64",
+    "qt_archives": "qtbase qtsvg icu"
+  },
+  {
+    "name": "Linux ARM64",
+    "id": "linux-arm64",
+    "runner": "ubuntu-24.04-arm",
+    "qt_host": "linux_arm64",
+    "qt_arch": "linux_gcc_arm64",
+    "qt_archives": "qtbase qtsvg icu"
+  },
+  {
+    "name": "Windows x64",
+    "id": "windows-x64",
+    "runner": "windows-2025",
+    "qt_host": "windows",
+    "qt_arch": "win64_msvc2022_64",
+    "qt_archives": "qtbase qtsvg",
+    "cmake_platform": "x64"
+  },
+  {
+    "name": "Windows ARM64",
+    "id": "windows-arm64",
+    "runner": "windows-11-arm",
+    "qt_host": "windows_arm64",
+    "qt_arch": "win64_msvc2022_arm64",
+    "qt_archives": "qtbase qtsvg",
+    "cmake_platform": "ARM64",
+    "python_arch": "x64"
+  },
+  {
+    "name": "macOS Universal",
+    "id": "macos-universal",
+    "runner": "macos-15",
+    "qt_host": "mac",
+    "qt_arch": "clang_64",
+    "qt_archives": "qtbase qtsvg"
+  }
+]

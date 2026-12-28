@@ -1,46 +1,71 @@
 #include "app/shell/PageManager.h"
 
-#include <QCoreApplication>
-#include <QDockWidget>
-#include <QMainWindow>
-#include <QPointer>
-#include <QSettings>
-#include <QTimer>
+#include "app/shell/PanelHost.h"
 
-#include <algorithm>
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSettings>
 
 namespace wp {
 
 namespace {
     const char *const kCurrentKey = "pages/current";
 
+    QJsonObject group(const QStringList &ids, int size, bool folded = false)
+    {
+        QJsonObject o { { "ids", QJsonArray::fromStringList(ids) }, { "current", ids.value(0) },
+            { "size", size } };
+        if (folded)
+            o["folded"] = true;
+        return o;
+    }
+
+    QJsonObject area(const QJsonArray &groups, int size)
+    {
+        return { { "groups", groups }, { "size", size } };
+    }
+
 } // namespace
 
 QVector<PageDef> PageManager::builtinPages()
 {
-    // Panel ids that do not exist (yet) are skipped when a page is applied.
+    const QJsonObject colour = group({ "colourwheel", "colour" }, 330);
+    const QJsonObject brushes = group({ "brushes", "toolproperties" }, 500);
+    const QJsonObject onion = group({ "onionskin" }, 260, true);
+    const QJsonObject timeline = area({ group({ "timeline" }, 900) }, 176);
+    auto title = [](const char *text) { return QCoreApplication::translate("wp::Pages", text); };
+    // Few panels, and the canvas as large as possible: everything else is one
+    // click away in the bar above the canvas.
     return {
-        // Animators flip drawings all the time: Draw keeps the timeline.
-        { QStringLiteral("draw"), QCoreApplication::translate("wp::Pages", "Draw"),
-            { "brushes", "navigator", "toolproperties", "colour", "layers", "timeline" }, {} },
-        { QStringLiteral("animate"), QCoreApplication::translate("wp::Pages", "Animate"),
-            { "timeline", "onionskin", "substitutions" }, {} },
-        { QStringLiteral("timesheet"), QCoreApplication::translate("wp::Pages", "Timesheet"),
-            { "timesheet", "colour" }, { "timesheet" } },
-        { QStringLiteral("paint"), QCoreApplication::translate("wp::Pages", "Paint"),
-            { "brushes", "navigator", "colour", "reference", "layers" }, {} },
-        { QStringLiteral("composite"), QCoreApplication::translate("wp::Pages", "Composite"),
-            { "navigator", "layers", "effects", "layerproperties", "camera" }, {} },
-        { QStringLiteral("export"), QCoreApplication::translate("wp::Pages", "Export"),
-            { "timeline", "layerproperties" }, {} },
+        { "draw", title(QT_TRANSLATE_NOOP("wp::Pages", "Draw")),
+            { { "right", area({ colour, brushes, onion }, 262) }, { "bottom", timeline } } },
+        { "animate", title(QT_TRANSLATE_NOOP("wp::Pages", "Animate")),
+            { { "right",
+                  area({ group({ "colourwheel", "colour" }, 330, true),
+                           group({ "layers", "layerproperties" }, 420), group({ "onionskin" }, 300) },
+                      262) },
+                { "bottom", area({ group({ "timeline" }, 900) }, 300) } } },
+        { "timesheet", title(QT_TRANSLATE_NOOP("wp::Pages", "Timesheet")),
+            { { "left", area({ group({ "timesheet" }, 900) }, 520) },
+                { "right", area({ colour, brushes }, 262) } } },
+        { "paint", title(QT_TRANSLATE_NOOP("wp::Pages", "Paint")),
+            { { "right", area({ colour, brushes, group({ "layers", "reference" }, 300) }, 262) } } },
+        { "composite", title(QT_TRANSLATE_NOOP("wp::Pages", "Composite")),
+            { { "right",
+                  area({ group({ "effects", "layerproperties", "camera" }, 520),
+                           group({ "layers" }, 320) },
+                      300) },
+                { "bottom", timeline } } },
+        { "export", title(QT_TRANSLATE_NOOP("wp::Pages", "Export")),
+            { { "right", area({ group({ "layerproperties", "camera" }, 500) }, 262) },
+                { "bottom", timeline } } },
     };
 }
 
-PageManager::PageManager(QMainWindow *window, const QHash<QString, QDockWidget *> *docks,
-    QSettings *storage, QObject *parent)
+PageManager::PageManager(PanelHost *host, QSettings *storage, QObject *parent)
     : QObject(parent)
-    , m_window(window)
-    , m_docks(docks)
+    , m_host(host)
     , m_storage(storage)
     , m_pages(builtinPages())
 {
@@ -54,9 +79,10 @@ const PageDef *PageManager::page(const QString &id) const
     return nullptr;
 }
 
-QString PageManager::key(const QString &id, const char *field) const
+QString PageManager::key(const QString &id)
 {
-    return QStringLiteral("pages/%1/%2").arg(id, QLatin1String(field));
+    // "layout" is new: what older versions saved here describes Qt docks.
+    return QStringLiteral("pages/%1/layout").arg(id);
 }
 
 QString PageManager::storedCurrentPage(const QSettings &storage)
@@ -66,34 +92,14 @@ QString PageManager::storedCurrentPage(const QSettings &storage)
 
 bool PageManager::hasSavedLayout(const QString &id) const
 {
-    return m_storage->contains(key(id, "state"));
-}
-
-QStringList PageManager::visiblePanels() const
-{
-    QStringList ids;
-    for (auto it = m_docks->cbegin(); it != m_docks->cend(); ++it)
-        if (!it.value()->isHidden())
-            ids << it.key();
-    ids.sort();
-    return ids;
-}
-
-void PageManager::writeLayout(const QString &id)
-{
-    if (!page(id))
-        return;
-    m_storage->setValue(key(id, "state"), m_window->saveState());
-    m_storage->setValue(key(id, "panels"), visiblePanels());
-    QStringList known = m_docks->keys();
-    known.sort();
-    m_storage->setValue(key(id, "known"), known);
+    return m_storage->contains(key(id));
 }
 
 void PageManager::saveCurrent()
 {
-    if (!m_current.isEmpty())
-        writeLayout(m_current);
+    if (page(m_current))
+        m_storage->setValue(key(m_current),
+            QJsonDocument(m_host->layout()).toJson(QJsonDocument::Compact));
 }
 
 void PageManager::switchTo(const QString &id)
@@ -109,12 +115,9 @@ void PageManager::activate(const QString &id)
     const PageDef *def = page(id);
     if (!def)
         def = page(defaultPageId());
-    if (!def)
-        return;
-    if (hasSavedLayout(def->id))
-        applySaved(*def);
-    else
-        applyDefault(*def);
+    const QJsonObject saved
+        = QJsonDocument::fromJson(m_storage->value(key(def->id)).toByteArray()).object();
+    m_host->applyLayout(saved.isEmpty() ? def->layout : saved);
     m_current = def->id;
     m_storage->setValue(QLatin1String(kCurrentKey), m_current);
     emit pageChanged(m_current);
@@ -127,67 +130,8 @@ void PageManager::resetPage(const QString &id)
         return;
     m_storage->remove(QStringLiteral("pages/%1").arg(id));
     if (id == m_current) {
-        applyDefault(*def);
+        m_host->applyLayout(def->layout);
         emit pageChanged(m_current);
-    }
-}
-
-void PageManager::applyDefault(const PageDef &def)
-{
-    if (!m_base.isEmpty())
-        m_window->restoreState(m_base);
-    for (auto it = m_docks->cbegin(); it != m_docks->cend(); ++it) {
-        QDockWidget *dock = it.value();
-        if (dock->isFloating())
-            dock->setFloating(false);
-        dock->setVisible(def.panels.contains(it.key()));
-    }
-    // Panels that live on the left (the vertical timesheet) are big.
-    QList<QDockWidget *> left;
-    for (const QString &id : def.leftPanels)
-        if (QDockWidget *dock = m_docks->value(id)) {
-            if (m_window->dockWidgetArea(dock) != Qt::LeftDockWidgetArea) {
-                dock->setFloating(false);
-                m_window->addDockWidget(Qt::LeftDockWidgetArea, dock);
-            }
-            dock->setVisible(true);
-            left << dock;
-        }
-    if (!left.isEmpty()) {
-        m_window->resizeDocks(left, QList<int>(left.size(), 520), Qt::Horizontal);
-        // A dock just moved to an area is laid out later, which drops the
-        // size asked for above: ask again once the layout has settled.
-        QList<QPointer<QDockWidget>> docks(left.cbegin(), left.cend());
-        QTimer::singleShot(0, m_window, [window = m_window, docks]() {
-            QList<QDockWidget *> alive;
-            for (const QPointer<QDockWidget> &d : docks)
-                if (d && d->isVisible())
-                    alive << d;
-            if (!alive.isEmpty())
-                window->resizeDocks(alive, QList<int>(alive.size(), 520), Qt::Horizontal);
-        });
-    }
-    // First listed panel ends up on top of its tab group.
-    for (int i = def.panels.size() - 1; i >= 0; --i)
-        if (QDockWidget *dock = m_docks->value(def.panels.at(i)))
-            dock->raise();
-}
-
-void PageManager::applySaved(const PageDef &def)
-{
-    m_window->restoreState(m_storage->value(key(def.id, "state")).toByteArray());
-    const QStringList known = m_storage->value(key(def.id, "known")).toStringList();
-    const QStringList panels = m_storage->value(key(def.id, "panels")).toStringList();
-    for (auto it = m_docks->cbegin(); it != m_docks->cend(); ++it) {
-        if (known.contains(it.key())) {
-            // Visibility came with the saved state; make sure panels the
-            // user had open are still open (tabbed groups).
-            if (panels.contains(it.key()) && it.value()->isHidden())
-                it.value()->setVisible(true);
-        } else {
-            // A panel registered after the layout was saved: follow the default.
-            it.value()->setVisible(def.panels.contains(it.key()));
-        }
     }
 }
 

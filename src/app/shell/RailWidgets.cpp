@@ -2,104 +2,40 @@
 
 #include "app/Theme.h"
 #include "core/Document.h"
+#include "widgets/kit/Kit.h"
 
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
 
 namespace wp {
-
-FlyoutToolButton::FlyoutToolButton(QWidget *parent)
-    : QToolButton(parent)
-{
-}
-
-void FlyoutToolButton::setHasFlyout(bool on)
-{
-    if (m_flyout == on)
-        return;
-    m_flyout = on;
-    update();
-}
-
-void FlyoutToolButton::paintEvent(QPaintEvent *event)
-{
-    QToolButton::paintEvent(event);
-    if (!m_flyout)
-        return;
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    const ThemeColors &c = Theme::colors();
-    QColor col = isChecked() ? c.accent : c.textDim;
-    p.setPen(Qt::NoPen);
-    p.setBrush(col);
-    const double r = width() - 4.5;
-    const double b = height() - 4.5;
-    QPainterPath tri;
-    tri.moveTo(r, b - 5);
-    tri.lineTo(r, b);
-    tri.lineTo(r - 5, b);
-    tri.closeSubpath();
-    p.drawPath(tri);
-}
-
-// ---------------------------------------------------------------------------
 
 ColourChips::ColourChips(Document *doc, QWidget *parent)
     : QWidget(parent)
     , m_doc(doc)
-    , m_last(doc->currentColor())
 {
     setObjectName(QStringLiteral("colourChips"));
     setCursor(Qt::PointingHandCursor);
-    setFixedSize(36, 40);
-    setToolTip(tr("Foreground colour: click to open the Colour panel\n"
-                  "Background: the previous colour. Press X to swap."));
-    connect(doc, &Document::currentColorChanged, this, [this](ColorId id) { onColourChanged(id); });
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    setToolTip(tr("Colour. The one behind is kept ready: click it, or press X, to swap."));
+    for (auto signal : { &Document::currentColorChanged, &Document::secondaryColorChanged })
+        connect(doc, signal, this, [this](ColorId) { update(); });
     connect(doc, &Document::paletteChanged, this, qOverload<>(&QWidget::update));
-    connect(doc, &Document::documentReset, this, [this]() {
-        m_background = 0;
-        m_last = m_doc->currentColor();
-        update();
-    });
+    connect(doc, &Document::documentReset, this, qOverload<>(&QWidget::update));
 }
 
-void ColourChips::onColourChanged(ColorId id)
+QSize ColourChips::sizeHint() const
 {
-    if (!m_swapping && id != m_last) {
-        // The colour that was current becomes the background chip.
-        if (m_last != 0 && m_doc->scene().palettes.resolve(m_last))
-            m_background = m_last;
-    }
-    m_last = id;
-    update();
+    return QSize(kit::px(34), kit::px(36));
 }
 
-QColor ColourChips::foregroundColour() const
+QRectF ColourChips::front() const
 {
-    return m_doc->scene().palettes.colorOf(m_doc->currentColor());
+    return QRectF(kit::px(3), kit::px(3), kit::px(20), kit::px(20));
 }
 
-QColor ColourChips::backgroundColour() const
+QRectF ColourChips::back() const
 {
-    if (m_background != 0 && m_doc->scene().palettes.resolve(m_background))
-        return m_doc->scene().palettes.colorOf(m_background);
-    return m_doc->scene().backgroundColor;
-}
-
-bool ColourChips::swap()
-{
-    if (m_background == 0 || !m_doc->scene().palettes.resolve(m_background))
-        return false;
-    const ColorId fg = m_doc->currentColor();
-    const ColorId bg = m_background;
-    m_swapping = true;
-    m_background = fg;
-    m_doc->setCurrentColor(bg);
-    m_swapping = false;
-    m_last = bg;
-    update();
-    return true;
+    return front().translated(kit::px(10), kit::px(11));
 }
 
 void ColourChips::paintEvent(QPaintEvent *)
@@ -107,23 +43,27 @@ void ColourChips::paintEvent(QPaintEvent *)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const ThemeColors &c = Theme::colors();
-    const QRectF bgRect(14, 16, 18, 18);
-    const QRectF fgRect(4, 4, 20, 20);
-    p.setPen(QPen(c.border, 1));
-    p.setBrush(backgroundColour());
-    p.drawRoundedRect(bgRect, 4, 4);
-    // Fine outline keeps both chips readable on any colour.
-    p.setPen(QPen(c.window, 2));
-    p.setBrush(foregroundColour());
-    p.drawRoundedRect(fgRect.adjusted(-1, -1, 1, 1), 5, 5);
-    p.setPen(QPen(c.textDim, 1));
-    p.setBrush(Qt::NoBrush);
-    p.drawRoundedRect(fgRect, 4, 4);
+    const double r = kit::px(5);
+    auto chip = [&](const QRectF &where, ColorId id) {
+        // A gap and a fine line keep any colour apart from the other and the strip.
+        p.setPen(Qt::NoPen);
+        p.setBrush(c.window);
+        p.drawRoundedRect(where.adjusted(-2, -2, 2, 2), r + 2, r + 2);
+        p.setPen(QPen(c.textDim, 1));
+        p.setBrush(m_doc->scene().palettes.colorOf(id));
+        p.drawRoundedRect(where, r, r);
+    };
+    chip(back(), m_doc->secondaryColor());
+    chip(front(), m_doc->currentColor());
 }
 
 void ColourChips::mouseReleaseEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()))
+    if (event->button() != Qt::LeftButton || !rect().contains(event->position().toPoint()))
+        return;
+    if (back().contains(event->position()) && !front().contains(event->position()))
+        m_doc->swapColors();
+    else
         emit clicked();
 }
 

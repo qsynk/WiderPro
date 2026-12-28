@@ -19,7 +19,13 @@ class QToolButton;
 
 namespace wp {
 
+class CelThumbs;
 class PlaybackController;
+
+namespace kit {
+    class Card;
+    class IconButton;
+}
 
 // The custom-painted layer tree + frame ruler + cell grid.
 class TimelineView : public QWidget {
@@ -42,8 +48,10 @@ public:
     QPoint treeRowCenter(int row) const;
     QRect gridViewport() const;
     QRect treeViewport() const;
-    int rulerHeight() const { return kRulerHeight; }
-    int rowHeight() const { return kRowHeight; }
+    int rulerHeight() const;
+    int rowHeight() const { return m_rowHeight; }
+    // Rows from 32 up show the drawings in the cells.
+    void setRowHeight(int height);
     bool cellAt(const QPoint &pos, int *row, int *frame) const;
     void ensureFrameVisible(int frame);
 
@@ -76,15 +84,13 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    static constexpr int kRowHeight = 24;
-    static constexpr int kRulerHeight = 24;
     static constexpr int kScrollBar = 12;
 
     enum class Drag { None, Scrub, Select, MoveCells, MoveKey, Layer, ResizeTree, RippleEdge, FillHandle };
     enum class EditMode { None, LayerName, DrawingName };
 
     struct RowRects {
-        QRect tag, arrow, icon, name, badge, eye, lock;
+        QRect tag, arrow, icon, thumb, name, eye, lock;
     };
 
     void rebuild();
@@ -115,6 +121,7 @@ private:
     void paintTree(QPainter &p) const;
     void paintGrid(QPainter &p) const;
     void paintRuler(QPainter &p) const;
+    void paintCel(QPainter &p, const Layer *l, const QString &name, int from, int to, int y) const;
 
     QPointer<Document> m_doc;
     QPointer<PlaybackController> m_playback;
@@ -130,7 +137,10 @@ private:
     QString m_editDrawing;
 
     int m_frameWidth = 16;
-    int m_treeWidth = 210;
+    int m_treeWidth = 232;
+    int m_rowHeight = 36;
+    CelThumbs *m_thumbs;
+    int m_hoverRow = -1;
 
     Drag m_drag = Drag::None;
     QPoint m_pressPos;
@@ -151,26 +161,31 @@ private:
     int m_keyFrom = 0;
 };
 
+// The timeline: layers and frames, and one row of buttons below them.
 class TimelinePanel : public QWidget {
     Q_OBJECT
 
 public:
     TimelinePanel(const AppContext &ctx, QWidget *parent = nullptr);
     TimelineView *view() const { return m_view; }
+    // "1  0+00 / 6+00": frame, its time, the length.
+    QString timeText() const;
+    // Frame, length and speed in a card.
+    void openTime();
 
 private:
-    void syncHeader();
-    void refreshIcons();
+    QWidget *makeBar();
+    kit::IconButton *button(const char *command, const QString &iconName, const QString &tip);
+    void refreshPlaying();
+    void refresh();
 
     QPointer<Document> m_doc;
     QPointer<PlaybackController> m_playback;
     TimelineView *m_view;
-    QToolButton *m_first, *m_prev, *m_play, *m_next, *m_last, *m_loop, *m_onion;
-    QToolButton *m_addDrawing, *m_addPeg, *m_addGroup, *m_delete;
-    QSpinBox *m_frame;
-    QSpinBox *m_length;
-    QDoubleSpinBox *m_fps;
-    QSlider *m_zoom;
+    kit::IconButton *m_play = nullptr, *m_loop = nullptr, *m_autoKey = nullptr;
+    QToolButton *m_time = nullptr;
+    QSlider *m_zoom = nullptr;
+    QPointer<kit::Card> m_card;
 };
 
 } // namespace wp

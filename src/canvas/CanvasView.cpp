@@ -196,6 +196,7 @@ void CanvasView::storeFrame(int frame)
 void CanvasView::viewMoved()
 {
     clearFrameCache();
+    m_fitted = false;
     m_viewMoved = true;
     m_refineTimer.start(); // Restarts while the view keeps moving
     update();
@@ -291,7 +292,7 @@ void CanvasView::fitStageRect(const QRectF &r)
 {
     if (r.isEmpty() || width() < 10 || height() < 10)
         return;
-    const double margin = 40;
+    const double margin = 14;
     m_rotation = 0;
     m_zoom = std::clamp(
         std::min((width() - margin * 2) / r.width(), (height() - margin * 2) / r.height()),
@@ -304,15 +305,15 @@ void CanvasView::fitStageRect(const QRectF &r)
 
 void CanvasView::resetView()
 {
-    const Scene &s = m_doc->scene();
-    const QRectF cam = s.cameraMatrixAt(m_doc->currentFrame()).mapRect(s.cameraRect());
-    const bool mirror = m_mirror;
     m_mirror = false;
-    fitStageRect(cam);
-    if (mirror) {
-        m_mirror = false;
-        emit viewChanged();
-    }
+    fitCamera();
+}
+
+void CanvasView::fitCamera()
+{
+    const Scene &s = m_doc->scene();
+    fitStageRect(s.cameraMatrixAt(m_doc->currentFrame()).mapRect(s.cameraRect()));
+    m_fitted = true;
 }
 
 void CanvasView::resetRotation()
@@ -1235,6 +1236,10 @@ void CanvasView::resizeEvent(QResizeEvent *event)
     if (!m_initialView && width() > 50) {
         m_initialView = true;
         resetView();
+    } else if (m_fitted && event->size() != m_lastSize) {
+        // Panels open and close beside the canvas: a page that filled it keeps
+        // filling it. A place the user went to stays in the middle anyway.
+        fitCamera();
     }
     // Hidden widgets (grab(), offscreen export) can receive repeated resize
     // events with an unchanged size; only a real size change drops the caches.

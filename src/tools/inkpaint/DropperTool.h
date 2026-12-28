@@ -20,7 +20,7 @@ public:
     };
 
     struct Settings {
-        bool addNewSwatch = true;
+        bool addNewSwatch = false; // Picking a colour does not fill the palette by itself
         bool allLayers = true;
         OnionSkinMode onionSkinMode = OnionSkinMode::Fallback;
     };

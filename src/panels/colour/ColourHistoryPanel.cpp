@@ -325,10 +325,9 @@ ColorId ColourHistoryPanel::pickColor(const QColor &color, bool forceNewSwatch)
     if (!m_ctx.doc || !color.isValid())
         return 0;
     const PaletteList &pl = m_ctx.doc->scene().palettes;
-    ColorId id = forceNewSwatch ? 0 : pl.findColor(color);
-    if (!id && !pl.isEmpty()) {
-        id = colourops::addSwatch(m_ctx.doc, pl.palettes.first().uid, {}, color);
-    }
+    const ColorId id = forceNewSwatch && !pl.isEmpty()
+        ? colourops::addSwatch(m_ctx.doc, pl.palettes.first().uid, {}, color)
+        : pl.idFor(color);
     if (id) {
         m_internalPick = true;
         m_ctx.doc->setCurrentColor(id);

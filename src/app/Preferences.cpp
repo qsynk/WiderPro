@@ -58,16 +58,6 @@ void Preferences::setTheme(const QString &theme)
     set("appearance/theme", theme);
 }
 
-bool Preferences::flatToolbar() const
-{
-    return m_settings.value("appearance/flatToolbar", false).toBool();
-}
-
-void Preferences::setFlatToolbar(bool flat)
-{
-    set("appearance/flatToolbar", flat);
-}
-
 double Preferences::uiScale() const
 {
     return std::clamp(m_settings.value("appearance/uiScale", 1.0).toDouble(), 0.75, 2.0);

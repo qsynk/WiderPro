@@ -53,4 +53,9 @@ int applyTint(Document *doc, Uid palette, const QSet<ColorId> &ids, const TintPa
 // of drawings changed.
 int recolourDrawings(Document *doc, ColorId from, ColorId to, bool currentLayerOnly);
 
+// --- Used last --------------------------------------------------------------
+// Puts the colour first in the list of recent colours, which is kept between
+// sessions (preference "colour/history").
+void rememberColour(const QColor &color);
+
 } // namespace wp::colourops

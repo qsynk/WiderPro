@@ -3,16 +3,16 @@
 
 #include "app/MainWindow.h"
 #include "app/shell/BarWidgets.h"
-#include "canvas/CanvasBar.h"
 #include "canvas/CanvasView.h"
 #include "io/ProjectIO.h"
+#include "app/shell/CanvasFrame.h"
 #include "app/shell/CanvasInteraction.h"
 #include "app/shell/CommandPalette.h"
 #include "app/shell/CutInfoDialog.h"
 #include "app/shell/PageManager.h"
+#include "app/shell/PanelHost.h"
 #include "app/shell/RadialMenu.h"
 #include "app/shell/RailWidgets.h"
-#include "app/shell/ToolOptionsBar.h"
 #include "app/welcome/ScenePresets.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
@@ -21,7 +21,6 @@
 
 #include <QComboBox>
 #include <QLineEdit>
-#include <QDockWidget>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QApplication>
@@ -246,56 +245,50 @@ private slots:
     {
         QTemporaryDir dir;
         QSettings storage(dir.filePath("pages.ini"), QSettings::IniFormat);
-        QMainWindow window;
-        window.setCentralWidget(new QLabel("canvas"));
-        QHash<QString, QDockWidget *> docks;
-        const QStringList ids { "toolproperties", "colour", "layers", "timeline", "onionskin",
-            "substitutions", "timesheet", "reference", "layerproperties", "camera", "effects" };
-        for (const QString &id : ids) {
-            auto *dock = new QDockWidget(id, &window);
-            dock->setObjectName("dock_" + id);
-            dock->setWidget(new QLabel(id));
-            const bool bottom = id == "timeline" || id == "substitutions";
-            window.addDockWidget(bottom ? Qt::BottomDockWidgetArea : Qt::RightDockWidgetArea, dock);
-            docks.insert(id, dock);
+        PanelHost host(AppContext {}, new QLabel("canvas"));
+        for (const char *id : { "colourwheel", "colour", "brushes", "toolproperties", "layers",
+                 "onionskin", "timesheet", "layerproperties", "camera", "effects", "timeline" }) {
+            PanelInfo info;
+            info.id = QString::fromLatin1(id);
+            info.title = id;
+            info.area = info.id == "timeline" ? Qt::BottomDockWidgetArea : Qt::RightDockWidgetArea;
+            info.create = [id](const AppContext &, QWidget *parent) -> QWidget * {
+                return new QLabel(QString::fromLatin1(id), parent);
+            };
+            host.add(info);
         }
-        window.show();
-        PageManager pages(&window, &docks, &storage);
-        pages.setBaseState(window.saveState());
+        host.resize(1200, 800);
+        host.show();
+        PageManager pages(&host, &storage);
         QSignalSpy spy(&pages, &PageManager::pageChanged);
 
         pages.activate("draw");
         QCOMPARE(pages.currentPage(), QStringLiteral("draw"));
-        QVERIFY(!docks["toolproperties"]->isHidden());
-        QVERIFY(!docks["colour"]->isHidden());
-        QVERIFY(!docks["layers"]->isHidden());
-        QVERIFY(!docks["timeline"]->isHidden()); // Flipping drawings while drawing
-        QVERIFY(docks["timesheet"]->isHidden());
-
-        pages.switchTo("animate");
-        QVERIFY(!docks["timeline"]->isHidden());
-        QVERIFY(!docks["onionskin"]->isHidden());
-        QVERIFY(docks["toolproperties"]->isHidden());
+        QVERIFY(host.isShown("colourwheel"));
+        QVERIFY(host.isOpen("toolproperties")); // Behind Brushes
+        QVERIFY(host.isShown("brushes"));
+        QVERIFY(host.isShown("timeline")); // Flipping drawings while drawing
+        QVERIFY(!host.isOpen("timesheet"));
 
         pages.switchTo("timesheet");
-        QVERIFY(!docks["timesheet"]->isHidden());
-        QCOMPARE(window.dockWidgetArea(docks["timesheet"]), Qt::LeftDockWidgetArea);
-        QVERIFY(docks["timeline"]->isHidden());
+        QVERIFY(host.isShown("timesheet"));
+        QCOMPARE(host.groups(PanelHost::Area::Left).size(), 1);
+        QVERIFY(!host.isOpen("timeline"));
 
-        // The user closes Colour on the Draw page: it stays closed next time.
+        // The user closes a panel on the Draw page: it stays closed next time.
         pages.switchTo("draw");
-        docks["colour"]->hide();
+        host.close("colour");
         pages.switchTo("paint");
-        QVERIFY(!docks["colour"]->isHidden()); // Paint shows Colour
+        QVERIFY(host.isOpen("colour"));
         pages.switchTo("draw");
-        QVERIFY(docks["colour"]->isHidden());
-        QVERIFY(!docks["toolproperties"]->isHidden());
+        QVERIFY(!host.isOpen("colour"));
+        QVERIFY(host.isShown("brushes"));
         QVERIFY(pages.hasSavedLayout("draw"));
 
-        // Reset Page brings back the built-in panels.
+        // Reset brings back the built-in panels.
         pages.resetPage("draw");
         QVERIFY(!pages.hasSavedLayout("draw"));
-        QVERIFY(!docks["colour"]->isHidden());
+        QVERIFY(host.isOpen("colour"));
 
         // Unknown pages are ignored; the stored current page survives.
         pages.switchTo("nonexistent");
@@ -309,15 +302,15 @@ private slots:
     {
         QTemporaryDir dir;
         QSettings storage(dir.filePath("pages.ini"), QSettings::IniFormat);
-        QMainWindow window;
-        window.setCentralWidget(new QLabel("canvas"));
-        QHash<QString, QDockWidget *> docks; // Nothing registered
-        PageManager pages(&window, &docks, &storage);
+        PanelHost host(AppContext {}, new QLabel("canvas")); // Nothing registered
+        PageManager pages(&host, &storage);
         pages.activate("composite");
         QCOMPARE(pages.currentPage(), QStringLiteral("composite"));
         pages.switchTo("animate");
         pages.saveCurrent();
         QCOMPARE(pages.pages().size(), 6);
+        for (auto area : { PanelHost::Area::Left, PanelHost::Area::Right, PanelHost::Area::Bottom })
+            QVERIFY(host.groups(area).isEmpty());
     }
 
     // --- Cut information -------------------------------------------------------
@@ -407,36 +400,37 @@ private slots:
     {
         Document doc;
         ColourChips chips(&doc);
-        QVERIFY(!chips.swap()); // No background yet
-        const auto &swatches = doc.scene().palettes.palettes.first().swatches;
-        QVERIFY(swatches.size() >= 3);
-        const ColorId a = doc.currentColor();
-        const ColorId b = swatches.at(2).id;
+        chips.resize(chips.sizeHint());
+        const ColorId a = doc.currentColor(), b = doc.secondaryColor();
         QVERIFY(a != b);
-        doc.setCurrentColor(b);
-        QCOMPARE(chips.backgroundId(), a);
-        QVERIFY(chips.swap());
-        QCOMPARE(doc.currentColor(), a);
-        QCOMPARE(chips.backgroundId(), b);
-        QVERIFY(chips.swap());
+        QSignalSpy asked(&chips, &ColourChips::clicked);
+        QTest::mouseClick(&chips, Qt::LeftButton, {}, QPoint(chips.width() - 5, chips.height() - 6));
         QCOMPARE(doc.currentColor(), b);
+        QCOMPARE(doc.secondaryColor(), a);
+        QCOMPARE(asked.count(), 0);
+        QTest::mouseClick(&chips, Qt::LeftButton, {}, QPoint(8, 8));
+        QCOMPARE(asked.count(), 1); // The front one opens the colour panel
+        QCOMPARE(doc.currentColor(), b);
+        doc.swapColors();
+        QCOMPARE(doc.currentColor(), a);
     }
 
-    void zoomComboDoesNotInsertTypedValues()
+    void zoomIsTypedInTheStatusPill()
     {
         Document doc;
         CanvasView canvas(&doc);
-        CanvasBar bar(&doc, &canvas);
-        auto *combo = bar.findChild<QComboBox *>();
-        QVERIFY(combo);
-        const int count = combo->count();
-        combo->show();
-        combo->setFocus();
-        combo->lineEdit()->selectAll();
-        QTest::keyClicks(combo->lineEdit(), "137");
-        QTest::keyClick(combo->lineEdit(), Qt::Key_Return);
-        QCOMPARE(combo->count(), count);
+        canvas.resize(800, 600);
+        StatusPill pill(&doc, &canvas);
+        pill.show();
+        QWidget *zoom = pill.findChild<QLabel *>(QStringLiteral("zoomLabel"));
+        QVERIFY(zoom);
+        QTest::mouseClick(zoom, Qt::LeftButton);
+        auto *field = pill.findChild<QLineEdit *>();
+        QVERIFY(field);
+        field->setText(QStringLiteral("137 %"));
+        QTest::keyClick(field, Qt::Key_Return);
         QVERIFY(qAbs(canvas.zoom() - 1.37) < 1e-6);
+        QCOMPARE(pill.zoomText(), QStringLiteral("137%"));
     }
 
     void failedSaveAsKeepsPreviousPath()

@@ -1,288 +1,453 @@
 #include "panels/colour/ColourWheelPanel.h"
 
+#include "app/Preferences.h"
 #include "app/Theme.h"
+#include "app/shell/RailWidgets.h"
 #include "core/Document.h"
 #include "panels/colour/ColourOps.h"
+#include "panels/colour/ColourSliders.h"
+#include "tools/ToolManager.h"
 #include "widgets/OptionsForm.h"
+#include "widgets/kit/Kit.h"
 
-#include <QCheckBox>
-#include <QComboBox>
-#include <QFormLayout>
+#include <QAction>
 #include <QHBoxLayout>
+#include <QHelpEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
 #include <QPainter>
-#include <QPixmap>
-#include <QPushButton>
-#include <QScrollArea>
-#include <QToolButton>
+#include <QToolTip>
 #include <QVBoxLayout>
 
-#include <cmath>
+#include <algorithm>
 
 namespace wp {
 
 namespace {
 
-    QPixmap colorChipPixmap(const QColor &c, int size)
+    QString text(const QColor &c)
     {
-        QPixmap pm(size, size);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(QPen(Theme::colors().border, 1));
-        p.setBrush(c);
-        p.drawRoundedRect(QRectF(0.5, 0.5, size - 1, size - 1), 3, 3);
-        return pm;
+        return c.name(c.alpha() < 255 ? QColor::HexArgb : QColor::HexRgb).toUpper();
     }
 
+    QVariant option(const char *name, const QVariant &def)
+    {
+        return Preferences::instance()->value(QStringLiteral("colour/panel/") + QLatin1String(name), def);
+    }
+    void setOption(const char *name, const QVariant &value)
+    {
+        Preferences::instance()->setValue(QStringLiteral("colour/panel/") + QLatin1String(name), value);
+    }
+
+    // The wheel, as large as fits, with the buttons in the corners it leaves free.
+    class WheelStage : public QWidget {
+    public:
+        using QWidget::QWidget;
+        QWidget *wheel = nullptr;
+        QWidget *corners[4] {}; // Clockwise from the top left
+
+    protected:
+        void resizeEvent(QResizeEvent *) override
+        {
+            const int side = std::min(width(), height());
+            wheel->setGeometry((width() - side) / 2, 0, side, side);
+            for (int i = 0; i < 4; ++i) {
+                if (!corners[i])
+                    continue;
+                corners[i]->resize(corners[i]->sizeHint());
+                const bool right = i == 1 || i == 2, below = i >= 2;
+                corners[i]->move(right ? width() - corners[i]->width() : 0,
+                    below ? side - corners[i]->height() : 0);
+                corners[i]->raise();
+            }
+        }
+    };
+
 } // namespace
+
+// The colours used last, next to the number. A click takes one.
+class RecentRow : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit RecentRow(QWidget *parent)
+        : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("recentColours"));
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setCursor(Qt::PointingHandCursor);
+        setMouseTracking(true);
+        connect(Preferences::instance(), &Preferences::changed, this, [this](const QString &key) {
+            if (key == QLatin1String("colour/history"))
+                load();
+        });
+        load();
+    }
+    QSize sizeHint() const override { return QSize(kit::px(120), kit::px(24)); }
+    QSize minimumSizeHint() const override { return QSize(kit::px(40), kit::px(24)); }
+    const QVector<QColor> &colours() const { return m_colours; }
+
+signals:
+    void picked(const QColor &colour);
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(Theme::colors().border, 1));
+        for (int i = 0; i < shown(); ++i) {
+            p.setBrush(m_colours[i]);
+            const double grow = i == m_hover ? 1 : 0;
+            p.drawEllipse(cell(i).center(), size() / 2 - 1 + grow, size() / 2 - 1 + grow);
+        }
+    }
+    void mouseMoveEvent(QMouseEvent *event) override { setHover(at(event->position())); }
+    void leaveEvent(QEvent *) override { setHover(-1); }
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (const int i = at(event->position()); i >= 0 && event->button() == Qt::LeftButton)
+            emit picked(QColor(m_colours[i]));
+    }
+    bool event(QEvent *event) override
+    {
+        if (event->type() == QEvent::ToolTip) {
+            auto *help = static_cast<QHelpEvent *>(event);
+            const int i = at(help->pos());
+            QToolTip::showText(help->globalPos(), i < 0 ? tr("Colours used last") : text(m_colours[i]), this);
+            return true;
+        }
+        return QWidget::event(event);
+    }
+
+private:
+    double size() const { return kit::px(18); }
+    int shown() const { return std::min(int(m_colours.size()), int(width() / (size() + kit::px(3)))); }
+    QRectF cell(int i) const
+    {
+        // Against the right edge, like the buttons above.
+        const double pitch = size() + kit::px(3);
+        return QRectF(width() - pitch * (shown() - i), (height() - size()) / 2, size(), size());
+    }
+    int at(const QPointF &pos) const
+    {
+        for (int i = 0; i < shown(); ++i)
+            if (cell(i).contains(pos))
+                return i;
+        return -1;
+    }
+    void setHover(int i)
+    {
+        if (i == m_hover)
+            return;
+        m_hover = i;
+        update();
+    }
+    void load()
+    {
+        m_colours.clear();
+        for (const QString &s :
+            Preferences::instance()->value(QStringLiteral("colour/history")).toStringList())
+            if (const QColor c = QColor::fromString(s); c.isValid() && m_colours.size() < 16)
+                m_colours << c;
+        update();
+    }
+
+    QVector<QColor> m_colours;
+    int m_hover = -1;
+};
 
 ColourWheelPanel::ColourWheelPanel(const AppContext &ctx, QWidget *parent)
     : QWidget(parent)
     , m_ctx(ctx)
 {
-    auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
+    auto *v = new QVBoxLayout(this);
+    v->setContentsMargins(8, 4, 8, 6);
+    v->setSpacing(kit::px(4));
 
-    auto *scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    outer->addWidget(scroll);
-
-    auto *content = new QWidget;
-    auto *v = new QVBoxLayout(content);
-    v->setContentsMargins(10, 8, 10, 10);
-    v->setSpacing(8);
-    scroll->setWidget(content);
-
-    // --- Model (HSV / HLS) and inner shape (Square / Triangle) toggles ---
-    auto *topRow = new QHBoxLayout;
-    topRow->setSpacing(4);
-
-    auto makeToggle = [](const QString &text, const QString &tip) {
-        auto *b = new QToolButton;
-        b->setText(text);
-        b->setToolTip(tip);
-        b->setCheckable(true);
-        b->setAutoRaise(true);
+    auto *stage = new WheelStage(this);
+    m_stage = stage;
+    m_wheel = new ColourWheel(stage);
+    stage->wheel = m_wheel;
+    stage->setMinimumSize(kit::px(150), kit::px(150));
+    stage->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    auto corner = [&](int place, const char *iconName, const QString &tip) {
+        auto *b = new kit::IconButton(QString::fromLatin1(iconName), tip, stage);
+        b->setExtent(26);
+        stage->corners[place] = b;
         return b;
     };
+    m_optionsBtn = corner(0, "actions/settings", tr("Wheel, harmonies and masks"));
+    m_optionsBtn->setObjectName(QStringLiteral("colourOptions"));
+    m_slidersBtn = corner(1, "shell/options", tr("Sliders"));
+    m_slidersBtn->setObjectName(QStringLiteral("colourSliders"));
+    m_slidersBtn->setCheckable(true);
+    auto *dropper = corner(2, "tools/dropper", tr("Pick a colour from the canvas"));
+    dropper->setObjectName(QStringLiteral("colourDropper"));
+    if (m_ctx.doc)
+        stage->corners[3] = new ColourChips(m_ctx.doc, stage);
+    v->addWidget(stage, 1);
 
-    m_hsvBtn = makeToggle(tr("HSV"), tr("Hue / Saturation / Value model"));
-    m_hlsBtn = makeToggle(tr("HLS"), tr("Hue / Lightness / Saturation model"));
-    m_hsvBtn->setChecked(true);
-    m_squareBtn = makeToggle(tr("Square"), tr("Inscribed saturation/value square"));
-    m_triBtn = makeToggle(tr("Triangle"), tr("Inscribed equilateral triangle"));
-    m_squareBtn->setChecked(true);
+    // --- The number, a new swatch and what was used last ---
+    auto *row = new QHBoxLayout;
+    row->setSpacing(kit::px(4));
+    m_hex = new QLineEdit(this);
+    m_hex->setObjectName(QStringLiteral("colourHex"));
+    m_hex->setFixedWidth(kit::px(78));
+    m_hex->setMaxLength(9);
+    m_hex->setToolTip(tr("The colour as #RRGGBB. A name such as \"orange\" works too."));
+    row->addWidget(m_hex);
+    auto *add = new kit::IconButton(QStringLiteral("actions/swatch-add"),
+        tr("Keep this colour in the palette"), this);
+    add->setObjectName(QStringLiteral("colourKeep"));
+    add->setExtent(24);
+    row->addWidget(add);
+    m_recent = new RecentRow(this);
+    row->addWidget(m_recent, 1);
+    v->addLayout(row);
 
-    topRow->addWidget(m_hsvBtn);
-    topRow->addWidget(m_hlsBtn);
-    topRow->addStretch(1);
-    topRow->addWidget(m_squareBtn);
-    topRow->addWidget(m_triBtn);
-    v->addLayout(topRow);
-
-    // --- Colour Wheel ---
-    m_wheel = new ColourWheel(content);
-    m_wheel->setMinimumHeight(200);
-    v->addWidget(m_wheel, 1);
-
-    // --- Readout row ---
-    auto *infoRow = new QHBoxLayout;
-    infoRow->setSpacing(6);
-    m_swatchChip = new QLabel;
-    m_swatchChip->setFixedSize(22, 22);
-    m_readout = new QLabel;
-    auto *addSwatchBtn = new QPushButton(tr("+ Swatch"));
-    addSwatchBtn->setToolTip(tr("Add wheel colour as a new swatch in the active palette"));
-    infoRow->addWidget(m_swatchChip);
-    infoRow->addWidget(m_readout, 1);
-    infoRow->addWidget(addSwatchBtn);
-    v->addLayout(infoRow);
-
-    m_note = new QLabel;
-    m_note->setWordWrap(true);
-    m_note->setVisible(false);
-    v->addWidget(m_note);
-
-    // --- Colour Harmony (G167) ---
-    auto *form = new QFormLayout;
-    form->setContentsMargins(0, 4, 0, 0);
-    form->setSpacing(6);
-
-    m_harmonyCombo = new QComboBox;
-    for (int i = 0; i <= int(ColourWheel::Harmony::Monochromatic); ++i) {
-        const auto h = static_cast<ColourWheel::Harmony>(i);
-        m_harmonyCombo->addItem(ColourWheel::harmonyName(h), i);
-    }
-    form->addRow(tr("Harmony"), m_harmonyCombo);
-
-    m_harmonyStrip = new QWidget;
+    m_harmonyStrip = new QWidget(this);
     m_harmonyLayout = new QHBoxLayout(m_harmonyStrip);
     m_harmonyLayout->setContentsMargins(0, 0, 0, 0);
-    m_harmonyLayout->setSpacing(4);
+    m_harmonyLayout->setSpacing(kit::px(3));
+    v->addWidget(m_harmonyStrip);
 
-    auto *harmRow = new QHBoxLayout;
-    harmRow->setContentsMargins(0, 0, 0, 0);
-    harmRow->setSpacing(4);
-    harmRow->addWidget(m_harmonyStrip, 1);
-    m_addHarmonyBtn = new QPushButton(tr("Add Set"));
-    m_addHarmonyBtn->setToolTip(tr("Add all harmony colours to the active palette"));
-    harmRow->addWidget(m_addHarmonyBtn);
-    auto *harmHost = new QWidget;
-    harmHost->setLayout(harmRow);
-    form->addRow(tr("Swatches"), harmHost);
+    m_sliders = new ColourSliders(this);
+    v->addWidget(m_sliders);
 
-    // --- Gamut Mask (G167) ---
-    m_gamutCombo = new QComboBox;
-    for (int i = 0; i <= int(ColourWheel::GamutMask::Triad); ++i) {
-        const auto gm = static_cast<ColourWheel::GamutMask>(i);
-        m_gamutCombo->addItem(ColourWheel::gamutMaskName(gm), i);
-    }
-    form->addRow(tr("Gamut Mask"), m_gamutCombo);
+    m_note = new QLabel(this);
+    m_note->setProperty("dim", true);
+    m_note->setWordWrap(true);
+    m_note->hide();
+    v->addWidget(m_note);
+    v->addStretch(0);
 
-    m_gamutRot = new SliderSpin(0.0, 360.0, 0.0, 0);
-    m_gamutRot->setSuffix(QStringLiteral("\u00b0"));
-    m_gamutRot->setEnabled(false);
-    form->addRow(tr("Mask Angle"), m_gamutRot);
-
-    m_gamutConstrain = new QCheckBox(tr("Constrain picks inside gamut"));
-    m_gamutConstrain->setEnabled(false);
-    form->addRow(QString(), m_gamutConstrain);
-
-    v->addLayout(form);
-
-    // --- Connections ---
-    connect(m_hsvBtn, &QToolButton::clicked, this, [this]() {
-        m_hsvBtn->setChecked(true);
-        m_hlsBtn->setChecked(false);
-        m_wheel->setModel(ColourWheel::Model::HSV);
-        updateReadout();
-        rebuildHarmonyStrip();
+    connect(m_optionsBtn, &QToolButton::clicked, this, [this]() {
+        if (m_card && m_card->isVisible())
+            m_card->dismiss();
+        else
+            openOptions();
     });
-    connect(m_hlsBtn, &QToolButton::clicked, this, [this]() {
-        m_hsvBtn->setChecked(false);
-        m_hlsBtn->setChecked(true);
-        m_wheel->setModel(ColourWheel::Model::HLS);
-        updateReadout();
-        rebuildHarmonyStrip();
+    connect(m_slidersBtn, &QToolButton::toggled, this, [this](bool on) {
+        setOption("sliders", on);
+        setSlidersVisible(on);
     });
-    connect(m_squareBtn, &QToolButton::clicked, this, [this]() {
-        m_squareBtn->setChecked(true);
-        m_triBtn->setChecked(false);
-        m_wheel->setInnerShape(ColourWheel::InnerShape::Square);
+    connect(dropper, &QToolButton::clicked, this, [this]() {
+        if (m_ctx.tools)
+            m_ctx.tools->setCurrentTool(QStringLiteral("dropper"));
     });
-    connect(m_triBtn, &QToolButton::clicked, this, [this]() {
-        m_squareBtn->setChecked(false);
-        m_triBtn->setChecked(true);
-        m_wheel->setInnerShape(ColourWheel::InnerShape::Triangle);
-    });
-
-    connect(m_wheel, &ColourWheel::colorChanged, this, [this](const QColor &c) {
-        if (m_updating)
-            return;
-        updateReadout();
-        rebuildHarmonyStrip();
-        applyColor(c, false);
-    });
-    connect(m_wheel, &ColourWheel::released, this, [this]() {
-        ++m_editSerial;
-    });
-
-    connect(addSwatchBtn, &QPushButton::clicked, this, [this]() {
+    connect(add, &QToolButton::clicked, this, [this]() {
         if (!m_ctx.doc || m_ctx.doc->scene().palettes.isEmpty())
             return;
-        const Uid palUid = m_ctx.doc->scene().palettes.palettes.first().uid;
-        const ColorId id = colourops::addSwatch(m_ctx.doc, palUid, {}, m_wheel->color());
+        const ColorId id = colourops::addSwatch(m_ctx.doc,
+            m_ctx.doc->scene().palettes.palettes.first().uid, {}, m_wheel->color());
         if (id)
             m_ctx.doc->setCurrentColor(id);
     });
-
-    connect(m_harmonyCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
-        m_wheel->setHarmony(static_cast<ColourWheel::Harmony>(idx));
-        rebuildHarmonyStrip();
+    connect(m_hex, &QLineEdit::editingFinished, this, [this]() {
+        QString t = m_hex->text().trimmed();
+        static const QString digits = QStringLiteral("0123456789abcdefABCDEF");
+        if ((t.size() == 6 || t.size() == 3 || t.size() == 8)
+            && std::all_of(t.begin(), t.end(), [](QChar ch) { return digits.contains(ch); }))
+            t.prepend(QLatin1Char('#'));
+        const QColor c = QColor::fromString(t);
+        if (c.isValid() && c.rgba() != m_wheel->color().rgba())
+            pick(c, true);
+        m_hex->setText(text(m_wheel->color()));
     });
-    connect(m_addHarmonyBtn, &QPushButton::clicked, this, [this]() { addHarmonySwatches(); });
 
-    connect(m_gamutCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
-        const auto mask = static_cast<ColourWheel::GamutMask>(idx);
-        m_wheel->setGamutMask(mask);
-        const bool active = (mask != ColourWheel::GamutMask::None);
-        m_gamutRot->setEnabled(active);
-        m_gamutConstrain->setEnabled(active);
+    connect(m_wheel, &ColourWheel::colorChanged, this, [this](const QColor &c) {
+        if (!m_updating)
+            pick(c, false);
     });
-    connect(m_gamutRot, &SliderSpin::valueChanged, this,
-        [this](double deg) { m_wheel->setGamutRotation(deg); });
-    connect(m_gamutConstrain, &QCheckBox::toggled, this,
-        [this](bool on) { m_wheel->setConstrainToGamut(on); });
+    connect(m_wheel, &ColourWheel::released, this, [this]() { ++m_editSerial; });
+    connect(m_sliders, &ColourSliders::colourChanged, this, [this](const QColor &c) { pick(c, false); });
+    connect(m_sliders, &ColourSliders::released, this, [this]() { ++m_editSerial; });
+    connect(m_sliders, &ColourSliders::modelChanged, this, [](int m) { setOption("sliderModel", m); });
+    connect(m_recent, &RecentRow::picked, this, [this](const QColor &c) { pick(c, true); });
 
     if (m_ctx.doc) {
-        connect(m_ctx.doc, &Document::currentColorChanged, this,
-            [this](ColorId) { syncFromDocument(); });
+        connect(m_ctx.doc, &Document::currentColorChanged, this, [this](ColorId) { syncFromDocument(); });
         connect(m_ctx.doc, &Document::paletteChanged, this, &ColourWheelPanel::syncFromDocument);
         connect(m_ctx.doc, &Document::documentReset, this, &ColourWheelPanel::syncFromDocument);
     }
 
-    connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this,
-        &ColourWheelPanel::applyThemeStyling);
+    // Dragging over the wheel must not fill the row with every colour on the way.
+    m_settled.setSingleShot(true);
+    m_settled.setInterval(700);
+    connect(&m_settled, &QTimer::timeout, this, [this]() { colourops::rememberColour(m_wheel->color()); });
 
-    applyThemeStyling();
+    loadOptions();
     syncFromDocument();
     rebuildHarmonyStrip();
 }
 
-void ColourWheelPanel::applyThemeStyling()
+ColourWheelPanel::~ColourWheelPanel()
 {
-    const ThemeColors &c = Theme::colors();
-    m_note->setStyleSheet(QStringLiteral("color:%1;font-size:11px;").arg(c.textDim.name()));
-    updateReadout();
-    rebuildHarmonyStrip();
+    delete m_card; // It belongs to the window but calls back into this panel
+}
+
+void ColourWheelPanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    // Never higher than wide: the rest would be empty.
+    const QMargins m = layout()->contentsMargins();
+    m_stage->setMaximumHeight(std::max(m_stage->minimumHeight(), width() - m.left() - m.right()));
+}
+
+void ColourWheelPanel::loadOptions()
+{
+    m_editsPalette = option("editPalette", false).toBool();
+    m_wheel->setModel(ColourWheel::Model(std::clamp(option("model", 0).toInt(), 0, 1)));
+    m_wheel->setInnerShape(ColourWheel::InnerShape(std::clamp(option("shape", 0).toInt(), 0, 1)));
+    m_wheel->setHarmony(ColourWheel::Harmony(
+        std::clamp(option("harmony", 0).toInt(), 0, int(ColourWheel::Harmony::Monochromatic))));
+    m_wheel->setGamutMask(ColourWheel::GamutMask(
+        std::clamp(option("gamut", 0).toInt(), 0, int(ColourWheel::GamutMask::Triad))));
+    m_wheel->setGamutRotation(option("gamutAngle", 0).toDouble());
+    m_wheel->setConstrainToGamut(option("gamutKeep", false).toBool());
+    m_sliders->setModel(ColourSliders::Model(std::clamp(option("sliderModel", 1).toInt(), 0, 5)));
+    const bool sliders = option("sliders", false).toBool();
+    m_slidersBtn->setChecked(sliders);
+    setSlidersVisible(sliders);
+}
+
+void ColourWheelPanel::setSlidersVisible(bool on)
+{
+    m_sliders->setVisible(on);
+}
+
+void ColourWheelPanel::openOptions()
+{
+    if (m_card && m_card->parentWidget() != window())
+        delete m_card; // The panel moved to another window
+    if (!m_card)
+        m_card = new kit::Card(this);
+    auto *f = new OptionsForm;
+    f->setFixedWidth(kit::px(250));
+    f->addButtonRow(tr("Wheel"), { tr("Value"), tr("Lightness") }, int(m_wheel->model()), [this](int i) {
+        setOption("model", i);
+        const QColor c = m_wheel->color();
+        m_wheel->setModel(ColourWheel::Model(i));
+        m_wheel->setColor(c);
+        rebuildHarmonyStrip();
+    });
+    f->addButtonRow(tr("Shape"), { tr("Square"), tr("Triangle") }, int(m_wheel->innerShape()),
+        [this](int i) {
+            setOption("shape", i);
+            m_wheel->setInnerShape(ColourWheel::InnerShape(i));
+        });
+    QStringList names;
+    for (int i = 0; i <= int(ColourWheel::Harmony::Monochromatic); ++i)
+        names << ColourWheel::harmonyName(ColourWheel::Harmony(i));
+    f->addCombo(tr("Harmony"), names, int(m_wheel->harmony()), [this](int i) {
+        setOption("harmony", i);
+        m_wheel->setHarmony(ColourWheel::Harmony(i));
+        rebuildHarmonyStrip();
+    });
+    names.clear();
+    for (int i = 0; i <= int(ColourWheel::GamutMask::Triad); ++i)
+        names << ColourWheel::gamutMaskName(ColourWheel::GamutMask(i));
+    f->addCombo(tr("Mask"), names, int(m_wheel->gamutMask()), [this](int i) {
+        setOption("gamut", i);
+        m_wheel->setGamutMask(ColourWheel::GamutMask(i));
+    });
+    f->addSlider(tr("Mask angle"), 0, 360, m_wheel->gamutRotation(), 0,
+        [this](double a) {
+            setOption("gamutAngle", a);
+            m_wheel->setGamutRotation(a);
+        },
+        QStringLiteral("\u00b0"));
+    f->addCheck(tr("Stay inside the mask"), m_wheel->constrainToGamut(), [this](bool on) {
+        setOption("gamutKeep", on);
+        m_wheel->setConstrainToGamut(on);
+    });
+    f->addCheck(tr("Change the palette colour"), m_editsPalette, [this](bool on) { setEditsPalette(on); },
+        tr("Off: the wheel only chooses what you draw with next.\n"
+           "On: it changes the chosen palette colour, and all art drawn with it."));
+    m_card->setContent(f);
+    m_card->openAt(m_optionsBtn, Qt::LeftEdge);
+}
+
+void ColourWheelPanel::setEditsPalette(bool on)
+{
+    if (on == m_editsPalette)
+        return;
+    m_editsPalette = on;
+    setOption("editPalette", on);
+    updateNote();
+}
+
+void ColourWheelPanel::updateNote()
+{
+    QString note;
+    if (m_editsPalette && m_ctx.doc) {
+        const Swatch *sw = m_ctx.doc->scene().palettes.resolve(m_ctx.doc->currentColor());
+        if (!sw || isFreeColor(m_ctx.doc->currentColor()))
+            note = tr("Choose a palette colour to change it here.");
+        else if (sw->isProtected)
+            note = tr("\"%1\" is protected and stays as it is.").arg(sw->name);
+        else if (sw->type != Swatch::Type::Solid)
+            note = tr("\"%1\" is a gradient. Change it in Palettes.").arg(sw->name);
+        else
+            note = tr("Changes \"%1\" everywhere it is used.").arg(sw->name);
+    }
+    m_note->setText(note);
+    m_note->setVisible(!note.isEmpty());
+}
+
+void ColourWheelPanel::showColour(const QColor &color)
+{
+    m_updating = true;
+    if (m_wheel->color().rgba() != color.rgba())
+        m_wheel->setColor(color);
+    m_sliders->setColour(color);
+    if (!m_hex->hasFocus())
+        m_hex->setText(text(color));
+    m_updating = false;
 }
 
 void ColourWheelPanel::syncFromDocument()
 {
     if (m_updating || !m_ctx.doc)
         return;
-    m_updating = true;
-    const PaletteList &pl = m_ctx.doc->scene().palettes;
-    const Swatch *sw = pl.resolve(m_ctx.doc->currentColor());
-    if (sw) {
-        m_wheel->setColor(sw->representativeColor());
-        if (sw->isProtected) {
-            m_note->setText(tr("Active swatch is protected. Use + Swatch to save a new colour."));
-            m_note->setVisible(true);
-        } else if (sw->type != Swatch::Type::Solid) {
-            m_note->setText(tr("Active swatch is a gradient. Use + Swatch or edit stops in Colour."));
-            m_note->setVisible(true);
-        } else {
-            m_note->setVisible(false);
-        }
-    } else {
-        m_note->setText(tr("No active swatch selected."));
-        m_note->setVisible(true);
+    if (const Swatch *sw = m_ctx.doc->scene().palettes.resolve(m_ctx.doc->currentColor())) {
+        showColour(sw->representativeColor());
+        rebuildHarmonyStrip();
+        m_settled.start();
     }
-    updateReadout();
+    updateNote();
+}
+
+void ColourWheelPanel::pick(const QColor &color, bool finished)
+{
+    showColour(color);
     rebuildHarmonyStrip();
-    m_updating = false;
+    applyColor(color, finished);
+    m_settled.start();
 }
 
 void ColourWheelPanel::applyColor(const QColor &color, bool finished)
 {
     if (!m_ctx.doc || !color.isValid())
         return;
+    if (!m_editsPalette) {
+        m_updating = true; // What comes back is the same colour in 8 bits
+        m_ctx.doc->setCurrentColor(freeColor(color));
+        m_updating = false;
+        return;
+    }
     PaletteList &pl = m_ctx.doc->scene().palettes;
     const ColorId id = m_ctx.doc->currentColor();
     Palette *pal = pl.paletteOf(id);
     const Swatch *sw = pal ? pal->find(id) : nullptr;
     if (!pal || !sw || sw->isProtected || sw->type != Swatch::Type::Solid)
         return;
-
     Swatch edited = *sw;
     edited.color = color;
-    const QString key = finished
-        ? QString()
-        : QStringLiteral("wheel.%1.%2").arg(id).arg(m_editSerial);
+    const QString key
+        = finished ? QString() : QStringLiteral("wheel.%1.%2").arg(id).arg(m_editSerial);
     m_updating = true;
     colourops::setSwatchLook(m_ctx.doc, pal->uid, edited, key);
     m_updating = false;
@@ -308,50 +473,56 @@ int ColourWheelPanel::addHarmonySwatches()
     return added;
 }
 
-void ColourWheelPanel::updateReadout()
-{
-    const QColor c = m_wheel->color();
-    m_swatchChip->setPixmap(colorChipPixmap(c, 22));
-    const int h = int(std::lround(m_wheel->hue())) % 360;
-    const int s = int(std::lround(m_wheel->saturation() * 100.0));
-    const int vl = int(std::lround(m_wheel->valueOrLightness() * 100.0));
-    const QString modelTag = m_wheel->model() == ColourWheel::Model::HLS
-        ? tr("H %1\u00b0 L %2% S %3%").arg(h).arg(vl).arg(s)
-        : tr("H %1\u00b0 S %2% V %3%").arg(h).arg(s).arg(vl);
-    m_readout->setText(QStringLiteral("%1  %2").arg(c.name().toUpper(), modelTag));
-}
-
 void ColourWheelPanel::rebuildHarmonyStrip()
 {
-    while (QLayoutItem *it = m_harmonyLayout->takeAt(0)) {
+    const QVector<QColor> colors = m_wheel->harmony() == ColourWheel::Harmony::None
+        ? QVector<QColor>()
+        : m_wheel->currentHarmonyColors();
+    m_harmonyStrip->setVisible(!colors.isEmpty());
+    // Runs on every step of a drag, so the buttons are kept and only repainted.
+    while (m_harmonyLayout->count() > (colors.isEmpty() ? 0 : colors.size() + 1)) {
+        QLayoutItem *it = m_harmonyLayout->takeAt(0);
         delete it->widget();
         delete it;
     }
-    const QVector<QColor> colors = m_wheel->currentHarmonyColors();
-    m_addHarmonyBtn->setEnabled(colors.size() > 1);
-    for (const QColor &hc : colors) {
-        auto *btn = new QToolButton(m_harmonyStrip);
-        btn->setAutoRaise(true);
-        btn->setFixedSize(24, 24);
-        btn->setIconSize(QSize(18, 18));
-        btn->setIcon(QIcon(colorChipPixmap(hc, 18)));
-        btn->setToolTip(tr("Pick %1").arg(hc.name().toUpper()));
-        connect(btn, &QToolButton::clicked, this, [this, hc]() {
-            m_wheel->setColor(hc);
-            updateReadout();
-            rebuildHarmonyStrip();
-            ++m_editSerial;
-            applyColor(hc, true);
-        });
-        m_harmonyLayout->addWidget(btn);
+    if (colors.isEmpty())
+        return;
+    if (m_harmonyLayout->count() == 0) {
+        auto *add = new kit::IconButton(QStringLiteral("actions/swatch-add"),
+            tr("Keep all of these in the palette"), m_harmonyStrip);
+        add->setExtent(24);
+        connect(add, &QToolButton::clicked, this, &ColourWheelPanel::addHarmonySwatches);
+        m_harmonyLayout->addWidget(add);
     }
-    m_harmonyLayout->addStretch(1);
+    while (m_harmonyLayout->count() < colors.size() + 1) {
+        auto *b = new QToolButton(m_harmonyStrip);
+        b->setObjectName(QStringLiteral("harmonyColour"));
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        b->setFixedHeight(kit::px(22));
+        connect(b, &QToolButton::clicked, this, [this, b]() {
+            pick(b->property("colour").value<QColor>(), true);
+            ++m_editSerial;
+        });
+        m_harmonyLayout->insertWidget(m_harmonyLayout->count() - 1, b, 1);
+    }
+    for (int i = 0; i < colors.size(); ++i) {
+        QWidget *b = m_harmonyLayout->itemAt(i)->widget();
+        if (b->property("colour").value<QColor>() == colors[i])
+            continue;
+        b->setProperty("colour", colors[i]);
+        b->setToolTip(text(colors[i]));
+        b->setStyleSheet(QStringLiteral("background:%1;border:none;border-radius:%2px;")
+                             .arg(colors[i].name())
+                             .arg(kit::px(6)));
+    }
 }
 
-WP_REGISTER_PANEL({ "colourwheel", QT_TRANSLATE_NOOP("wp::Panels", "Colour Wheel"),
+WP_REGISTER_PANEL({ "colourwheel", QT_TRANSLATE_NOOP("wp::Panels", "Colour"),
     Qt::RightDockWidgetArea, false, 32, "right-bottom",
     [](const AppContext &ctx, QWidget *parent) -> QWidget * {
         return new ColourWheelPanel(ctx, parent);
     } })
 
 } // namespace wp
+
+#include "ColourWheelPanel.moc"

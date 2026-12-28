@@ -14,24 +14,21 @@
 
 class QLabel;
 class QMenu;
-class QToolBar;
-class QDockWidget;
 
 namespace wp {
 
-class CanvasBar;
+class CanvasFrame;
 class CanvasInteraction;
 class CanvasView;
-class ColourChips;
 class CommandPalette;
 class Document;
 class PageManager;
 class PlaybackController;
 struct ScenePreset;
 class ToolManager;
-class ToolOptionsBar;
-class ToolSliders;
-class PanelStrip;
+class PanelHost;
+class QuickBar;
+class ToolStrip;
 class TopBar;
 
 class MainWindow : public QMainWindow {
@@ -47,7 +44,10 @@ public:
     PlaybackController *playback() const { return m_playback; }
     PageManager *pages() const { return m_pages; }
     TopBar *topBar() const { return m_topBar; }
-    ToolOptionsBar *optionsBar() const { return m_optionsBar; }
+    QuickBar *quickBar() const { return m_quickBar; }
+    ToolStrip *toolStrip() const { return m_strip; }
+    CanvasFrame *canvasFrame() const { return m_frame; }
+    PanelHost *panels() const { return m_panels; }
     CanvasInteraction *interaction() const { return m_interaction; }
     AppContext context() const;
 
@@ -68,9 +68,9 @@ public:
     void switchPage(const QString &id);
     void savePageLayout();
     void resetPage();
-    void rebuildToolbar();
-    QDockWidget *panelDock(const QString &id) const { return m_docks.value(id); }
     void showPanel(const QString &id);
+    // Everything but the canvas: menus, bars and panels.
+    void setChromeVisible(bool visible);
 
     // Shell
     void showCommandPalette();
@@ -89,9 +89,9 @@ protected:
 private:
     void setupCanvas();
     void setupTopBar();
-    void setupDocks();
+    void setupPanels();
     void setupMenus();
-    void setupStatusBar();
+    void setupMessages();
     void updateTitle();
     void updateCutChip();
     void updateRecentMenu();
@@ -114,26 +114,19 @@ private:
 
     Document *m_doc;
     CanvasView *m_canvas = nullptr;
-    CanvasBar *m_canvasBar = nullptr;
-    ToolOptionsBar *m_optionsBar = nullptr;
+    CanvasFrame *m_frame = nullptr;
+    QuickBar *m_quickBar = nullptr;
+    ToolStrip *m_strip = nullptr;
+    PanelHost *m_panels = nullptr;
     TopBar *m_topBar = nullptr;
     PageManager *m_pages = nullptr;
     CanvasInteraction *m_interaction = nullptr;
     CommandPalette *m_palette = nullptr;
-    ColourChips *m_chips = nullptr;
     ToolManager *m_tools = nullptr;
     PlaybackController *m_playback = nullptr;
-    QToolBar *m_toolBar = nullptr;
-    ToolSliders *m_toolSliders = nullptr;
-    PanelStrip *m_rightStrip = nullptr;
-    PanelStrip *m_leftStrip = nullptr;
-    QHash<QString, QDockWidget *> m_docks;
     QHash<QString, QMenu *> m_menus;
     QMenu *m_recentMenu = nullptr;
-    QLabel *m_posLabel = nullptr;
-    QLabel *m_frameLabel = nullptr;
     QTimer m_autosaveTimer;
-    QByteArray m_defaultState;
 };
 
 } // namespace wp

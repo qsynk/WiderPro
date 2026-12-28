@@ -241,6 +241,7 @@ private slots:
         QVERIFY(!error.isEmpty());
 
         // Current preset per tool, with a fallback.
+        lib->setCurrentPresetId(QStringLiteral("brush"), QString());
         QCOMPARE(lib->currentPresetId(QStringLiteral("brush"), QString::fromLatin1(brushgroup::Pen)),
             lib->presets(QString::fromLatin1(brushgroup::Pen)).first()->id);
         lib->setCurrentPresetId(QStringLiteral("brush"), gpen);

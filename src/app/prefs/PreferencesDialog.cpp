@@ -195,7 +195,8 @@ void PreferencesDialog::resetPage(Page page)
         p->setTheme(QStringLiteral("dark"));
         Theme::apply(QStringLiteral("dark"));
         p->setUiScale(1.0);
-        p->setFlatToolbar(false);
+        kit::setTouch(false);
+        kit::setAnimated(true);
         p->setAutosaveMinutes(5);
         p->setUndoLimit(500);
         p->setOverwriteCells(true);
@@ -243,8 +244,10 @@ QWidget *PreferencesDialog::buildGeneral()
             tr("Huge (200%)") },
         scaleIdx,
         [](int i) { Preferences::instance()->setUiScale(kScaleValues[std::clamp(i, 0, 4)]); });
-    f->addCheck(tr("Flat tools toolbar (every tool as its own button)"), p->flatToolbar(),
-        [](bool on) { Preferences::instance()->setFlatToolbar(on); });
+    f->addCheck(tr("Larger controls for pen and finger"), kit::touch(),
+        [](bool on) { kit::setTouch(on); });
+    f->addCheck(tr("Animate the interface"), kit::animated(),
+        [](bool on) { kit::setAnimated(on); });
 
     f->addSection(tr("Editing"));
     int autoIdx = 3;

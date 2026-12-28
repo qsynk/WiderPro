@@ -1,5 +1,6 @@
 #include "panels/colour/ColourOps.h"
 
+#include "app/Preferences.h"
 #include "io/ProjectIO.h"
 
 #include <QCoreApplication>
@@ -363,6 +364,22 @@ int recolourDrawings(Document *doc, ColorId from, ColorId to, bool currentLayerO
         doc->setDrawing(c.layer, c.drawing, tr("Recolour Drawings"));
     doc->endMacro();
     return int(changes.size());
+}
+
+void rememberColour(const QColor &color)
+{
+    if (!color.isValid())
+        return;
+    const QString key = QStringLiteral("colour/history");
+    QStringList list = Preferences::instance()->value(key).toStringList();
+    const QString name = color.name(QColor::HexArgb);
+    if (!list.isEmpty() && list.first() == name)
+        return;
+    list.removeAll(name);
+    list.prepend(name);
+    while (list.size() > 64)
+        list.removeLast();
+    Preferences::instance()->setValue(key, list);
 }
 
 } // namespace wp::colourops

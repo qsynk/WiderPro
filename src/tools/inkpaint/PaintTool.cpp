@@ -610,7 +610,7 @@ QWidget *PaintTool::createOptionsWidget(QWidget *parent)
         { tr("None"), tr("Small (3)"), tr("Medium (6)"), tr("Large (12)"), tr("Custom") },
         s.gapIndex, [f](int i) {
             settings().gapIndex = i;
-            if (auto *sl = f->findChild<SliderSpin *>(QString(), Qt::FindDirectChildrenOnly))
+            if (auto *sl = f->findChild<SliderSpin *>())
                 sl->setEnabled(i == 4);
         });
     SliderSpin *custom = f->addSlider(

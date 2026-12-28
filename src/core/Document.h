@@ -88,6 +88,10 @@ public:
     void setEditingEffectMask(int effectIndex);
     ColorId currentColor() const { return m_color; }
     void setCurrentColor(ColorId id);
+    // The second colour, kept ready behind the current one.
+    ColorId secondaryColor() const { return m_secondColor; }
+    void setSecondaryColor(ColorId id);
+    void swapColors();
     const ViewOptions &viewOptions() const { return m_view; }
     void setViewOptions(const ViewOptions &options);
     const OnionSkinSettings &onionSkin() const { return m_onion; }
@@ -253,6 +257,7 @@ signals:
     void cutInfoChanged();
     void colourModelChanged();
     void currentColorChanged(wp::ColorId color);
+    void secondaryColorChanged(wp::ColorId color);
     void viewOptionsChanged();
     void onionSkinChanged();
     void cellSelectionChanged();
@@ -289,6 +294,7 @@ private:
     int m_editEffectMask = -1;
     void syncEditMask(); // Leaves mask editing when the current layer has no mask
     ColorId m_color = 0;
+    ColorId m_secondColor = freeColor(Qt::white);
     ViewOptions m_view;
     OnionSkinSettings m_onion;
     CellSelection m_cells;

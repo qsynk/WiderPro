@@ -1,0 +1,94 @@
+#include "panels/timeline/CelThumbs.h"
+
+#include "core/Document.h"
+#include "render/Renderer.h"
+
+#include <QElapsedTimer>
+#include <QGuiApplication>
+
+#include <algorithm>
+
+namespace wp {
+
+namespace {
+    constexpr int kMostEntries = 6000;
+    constexpr int kSliceMs = 6;
+    constexpr int kIntervalMs = 12; // Leaves most of the time to drawing and playback
+}
+
+CelThumbs::CelThumbs(Document *doc, QObject *parent)
+    : QObject(parent)
+    , m_doc(doc)
+{
+    m_timer.setInterval(kIntervalMs);
+    connect(&m_timer, &QTimer::timeout, this, &CelThumbs::work);
+    if (!doc)
+        return;
+    connect(doc, &Document::drawingChanged, this, [this](Uid layer, const QString &name) {
+        const auto it = m_entries.find(Key { layer, name });
+        if (it != m_entries.end())
+            it->stale = true;
+    });
+    auto all = [this]() {
+        for (Entry &e : m_entries)
+            e.stale = true;
+    };
+    connect(doc, &Document::paletteChanged, this, all);
+    connect(doc, &Document::documentReset, this, [this]() {
+        m_entries.clear();
+        m_queue.clear();
+    });
+}
+
+QPixmap CelThumbs::get(const Layer *layer, const QString &drawing, const QSize &size)
+{
+    if (!layer || drawing.isEmpty() || size.isEmpty())
+        return {};
+    const Key key { layer->uid, drawing };
+    Entry &e = m_entries[key];
+    if (e.stale || e.size != size) {
+        e.size = size;
+        const int at = int(m_queue.indexOf(key));
+        if (at >= 0)
+            m_queue.removeAt(at);
+        m_queue.push_back(key);
+        if (!m_timer.isActive())
+            m_timer.start();
+    }
+    return e.pixmap;
+}
+
+void CelThumbs::work()
+{
+    if (!m_doc || m_queue.isEmpty()) {
+        m_timer.stop();
+        return;
+    }
+    QElapsedTimer clock;
+    clock.start();
+    while (!m_queue.isEmpty() && clock.elapsed() < kSliceMs) {
+        const Key key = m_queue.takeLast();
+        const auto it = m_entries.find(key);
+        const Layer *l = m_doc->scene().findLayer(key.layer);
+        const Drawing *d = l ? l->findDrawing(key.drawing) : nullptr;
+        if (it == m_entries.end())
+            continue;
+        if (!d) {
+            m_entries.erase(it);
+            continue;
+        }
+        const double dpr = std::max(1.0, qGuiApp->devicePixelRatio());
+        QImage img = Renderer::renderThumbnail(
+            *l, *d, m_doc->scene().palettes, it->size * dpr, QColor(250, 250, 249));
+        img.setDevicePixelRatio(dpr);
+        it->pixmap = QPixmap::fromImage(img);
+        it->stale = false;
+        ++m_drawn;
+        emit ready(key.layer);
+    }
+    // Closed scenes empty the store; a very long one starts over.
+    if (m_entries.size() > kMostEntries && m_queue.isEmpty())
+        m_entries.clear();
+}
+
+} // namespace wp
