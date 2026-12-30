@@ -240,6 +240,58 @@ private slots:
         QCOMPARE(file.readAll(), good);
     }
 
+    void undoOfPaintingIsSmallAndExact()
+    {
+        Document doc;
+        doc.resetScene(Scene::createDefault());
+        const Uid uid = doc.currentLayerUid();
+        Drawing d;
+        d.name = QStringLiteral("paint");
+        std::vector<QImage> states;
+        std::vector<QPointF> origins;
+        auto remember = [&]() {
+            const Drawing *now = doc.scene().findLayer(uid)->findDrawing(d.name);
+            states.push_back(now->layer(ArtLayer::Line).bitmap.image.copy());
+            origins.push_back(now->layer(ArtLayer::Line).bitmap.origin);
+        };
+        doc.setDrawing(uid, d, "empty");
+        remember();
+        const int base = doc.undoStack()->index();
+        // The canvas appears, grows to all sides, and is cleared.
+        for (const QPointF &at : { QPointF(0, 0), QPointF(300, 40), QPointF(-500, -200), QPointF(10, 700) }) {
+            Drawing next = *doc.scene().findLayer(uid)->findDrawing(d.name);
+            BitmapCanvas &b = next.layer(ArtLayer::Line).bitmap;
+            QVERIFY(b.ensureCovers(QRectF(at, QSizeF(60, 50))));
+            QPainter p(&b.image);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setBrush(QColor(200, 40, 90, 180));
+            p.drawEllipse(QRectF(b.toPixel(at), QSizeF(50, 40)));
+            p.end();
+            doc.setDrawing(uid, next, "paint");
+            remember();
+        }
+        Drawing cleared = *doc.scene().findLayer(uid)->findDrawing(d.name);
+        cleared.layer(ArtLayer::Line).bitmap = {};
+        doc.setDrawing(uid, cleared, "clear");
+        remember();
+        auto check = [&](size_t i) {
+            const BitmapCanvas &b = doc.scene().findLayer(uid)->findDrawing(d.name)->layer(ArtLayer::Line).bitmap;
+            return b.image.size() == states[i].size() && b.image == states[i]
+                && (states[i].isNull() || b.origin == origins[i]);
+        };
+        for (int round = 0; round < 2; ++round) {
+            for (size_t i = states.size() - 1; i-- > 0;) {
+                doc.undoStack()->undo();
+                QVERIFY2(check(i), qPrintable(QStringLiteral("undo to %1").arg(i)));
+            }
+            QCOMPARE(doc.undoStack()->index(), base);
+            for (size_t i = 1; i < states.size(); ++i) {
+                doc.undoStack()->redo();
+                QVERIFY2(check(i), qPrintable(QStringLiteral("redo to %1").arg(i)));
+            }
+        }
+    }
+
     void undoKeepsOnlyChangedPixels()
     {
         Document doc;

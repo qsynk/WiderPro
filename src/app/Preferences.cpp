@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QJsonDocument>
 #include <QFileInfo>
+#include <algorithm>
 #include <QStandardPaths>
 
 #include <cmath>
@@ -154,6 +155,16 @@ void Preferences::setAutosaveMinutes(int minutes)
 int Preferences::undoLimit() const
 {
     return m_settings.value("editing/undoLimit", 500).toInt();
+}
+
+int Preferences::undoMemoryMb() const
+{
+    return std::clamp(m_settings.value("editing/undoMemoryMb", 512).toInt(), 64, 16384);
+}
+
+void Preferences::setUndoMemoryMb(int megabytes)
+{
+    setValue(QStringLiteral("editing/undoMemoryMb"), std::clamp(megabytes, 64, 16384));
 }
 
 void Preferences::setUndoLimit(int limit)

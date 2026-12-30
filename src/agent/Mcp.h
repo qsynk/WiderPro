@@ -17,8 +17,10 @@ public:
     // One newline-delimited JSON-RPC message. Notifications have no reply.
     QByteArray receive(const QByteArray &request);
 
-private:
+    // One tool call without the protocol around it.
     QJsonObject call(const QString &name, const QJsonObject &args);
+
+private:
     AppContext m_ctx;
     bool m_initialized = false;
     QStringList m_recent;

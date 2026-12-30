@@ -24,6 +24,7 @@
 #include "widgets/kit/Kit.h"
 #include "render/gpu/Presentation.h"
 #include "core/Document.h"
+#include "core/DrawingDelta.h"
 #include "io/package/Package.h"
 #include "io/ProjectIO.h"
 #include "io/ProjectProgress.h"
@@ -100,6 +101,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     Preferences *prefs = Preferences::instance();
     m_doc->undoStack()->setUndoLimit(prefs->undoLimit());
+    DrawingDelta::setMemoryLimit(qint64(prefs->undoMemoryMb()) * 1024 * 1024);
     {
         // New scenes use the preferred defaults.
         auto scene = Scene::createDefault();
@@ -183,6 +185,9 @@ MainWindow::MainWindow(QWidget *parent)
             else
                 m_autosaveTimer.stop();
         }
+        if (key == QLatin1String("editing/undoMemoryMb"))
+            DrawingDelta::setMemoryLimit(
+                qint64(Preferences::instance()->undoMemoryMb()) * 1024 * 1024);
         if (key == QLatin1String("editing/undoLimit") && m_doc->undoStack()->count() == 0)
             m_doc->undoStack()->setUndoLimit(Preferences::instance()->undoLimit());
     });

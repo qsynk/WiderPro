@@ -12,4 +12,5 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 wp-fx.workspace = true
+wp-undo.workspace = true
 serde_json.workspace = true

@@ -164,6 +164,120 @@ pub unsafe extern "C" fn wp_fx_moves(kind: i32, values: *const f64, count: i32) 
     catch_unwind(AssertUnwindSafe(run)).ok().flatten().unwrap_or(1)
 }
 
+// ---- Undo --------------------------------------------------------------------------
+
+/// # Safety
+/// `px` points to `h` rows of `w` pixels that start `stride` pixels apart.
+unsafe fn pixels<'a>(px: *const u32, stride: i32, w: i32, h: i32) -> Option<wp_undo::Pixels<'a>> {
+    let (stride, w, h) =
+        (usize::try_from(stride).ok()?, usize::try_from(w).ok()?, usize::try_from(h).ok()?);
+    if px.is_null() || w == 0 || h == 0 || stride < w {
+        return None;
+    }
+    // SAFETY: promised by the caller.
+    Some(wp_undo::Pixels {
+        px: unsafe { std::slice::from_raw_parts(px, (h - 1) * stride + w) },
+        stride,
+    })
+}
+
+/// # Safety
+/// Both pictures have `height` rows of `width` pixels, `stride` pixels apart.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_patch_new(
+    before: *const u32,
+    before_stride: i32,
+    after: *const u32,
+    after_stride: i32,
+    width: i32,
+    height: i32,
+) -> *mut wp_undo::Patch {
+    let run = || {
+        // SAFETY: promised by the caller.
+        let (b, a) = unsafe {
+            (
+                pixels(before, before_stride, width, height)?,
+                pixels(after, after_stride, width, height)?,
+            )
+        };
+        wp_undo::Patch::new(b, a, width as usize, height as usize)
+    };
+    let patch = catch_unwind(AssertUnwindSafe(run)).ok().flatten();
+    patch.map_or(std::ptr::null_mut(), |p| Box::into_raw(Box::new(p)))
+}
+
+/// # Safety
+/// `patch` comes from `wp_patch_new`, and `px` points to such a picture that
+/// nobody else uses during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_patch_apply(
+    patch: *const wp_undo::Patch,
+    px: *mut u32,
+    stride: i32,
+    width: i32,
+    height: i32,
+    after: i32,
+) -> i32 {
+    let run = || {
+        // SAFETY: promised by the caller.
+        let patch = unsafe { patch.as_ref() }?;
+        let (stride, w, h) = (
+            usize::try_from(stride).ok()?,
+            usize::try_from(width).ok()?,
+            usize::try_from(height).ok()?,
+        );
+        if px.is_null() || w == 0 || h == 0 || stride < w {
+            return None;
+        }
+        // SAFETY: promised by the caller.
+        let px = unsafe { std::slice::from_raw_parts_mut(px, (h - 1) * stride + w) };
+        let side = if after != 0 { wp_undo::Side::After } else { wp_undo::Side::Before };
+        Some(i32::from(patch.apply(px, stride, w, h, side)))
+    };
+    catch_unwind(AssertUnwindSafe(run)).ok().flatten().unwrap_or(0)
+}
+
+/// # Safety
+/// `patch` comes from `wp_patch_new` or is null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_patch_bytes(patch: *const wp_undo::Patch) -> i64 {
+    // SAFETY: promised by the caller.
+    unsafe { patch.as_ref() }.map_or(0, |p| p.bytes() as i64)
+}
+
+/// # Safety
+/// `patch` comes from `wp_patch_new` or is null, and is not used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_patch_free(patch: *mut wp_undo::Patch) {
+    if !patch.is_null() {
+        // SAFETY: promised by the caller.
+        let patch = unsafe { Box::from_raw(patch) };
+        let _ = catch_unwind(AssertUnwindSafe(|| drop(patch)));
+    }
+}
+
+/// # Safety
+/// `dir` is a text that ends with 0, or null for the system's temporary folder.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_undo_budget(bytes: i64, dir: *const c_char) {
+    let run = || {
+        // SAFETY: promised by the caller.
+        let dir = (!dir.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(dir) });
+        let dir = dir
+            .and_then(|d| d.to_str().ok())
+            .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+        wp_undo::set_budget(usize::try_from(bytes).unwrap_or(0), &dir);
+    };
+    let _ = catch_unwind(AssertUnwindSafe(run));
+}
+
+/// Bytes that all undo steps take: in memory, or (`disk` not 0) in the file.
+#[unsafe(no_mangle)]
+pub extern "C" fn wp_undo_usage(disk: i32) -> i64 {
+    let used = catch_unwind(wp_undo::usage).unwrap_or_default();
+    (if disk != 0 { used.disk } else { used.memory }) as i64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
