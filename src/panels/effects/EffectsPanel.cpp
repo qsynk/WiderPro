@@ -2,6 +2,7 @@
 
 #include "app/FilterMaskOps.h"
 #include "app/Theme.h"
+#include "core/EffectCatalog.h"
 #include "panels/effects/EffectPresets.h"
 #include "panels/effects/ParamEditors.h"
 #include "widgets/OptionsForm.h"
@@ -279,42 +280,17 @@ EffectsPanel::EffectsPanel(const AppContext &ctx, QWidget *parent)
     row2->setSpacing(8);
 
     auto *addMenu = new QMenu(this);
-    struct Group {
-        const char *title;
-        QVector<LayerEffect::Type> types;
-    };
-    using T = LayerEffect::Type;
-    const Group groups[] = {
-        { QT_TR_NOOP("Blur && Glow"),
-            { T::LiquidShapes, T::Blur, T::MotionBlur, T::RadialBlur, T::SpinBlur, T::Glow, T::Diffusion,
-                T::Bloom } },
-        { QT_TR_NOOP("Colour"),
-            { T::ToneCurve, T::Levels, T::ColorBalance, T::ColorAdjust, T::ColorGrade,
-                T::Tint, T::GradientMap, T::Binarization, T::InvertColours } },
-        { QT_TR_NOOP("Shading"), { T::MatteTone, T::ColourOverride, T::VolumeLight } },
-        { QT_TR_NOOP("Stylize"), { T::Outline, T::Posterize, T::DropShadow } },
-        { QT_TR_NOOP("Film"),
-            { T::FilmGrain, T::Vignette, T::PaperTexture, T::ChromaticAberration } },
-    };
-    QSet<int> listed;
-    auto addTo = [this, &listed](QMenu *menu, T t) {
-        listed.insert(int(t));
-        QAction *a = menu->addAction(LayerEffect::typeName(t));
-        connect(a, &QAction::triggered, this, [this, t]() { addEffect(t); });
-    };
-    for (const Group &g : groups) {
-        QMenu *sub = addMenu->addMenu(tr(g.title));
-        for (T t : g.types)
-            addTo(sub, t);
-    }
-    // Effects added later without a group still show up.
-    QMenu *other = nullptr;
-    for (T t : LayerEffect::allTypes()) {
-        if (listed.contains(int(t)))
-            continue;
-        if (!other)
-            other = addMenu->addMenu(tr("Other"));
-        addTo(other, t);
+    for (const QString &group : effectGroups()) {
+        // An "&" would underline the next letter.
+        QMenu *sub = addMenu->addMenu(QString(group).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        for (const EffectInfo &i : effectCatalog()) {
+            if (i.group != group)
+                continue;
+            QAction *a = sub->addAction(i.name);
+            a->setToolTip(i.tip);
+            connect(a, &QAction::triggered, this, [this, t = i.type]() { addEffect(t); });
+        }
+        sub->setToolTipsVisible(true);
     }
     row1->addWidget(menuButton(bar, tr("Add effect"), QStringLiteral("actions/add"), addMenu));
 

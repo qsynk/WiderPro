@@ -98,17 +98,6 @@ void markDrawing(const AppContext &ctx, wp::DrawingMark mark)
         ctx.doc->setDrawingMark(ctx.doc->currentLayerUid(), d->name, mark);
 }
 
-void addEffect(const AppContext &ctx, wp::LayerEffect::Type type)
-{
-    wp::Layer *l = ctx.doc->currentLayer();
-    if (!l)
-        return;
-    ctx.doc->modifyLayer(l->uid, QObject::tr("Add Effect"),
-        [type](wp::Layer &layer) { layer.effects.push_back(wp::LayerEffect::create(type)); });
-    if (auto *w = mw(ctx))
-        w->showPanel(QStringLiteral("layerproperties"));
-}
-
 void moveLayerBy(const AppContext &ctx, int delta)
 {
     wp::Layer *l = ctx.doc->currentLayer();
@@ -627,27 +616,6 @@ WP_REGISTER_COMMAND({ "layer.toggleLock", QT_TRANSLATE_NOOP("wp::Commands", "Loc
             c.doc->modifyLayer(
                 l->uid, QObject::tr("Toggle Lock"), [](wp::Layer &x) { x.locked = !x.locked; });
     } })
-WP_REGISTER_COMMAND(
-    { "layer.effectBlur", QT_TRANSLATE_NOOP("wp::Commands", "Blur"), "Layer/Add Effect", 500, {},
-        [](const AppContext &c) { addEffect(c, wp::LayerEffect::Type::Blur); } })
-WP_REGISTER_COMMAND(
-    { "layer.effectGlow", QT_TRANSLATE_NOOP("wp::Commands", "Glow"), "Layer/Add Effect", 501, {},
-        [](const AppContext &c) { addEffect(c, wp::LayerEffect::Type::Glow); } })
-WP_REGISTER_COMMAND(
-    { "layer.effectShadow", QT_TRANSLATE_NOOP("wp::Commands", "Drop Shadow"), "Layer/Add Effect",
-        502, {}, [](const AppContext &c) { addEffect(c, wp::LayerEffect::Type::DropShadow); } })
-WP_REGISTER_COMMAND(
-    { "layer.effectColor", QT_TRANSLATE_NOOP("wp::Commands", "Colour Adjust"), "Layer/Add Effect",
-        503, {}, [](const AppContext &c) { addEffect(c, wp::LayerEffect::Type::ColorAdjust); } })
-WP_REGISTER_COMMAND(
-    { "layer.effectTint", QT_TRANSLATE_NOOP("wp::Commands", "Tint"), "Layer/Add Effect", 504, {},
-        [](const AppContext &c) { addEffect(c, wp::LayerEffect::Type::Tint); } })
-
-WP_REGISTER_COMMAND({ "layer.effectLiquidShapes", QT_TRANSLATE_NOOP("wp::Commands", "Liquid Shapes"),
-    "Layer/Add Effect", 505, {}, [](const AppContext &c) {
-        addEffect(c, wp::LayerEffect::Type::LiquidShapes);
-    } })
-
 // ---- Help -------------------------------------------------------------------
 WP_REGISTER_COMMAND({ "help.about", QT_TRANSLATE_NOOP("wp::Commands", "&About WiderPro"), "Help",
     900, {}, [](const AppContext &c) {

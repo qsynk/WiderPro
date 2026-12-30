@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Build for macOS too
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,7 +24,8 @@ env:
 
 jobs:
   # macOS machines are often not available for a long time. An ordinary push
-  # does without them; tags, pull requests and manual runs build everything.
+  # does without them. Tags and pull requests build everything, a manual run on
+  # request.
   targets:
     name: Choose platforms
     runs-on: ubuntu-latest
@@ -29,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       - id: pick
         env:
-          ALL: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}
+          ALL: ${{ github.event_name == 'pull_request' || github.ref_type == 'tag' || inputs.macos == true }}
         run: |
           list=$(jq -c --argjson all "$ALL" 'map(select($all or .id != "macos-universal"))' .github/targets.json)
           echo "list=$list" >> "$GITHUB_OUTPUT"
@@ -81,6 +87,24 @@ jobs:
           echo "QT_DIR=${QT_DIR%/}" >> "$GITHUB_ENV"
           echo "Qt installed at ${QT_DIR%/}"
 
+      - name: Install Rust
+        run: |
+          if ! command -v rustup > /dev/null; then
+            if [[ "$RUNNER_OS" == "Windows" ]]; then
+              arch=x86_64; [[ "$RUNNER_ARCH" == "ARM64" ]] && arch=aarch64
+              curl -sSfL -o "$RUNNER_TEMP/rustup-init.exe" "https://win.rustup.rs/$arch"
+              "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal --default-toolchain none
+            else
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            fi
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          if [[ -n "${{ matrix.rust_targets }}" ]]; then rustup target add ${{ matrix.rust_targets }}; fi
+          cargo --version
+
       - name: Configure
         run: |
           args=(-S . -B build -DWIDERPRO_BUNDLE_WEBP=ON -DWIDERPRO_CAMERA=ON
@@ -99,6 +123,12 @@ jobs:
         # An explicit job count: with Makefiles a bare --parallel means
         # unlimited "make -j", which runs the Linux runners out of memory.
         run: cmake --build build --config Release --parallel 4
+
+      - name: Test the Rust library
+        if: matrix.id == 'linux-x64'
+        run: |
+          cargo clippy --manifest-path rust/Cargo.toml --target-dir build/rust --all-targets --locked -- -D warnings
+          cargo test --manifest-path rust/Cargo.toml --target-dir build/rust --locked
 
       - name: Test
         env:

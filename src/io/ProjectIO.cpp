@@ -412,6 +412,14 @@ namespace {
                 params[it.key()] = QJsonValue::fromVariant(it.value());
         }
         QJsonObject o { { "type", int(e.type) }, { "enabled", e.enabled }, { "params", params } };
+        if (!e.tracks.isEmpty()) {
+            QJsonObject tracks;
+            for (auto it = e.tracks.cbegin(); it != e.tracks.cend(); ++it)
+                if (it->isAnimated())
+                    tracks[it.key()] = animatedToJson(*it);
+            if (!tracks.isEmpty())
+                o["tracks"] = tracks;
+        }
         if (e.mask) {
             o["mask"] = QJsonObject { { "art", artToJson(e.mask->art) },
                 { "enabled", e.mask->enabled }, { "linked", e.mask->linked },
@@ -422,8 +430,8 @@ namespace {
 
     LayerEffect effectFromJson(const QJsonObject &o)
     {
-        LayerEffect e = LayerEffect::create(LayerEffect::Type(
-            std::clamp(o.value("type").toInt(), 0, int(LayerEffect::Type::LiquidShapes))));
+        // An effect of a newer version is kept as it is. It draws nothing here.
+        LayerEffect e = LayerEffect::create(LayerEffect::Type(std::max(0, o.value("type").toInt())));
         e.enabled = o.value("enabled").toBool(true);
         const QJsonObject params = o.value("params").toObject();
         for (auto it = params.begin(); it != params.end(); ++it) {
@@ -433,6 +441,10 @@ namespace {
             else
                 e.params[it.key()] = it.value().toVariant();
         }
+        const QJsonObject tracks = o.value("tracks").toObject();
+        for (auto it = tracks.begin(); it != tracks.end(); ++it)
+            if (const AnimatedValue v = animatedFromJson(it.value().toObject(), 0); v.isAnimated())
+                e.tracks.insert(it.key(), v);
         if (o.contains("mask")) {
             const QJsonObject mo = o.value("mask").toObject();
             LayerMask m;

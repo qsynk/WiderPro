@@ -155,7 +155,8 @@ public:
     // `keepAlpha` stops effects that paint over the whole image (vignette, film
     // grain) from adding coverage where the image is transparent.
     static void applyEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit,
-        int frame = 0, const QTransform *stageToPixel = nullptr, bool keepAlpha = false);
+        int frame = 0, const QTransform *stageToPixel = nullptr, bool keepAlpha = false,
+        double fps = 24.0);
     static void boxBlur(QImage &image, int radius);
 
     // `layer` drawn alone onto a transparent image the size of the painter's

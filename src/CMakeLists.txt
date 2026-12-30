@@ -62,6 +62,65 @@ if(WIDERPRO_PCH)
     # Has definitions of its own, which a shared header cannot follow.
     set_source_files_properties(io/export/AnimatedImage.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 endif()
+# The Rust part (rust/). Cargo knows by itself what has to be built again.
+find_program(WP_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
+set(wp_rust_dir "${PROJECT_BINARY_DIR}/rust")
+set(wp_rust_name "${CMAKE_STATIC_LIBRARY_PREFIX}widerpro_rs${CMAKE_STATIC_LIBRARY_SUFFIX}")
+set(wp_rust_env)
+if(APPLE)
+    # One library for every architecture asked for, made of one for each.
+    set(wp_rust_env ${CMAKE_COMMAND} -E env
+        "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    set(arches ${CMAKE_OSX_ARCHITECTURES})
+    if(NOT arches)
+        set(arches ${CMAKE_SYSTEM_PROCESSOR})
+    endif()
+    set(wp_rust_args)
+    set(wp_rust_parts)
+    foreach(arch IN LISTS arches)
+        string(REPLACE "arm64" "aarch64" cpu "${arch}")
+        list(APPEND wp_rust_args --target ${cpu}-apple-darwin)
+        list(APPEND wp_rust_parts "${wp_rust_dir}/${cpu}-apple-darwin/release/${wp_rust_name}")
+    endforeach()
+    set(wp_rust_lib "${wp_rust_dir}/${wp_rust_name}")
+    set(wp_rust_join COMMAND lipo -create ${wp_rust_parts} -output "${wp_rust_lib}")
+else()
+    if(WIN32 AND CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
+        set(wp_rust_target aarch64-pc-windows-msvc)
+    elseif(WIN32 AND MSVC)
+        set(wp_rust_target x86_64-pc-windows-msvc)
+    endif()
+    if(wp_rust_target)
+        set(wp_rust_args --target ${wp_rust_target})
+        set(wp_rust_lib "${wp_rust_dir}/${wp_rust_target}/release/${wp_rust_name}")
+    else()
+        set(wp_rust_args)
+        set(wp_rust_lib "${wp_rust_dir}/release/${wp_rust_name}")
+    endif()
+    set(wp_rust_join)
+endif()
+add_custom_target(widerpro_rust
+    COMMAND ${wp_rust_env} "${WP_CARGO}" build --release --locked -p wp-ffi
+        --manifest-path "${PROJECT_SOURCE_DIR}/rust/Cargo.toml" --target-dir "${wp_rust_dir}" ${wp_rust_args}
+    ${wp_rust_join}
+    BYPRODUCTS "${wp_rust_lib}"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/rust"
+    USES_TERMINAL
+    VERBATIM
+)
+add_library(widerpro_rs STATIC IMPORTED GLOBAL)
+set_target_properties(widerpro_rs PROPERTIES IMPORTED_LOCATION "${wp_rust_lib}")
+target_include_directories(widerpro_rs INTERFACE "${PROJECT_SOURCE_DIR}/rust/crates/wp-ffi/include")
+add_dependencies(widerpro_rs widerpro_rust)
+if(WIN32)
+    # What Rust's standard library itself needs.
+    target_link_libraries(widerpro_rs INTERFACE kernel32 ntdll userenv ws2_32 dbghelp synchronization)
+elseif(UNIX AND NOT APPLE)
+    find_package(Threads REQUIRED)
+    target_link_libraries(widerpro_rs INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()
+target_link_libraries(widerpro_core PUBLIC widerpro_rs)
+add_dependencies(widerpro_core widerpro_rust)
 
 set(RES_DIR "${PROJECT_SOURCE_DIR}/resources")
 file(GLOB_RECURSE wp_icons CONFIGURE_DEPENDS "${RES_DIR}/icons/*.svg" "${RES_DIR}/icons/*.png")

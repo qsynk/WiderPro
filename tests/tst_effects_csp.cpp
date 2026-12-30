@@ -229,7 +229,7 @@ private slots:
         const auto original = frame(doc);
         QCOMPARE(at(original, 0, 0).alpha(), 0);
         for (const auto &cmd : CommandRegistry::commands())
-            if (cmd.id == "layer.effectLiquidShapes")
+            if (cmd.id == "layer.effect.liquidShapes")
                 cmd.run(AppContext { &doc });
         QCOMPARE(doc.undoStack()->count(), 1);
         const auto joined = frame(doc);

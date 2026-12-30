@@ -5,7 +5,9 @@
 #include <array>
 
 #include "core/BrushLibrary.h"
+#include "core/EffectCatalog.h"
 #include "core/EffectParams.h"
+#include "widerpro_rs.h"
 #include <QBitArray>
 #include <utility>
 #include "render/fx/FxUtil.h"
@@ -16,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 #include <vector>
 
@@ -1103,8 +1106,129 @@ namespace {
 
 } // namespace
 
+namespace {
+
+    // The parameters in the order of the catalogue, as the library wants them.
+    QVector<double> rustValues(const EffectInfo &info, const LayerEffect &effect)
+    {
+        QVector<double> out;
+        out.reserve(info.params.size());
+        for (const ParamSpec &s : info.params) {
+            const QVariant v = effect.params.value(s.key, info.defaults.value(s.key));
+            if (s.kind == ParamSpec::Kind::Color) {
+                const QColor c = v.value<QColor>();
+                out << double(c.isValid() ? c.rgba() : info.defaults.value(s.key).value<QColor>().rgba());
+            } else {
+                const double n = v.toDouble(); // Files can hold anything
+                out << (std::isfinite(n) ? n : info.defaults.value(s.key).toDouble());
+            }
+        }
+        return out;
+    }
+
+    // The part of the picture that is not clear.
+    QRect paintedBounds(const QImage &img)
+    {
+        const int w = img.width(), h = img.height();
+        auto row = [&](int y) { return reinterpret_cast<const QRgb *>(img.constScanLine(y)); };
+        auto clear = [&](int y) {
+            const QRgb *p = row(y);
+            return std::all_of(p, p + w, [](QRgb c) { return c == 0; });
+        };
+        int top = 0, bottom = h - 1;
+        while (top < h && clear(top))
+            ++top;
+        if (top == h)
+            return {};
+        while (clear(bottom))
+            --bottom;
+        int left = w, right = -1;
+        for (int y = top; y <= bottom; ++y) {
+            const QRgb *p = row(y);
+            for (int x = 0; x < left; ++x)
+                if (p[x]) {
+                    left = x;
+                    break;
+                }
+            for (int x = w - 1; x > right; --x)
+                if (p[x]) {
+                    right = x;
+                    break;
+                }
+        }
+        return QRect(QPoint(left, top), QPoint(right, bottom));
+    }
+
+    WpFxView rustView(const QImage &image, double ppu, int frame, const QTransform *stageToPixel,
+        bool keepAlpha, double fps)
+    {
+        const QTransform t = stageToPixel
+            ? *stageToPixel
+            : QTransform(ppu, 0, 0, ppu, image.width() / 2.0, image.height() / 2.0);
+        return { ppu, { t.m11(), t.m12(), t.m21(), t.m22(), t.dx(), t.dy() }, double(frame), fps,
+            keepAlpha ? 1 : 0 };
+    }
+
+    void applyRust(QImage &image, const EffectInfo &info, const LayerEffect &effect, double ppu,
+        int frame, const QTransform *stageToPixel, bool keepAlpha, double fps)
+    {
+        ensurePremultiplied(image);
+        const QVector<double> values = rustValues(info, effect);
+        WpFxView view = rustView(image, ppu, frame, stageToPixel, keepAlpha, fps);
+        const int kind = int(info.type), count = int(values.size());
+        // Most drawings fill a small part of the picture, and the effect needs
+        // only that part and what it can reach from there.
+        const double reach = wp_fx_reach(kind, values.constData(), count, &view);
+        QRect part = image.rect();
+        if (reach >= 0) {
+            const QRect painted = paintedBounds(image);
+            if (painted.isEmpty())
+                return;
+            const int r = int(std::min(100000.0, std::ceil(reach))) + 1;
+            part = painted.adjusted(-r, -r, r, r).intersected(image.rect());
+        }
+        const bool whole = double(part.width()) * part.height()
+            > 0.8 * double(image.width()) * image.height();
+        if (whole) {
+            wp_fx_apply(kind, reinterpret_cast<uint32_t *>(image.bits()), image.width(), image.height(),
+                values.constData(), count, &view);
+            return;
+        }
+        QImage piece = image.copy(part);
+        view.to_pixel[4] -= part.x();
+        view.to_pixel[5] -= part.y();
+        if (piece.isNull()
+            || wp_fx_apply(kind, reinterpret_cast<uint32_t *>(piece.bits()), piece.width(),
+                   piece.height(), values.constData(), count, &view)
+                != 1)
+            return;
+        for (int y = 0; y < piece.height(); ++y)
+            std::memcpy(image.scanLine(part.y() + y) + part.x() * 4, piece.constScanLine(y),
+                size_t(piece.width()) * 4);
+    }
+
+} // namespace
+
+double rustEffectReach(const LayerEffect &effect, double pixelsPerUnit)
+{
+    const EffectInfo *info = effectInfo(effect.type);
+    if (!info || !info->inRust)
+        return 0;
+    const QVector<double> values = rustValues(*info, effect);
+    const WpFxView view { pixelsPerUnit, { pixelsPerUnit, 0, 0, pixelsPerUnit, 0, 0 }, 0, 24, 0 };
+    return wp_fx_reach(int(effect.type), values.constData(), int(values.size()), &view);
+}
+
 bool effectChangesOverTime(const LayerEffect &effect)
 {
+    if (effect.isAnimated())
+        return true;
+    if (const EffectInfo *info = effectInfo(effect.type); !info || info->inRust) {
+        if (!info)
+            return false; // Made by a newer version: nothing is drawn
+        const QVector<double> values = rustValues(*info, effect);
+        return wp_fx_moves(int(effect.type), values.constData(), int(values.size())) != 0;
+    }
     using T = LayerEffect::Type;
     switch (effect.type) {
     case T::Blur:
@@ -1142,8 +1266,14 @@ bool effectChangesOverTime(const LayerEffect &effect)
 }
 
 bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame,
-    const QTransform *stageToPixel, bool keepAlpha)
+    const QTransform *stageToPixel, bool keepAlpha, double fps)
 {
+    if (const EffectInfo *info = effectInfo(effect.type); !info || info->inRust) {
+        if (info && !image.isNull())
+            applyRust(image, *info, effect, pixelsPerUnit > 0 ? pixelsPerUnit : 1.0, frame,
+                stageToPixel, keepAlpha, fps);
+        return true;
+    }
     using T = LayerEffect::Type;
     switch (effect.type) {
     case T::Diffusion:

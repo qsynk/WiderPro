@@ -15,8 +15,8 @@ VFX. Targets: Windows x64/ARM64 (primary), macOS universal, Linux x64/ARM64.
   GPL code (including Blender's core) may be used directly.
 - Push directly to `main`. Every push must keep the CI builds green
   (`.github/workflows/build.yml`; platforms in `.github/targets.json`). The
-  owner paused macOS for ordinary pushes (2026-12-28); tags, pull requests and
-  manual runs still build it.
+  owner paused macOS for ordinary pushes (2026-12-28); tags and pull requests
+  still build it, manual runs on request (`gh workflow run build.yml -f macos=true`).
 - Sub-agents: **Haiku** for searching/exploration/research, **Sonnet** for
   writing, editing and reviewing code. The lead session does the core
   architecture and integration.
@@ -42,6 +42,9 @@ Linux runners use Makefiles, where a bare `--parallel` means unlimited `make -j`
 and the runner dies of memory exhaustion ("runner has received a shutdown
 signal"). `concurrency: cancel-in-progress` cancels a run when a newer commit is
 pushed, so a "cancelled" run is not a failure.
+
+The Rust part is in `rust/` (see `rust/README.md`); CMake runs Cargo. New engine
+parts and effects are written there and called through `wp-ffi`.
 
 ## Code rules
 

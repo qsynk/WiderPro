@@ -50,9 +50,9 @@ namespace {
         notes = std::move(result);
     }
 
-    void remapKeys(LayerTransform &t, double ratio, int frames)
+    template <class Channels> void remapKeys(Channels &channels, double ratio, int frames)
     {
-        for (auto &channel : t.channels) {
+        for (AnimatedValue &channel : channels) {
             if (channel.keys().isEmpty())
                 continue;
             const auto keys = channel.keys();
@@ -203,11 +203,13 @@ QString retime(Document &doc, int frames, double fps)
             doc.setExposure(l->uid, exposures.value(l->uid), label);
         if (!l->cellNotes.isEmpty() || l->transform.isAnimated())
             doc.modifyLayer(l->uid, label, [&](Layer &layer) {
-                remapKeys(layer.transform, ratio, frames);
+                remapKeys(layer.transform.channels, ratio, frames);
+                for (LayerEffect &e : layer.effects)
+                    remapKeys(e.tracks, ratio, frames);
                 remapNotes(layer.cellNotes, 0, count, frames);
             });
     }
-    doc.modifyCamera(label, [&](LayerTransform &t) { remapKeys(t, ratio, frames); });
+    doc.modifyCamera(label, [&](LayerTransform &t) { remapKeys(t.channels, ratio, frames); });
     auto shake = s.cameraShake;
     shake.startFrame = scale(shake.startFrame);
     if (shake.endFrame >= 0)

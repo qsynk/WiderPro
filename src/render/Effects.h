@@ -16,7 +16,11 @@ namespace wp {
 // without it the stage origin is the image centre. With `keepAlpha`, vignette
 // and film grain stay inside the image's own alpha.
 bool applyExtendedEffect(QImage &image, const LayerEffect &effect, double pixelsPerUnit, int frame,
-    const QTransform *stageToPixel = nullptr, bool keepAlpha = false);
+    const QTransform *stageToPixel = nullptr, bool keepAlpha = false, double fps = 24.0);
+
+// How many pixels the effect can carry colour away from the art, or -1 when
+// that is not limited. Only for effects drawn by the Rust library.
+double rustEffectReach(const LayerEffect &effect, double pixelsPerUnit);
 
 // MatteTone: darkens (tone) or lightens (highlight) `image` where `matte`
 // (same size, premultiplied; only its alpha is used) is opaque. The result

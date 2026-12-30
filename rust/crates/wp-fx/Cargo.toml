@@ -1,0 +1,13 @@
+[package]
+name = "wp-fx"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Layer effects: the catalogue and the pixels"
+
+[dependencies]
+rayon.workspace = true
+
+[dev-dependencies]
+png.workspace = true

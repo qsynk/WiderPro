@@ -1,10 +1,14 @@
 #include "core/Layer.h"
+
+#include "core/EffectCatalog.h"
 #include "core/EffectParams.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <QCollator>
 #include <QHash>
+#include <QSet>
 #include <QCoreApplication>
 
 namespace wp {
@@ -163,173 +167,176 @@ GeneratorSettings GeneratorSettings::create(Type t)
 
 QString LayerEffect::typeName(Type t)
 {
-    switch (t) {
-    case Type::Blur:
-        return QCoreApplication::translate("wp", "Blur");
-    case Type::Glow:
-        return QCoreApplication::translate("wp", "Glow");
-    case Type::DropShadow:
-        return QCoreApplication::translate("wp", "Drop Shadow");
-    case Type::ColorAdjust:
-        return QCoreApplication::translate("wp", "Colour Adjust");
-    case Type::Tint:
-        return QCoreApplication::translate("wp", "Tint");
-    case Type::Diffusion:
-        return QCoreApplication::translate("wp", "Diffusion");
-    case Type::Bloom:
-        return QCoreApplication::translate("wp", "Bloom");
-    case Type::ChromaticAberration:
-        return QCoreApplication::translate("wp", "Chromatic Aberration");
-    case Type::FilmGrain:
-        return QCoreApplication::translate("wp", "Film Grain");
-    case Type::PaperTexture:
-        return QCoreApplication::translate("wp", "Paper Texture");
-    case Type::Vignette:
-        return QCoreApplication::translate("wp", "Vignette");
-    case Type::MotionBlur:
-        return QCoreApplication::translate("wp", "Motion Blur");
-    case Type::ColorGrade:
-        return QCoreApplication::translate("wp", "Colour Grade");
-    case Type::Outline:
-        return QCoreApplication::translate("wp", "Outline");
-    case Type::GradientMap:
-        return QCoreApplication::translate("wp", "Gradient Map");
-    case Type::Binarization:
-        return QCoreApplication::translate("wp", "Binarization");
-    case Type::LiquidShapes:
-        return QCoreApplication::translate("wp", "Liquid Shapes");
-    case Type::VolumeLight:
-        return QCoreApplication::translate("wp", "Volume Light");
-    case Type::InvertColours:
-        return QCoreApplication::translate("wp", "Invert Colours");
-    case Type::Posterize:
-        return QCoreApplication::translate("wp", "Posterize");
-    case Type::ToneCurve:
-        return QCoreApplication::translate("wp", "Tone Curve");
-    case Type::Levels:
-        return QCoreApplication::translate("wp", "Levels");
-    case Type::ColorBalance:
-        return QCoreApplication::translate("wp", "Colour Balance");
-    case Type::RadialBlur:
-        return QCoreApplication::translate("wp", "Radial Blur");
-    case Type::SpinBlur:
-        return QCoreApplication::translate("wp", "Spin Blur");
-    case Type::MatteTone:
-        return QCoreApplication::translate("wp", "Matte Tone / Highlight");
-    case Type::ColourOverride:
-        return QCoreApplication::translate("wp", "Colour Override");
-    }
-    return {};
+    const EffectInfo *i = effectInfo(t);
+    return i ? i->name : QCoreApplication::translate("wp", "Unknown Effect");
 }
 
 LayerEffect LayerEffect::create(Type t)
 {
     LayerEffect e;
     e.type = t;
-    switch (t) {
-    case Type::Blur:
-        e.params = { { "radius", 6.0 } };
-        break;
-    case Type::Glow:
-        e.params = { { "radius", 12.0 }, { "intensity", 1.0 }, { "color", QColor(255, 240, 180) } };
-        break;
-    case Type::DropShadow:
-        e.params = { { "offsetX", 8.0 }, { "offsetY", 8.0 }, { "radius", 6.0 },
-            { "color", QColor(0, 0, 0, 120) } };
-        break;
-    case Type::ColorAdjust:
-        e.params
-            = { { "brightness", 0.0 }, { "contrast", 0.0 }, { "saturation", 0.0 }, { "hue", 0.0 } };
-        break;
-    case Type::Tint:
-        e.params = { { "color", QColor(255, 140, 60) }, { "amount", 0.35 } };
-        break;
-    case Type::Diffusion:
-        e.params
-            = { { "radius", 18.0 }, { "intensity", 0.5 }, { "mode", 0 }, { "threshold", 0.0 } };
-        break;
-    case Type::Bloom:
-        e.params = { { "threshold", 0.75 }, { "radius", 24.0 }, { "intensity", 1.0 },
-            { "color", QColor(255, 255, 255) } };
-        break;
-    case Type::ChromaticAberration:
-        e.params = { { "amount", 3.0 }, { "angle", 0.0 } };
-        break;
-    case Type::FilmGrain:
-        e.params
-            = { { "amount", 0.08 }, { "size", 1.0 }, { "monochrome", true }, { "animated", true } };
-        break;
-    case Type::PaperTexture:
-        e.params = { { "amount", 0.15 }, { "scale", 1.0 }, { "seed", 11 },
-            { "followZone", false }, { "zoneColor", QColor(Qt::black) }, { "tolerance", 12 },
-            { "grain", 0 } };
-        break;
-    case Type::Vignette:
-        e.params = { { "amount", 0.4 }, { "softness", 0.6 }, { "color", QColor(0, 0, 0) } };
-        break;
-    case Type::MotionBlur:
-        e.params = { { "angle", 0.0 }, { "distance", 24.0 } };
-        break;
-    case Type::ColorGrade:
-        e.params = { { "lift", QColor(0, 0, 0) }, { "gamma", QColor(128, 128, 128) },
-            { "gain", QColor(255, 255, 255) }, { "saturation", 1.0 }, { "temperature", 0.0 },
-            { "tint", 0.0 } };
-        break;
-    case Type::Outline:
-        e.params = { { "width", 3.0 }, { "color", QColor(255, 255, 255) } };
-        break;
-    case Type::GradientMap:
-        e.params = { { "shadow", QColor(Qt::black) }, { "highlight", QColor(Qt::white) } };
-        break;
-    case Type::Binarization:
-        e.params = { { "threshold", 128 } };
-        break;
-    case Type::LiquidShapes:
-        e.params = { { "radius", 16.0 }, { "threshold", .38 }, { "softness", .08 } };
-        break;
-    case Type::VolumeLight:
-        e.params = { { "volume", 0 }, { "radius", 24.0 }, { "depth", 32.0 },
-            { "strength", .8 }, { "lightColor", QColor(Qt::white) }, { "lightZ", 240.0 },
-            { "fromX", -400.0 }, { "fromY", -180.0 }, { "toX", 400.0 }, { "toY", -180.0 },
-            { "startFrame", 1 }, { "endFrame", 48 } };
-        break;
-    case Type::InvertColours:
-        e.params = { { "amount", 1.0 } };
-        break;
-    case Type::Posterize:
-        e.params = { { "levels", 6 } };
-        break;
-    case Type::ToneCurve: {
-        const QVariantList identity { QVariantList { 0.0, 0.0 }, QVariantList { 1.0, 1.0 } };
-        e.params = { { "master", identity }, { "red", identity }, { "green", identity },
-            { "blue", identity } };
-        break;
-    }
-    case Type::Levels:
-        e.params = { { "channel", 0 }, { "inBlack", 0.0 }, { "inWhite", 255.0 }, { "gamma", 1.0 },
-            { "outBlack", 0.0 }, { "outWhite", 255.0 } };
-        break;
-    case Type::ColorBalance:
-        e.params = { { "shadowsCR", 0.0 }, { "shadowsMG", 0.0 }, { "shadowsYB", 0.0 },
-            { "midtonesCR", 0.0 }, { "midtonesMG", 0.0 }, { "midtonesYB", 0.0 },
-            { "highlightsCR", 0.0 }, { "highlightsMG", 0.0 }, { "highlightsYB", 0.0 },
-            { "preserveLuminosity", true } };
-        break;
-    case Type::RadialBlur:
-        e.params = { { "centerX", 0.0 }, { "centerY", 0.0 }, { "amount", 20.0 }, { "quality", 1 } };
-        break;
-    case Type::SpinBlur:
-        e.params = { { "centerX", 0.0 }, { "centerY", 0.0 }, { "angle", 20.0 }, { "quality", 1 } };
-        break;
-    case Type::MatteTone:
-        e.params = { { "matte", QString() }, { "mode", 0 }, { "color", QColor(90, 100, 160) },
-            { "opacity", 1.0 }, { "softness", 0.0 } };
-        break;
-    case Type::ColourOverride:
-        e.params = { { "pairs", QVariantList() }, { "tolerance", 0.0 } };
-        break;
-    }
+    if (const EffectInfo *i = effectInfo(t))
+        e.params = i->defaults;
     return e;
+}
+
+namespace {
+
+    const QStringList kColorParts { QStringLiteral(".r"), QStringLiteral(".g"), QStringLiteral(".b"),
+        QStringLiteral(".a") };
+
+    QStringList tracksOf(const LayerEffect &e, const QString &key)
+    {
+        if (e.params.value(key).typeId() != QMetaType::QColor)
+            return { key };
+        QStringList out;
+        for (const QString &part : kColorParts)
+            out << key + part;
+        return out;
+    }
+
+    ParamSpec::Kind kindOf(const LayerEffect &e, const QString &key)
+    {
+        if (const EffectInfo *i = effectInfo(e.type))
+            for (const ParamSpec &s : i->params)
+                if (s.key == key)
+                    return s.kind;
+        return ParamSpec::Kind::Number;
+    }
+
+    // The numbers of a value, one for each of its tracks.
+    QVector<double> numbersOf(const QVariant &v)
+    {
+        if (v.typeId() != QMetaType::QColor)
+            return { v.toDouble() };
+        const QColor c = v.value<QColor>();
+        return { double(c.red()), double(c.green()), double(c.blue()), double(c.alpha()) };
+    }
+
+} // namespace
+
+bool LayerEffect::canAnimate(ParamSpec::Kind kind)
+{
+    // Curves, layers and colour lists are not numbers.
+    return kind == ParamSpec::Kind::Number || kind == ParamSpec::Kind::Color
+        || kind == ParamSpec::Kind::Bool || kind == ParamSpec::Kind::Choice;
+}
+
+bool LayerEffect::isAnimated() const
+{
+    return std::any_of(tracks.cbegin(), tracks.cend(), [](const AnimatedValue &v) { return v.isAnimated(); });
+}
+
+bool LayerEffect::isAnimated(const QString &key) const
+{
+    const auto it = tracks.constFind(tracksOf(*this, key).first());
+    return it != tracks.cend() && it->isAnimated();
+}
+
+bool LayerEffect::hasKeyAt(const QString &key, int frame) const
+{
+    const auto it = tracks.constFind(tracksOf(*this, key).first());
+    return it != tracks.cend() && it->hasKey(frame);
+}
+
+QVariantMap LayerEffect::paramsAt(double frame) const
+{
+    QVariantMap out = params;
+    for (auto it = params.cbegin(); it != params.cend(); ++it) {
+        if (tracks.isEmpty() || !isAnimated(it.key()))
+            continue;
+        QVector<double> v = numbersOf(it.value());
+        const QStringList names = tracksOf(*this, it.key());
+        for (int i = 0; i < v.size(); ++i)
+            if (const auto t = tracks.constFind(names[i]); t != tracks.cend())
+                v[i] = t->valueAt(frame);
+        if (v.size() == 4) {
+            // Easing may overshoot; a colour cannot.
+            auto part = [&v](int i) { return std::clamp(int(std::lround(v[i])), 0, 255); };
+            out[it.key()] = QColor(part(0), part(1), part(2), part(3));
+        } else {
+            const ParamSpec::Kind kind = kindOf(*this, it.key());
+            out[it.key()] = kind == ParamSpec::Kind::Bool ? QVariant(v[0] >= 0.5)
+                : kind == ParamSpec::Kind::Choice        ? QVariant(int(std::lround(v[0])))
+                                                         : QVariant(v[0]);
+        }
+    }
+    return out;
+}
+
+LayerEffect LayerEffect::at(double frame) const
+{
+    LayerEffect e = *this;
+    e.params = paramsAt(frame);
+    e.tracks.clear();
+    return e;
+}
+
+void LayerEffect::setParam(const QString &key, const QVariant &value, int frame)
+{
+    if (!isAnimated(key)) {
+        params[key] = value;
+        return;
+    }
+    const QVector<double> v = numbersOf(value);
+    const QStringList names = tracksOf(*this, key);
+    for (int i = 0; i < std::min(v.size(), names.size()); ++i)
+        tracks[names[i]].setKey(frame, v[i]);
+}
+
+void LayerEffect::addKey(const QString &key, int frame)
+{
+    if (!params.contains(key) || !canAnimate(kindOf(*this, key)))
+        return;
+    const QVariant now = paramsAt(frame).value(key);
+    const QVector<double> v = numbersOf(now);
+    const QStringList names = tracksOf(*this, key);
+    // What is either one or the other jumps from key to key.
+    const ParamSpec::Kind kind = kindOf(*this, key);
+    const bool steps = kind == ParamSpec::Kind::Bool || kind == ParamSpec::Kind::Choice;
+    for (int i = 0; i < names.size(); ++i) {
+        AnimatedValue &t = tracks[names[i]];
+        t.setKey(frame, v[i]);
+        if (steps)
+            t.setInterpolation(frame, Interpolation::Constant);
+    }
+}
+
+void LayerEffect::removeKey(const QString &key, int frame)
+{
+    const QVariant now = paramsAt(frame).value(key);
+    for (const QString &name : tracksOf(*this, key)) {
+        const auto it = tracks.find(name);
+        if (it == tracks.end())
+            continue;
+        it->removeKey(frame);
+        if (!it->isAnimated())
+            tracks.erase(it);
+    }
+    if (!isAnimated(key) && now.isValid())
+        params[key] = now;
+}
+
+void LayerEffect::clearKeys(const QString &key, int frame)
+{
+    const QVariant now = paramsAt(frame).value(key);
+    for (const QString &name : tracksOf(*this, key))
+        tracks.remove(name);
+    if (now.isValid())
+        params[key] = now;
+}
+
+QVector<int> LayerEffect::keyFrames(const QString &key) const
+{
+    QSet<int> frames;
+    const QStringList names = key.isEmpty() ? QStringList(tracks.keys()) : tracksOf(*this, key);
+    for (const QString &name : names)
+        if (const auto it = tracks.constFind(name); it != tracks.cend())
+            for (const Keyframe &k : it->keys())
+                frames.insert(k.frame);
+    QVector<int> out(frames.cbegin(), frames.cend());
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 Layer::Layer(LayerType t, const QString &n)
@@ -741,8 +748,8 @@ namespace {
 QVector<LayerEffect::Type> LayerEffect::allTypes()
 {
     QVector<Type> out;
-    for (int i = 0; i <= int(Type::LiquidShapes); ++i)
-        out << Type(i);
+    for (const EffectInfo &i : effectCatalog())
+        out << i.type;
     return out;
 }
 
@@ -753,111 +760,8 @@ bool LayerEffect::isImageEffect(Type t)
 
 QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
 {
-    switch (t) {
-    case Type::Blur:
-        return { num("radius", "Radius", 0, 200, 1) };
-    case Type::Glow:
-        return { num("radius", "Radius", 0, 200, 1), num("intensity", "Intensity", 0, 3, 2),
-            col("color", "Colour") };
-    case Type::DropShadow:
-        return { num("offsetX", "Offset X", -200, 200, 1), num("offsetY", "Offset Y", -200, 200, 1),
-            num("radius", "Softness", 0, 200, 1), col("color", "Colour") };
-    case Type::ColorAdjust:
-        return { num("brightness", "Brightness", -100, 100, 0),
-            num("contrast", "Contrast", -100, 100, 0),
-            num("saturation", "Saturation", -100, 100, 0), num("hue", "Hue", -180, 180, 0) };
-    case Type::Tint:
-        return { col("color", "Colour"), num("amount", "Amount", 0, 1, 2) };
-    case Type::Diffusion:
-        return { num("radius", "Radius", 0, 200, 1), num("intensity", "Intensity", 0, 2, 2),
-            choice("mode", "Mode", { trp("Screen"), trp("Lighten") }),
-            num("threshold", "Threshold", 0, 1, 2) };
-    case Type::Bloom:
-        return { num("threshold", "Threshold", 0, 1, 2), num("radius", "Radius", 0, 300, 1),
-            num("intensity", "Intensity", 0, 4, 2), col("color", "Colour") };
-    case Type::ChromaticAberration:
-        return { num("amount", "Amount (px)", 0, 40, 1), num("angle", "Angle", -180, 180, 0) };
-    case Type::FilmGrain:
-        return { num("amount", "Amount", 0, 1, 2), num("size", "Size", 0.5, 8, 1),
-            flag("monochrome", "Monochrome"), flag("animated", "Animated") };
-    case Type::PaperTexture:
-        return { num("amount", "Amount", 0, 1, 2), num("scale", "Scale", 0.2, 8, 1),
-            num("seed", "Seed", 0, 9999, 0), flag("followZone", "Follow colour zone"),
-            col("zoneColor", "Zone colour"), num("tolerance", "RGB tolerance", 0, 255, 0),
-            choice("grain", "Zone texture", { trp("Paper"), trp("Charcoal"), trp("Canvas") }) };
-    case Type::Vignette:
-        return { num("amount", "Amount", 0, 1, 2), num("softness", "Softness", 0, 1, 2),
-            col("color", "Colour") };
-    case Type::MotionBlur:
-        return { num("angle", "Angle", -180, 180, 0), num("distance", "Distance", 0, 400, 1) };
-    case Type::ColorGrade:
-        return { col("lift", "Lift (shadows)"), col("gamma", "Gamma (midtones)"),
-            col("gain", "Gain (highlights)"), num("saturation", "Saturation", 0, 3, 2),
-            num("temperature", "Temperature", -100, 100, 0), num("tint", "Tint", -100, 100, 0) };
-    case Type::Outline:
-        return { num("width", "Width", 0, 60, 1), col("color", "Colour") };
-    case Type::GradientMap:
-        return { col("shadow", "Shadows"), col("highlight", "Highlights") };
-    case Type::Binarization:
-        return { num("threshold", "Threshold", 0, 255, 0) };
-    case Type::LiquidShapes:
-        return { num("radius", "Blend radius (px)", 0, 400, 1),
-            num("threshold", "Threshold", .05, .95, 2),
-            num("softness", "Edge softness", 0, 1, 2) };
-    case Type::VolumeLight:
-        return { choice("volume", "Height from", { trp("Alpha"), trp("Luminance") }),
-            num("radius", "Roundness (px)", 0, 400, 1), num("depth", "Relief height", 0, 1000, 1),
-            num("strength", "Strength", 0, 1, 2), col("lightColor", "Light colour"),
-            num("lightZ", "Light height", 1, 10000, 1),
-            num("startFrame", "Start frame", 1, 100000, 0),
-            num("fromX", "Start X (stage)", -50000, 50000, 1),
-            num("fromY", "Start Y (stage)", -50000, 50000, 1),
-            num("endFrame", "End frame", 1, 100000, 0),
-            num("toX", "End X (stage)", -50000, 50000, 1),
-            num("toY", "End Y (stage)", -50000, 50000, 1) };
-    case Type::InvertColours:
-        return { num("amount", "Amount", 0, 1, 2) };
-    case Type::Posterize:
-        return { num("levels", "Levels", 2, 32, 0) };
-    case Type::ToneCurve:
-        return { special("master", "Master", ParamSpec::Kind::Curve),
-            special("red", "Red", ParamSpec::Kind::Curve),
-            special("green", "Green", ParamSpec::Kind::Curve),
-            special("blue", "Blue", ParamSpec::Kind::Curve) };
-    case Type::Levels:
-        return { choice("channel", "Channel", { trp("RGB"), trp("Red"), trp("Green"), trp("Blue") }),
-            num("inBlack", "Input black", 0, 254, 0), num("inWhite", "Input white", 1, 255, 0),
-            num("gamma", "Gamma", 0.1, 10, 2), num("outBlack", "Output black", 0, 255, 0),
-            num("outWhite", "Output white", 0, 255, 0) };
-    case Type::ColorBalance:
-        return { num("shadowsCR", "Shadows cyan - red", -100, 100, 0),
-            num("shadowsMG", "Shadows magenta - green", -100, 100, 0),
-            num("shadowsYB", "Shadows yellow - blue", -100, 100, 0),
-            num("midtonesCR", "Midtones cyan - red", -100, 100, 0),
-            num("midtonesMG", "Midtones magenta - green", -100, 100, 0),
-            num("midtonesYB", "Midtones yellow - blue", -100, 100, 0),
-            num("highlightsCR", "Highlights cyan - red", -100, 100, 0),
-            num("highlightsMG", "Highlights magenta - green", -100, 100, 0),
-            num("highlightsYB", "Highlights yellow - blue", -100, 100, 0),
-            flag("preserveLuminosity", "Preserve luminosity") };
-    case Type::RadialBlur:
-        return { num("centerX", "Centre X", -4000, 4000, 0), num("centerY", "Centre Y", -4000, 4000, 0),
-            num("amount", "Amount (%)", 0, 100, 1),
-            choice("quality", "Quality", { trp("Draft"), trp("Good"), trp("Best") }) };
-    case Type::SpinBlur:
-        return { num("centerX", "Centre X", -4000, 4000, 0), num("centerY", "Centre Y", -4000, 4000, 0),
-            num("angle", "Angle", 0, 180, 1),
-            choice("quality", "Quality", { trp("Draft"), trp("Good"), trp("Best") }) };
-    case Type::MatteTone:
-        return { special("matte", "Matte layer", ParamSpec::Kind::Layer),
-            choice("mode", "Mode", { trp("Tone (darken)"), trp("Highlight (lighten)") }),
-            col("color", "Colour"), num("opacity", "Opacity", 0, 1, 2),
-            num("softness", "Softness", 0, 100, 1) };
-    case Type::ColourOverride:
-        return { special("pairs", "Colour pairs", ParamSpec::Kind::ColorMap),
-            num("tolerance", "Bitmap tolerance", 0, 64, 0) };
-    }
-    return {};
+    const EffectInfo *i = effectInfo(t);
+    return i ? i->params : QVector<ParamSpec>();
 }
 
 QVector<GeneratorSettings::Type> GeneratorSettings::allTypes()

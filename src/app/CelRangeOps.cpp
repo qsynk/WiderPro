@@ -1,6 +1,8 @@
 #include "core/TextSource.h"
 #include "app/CelRangeOps.h"
 
+#include "core/EffectCatalog.h"
+#include "render/Effects.h"
 #include "render/Renderer.h"
 
 #include <QPainter>
@@ -31,6 +33,10 @@ namespace {
     // How far (drawing units) an effect can push pixels outside the bitmap.
     double effectReach(const LayerEffect &e)
     {
+        if (const EffectInfo *info = effectInfo(e.type); info && info->inRust) {
+            const double reach = rustEffectReach(e, 1.0);
+            return reach >= 0 ? reach : 150; // Without a limit: some room to fade out
+        }
         auto num = [&](const char *k) { return std::abs(e.params.value(QLatin1String(k)).toDouble()); };
         using T = LayerEffect::Type;
         switch (e.type) {

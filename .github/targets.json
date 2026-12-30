@@ -5,7 +5,8 @@
     "runner": "ubuntu-22.04",
     "qt_host": "linux",
     "qt_arch": "linux_gcc_64",
-    "qt_archives": "qtbase qtsvg icu"
+    "qt_archives": "qtbase qtsvg icu",
+    "rust_targets": ""
   },
   {
     "name": "Linux ARM64",
@@ -13,7 +14,8 @@
     "runner": "ubuntu-24.04-arm",
     "qt_host": "linux_arm64",
     "qt_arch": "linux_gcc_arm64",
-    "qt_archives": "qtbase qtsvg icu"
+    "qt_archives": "qtbase qtsvg icu",
+    "rust_targets": ""
   },
   {
     "name": "Windows x64",
@@ -22,7 +24,8 @@
     "qt_host": "windows",
     "qt_arch": "win64_msvc2022_64",
     "qt_archives": "qtbase qtsvg",
-    "cmake_platform": "x64"
+    "cmake_platform": "x64",
+    "rust_targets": "x86_64-pc-windows-msvc"
   },
   {
     "name": "Windows ARM64",
@@ -32,7 +35,8 @@
     "qt_arch": "win64_msvc2022_arm64",
     "qt_archives": "qtbase qtsvg",
     "cmake_platform": "ARM64",
-    "python_arch": "x64"
+    "python_arch": "x64",
+    "rust_targets": "aarch64-pc-windows-msvc"
   },
   {
     "name": "macOS Universal",
@@ -40,6 +44,7 @@
     "runner": "macos-15",
     "qt_host": "mac",
     "qt_arch": "clang_64",
-    "qt_archives": "qtbase qtsvg"
+    "qt_archives": "qtbase qtsvg",
+    "rust_targets": "aarch64-apple-darwin x86_64-apple-darwin"
   }
 ]

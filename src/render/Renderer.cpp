@@ -1007,9 +1007,13 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
     // Matte layers being rendered right now: a matte that reads itself (directly
     // or through another matte) is skipped instead of recursing.
     thread_local std::vector<Uid> active;
-    for (const LayerEffect &e : owner.effects) {
-        if (!e.enabled)
+    for (const LayerEffect &stored : owner.effects) {
+        if (!stored.enabled)
             continue;
+        LayerEffect moved;
+        if (stored.isAnimated())
+            moved = stored.at(frame);
+        const LayerEffect &e = moved.params.isEmpty() ? stored : moved;
         const bool activeMask = e.hasActiveMask();
         if (activeMask && !e.mask->outsideVisible && e.mask->art.bitmap.isNull())
             continue; // Hide-all filter mask with no painted coverage: effect is a no-op
@@ -1059,9 +1063,9 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
         } else if (e.type == LayerEffect::Type::PaperTexture
             && e.params.value("followZone").toBool()) {
             const auto localToPixel = owner.worldTransform(frame) * stageToPixel;
-            applyEffect(image, e, ppu, frame, &localToPixel, keepAlpha);
+            applyEffect(image, e, ppu, frame, &localToPixel, keepAlpha, scene.fps);
         } else {
-            applyEffect(image, e, ppu, frame, &stageToPixel, keepAlpha);
+            applyEffect(image, e, ppu, frame, &stageToPixel, keepAlpha, scene.fps);
         }
 
         if (needsMaskBlend) {
@@ -1707,9 +1711,9 @@ void Renderer::boxBlur(QImage &image, int radius)
 }
 
 void Renderer::applyEffect(QImage &image, const LayerEffect &effect, double ppu, int frame,
-    const QTransform *stageToPixel, bool keepAlpha)
+    const QTransform *stageToPixel, bool keepAlpha, double fps)
 {
-    if (applyExtendedEffect(image, effect, ppu, frame, stageToPixel, keepAlpha))
+    if (applyExtendedEffect(image, effect, ppu, frame, stageToPixel, keepAlpha, fps))
         return;
     const auto num = [&](const char *key, double def) {
         return effect.params.value(QLatin1String(key), def).toDouble();

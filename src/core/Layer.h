@@ -168,15 +168,37 @@ struct LayerEffect {
         InvertColours,
         VolumeLight = 25, // Stage-space point light over alpha or luminance relief
         LiquidShapes = 26, // Soft union of nearby silhouettes
+        // From 27 on effects have no name here: see effectInfo() and the list in
+        // rust/crates/wp-fx/src/catalog.rs. The numbers are saved in files.
     };
     Type type = Type::Blur;
     bool enabled = true;
     QVariantMap params;
+    // Parameters that change over time, by key. Numbers have one track, colours
+    // four: "color.r", ".g", ".b" and ".a" (0..255). `params` keeps the value
+    // that counts while a track has no keys.
+    QMap<QString, AnimatedValue> tracks;
     // Optional per-effect filter mask (G166): limits where this effect applies
     // on the layer. Unset = unmasked (full layer, matching older project files).
     std::optional<LayerMask> mask;
 
     bool hasActiveMask() const { return mask && mask->enabled; }
+
+    static bool canAnimate(ParamSpec::Kind kind);
+    bool isAnimated() const;
+    bool isAnimated(const QString &key) const; // Of a parameter, a colour as a whole
+    bool hasKeyAt(const QString &key, int frame) const;
+    // The parameters as they are at `frame`.
+    QVariantMap paramsAt(double frame) const;
+    // The effect standing still as it is at `frame`.
+    LayerEffect at(double frame) const;
+    // Changes a parameter: its value, or the key at `frame` when it is animated.
+    void setParam(const QString &key, const QVariant &value, int frame);
+    // Turns the value at `frame` into a key.
+    void addKey(const QString &key, int frame);
+    void removeKey(const QString &key, int frame); // The last one leaves its value
+    void clearKeys(const QString &key, int frame); // Keeps the value at `frame`
+    QVector<int> keyFrames(const QString &key = {}) const; // Sorted; empty key: of all
 
     static QString typeName(Type t);
     static LayerEffect create(Type t); // With sensible default params
