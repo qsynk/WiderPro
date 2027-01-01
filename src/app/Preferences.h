@@ -44,6 +44,8 @@ public:
     void setAutosaveMinutes(int minutes);
     int undoLimit() const;
     void setUndoLimit(int limit);
+    int undoMemoryMb() const; // Painted steps above this move to the disk
+    void setUndoMemoryMb(int megabytes);
 
     // New drawings on an occupied cell overwrite it (true) or insert and push
     // the later cells down (false). Applied to every scene that opens.

@@ -1,62 +1,66 @@
 #include "agent/Mcp.h"
 
 #include "agent/Controls.h"
+#include "agent/Ids.h"
 #include "agent/Journal.h"
-#include "agent/Wpl.h"
+#include "agent/Objects.h"
 #include "app/PlaybackController.h"
 #include "core/Document.h"
-#include "render/Renderer.h"
+#include "core/DrawingDelta.h"
 #include "tools/ToolManager.h"
 
 #include <QApplication>
-#include <QBuffer>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QPainter>
+#include <QMouseEvent>
+#include <QPointer>
+#include <QRandomGenerator>
+#include <QScreen>
+#include <QThread>
+#include <QUndoCommand>
+#include <QUndoStack>
 
 #include <algorithm>
 
 namespace wp::agent {
 namespace {
 
-    QJsonObject result(const QString &text, bool error = false)
-    {
-        return { { "content", QJsonArray { QJsonObject { { "type", "text" }, { "text", text } } } },
-            { "isError", error } };
-    }
+    constexpr int kSliceMs = 12; // Of the interface thread, then the window has its turn
 
+    // Every client pays for this text in every conversation, so it is short.
+    // What the tools can do is in wp_help.
     QJsonArray makeTools()
     {
-        const QJsonObject str { { "type", "string" } };
-        const QJsonObject num { { "type", "integer" } };
-        auto tool
-            = [](QString name, QString description, QJsonObject props, QJsonArray required = { }) {
-                  QJsonObject schema { { "type", "object" }, { "properties", props },
-                      { "required", required }, { "additionalProperties", false } };
-                  return QJsonObject { { "name", name }, { "description", description },
-                      { "inputSchema", schema } };
-              };
+        const QJsonObject text { { "type", "string" } }, number { { "type", "integer" } };
+        const auto tool = [](const char *name, const char *description, const QJsonObject &properties,
+                              const QJsonArray &required = {}) {
+            QJsonObject schema { { "type", "object" }, { "properties", properties },
+                { "additionalProperties", false } };
+            if (!required.isEmpty())
+                schema["required"] = required;
+            return QJsonObject { { "name", name }, { "description", description }, { "inputSchema", schema } };
+        };
         return { tool("wp_do",
-                     "Draw a WPL batch or issue one desktop operation. See wp_help. Optional "
-                     "expected revision.",
-                     { { "script", str }, { "rev", str } }, { "script" }),
+                     "Draw, edit, render or save: one operation a line, see wp_help. rev: only if the "
+                     "project is still at it. id: a repeated call with the same id is not done twice.",
+                     { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
-                "Read scene (default), layers, layer, frame, strokes, poses, context, brush or "
-                "tool.",
-                { { "what", str } }),
+                "scene (default), layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
+                "tool, caps, mem.",
+                { { "what", text } }),
             tool("wp_see",
-                "PNG frame/strip. 1-based, count 1..8, size 64..1024, region x y w h /1000, grid "
-                "divisions.",
-                { { "frame", num }, { "size", num }, { "count", num }, { "step", num },
-                    { "region", str }, { "grid", num } }),
+                "Picture of a frame. size 64..2048, count and step for more frames, region \"x y w h\" of 1000 "
+                "or \"... px\", layer ID alone, grid divisions, ref \"NAME.png side|over 40|diff\".",
+                { { "frame", number }, { "size", number }, { "count", number }, { "step", number },
+                    { "region", text }, { "layer", text }, { "grid", number }, { "ref", text } }),
             tool("wp_help",
-                "WPL syntax or desktop inventory: desktop, settings, tools, cmds, panels, brush, "
-                "fx, gen.",
-                { { "topic", str } }),
-            tool("wp_log",
-                "Next MCP script after step, default latest. Page by offset or find text after "
-                "since.",
-                { { "since", num }, { "offset", num }, { "find", str } }) };
+                "The language. Topics: layers brushes shading animation files desktop settings tools cmds "
+                "panels brush fx gen.",
+                { { "topic", text } }),
+            tool("wp_log", "Scripts already sent, after a step or containing a text.",
+                { { "since", number }, { "offset", number }, { "find", text } }) };
     }
 
     const QJsonArray &tools()
@@ -65,279 +69,554 @@ namespace {
         return list;
     }
 
-    QJsonObject see(Document &doc, const QJsonObject &args)
+    class ScriptJob : public Job {
+    public:
+        ScriptJob(const AppContext &ctx, const QString &text, Memory *memory)
+            : m_script(ctx, text, memory)
+        {
+        }
+        bool step(int ms) override { return m_script.isFinished() || m_script.step(ms); }
+        QJsonObject result() override { return textResult(m_script.reply().text, m_script.reply().error); }
+        void cancel(const QString &why) override { m_script.cancel(why); }
+        bool editsScene() const override { return true; }
+        QString progress() const override
+        {
+            return QStringLiteral("%1 of %2 marks").arg(m_script.done()).arg(m_script.total());
+        }
+
+    private:
+        Script m_script;
+    };
+
+    QString text(const QJsonObject &result)
     {
-        const Scene &scene = doc.scene();
-        const int first = args.value("frame").toInt(doc.currentFrame() + 1);
-        const int size = args.value("size").toInt(512);
-        const int count = args.value("count").toInt(1);
-        const int step = args.value("step").toInt(1);
-        if (first < 1 || count < 1 || count > 8 || size < 64 || size > 1024 || step < 1
-            || first + qint64(count - 1) * step > scene.frameCount)
-            return result("frame/size/count/step", true);
-        // Crop in camera-grid space. Render only the requested rectangle so
-        // a small region at high magnification never allocates a giant frame.
-        int x = 0, y = 0, w = 1000, h = 1000;
-        const auto region = args.value("region").toString();
-        if (!region.isEmpty()) {
-            const auto parts = region.simplified().split(' ');
-            if (parts.size() != 4)
-                return result("region x y w h", true);
-            int *dest[] = { &x, &y, &w, &h };
-            for (int i = 0; i < 4; ++i) {
-                bool ok;
-                *dest[i] = parts[i].toInt(&ok);
-                if (!ok || *dest[i] < 0 || *dest[i] > 1000)
-                    return result("region", true);
-            }
-            if (w < 1 || h < 1 || x + w > 1000 || y + h > 1000)
-                return result("region", true);
-        }
-        const int grid = args.value("grid").toInt();
-        if (grid < 0 || grid > 100)
-            return result("grid divisions 0..100", true);
-        const double width = scene.width * w / 1000., height = scene.height * h / 1000.;
-        const double scale = double(size) / std::max(width, height);
-        QImage strip;
-        for (int i = 0; i < count; ++i) {
-            const int f = first - 1 + i * step;
-            QImage frame;
-            if (region.isEmpty())
-                frame = Renderer::renderFrame(scene, f, scale, false);
-            else {
-                if (scale > 64)
-                    return result("region too small", true);
-                frame = QImage(qMax(1, qRound(width * scale)), qMax(1, qRound(height * scale)),
-                    QImage::Format_ARGB32_Premultiplied);
-                frame.fill(scene.backgroundColor);
-                QPainter p(&frame);
-                p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-                p.setTransform(scene.cameraToOutput(f, scale)
-                    * QTransform::fromTranslate(
-                        -x * scene.width * scale / 1000., -y * scene.height * scale / 1000.));
-                Renderer::Options options;
-                options.drawBackground = false;
-                options.output = true;
-                Renderer::drawLayer(p, scene, *scene.root, f, options);
-            }
-            if (grid) {
-                QPainter p(&frame);
-                p.setPen(QPen(QColor(128, 128, 128, 180), 1, Qt::DashLine));
-                for (int k = 1; k < grid; ++k) {
-                    const double gx = (1000. * k / grid - x) * frame.width() / w;
-                    const double gy = (1000. * k / grid - y) * frame.height() / h;
-                    p.drawLine(QLineF(gx, 0, gx, frame.height()));
-                    p.drawLine(QLineF(0, gy, frame.width(), gy));
-                }
-            }
-            if (frame.isNull())
-                return result("render failed", true);
-            if (count == 1) {
-                strip = frame;
-            } else {
-                if (!i) {
-                    strip = QImage(frame.width() * count, frame.height(), QImage::Format_RGB32);
-                    strip.fill(Qt::white);
-                }
-                QPainter painter(&strip);
-                painter.drawImage(i * frame.width(), 0, frame);
-            }
-        }
-        QBuffer buffer;
-        buffer.open(QIODevice::WriteOnly);
-        if (!strip.save(&buffer, "PNG"))
-            return result("encode failed", true);
-        QJsonObject content { { "type", "image" }, { "mimeType", "image/png" },
-            { "data", QString::fromLatin1(buffer.data().toBase64()) } };
-        return { { "content", QJsonArray { content } } };
+        return result.value("content").toArray().at(0).toObject().value("text").toString();
     }
 
 } // namespace
 
+// Outlives a connection, so that a client that comes back finds the same
+// project, its checkpoints, and what became of a request it lost the answer to.
+class McpSession::Project : public QObject {
+public:
+    static Project *of(Document *doc)
+    {
+        for (QObject *child : doc->children())
+            if (auto *project = dynamic_cast<Project *>(child))
+                return project;
+        return new Project(doc);
+    }
+
+    struct Checkpoint {
+        int index = 0;
+        const QUndoCommand *last = nullptr;
+    };
+    struct Answered {
+        QString id, script;
+        QJsonObject answer;
+    };
+
+    QString name; // Random: tells projects apart without telling anything about them
+    int number = 0;
+    QPointer<McpSession> editor; // Is in the middle of a script
+    QMap<QString, Checkpoint> checkpoints;
+    QList<Answered> answered;
+
+private:
+    explicit Project(Document *doc)
+        : QObject(doc)
+    {
+        renew();
+        connect(doc, &Document::documentReset, this, &Project::renew);
+    }
+
+    void renew()
+    {
+        name = QString::number(QRandomGenerator::global()->bounded(36 * 36, 36 * 36 * 36), 36);
+        ++number;
+        checkpoints.clear();
+        answered.clear();
+    }
+};
+
+McpSession::McpSession(AppContext context)
+    : m_ctx(context)
+{
+    connect(&m_timer, &QTimer::timeout, this, &McpSession::work);
+    if (!m_ctx.doc)
+        return;
+    m_project = Project::of(m_ctx.doc);
+    m_seenProject = m_project->number;
+    connect(m_ctx.doc, &Document::documentReset, this, [this]() {
+        if (m_job)
+            m_job->cancel(QStringLiteral("another project was opened"));
+        m_memory.tags.clear();
+        m_memory.last.clear();
+    });
+}
+
+McpSession::~McpSession()
+{
+    if (m_job)
+        m_job->cancel(QStringLiteral("the connection closed"));
+    qApp->removeEventFilter(this);
+}
+
+QString McpSession::revision() const
+{
+    return QStringLiteral("r%1.%2").arg(m_project->name).arg(m_ctx.doc->editSerial());
+}
+
+QString McpSession::busyReason() const
+{
+    const QString later = QStringLiteral(". Nothing was changed, send it again in a second or two");
+    if (QApplication::activeModalWidget())
+        return QStringLiteral("busy: a dialog is open in WiderPro and waits for the user") + later;
+    if (QApplication::mouseButtons() != Qt::NoButton)
+        return QStringLiteral("busy: the user is drawing or dragging") + later;
+    if (m_ctx.playback && m_ctx.playback->isPlaying())
+        return QStringLiteral("busy: the animation is playing") + later;
+    if (m_project->editor && m_project->editor != this)
+        return QStringLiteral("busy: another client is drawing") + later;
+    return {};
+}
+
+// ---- Long work ----------------------------------------------------------------------
+
+void McpSession::start(std::unique_ptr<Job> job, bool wait, Done done)
+{
+    if (job->step(wait ? -1 : kSliceMs)) {
+        done(job->result());
+        return;
+    }
+    m_job = std::move(job);
+    m_done = std::move(done);
+    if (m_job->editsScene()) {
+        m_project->editor = this;
+        qApp->installEventFilter(this);
+    }
+    // Pictures and files are made on another thread: look now and then.
+    m_timer.start(m_job->editsScene() ? 0 : 4);
+}
+
+void McpSession::work()
+{
+    if (m_job && m_job->step(kSliceMs))
+        finishJob();
+}
+
+void McpSession::finishJob()
+{
+    m_timer.stop();
+    qApp->removeEventFilter(this);
+    if (m_project->editor == this)
+        m_project->editor = nullptr;
+    const auto job = std::move(m_job);
+    const auto done = std::exchange(m_done, {});
+    if (done)
+        done(job->result());
+}
+
+// All of a script is one undo step, so nobody else can edit until it is done.
+// That takes a moment at most. Moving the view, windows and Escape work.
+bool McpSession::eventFilter(QObject *, QEvent *event)
+{
+    switch (event->type()) {
+    case QEvent::KeyPress:
+    case QEvent::ShortcutOverride:
+        if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            if (m_job)
+                m_job->cancel(QStringLiteral("the user stopped it with Escape"));
+            event->accept();
+            return true;
+        }
+        return event->type() == QEvent::KeyPress;
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+        if (static_cast<QMouseEvent *>(event)->button() == Qt::MiddleButton)
+            return false;
+        if (m_ctx.tools)
+            emit m_ctx.tools->message(tr("A connected client is drawing. Escape stops it."), 2000);
+        return true;
+    case QEvent::Close:
+        if (m_job)
+            m_job->cancel(QStringLiteral("the user closed a window"));
+        return false;
+    case QEvent::Shortcut:
+    case QEvent::TabletPress:
+    case QEvent::TouchBegin:
+    case QEvent::Drop:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// ---- wp_do -----------------------------------------------------------------------------
+
+QString McpSession::checkpoint(const QString &op, const QString &name, bool *error)
+{
+    QUndoStack *stack = m_ctx.doc->undoStack();
+    auto &checkpoints = m_project->checkpoints;
+    const auto valid = [stack](const Project::Checkpoint &c) {
+        return c.index <= stack->count() && (c.index == 0 || stack->command(c.index - 1) == c.last);
+    };
+    if (op == QLatin1String("checkpoints")) {
+        QStringList out;
+        for (auto it = checkpoints.cbegin(); it != checkpoints.cend(); ++it)
+            if (valid(*it))
+                out << it.key();
+        return out.isEmpty() ? QStringLiteral("none") : out.join(QLatin1Char(' '));
+    }
+    if (op == QLatin1String("checkpoint")) {
+        const QString key = name.isEmpty() ? QString::number(checkpoints.size() + 1) : name.left(40);
+        checkpoints[key] = { stack->index(), stack->index() ? stack->command(stack->index() - 1) : nullptr };
+        return QStringLiteral("ok checkpoint %1").arg(key);
+    }
+    const auto it = checkpoints.constFind(name);
+    if (it == checkpoints.cend() || !valid(*it)) {
+        *error = true;
+        return QStringLiteral("no checkpoint \"%1\"%2")
+            .arg(name.left(40), it == checkpoints.cend() ? QString() : QStringLiteral(": the history it belonged to is gone"));
+    }
+    stack->setIndex(it->index);
+    return QStringLiteral("ok back at %1").arg(name);
+}
+
+void McpSession::edit(const QJsonObject &args, bool wait, Done done)
+{
+    Document &doc = *m_ctx.doc;
+    const QString script = args.value("script").toString();
+    if (const QString why = busyReason(); !why.isEmpty())
+        return done(textResult(why, true));
+    if (m_seenProject != m_project->number) {
+        return done(textResult(QStringLiteral("the user has opened another project. Nothing was changed. "
+                                              "Look at it first: ") + text(get(QStringLiteral("scene"))), true));
+    }
+    if (args.contains("rev")) {
+        QString rev = args.value("rev").toString();
+        if (!rev.startsWith(QLatin1Char('r')))
+            rev.prepend(QLatin1Char('r'));
+        if (rev != revision())
+            return done(textResult(QStringLiteral("stale revision: the project is at %1, somebody edited it. "
+                                                  "Nothing was changed. Look again, then send with the new one")
+                                       .arg(revision()), true));
+    }
+    const QString id = args.value("id").toString().left(64);
+    if (!id.isEmpty())
+        for (const Project::Answered &before : std::as_const(m_project->answered))
+            if (before.id == id && before.script == script)
+                return done(textResult(text(before.answer) + QStringLiteral(" (done before, not repeated)")));
+    const auto finished = [this, script, id, done = std::move(done)](const QJsonObject &result) {
+        QJsonObject out = result;
+        const bool error = result.value("isError").toBool();
+        const QString said = text(result);
+        if (!error && !said.startsWith(QLatin1String("pending ")) && !script.startsWith(QLatin1String("render "))) {
+            if (auto *journal = Journal::active(m_ctx.doc))
+                journal->note("wpl "
+                    + QString::fromUtf8(QJsonDocument(QJsonArray { script }).toJson(QJsonDocument::Compact)));
+            m_recent.append(QString::number(++m_step) + " " + script);
+            if (m_recent.size() > 32)
+                m_recent.removeFirst();
+            if (said.startsWith(QLatin1String("ok"))) {
+                // After the first line, which has the counts.
+                const qsizetype end = said.indexOf(QLatin1Char('\n'));
+                const QString first = end < 0 ? said : said.left(end);
+                out = textResult(first + QLatin1Char(' ') + revision() + (end < 0 ? QString() : said.mid(end)));
+            }
+        }
+        // After an error nothing was changed, so trying again is right.
+        if (!id.isEmpty() && !error) {
+            m_project->answered.append({ id, script, out });
+            if (m_project->answered.size() > 64)
+                m_project->answered.removeFirst();
+        }
+        done(out);
+    };
+
+    const AgentScope origin(&doc);
+    const QString line = script.trimmed();
+    const QString op = line.section(QRegularExpression(QStringLiteral("\\s")), 0, 0);
+    if (!line.contains(QLatin1Char('\n'))) {
+        if (op.startsWith(QLatin1String("checkpoint")) || op == QLatin1String("restore")) {
+            bool error = false;
+            const QString said = checkpoint(op, line.section(QLatin1Char(' '), 1).trimmed(), &error);
+            return finished(textResult(said, error));
+        }
+        if (isFileOperation(op)) {
+            QString why;
+            auto job = files(m_ctx, line, revision(), &why);
+            if (!job)
+                return finished(textResult(why, true));
+            return start(std::move(job), wait, finished);
+        }
+        if (!isObjectOperation(op))
+            if (const auto reply = control(m_ctx, line))
+                return finished(textResult(reply->text, reply->error));
+    }
+    if (const auto stored = storePose(m_ctx, line, m_memory))
+        return finished(textResult(stored->text, stored->error));
+    start(std::make_unique<ScriptJob>(m_ctx, script, &m_memory), wait, finished);
+}
+
+// ---- wp_get, wp_log ----------------------------------------------------------------------
+
+QJsonObject McpSession::get(const QString &what)
+{
+    Document &doc = *m_ctx.doc;
+    const Scene &scene = doc.scene();
+    QStringList words = what.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const QString op = words.isEmpty() ? QStringLiteral("scene") : words.takeFirst();
+    if (op == QLatin1String("scene") || op == QLatin1String("context")) {
+        m_seenProject = m_project->number;
+        QString out = QStringLiteral("%1x%2 %3fps %4f %5 F%6 %7")
+                          .arg(scene.width)
+                          .arg(scene.height)
+                          .arg(scene.fps)
+                          .arg(scene.frameCount)
+                          .arg(ids::layer(doc, doc.currentLayerUid()))
+                          .arg(doc.currentFrame() + 1)
+                          .arg(revision());
+        const QString path = doc.filePath();
+        out += QStringLiteral(" \"%1\"%2").arg(path.isEmpty() ? QStringLiteral("untitled") : QFileInfo(path).completeBaseName(),
+            doc.isModified() ? QStringLiteral(" unsaved") : QString());
+        if (op == QLatin1String("context"))
+            out += QStringLiteral(" %1 definitions log %2..%3")
+                       .arg(m_memory.poses.size())
+                       .arg(m_step - m_recent.size() + 1)
+                       .arg(m_step);
+        return textResult(out);
+    }
+    if (op == QLatin1String("poses") || op == QLatin1String("layers")) {
+        const bool layers = op == QLatin1String("layers");
+        bool ok = true;
+        const int offset = words.isEmpty() ? 0 : QString(words[0]).remove(QLatin1Char('@')).toInt(&ok);
+        const auto list = scene.layersInOrder();
+        const QStringList names = m_memory.poses.keys();
+        const int count = int(layers ? list.size() : names.size());
+        if (!ok || offset < 0 || offset > count)
+            return textResult(QStringLiteral("offset 0..%1").arg(count), true);
+        QStringList rows;
+        for (int i = offset; i < count && i < offset + 32; ++i) {
+            if (!layers) {
+                rows << names[i];
+                continue;
+            }
+            // Only what is not usual.
+            const Layer *l = list[i];
+            QStringList row { ids::layer(doc, l->uid),
+                l->isDrawingLayer() ? (l->artMode[int(ArtLayer::Line)] == ArtMode::Vector ? "vec" : "ras")
+                                    : layerTypeName(l->type).toLower(),
+                l->name.left(48) };
+            if (l->depth() > 0)
+                row << QStringLiteral("in=") + ids::layer(doc, l->parent->uid);
+            if (const double o = l->transform.channel(Channel::Opacity).valueAt(doc.currentFrame()); o < 99.95)
+                row << QStringLiteral("op=%1").arg(std::lround(o));
+            if (l->blend != BlendMode::Normal)
+                row << QStringLiteral("blend=") + blendModeName(l->blend).remove(QLatin1Char(' ')).toLower();
+            if (l->clipToBelow)
+                row << QStringLiteral("clip");
+            if (!l->visible)
+                row << QStringLiteral("hidden");
+            if (l->isEffectivelyLocked())
+                row << QStringLiteral("locked");
+            if (l->draft)
+                row << QStringLiteral("draft");
+            if (l->mask)
+                row << QStringLiteral("mask");
+            if (!l->effects.isEmpty())
+                row << QStringLiteral("fx%1").arg(l->effects.size());
+            if (l->drawings.size() != 1 && l->isDrawingLayer())
+                row << QStringLiteral("%1cels").arg(l->drawings.size());
+            rows << row.join(QLatin1Char(' '));
+        }
+        if (offset + 32 < count)
+            rows << QStringLiteral("more %1").arg(offset + 32);
+        return textResult(rows.join(layers ? QLatin1Char('\n') : QLatin1Char(' ')));
+    }
+    if (op == QLatin1String("frame")) {
+        const Drawing *cel = doc.currentDrawing();
+        const Layer *l = doc.currentLayer();
+        return textResult(QStringLiteral("F%1 %2 %3 %4")
+                              .arg(doc.currentFrame() + 1)
+                              .arg(ids::layer(doc, doc.currentLayerUid()))
+                              .arg(cel ? cel->name : QStringLiteral("-"))
+                              .arg(cel && l ? contents(*cel, gridToLocal(scene, *l, doc.currentFrame(), 1000).inverted())
+                                            : QStringLiteral("empty")));
+    }
+    if (op == QLatin1String("objs") || op == QLatin1String("obj")) {
+        const Reply r = op == QLatin1String("objs") ? listObjects(doc, words, 1000)
+                                                    : showObject(doc, words.value(0), 1000);
+        return textResult(r.text, r.error);
+    }
+    if (op == QLatin1String("mem"))
+        return textResult(QStringLiteral("undo %1 steps, pixels %2 MB in memory %3 MB on disk")
+                              .arg(doc.undoStack()->count())
+                              .arg(DrawingDelta::memoryUsed() / 1000000)
+                              .arg(DrawingDelta::diskUsed() / 1000000));
+    if (op == QLatin1String("caps"))
+        // One key=value a line.
+        return textResult(QStringLiteral("version=%1\nlanguage=2\nproject=%2\npage=0..1000 (grid), y down\n"
+                                         "canvas=%3x%4\nlayers=vec,ras\nscript_letters=400000\nmarks=20000\n"
+                                         "points=400000\nsee_size=2048\nrender_side=16384\nrender_pixels=140000000\n"
+                                         "colour=sRGB 8 bit, alpha\nfiles=%5")
+                              .arg(QCoreApplication::applicationVersion(), revision())
+                              .arg(scene.width)
+                              .arg(scene.height)
+                              .arg(filesFolder().isEmpty() ? QStringLiteral("off") : filesFolder()));
+    const Reply reply = inspect(m_ctx, what);
+    return textResult(reply.text, reply.error);
+}
+
+QJsonObject McpSession::log(const QJsonObject &args) const
+{
+    const int since = args.value("since").toInt(
+        args.contains("find") ? m_step - int(m_recent.size()) : std::max(0, m_step - 1));
+    const int start = m_step - int(m_recent.size());
+    if (since < 0 || since > m_step)
+        return textResult(QStringLiteral("steps 0..%1").arg(m_step), true);
+    if (since < start)
+        return textResult(QStringLiteral("expired; earliest %1").arg(start + 1), true);
+    if (const QString query = args.value("find").toString(); !query.isEmpty()) {
+        QStringList hits;
+        for (int i = since - start; i < m_recent.size() && hits.size() < 8; ++i)
+            if (m_recent[i].contains(query, Qt::CaseInsensitive))
+                hits << m_recent[i].section('\n', 0, 0).left(64);
+        return textResult(hits.join('\n'));
+    }
+    const QString entry = m_recent.value(since - start);
+    const int offset = args.value("offset").toInt(0);
+    if (offset < 0 || offset > entry.size())
+        return textResult(QStringLiteral("offset 0..%1").arg(entry.size()), true);
+    const QString page = entry.mid(offset, 2000);
+    return textResult(offset + page.size() < entry.size()
+            ? page + QStringLiteral("\nmore %1").arg(offset + page.size())
+            : page);
+}
+
+// ---- The protocol --------------------------------------------------------------------------
+
+void McpSession::run(const QString &name, const QJsonObject &args, bool wait, Done done)
+{
+    if (name == QLatin1String("wp_do"))
+        return edit(args, wait, std::move(done));
+    if (name == QLatin1String("wp_get"))
+        return done(get(args.value("what").toString()));
+    if (name == QLatin1String("wp_log"))
+        return done(log(args));
+    if (name == QLatin1String("wp_see")) {
+        m_seenProject = m_project->number;
+        QString why;
+        auto job = see(*m_ctx.doc, args, revision(), &why);
+        if (!job)
+            return done(textResult(why, true));
+        return start(std::move(job), wait, std::move(done));
+    }
+    if (name == QLatin1String("wp_help")) {
+        const QString topic = args.value("topic").toString().simplified();
+        if (topic.isEmpty() || topic == QLatin1String("verbs"))
+            return done(textResult(syntax()));
+        if (const QString more = syntaxMore(topic); !more.isEmpty())
+            return done(textResult(more));
+        const Reply reply = reference(m_ctx, topic);
+        return done(textResult(reply.text, reply.error));
+    }
+    done(textResult(QStringLiteral("unknown tool"), true));
+}
+
 QJsonObject McpSession::call(const QString &name, const QJsonObject &args)
 {
-    auto &doc = *m_ctx.doc;
-    const auto &scene = doc.scene();
-    if (name == "wp_do") {
-        if (QApplication::activeModalWidget() || QApplication::mouseButtons() != Qt::NoButton
-            || (m_ctx.playback && m_ctx.playback->isPlaying()))
-            return result("busy", true);
-        if (args.contains("rev")
-            && args.value("rev").toString() != QString::number(doc.editSerial()))
-            return result("stale revision", true);
-        const auto script = args.value("script").toString();
-        AgentScope origin(&doc);
-        auto action = control(m_ctx, script);
-        const auto reply = action ? *action : draw(doc, script, m_ctx.canvas, &m_library);
-        if (reply.error)
-            return result(reply.text, true);
-        if (reply.text.startsWith("pending "))
-            return result(reply.text);
-        if (auto *journal = Journal::active(&doc))
-            journal->note("wpl "
-                + QString::fromUtf8(
-                    QJsonDocument(QJsonArray { script }).toJson(QJsonDocument::Compact)));
-        m_recent.append(QString::number(++m_step) + " " + script);
-        if (m_recent.size() > 16)
-            m_recent.removeFirst();
-        return result(reply.text + " r" + QString::number(doc.editSerial()));
-    }
-    if (name == "wp_get") {
-        const auto what = args.value("what").toString("scene");
-        if (what == "context")
-            return result(QString("r%1 L%2 F%3 %4 definitions log %5..%6")
-                    .arg(doc.editSerial())
-                    .arg(doc.currentLayerUid())
-                    .arg(doc.currentFrame() + 1)
-                    .arg(m_library.size())
-                    .arg(m_step - m_recent.size() + 1)
-                    .arg(m_step));
-        if (what == "poses" || what.startsWith("poses ") || what == "layers"
-            || what.startsWith("layers ")) {
-            const bool layers = what.startsWith("layers");
-            bool valid = true;
-            int offset = what.contains(' ') ? what.section(' ', 1).toInt(&valid) : 0;
-            auto list = scene.layersInOrder();
-            auto names = m_library.keys();
-            const int count = layers ? list.size() : names.size();
-            if (!valid || offset < 0 || offset > count)
-                return result("offset", true);
-            QStringList rows;
-            for (int i = offset; i < count && i < offset + 16; ++i) {
-                if (layers) {
-                    auto *l = list[i];
-                    rows << QString("L%1 %2%3")
-                                .arg(l->uid)
-                                .arg(l->name.left(48))
-                                .arg(l->isEffectivelyLocked() ? " locked" : "");
-                } else
-                    rows << names.at(i);
-            }
-            if (offset + 16 < count)
-                rows << "more " + QString::number(offset + 16);
-            return result(rows.join(layers ? '\n' : ' '));
-        }
-        if (what == "scene")
-            return result(QString("%1x%2 %3fps %4f L%5 F%6 r%7")
-                    .arg(scene.width)
-                    .arg(scene.height)
-                    .arg(scene.fps)
-                    .arg(scene.frameCount)
-                    .arg(doc.currentLayerUid())
-                    .arg(doc.currentFrame() + 1)
-                    .arg(doc.editSerial()));
-        if (what == "frame") {
-            const Drawing *cel = doc.currentDrawing();
-            return result(QString("F%1 %2 %3 strokes")
-                    .arg(doc.currentFrame() + 1)
-                    .arg(cel ? cel->name : "-")
-                    .arg(cel ? cel->layer(ArtLayer::Line).strokes.size() : 0));
-        }
-        const auto reply = inspect(m_ctx, what);
-        return result(reply.text, reply.error);
-    }
-    if (name == "wp_see")
-        return see(doc, args);
-    if (name == "wp_help") {
-        const auto topic = args.value("topic").toString("verbs");
-        if (topic == "verbs")
-            return result(syntax() + " See desktop, animation.");
-        if (topic == "animation")
-            return result(
-                "F polygon xy...; O ellipse x1 y1 x2 y2. def NAME then path lines stores "
-                "pose for this connection. vary NAME BASE y1,3=2 x2=-4 changes points. use NAME dx "
-                "dy [scale%]; cycle A,B,... frames "
-                "x y dx dy; tween A B frames x y dx dy (same topology, smooth). hold END "
-                "extends current drawing. seq NAME A,B,... aliases a cycle list. wp_get poses.");
-        const auto reply = reference(m_ctx, topic);
-        return result(reply.text, reply.error);
-    }
-    if (name == "wp_log") {
-        const int since = args.value("since").toInt(
-            args.contains("find") ? m_step - int(m_recent.size()) : std::max(0, m_step - 1));
-        if (since < 0 || since > m_step)
-            return result("invalid step", true);
-        const int start = m_step - int(m_recent.size());
-        if (since < start)
-            return result(QString("expired; earliest %1").arg(start + 1), true);
-        const auto query = args.value("find").toString();
-        if (!query.isEmpty()) {
-            QStringList hits;
-            for (int i = since - start; i < m_recent.size() && hits.size() < 8; ++i) {
-                const auto &entry = m_recent.at(i);
-                if (entry.contains(query, Qt::CaseInsensitive))
-                    hits << entry.section('\n', 0, 0).left(64);
-            }
-            return result(hits.join('\n'));
-        }
-        const auto entry = m_recent.value(since - start);
-        const int offset = args.value("offset").toInt(0);
-        if (offset < 0 || offset > entry.size())
-            return result("invalid offset", true);
-        const auto page = entry.mid(offset, 512);
-        return result(offset + page.size() < entry.size()
-                ? page + QString("\nmore %1").arg(offset + page.size())
-                : page);
-    }
-    return result("unknown tool", true);
+    QJsonObject out;
+    run(name, args, true, [&out](const QJsonObject &result) { out = result; });
+    return out;
 }
 
 QByteArray McpSession::receive(const QByteArray &request)
+{
+    QByteArray out;
+    handle(request, true, [&out](const QByteArray &reply) { out = reply; });
+    return out;
+}
+
+void McpSession::receive(const QByteArray &request, Answer answer)
+{
+    handle(request, false, std::move(answer));
+}
+
+void McpSession::handle(const QByteArray &request, bool wait, Answer answer)
 {
     QJsonParseError parse;
     const auto json = QJsonDocument::fromJson(request, &parse);
     const auto msg = json.object();
     const auto id = msg.value("id");
-    QJsonObject response { { "jsonrpc", "2.0" },
-        { "id", id.isUndefined() ? QJsonValue::Null : id } };
-    auto fail = [&](int code, QString message) {
-        response["error"] = QJsonObject { { "code", code }, { "message", message } };
+    const QJsonObject response { { "jsonrpc", "2.0" }, { "id", id.isUndefined() ? QJsonValue::Null : id } };
+    const auto send = [response, answer](const char *key, const QJsonObject &value) {
+        QJsonObject out = response;
+        out[QLatin1String(key)] = value;
+        answer(QJsonDocument(out).toJson(QJsonDocument::Compact) + '\n');
+    };
+    const auto fail = [&](int code, const QString &message) {
+        send("error", QJsonObject { { "code", code }, { "message", message } });
     };
     const auto method = msg.value("method").toString();
     const auto params = msg.value("params").toObject();
     if (parse.error != QJsonParseError::NoError)
-        fail(-32700, "parse");
-    else if (!json.isObject() || msg.value("jsonrpc") != "2.0" || method.isEmpty()
+        return fail(-32700, QStringLiteral("parse"));
+    if (!json.isObject() || msg.value("jsonrpc") != "2.0" || method.isEmpty()
         || (!id.isUndefined() && !id.isString() && !id.isDouble()))
-        fail(-32600, "request");
-    else if (id.isUndefined())
-        return { };
-    else if (method == "initialize") {
+        return fail(-32600, QStringLiteral("request"));
+    if (id.isUndefined())
+        return answer({});
+    if (method == QLatin1String("initialize")) {
         m_initialized = true;
-        response["result"] = QJsonObject { { "protocolVersion", "2025-11-25" },
-            { "capabilities", QJsonObject { { "tools", QJsonObject { } } } },
-            { "serverInfo", QJsonObject { { "name", "WiderPro" }, { "version", "0.1" } } } };
-    } else if (method == "ping")
-        response["result"] = QJsonObject { };
-    else if (!m_initialized)
-        fail(-32002, "initialize first");
-    else if (method == "tools/list")
-        response["result"] = QJsonObject { { "tools", tools() } };
-    else if (method == "tools/call") {
-        const auto name = params.value("name").toString();
-        const auto args = params.value("arguments");
-        QJsonObject schema;
-        for (const auto &tool : tools())
-            if (tool.toObject().value("name") == name)
-                schema = tool.toObject().value("inputSchema").toObject();
-        bool valid = !schema.isEmpty() && (args.isUndefined() || args.isObject());
-        const auto props = schema.value("properties").toObject();
-        const auto obj = args.toObject();
-        for (const auto &key : schema.value("required").toArray())
-            valid &= obj.contains(key.toString());
-        for (auto it = obj.begin(); it != obj.end(); ++it) {
-            const auto type = props.value(it.key()).toObject().value("type");
-            valid &= (type == "string" && it->isString())
-                || (type == "integer" && it->isDouble() && it->toInt() == it->toDouble());
-        }
-        if (valid)
-            response["result"] = call(name, obj);
-        else
-            fail(-32602, "tool arguments");
-    } else {
-        fail(-32601, "method");
+        const QString hello = QStringLiteral(
+            "WiderPro draws and animates. Read wp_help once, then draw with wp_do and check with wp_see. "
+            "Good pictures: curves (D paths, C lines) instead of polygons, a sketch layer first, varied "
+            "shapes, brushes and ramps for shading (wp_help shading), clip layers for shadows. Open now: ")
+            + text(get(QStringLiteral("scene")));
+        return send("result",
+            { { "protocolVersion", "2025-11-25" },
+                { "capabilities", QJsonObject { { "tools", QJsonObject {} } } },
+                { "serverInfo", QJsonObject { { "name", "WiderPro" }, { "version", "0.2" } } },
+                { "instructions", hello } });
     }
-    return QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n';
+    if (method == QLatin1String("ping"))
+        return send("result", {});
+    if (!m_initialized)
+        return fail(-32002, QStringLiteral("initialize first"));
+    if (method == QLatin1String("tools/list"))
+        return send("result", { { "tools", tools() } });
+    if (method != QLatin1String("tools/call"))
+        return fail(-32601, QStringLiteral("method"));
+    const auto name = params.value("name").toString();
+    const auto args = params.value("arguments");
+    QJsonObject schema;
+    for (const auto &tool : tools())
+        if (tool.toObject().value("name") == name)
+            schema = tool.toObject().value("inputSchema").toObject();
+    if (schema.isEmpty() || !(args.isUndefined() || args.isObject()))
+        return fail(-32602, QStringLiteral("no tool \"%1\"").arg(name.left(40)));
+    const auto properties = schema.value("properties").toObject();
+    const auto given = args.toObject();
+    for (const auto &key : schema.value("required").toArray())
+        if (!given.contains(key.toString()))
+            return fail(-32602, QStringLiteral("%1 needs \"%2\"").arg(name, key.toString()));
+    for (auto it = given.begin(); it != given.end(); ++it) {
+        const auto type = properties.value(it.key()).toObject().value("type").toString();
+        if (!((type == QLatin1String("string") && it->isString())
+                || (type == QLatin1String("integer") && it->isDouble() && it->toInt() == it->toDouble())))
+            return fail(-32602,
+                type.isEmpty() ? QStringLiteral("%1 has no argument \"%2\"").arg(name, it.key().left(40))
+                               : QStringLiteral("%1: \"%2\" must be %3").arg(name, it.key(), type));
+    }
+    if (m_job) {
+        const QString at = m_job->progress();
+        return send("result",
+            textResult(QStringLiteral("busy: the call before is still being worked on%1. Send this again in a second")
+                           .arg(at.isEmpty() ? at : QStringLiteral(", at ") + at),
+                true));
+    }
+    run(name, given, wait, [send](const QJsonObject &result) { send("result", result); });
 }
 
 } // namespace wp::agent

@@ -2,7 +2,10 @@
 
 #include "core/Drawing.h"
 
+#include <memory>
 #include <optional>
+
+struct WpPatch;
 
 namespace wp {
 
@@ -18,8 +21,9 @@ void pastePixels(QImage &image, const QImage &piece, const QPoint &at);
 // artwork always has new data while a copy of the old drawing exists.
 bool sameArtwork(const Drawing &a, const Drawing &b);
 
-// The before and after of one drawing for undo. A painted bitmap keeps only
-// the rectangle that changed instead of two full images.
+// The before and after of one drawing for undo. Painted bitmaps are not kept as
+// pictures: only the tiles that changed, compressed, and the oldest of them on
+// disk when all together get too large (rust/crates/wp-undo).
 class DrawingDelta {
 public:
     DrawingDelta() = default;
@@ -29,15 +33,25 @@ public:
     // drawing in the scene now; the unchanged pixels come from it.
     std::optional<Drawing> before(const Drawing *current) const;
     std::optional<Drawing> after(const Drawing *current) const;
-    qint64 imageBytes() const; // Pixels held only by this delta
+    qint64 imageBytes() const; // Of the pixels held by this delta, compressed
+
+    // Memory that all deltas of the program may use for pixels.
+    static void setMemoryLimit(qint64 bytes);
+    static qint64 memoryUsed();
+    static qint64 diskUsed();
 
 private:
     struct Patch {
         bool sub = false; // A sub-layer (key = its uid) or an art layer (key = index)
         Uid key = 0;
-        QPoint at;
-        QImage before, after;
+        std::shared_ptr<WpPatch> pixels;
+        // The two pictures in the area that holds both. They differ when the
+        // canvas grew; empty when there was no picture.
+        QRect before, after;
+        QSize area;
+        QImage::Format format = QImage::Format_ARGB32_Premultiplied;
     };
+    void pack(bool sub, Uid key);
     std::optional<Drawing> restore(
         const std::optional<Drawing> &side, const Drawing *current, bool redo) const;
 

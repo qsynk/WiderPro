@@ -24,6 +24,7 @@
 #include "widgets/kit/Kit.h"
 #include "render/gpu/Presentation.h"
 #include "core/Document.h"
+#include "core/DrawingDelta.h"
 #include "io/package/Package.h"
 #include "io/ProjectIO.h"
 #include "io/ProjectProgress.h"
@@ -48,6 +49,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QStatusBar>
 #include <QScreen>
 #include <QStandardPaths>
 #include <QThread>
@@ -100,6 +102,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     Preferences *prefs = Preferences::instance();
     m_doc->undoStack()->setUndoLimit(prefs->undoLimit());
+    DrawingDelta::setMemoryLimit(qint64(prefs->undoMemoryMb()) * 1024 * 1024);
     {
         // New scenes use the preferred defaults.
         auto scene = Scene::createDefault();
@@ -183,6 +186,9 @@ MainWindow::MainWindow(QWidget *parent)
             else
                 m_autosaveTimer.stop();
         }
+        if (key == QLatin1String("editing/undoMemoryMb"))
+            DrawingDelta::setMemoryLimit(
+                qint64(Preferences::instance()->undoMemoryMb()) * 1024 * 1024);
         if (key == QLatin1String("editing/undoLimit") && m_doc->undoStack()->count() == 0)
             m_doc->undoStack()->setUndoLimit(Preferences::instance()->undoLimit());
     });
@@ -429,6 +435,14 @@ void MainWindow::setupTopBar()
 {
     m_topBar = new TopBar(this);
     setMenuWidget(m_topBar);
+    // There is no status bar. Commands that report to one are heard anyway.
+    auto *unseen = new QStatusBar(this);
+    unseen->hide();
+    setStatusBar(unseen);
+    connect(unseen, &QStatusBar::messageChanged, this, [this](const QString &message) {
+        if (m_frame && !message.isEmpty())
+            m_frame->showMessage(message, 4000);
+    });
     connect(m_topBar, &TopBar::pageRequested, this, &MainWindow::switchPage);
     connect(m_topBar, &TopBar::pageSaveRequested, this, &MainWindow::savePageLayout);
     connect(m_topBar, &TopBar::pageResetRequested, this, &MainWindow::resetPage);

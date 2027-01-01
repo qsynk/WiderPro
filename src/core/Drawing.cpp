@@ -1,10 +1,40 @@
 #include "core/Drawing.h"
 
+#include <QLineF>
+#include <QLinearGradient>
 #include <QPainter>
+#include <QRadialGradient>
 
+#include <algorithm>
 #include <cmath>
 
 namespace wp {
+
+QBrush FillGradient::brush(const QRectF &box) const
+{
+    const auto at = [&box](const QPointF &p) {
+        return QPointF(box.x() + p.x() * box.width(), box.y() + p.y() * box.height());
+    };
+    const QPointF a = at(from), b = at(to);
+    if (radial) {
+        QRadialGradient g(a, std::max(1e-6, QLineF(a, b).length()));
+        g.setStops(stops);
+        return g;
+    }
+    QLinearGradient g(a, b);
+    g.setStops(stops);
+    return g;
+}
+
+FillGradient FillGradient::across(
+    const QRectF &box, bool radial, const QPointF &from, const QPointF &to, QGradientStops stops)
+{
+    const auto part = [&box](const QPointF &p) {
+        return QPointF(box.width() > 0 ? (p.x() - box.x()) / box.width() : 0,
+            box.height() > 0 ? (p.y() - box.y()) / box.height() : 0);
+    };
+    return { radial, part(from), part(to), std::move(stops) };
+}
 
 QRectF VectorStroke::bounds() const
 {

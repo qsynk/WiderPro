@@ -1,6 +1,8 @@
 #include "agent/Controls.h"
+#include "agent/Ids.h"
 
 #include "agent/Journal.h"
+#include "agent/Objects.h"
 #include "app/CommandRegistry.h"
 #include "app/MainWindow.h"
 #include "app/Preferences.h"
@@ -123,7 +125,8 @@ namespace {
                 return v == "1";
             break;
         case K::Layer: {
-            Uid uid = v.toULongLong(&valid);
+            const Uid uid = ids::find(doc, v);
+            valid = uid || v == "0";
             if (valid
                 && (!uid
                     || (doc.layer(uid) && uid != doc.currentLayerUid()
@@ -422,6 +425,30 @@ namespace {
     }
 } // namespace
 
+std::optional<QVariant> effectValue(
+    LayerEffect::Type type, const QString &key, const QString &text, Document &doc)
+{
+    for (const auto &s : LayerEffect::paramSpecs(type)) {
+        if (s.key != key)
+            continue;
+        if (s.kind == ParamSpec::Kind::Color) {
+            const QColor c = readColor(text);
+            return c.isValid() ? std::optional<QVariant>(c) : std::nullopt;
+        }
+        if (s.kind == ParamSpec::Kind::Choice) {
+            // The number of the choice is fine too, and so are small letters.
+            bool ok = false;
+            const int n = text.toInt(&ok);
+            for (int i = 0; i < s.choices.size(); ++i)
+                if ((ok && n == i) || QString(s.choices[i]).remove(QLatin1Char(' ')).compare(text, Qt::CaseInsensitive) == 0)
+                    return i;
+            return {};
+        }
+        return convert(s, text, doc);
+    }
+    return {};
+}
+
 Reply reference(AppContext c, const QString &topic)
 {
     auto args = topic.simplified().split(' ');
@@ -476,7 +503,7 @@ Reply inspect(AppContext c, const QString &what)
         offset = a.takeLast().mid(1).toInt();
     auto op = a.value(0);
     auto *l = a.size() > 1
-        ? d.layer(a[1].startsWith('L') ? a[1].mid(1).toULongLong() : a[1].toULongLong())
+        ? d.layer(ids::find(d, a[1]))
         : d.currentLayer();
     QStringList rows;
     if (op == "tool" && c.tools && c.tools->currentTool()) {
@@ -511,7 +538,7 @@ Reply inspect(AppContext c, const QString &what)
         for (auto i = views.begin(); i != views.end(); ++i)
             rows << i.key() + "=" + QString::number(d.viewOptions().*i.value());
     } else if (op == "layer" && l && l != d.rootLayer()) {
-        rows << QString("L%1 %2 %3").arg(l->uid).arg(layerTypeName(l->type), l->name.left(64));
+        rows << QString("%1 %2 %3").arg(ids::layer(d, l->uid)).arg(layerTypeName(l->type), l->name.left(64));
         for (auto i = flags.begin(); i != flags.end(); ++i)
             rows << i.key() + "=" + QString::number(l->*i.value());
         auto show = [&](QString path, const auto &effect) {
@@ -532,7 +559,7 @@ Reply inspect(AppContext c, const QString &what)
             return bad("empty");
         for (auto &stroke : cel->layer(d.currentArtLayer()).strokes)
             rows << QString("%1 %2pt w%3")
-                        .arg(stroke.uid)
+                        .arg(ids::of(d, stroke.uid))
                         .arg(stroke.points.size())
                         .arg(stroke.width);
     } else
@@ -667,7 +694,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
         return ok();
     }
     if (op == "ly" && a.size() == 2) {
-        auto uid = id.toULongLong();
+        const Uid uid = ids::find(d, id);
         if (!uid || !d.layer(uid) || d.layer(uid) == d.rootLayer())
             return bad("layer");
         d.setCurrentLayer(uid);
@@ -683,7 +710,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
         if (!layer)
             return bad();
         d.setCurrentLayer(layer->uid);
-        return ok("L" + QString::number(layer->uid));
+        return ok(ids::layer(d, layer->uid));
     }
     if (!QStringList { "mv", "del", "dup", "xf", "key", "cam", "fx+", "gen", "set" }.contains(op))
         return { };
@@ -765,7 +792,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
         return bad("single editable cel required");
     auto cel = *d.currentDrawing();
     auto &art = cel.layer(d.currentArtLayer());
-    auto *stroke = art.findStroke(id.toULongLong());
+    auto *stroke = art.findStroke(ids::find(d, id));
     if (!stroke || a.size() != (op == "mv" ? 4 : op == "xf" ? 8 : 2))
         return bad("stroke or arguments");
     QString extra;
@@ -774,7 +801,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
     else if (op == "dup") {
         auto copy = *stroke;
         copy.uid = newUid();
-        extra = QString::number(copy.uid);
+        extra = ids::of(d, copy.uid);
         art.strokes.append(copy);
     } else {
         QVector<double> p;

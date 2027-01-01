@@ -13,6 +13,9 @@ class QWidget;
 
 namespace wp {
 
+// Shows `widget` where the window tells what is going on, until it is deleted.
+void showIndicator(QMainWindow *window, QWidget *widget);
+
 // A progress indicator with a Cancel button in the main window's status bar, for work that
 // runs in the background (exports, video import). Deleted by finish().
 class StatusTask : public QObject {

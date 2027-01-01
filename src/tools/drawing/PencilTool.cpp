@@ -5,6 +5,7 @@
 #include "geom/VectorMagnet.h"
 #include "geom/VectorLines.h"
 #include "guides/GuideMath.h"
+#include "render/brush/PencilLine.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
 #include "app/shell/BarWidgets.h"
@@ -336,37 +337,20 @@ void PencilTool::paintSegment(const StrokePoint &a, const StrokePoint &b, bool d
 {
     ArtContent &art = m_edit.art();
     const double scale = std::max(1e-6, m_edit.stageScale());
-    const double pressure = std::clamp(double(b.pressure), 0.0, 1.0);
-    const double factor = m_settings.pressureSize
-        ? m_settings.minSizeRatio + (1.0 - m_settings.minSizeRatio) * pressure
-        : 1.0;
-    const double width = std::max(0.5, m_settings.size * factor / scale); // Drawing units
+    const auto width = [&](const StrokePoint &p) { // Drawing units
+        const double pressure = std::clamp(double(p.pressure), 0.0, 1.0);
+        const double factor = m_settings.pressureSize
+            ? m_settings.minSizeRatio + (1.0 - m_settings.minSizeRatio) * pressure
+            : 1.0;
+        return std::max(0.5, m_settings.size * factor / scale);
+    };
     const QPointF la = m_edit.toLocal(a.pos), lb = m_edit.toLocal(b.pos);
-    const double pad = width + 2;
-    art.bitmap.ensureCovers(QRectF(QPointF(std::min(la.x(), lb.x()) - pad,
-                                       std::min(la.y(), lb.y()) - pad),
-        QPointF(std::max(la.x(), lb.x()) + pad, std::max(la.y(), lb.y()) + pad)));
-    if (art.bitmap.isNull())
-        return;
-    const QColor c = document()->scene().palettes.colorOf(strokeColor());
-    const double pw = std::max(1.0, width / art.bitmap.scale);
-    QPainter p(&art.bitmap.image);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    if (m_edit.maskInvertsPaint()) // Reveal-all mask: the pencil removes the marks
-        p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
-    const QPointF pa = art.bitmap.toPixel(la), pb = art.bitmap.toPixel(lb);
-    if (dotOnly) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(c);
-        p.drawEllipse(pa, pw / 2, pw / 2);
-    } else {
-        QPen pen(c, pw, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-        p.setPen(pen);
-        QPainterPath path(pa);
-        path.lineTo(pb);
-        p.drawPath(path);
-    }
-    p.end();
+    paintPencilPiece(art.bitmap, dotOnly ? lb : la, width(dotOnly ? b : a), lb, width(b),
+        document()->scene().palettes.colorOf(strokeColor()),
+        // Reveal-all mask: the pencil removes the marks
+        m_edit.maskInvertsPaint() ? QPainter::CompositionMode_DestinationOut
+                                  : QPainter::CompositionMode_SourceOver);
+    const double pad = std::max(width(a), width(b)) + 2;
     clipOverflow(QRectF(QPointF(std::min(la.x(), lb.x()) - pad, std::min(la.y(), lb.y()) - pad),
         QPointF(std::max(la.x(), lb.x()) + pad, std::max(la.y(), lb.y()) + pad)));
 }

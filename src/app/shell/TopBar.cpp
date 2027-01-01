@@ -40,6 +40,14 @@ TopBar::TopBar(QWidget *parent)
     connect(m_page, &QToolButton::clicked, this, &TopBar::showPages);
 }
 
+void TopBar::addIndicator(QWidget *widget)
+{
+    auto *h = static_cast<QHBoxLayout *>(layout());
+    h->insertWidget(h->indexOf(m_page), widget);
+    widget->setMaximumHeight(kit::px(24));
+    widget->show();
+}
+
 QSize TopBar::sizeHint() const
 {
     return QSize(900, kit::px(30));

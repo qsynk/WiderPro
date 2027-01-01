@@ -178,9 +178,11 @@ private slots:
         toggle->click();
         QVERIFY(agent::http::status(&doc).running);
         QVERIFY(token != agent::http::bearerToken(&doc));
+        // Another project does not end the access; writing to it unseen is refused.
         doc.resetScene(std::make_unique<Scene>());
+        QVERIFY(agent::http::status(&doc).running);
+        agent::http::stop(&doc);
         QTRY_VERIFY(url->text().isEmpty());
-        QVERIFY(!agent::http::status(&doc).running);
     }
 
     void lifecycle()
@@ -220,7 +222,7 @@ private slots:
         auto read = f.send(f.request(
             R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"wp_get","arguments":{"what":"frame"}}})",
             id));
-        QVERIFY(read.body.contains("1 strokes"));
+        QVERIFY(read.body.contains("1 lines box "));
         auto other = f.send(f.request(init));
         QVERIFY(other.session != id && !other.session.isEmpty());
         auto history
@@ -343,7 +345,13 @@ private slots:
         QVERIFY(pending.waitForConnected(1000));
         pending.write(f.request(init).chopped(1));
         QTest::qWait(20);
+        id = f.send(f.request(init)).session;
         f.doc.resetScene(std::make_unique<Scene>());
+        // The first write to a project that the client has not seen is refused.
+        QVERIFY(f.send(f.request(draw, id)).body.contains("another project"));
+        QCOMPARE(f.doc.undoStack()->count(), 0);
+        QVERIFY(f.send(f.request(draw, id)).body.contains("ok 1 L"));
+        agent::http::stop(&f.doc);
         QTRY_COMPARE(pending.state(), QAbstractSocket::UnconnectedState);
         QVERIFY(!agent::http::status(&f.doc).running);
         QVERIFY(agent::http::clientConfiguration(&f.doc).isEmpty());

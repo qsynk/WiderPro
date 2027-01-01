@@ -237,9 +237,12 @@ bool TextTool::writeText(const QString &text, const QPointF &stagePos, Uid targe
         layer->artMode[int(doc->currentArtLayer())] = ArtMode::Vector;
         Drawing d;
         d.name = QStringLiteral("1");
-        d.layer(doc->currentArtLayer())
-            .fills.append(FillRegion { newUid(), placement.map(layout), doc->currentColor(),
-                sourceFor(m_settings, text, placement) });
+        FillRegion letters;
+        letters.uid = newUid();
+        letters.path = placement.map(layout);
+        letters.color = doc->currentColor();
+        letters.textSource = sourceFor(m_settings, text, placement);
+        d.layer(doc->currentArtLayer()).fills.append(letters);
         layer->drawings[d.name] = d;
         layer->resizeExposure(doc->scene().frameCount);
         layer->exposure[doc->currentFrame()] = d.name;

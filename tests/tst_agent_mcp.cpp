@@ -62,9 +62,13 @@ private slots:
         toggle->click();
         QVERIFY(copy->isEnabled());
         QVERIFY(!config->toPlainText().contains(first));
-        emit doc.documentReset();
-        QTRY_VERIFY(config->toPlainText().isEmpty());
-        QVERIFY(!copy->isEnabled());
+        // Another project does not end the access.
+        const auto second = config->toPlainText();
+        doc.resetScene(Scene::createDefault());
+        QTest::qWait(450);
+        QCOMPARE(config->toPlainText(), second);
+        toggle->click();
+        QVERIFY(config->toPlainText().isEmpty());
     }
 
     void gestureReportsRefusal()
@@ -161,17 +165,18 @@ private slots:
         QVERIFY(call("wp_do", { { "script", "run file.save" } })["result"]
                 .toObject()["isError"]
                 .toBool());
-        const auto rev = QString::number(doc.editSerial());
+        const auto rev = text(call("wp_get")).section(' ', 5, 5);
+        QVERIFY2(rev.startsWith('r'), qPrintable(text(call("wp_get"))));
         const QString script = "ly+ Ink\nP 100 100 300 400\n> 350 0";
         const auto ok = text(call("wp_do", { { "script", script }, { "rev", rev } }));
-        QVERIFY2(ok.startsWith("ok 2 L") && ok.size() < 64, qPrintable(ok));
-        QCOMPARE(text(call("wp_do", { { "script", script }, { "rev", rev } })), "stale revision");
+        QVERIFY2(ok.startsWith("ok 2 L") && ok.size() < 80, qPrintable(ok));
+        QVERIFY(text(call("wp_do", { { "script", script }, { "rev", rev } })).startsWith("stale revision"));
         QCOMPARE(doc.undoStack()->count(), 1);
         QVERIFY(text(call("wp_log")).endsWith(script));
         QVERIFY(text(call("wp_get", { { "what", "layers" } })).contains("Ink"));
         QVERIFY(text(call("wp_help")).contains("dx dy"));
         auto see = call("wp_see", { { "frame", 1 }, { "count", 2 }, { "size", 128 } });
-        auto content = see["result"].toObject()["content"].toArray().first().toObject();
+        auto content = see["result"].toObject()["content"].toArray().last().toObject();
         auto image
             = QImage::fromData(QByteArray::fromBase64(content["data"].toString().toLatin1()));
         QCOMPARE(image.width(), 256);
@@ -189,7 +194,7 @@ private slots:
         auto crop = call("wp_see",
             { { "frame", 1 }, { "size", 128 }, { "region", "100 100 100 100" }, { "grid", 3 } });
         auto data
-            = crop["result"].toObject()["content"].toArray().first().toObject()["data"].toString();
+            = crop["result"].toObject()["content"].toArray().last().toObject()["data"].toString();
         auto patch = QImage::fromData(QByteArray::fromBase64(data.toLatin1()));
         QCOMPARE(patch.width(), 128);
         QCOMPARE(patch.pixelColor(64, 36), QColor("#112233"));

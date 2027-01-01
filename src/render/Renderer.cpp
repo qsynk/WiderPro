@@ -32,6 +32,22 @@ namespace wp {
 
 namespace {
 
+    // Width, in picture pixels, of the edge that covers seams between fills.
+    constexpr double kSeam = 0.7;
+
+    // Whether another fill reaches up to this one.
+    bool hasNeighbour(const QVector<FillRegion> &fills, qsizetype i)
+    {
+        // Looking through very many would cost more than the edges do.
+        if (fills.size() > 64)
+            return true;
+        const QRectF box = fills[i].path.controlPointRect().adjusted(-.5, -.5, .5, .5);
+        for (qsizetype j = 0; j < fills.size(); ++j)
+            if (j != i && box.intersects(fills[j].path.controlPointRect()))
+                return true;
+        return false;
+    }
+
     // Rounds a (possibly NaN / huge, from untrusted JSON) double into [lo, hi] without UB.
     inline int safeRound(double v, int lo, int hi)
     {
@@ -562,12 +578,24 @@ void Renderer::drawArt(
                 p.setBrush(withAlpha(*style.tint, style.opacity));
             else {
                 const Resolved rc = resolveColor(fill.color);
-                QBrush b = rc.fixed ? QBrush(*rc.fixed) : palettes.brushOf(rc.id, path.boundingRect());
+                QBrush b = !fill.gradient.isNull() ? fill.gradient.brush(path.boundingRect())
+                    : rc.fixed                     ? QBrush(*rc.fixed)
+                                                   : palettes.brushOf(rc.id, path.boundingRect());
                 if (style.opacity < 1.0) {
                     if (b.style() == Qt::SolidPattern)
                         b.setColor(withAlpha(b.color(), style.opacity));
                 }
                 p.setBrush(b);
+            }
+            // Where two smooth edges meet, both cover their pixels only in part
+            // and the ground shows through as a hair line. Opaque neighbours
+            // therefore reach a little further than their outline.
+            const bool meet = style.opacity >= 1.0 && p.opacity() >= 1.0 && p.brush().isOpaque()
+                && hasNeighbour(art.fills, i);
+            if (meet) {
+                QPen edge(p.brush(), kSeam);
+                edge.setCosmetic(true);
+                p.setPen(edge);
             }
             if (style.opacity < 1.0 && !style.tint && p.brush().style() != Qt::SolidPattern) {
                 const qreal savedOpacity = p.opacity();
@@ -577,6 +605,8 @@ void Renderer::drawArt(
             } else {
                 p.drawPath(path);
             }
+            if (meet)
+                p.setPen(Qt::NoPen);
         }
     }
 

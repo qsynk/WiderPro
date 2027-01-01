@@ -1,6 +1,9 @@
 #include "core/DrawingDelta.h"
 
+#include "widerpro_rs.h"
+
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace wp {
@@ -87,37 +90,87 @@ bool sameArtwork(const Drawing &a, const Drawing &b)
         [](const auto &x, const auto &y) { return x.first == y.first && sameArt(x.second, y.second); });
 }
 
+namespace {
+
+    const uint32_t *bitsOf(const QImage &img)
+    {
+        return reinterpret_cast<const uint32_t *>(img.constBits());
+    }
+
+    // `img` in the middle of a clear picture, or itself when it fills it.
+    QImage inArea(const QImage &img, const QRect &where, const QSize &area, QImage::Format format)
+    {
+        if (where == QRect(QPoint(0, 0), area))
+            return img;
+        QImage out(area, format);
+        if (out.isNull())
+            return out;
+        out.fill(0);
+        if (!img.isNull())
+            pastePixels(out, img, where.topLeft());
+        return out;
+    }
+
+} // namespace
+
+void DrawingDelta::pack(bool sub, Uid key)
+{
+    ArtContent *b = artAt(*m_before, sub, key);
+    ArtContent *a = artAt(*m_after, sub, key);
+    if (!b || !a)
+        return;
+    QImage &old = b->bitmap.image;
+    QImage &now = a->bitmap.image;
+    if (old.cacheKey() == now.cacheKey() || (old.isNull() && now.isNull()))
+        return;
+    Patch p;
+    p.sub = sub;
+    p.key = key;
+    p.format = now.isNull() ? old.format() : now.format();
+    if ((now.isNull() ? old : now).depth() != 32)
+        return;
+    p.after = now.isNull() ? QRect() : now.rect();
+    p.before = old.isNull() ? QRect() : old.rect();
+    if (!old.isNull() && !now.isNull()) {
+        if (old.format() != now.format() || a->bitmap.scale != b->bitmap.scale)
+            return;
+        // Growing the canvas moves its origin by whole pixels.
+        const QPointF moved = (b->bitmap.origin - a->bitmap.origin) / a->bitmap.scale;
+        if (std::abs(moved.x()) > 100000 || std::abs(moved.y()) > 100000
+            || (moved - QPointF(moved.toPoint())).manhattanLength() > 1e-6)
+            return;
+        p.before.translate(moved.toPoint());
+        const QRect both = p.before | p.after;
+        p.before.translate(-both.topLeft());
+        p.after.translate(-both.topLeft());
+        p.area = both.size();
+        // Two pictures far apart would need a huge area between them.
+        if (qint64(p.area.width()) * p.area.height()
+            > 2 * (qint64(old.width()) * old.height() + qint64(now.width()) * now.height()))
+            return;
+    } else {
+        p.area = now.isNull() ? old.size() : now.size();
+    }
+    const QImage from = inArea(old, p.before, p.area, p.format);
+    const QImage to = inArea(now, p.after, p.area, p.format);
+    if (from.isNull() || to.isNull())
+        return; // Out of memory: keep the pictures as they are
+    p.pixels.reset(wp_patch_new(bitsOf(from), int(from.bytesPerLine() / 4), bitsOf(to),
+                       int(to.bytesPerLine() / 4), p.area.width(), p.area.height()),
+        wp_patch_free);
+    if (!p.pixels)
+        return;
+    m_patches.append(p);
+    old = {};
+    now = {};
+}
+
 DrawingDelta::DrawingDelta(std::optional<Drawing> before, std::optional<Drawing> after)
     : m_before(std::move(before))
     , m_after(std::move(after))
 {
     if (!m_before || !m_after)
         return;
-    const auto pack = [this](bool sub, Uid key) {
-        ArtContent *b = artAt(*m_before, sub, key);
-        ArtContent *a = artAt(*m_after, sub, key);
-        if (!b || !a)
-            return;
-        QImage &old = b->bitmap.image;
-        QImage &now = a->bitmap.image;
-        if (old.cacheKey() == now.cacheKey() || !comparable(old, now))
-            return;
-        const QRect area = changedPixels(old, now);
-        // Two crops only pay off when they are smaller than the one full
-        // image that this command would otherwise keep alive.
-        if (qint64(area.width()) * area.height() * 2 > qint64(now.width()) * now.height())
-            return;
-        Patch p { sub, key, area.topLeft(), {}, {} };
-        if (!area.isEmpty()) {
-            p.before = old.copy(area);
-            p.after = now.copy(area);
-            if (p.before.isNull() || p.after.isNull())
-                return; // Out of memory: keep the full images
-        }
-        m_patches.append(p);
-        old = {};
-        now = {};
-    };
     for (int i = 0; i < kArtLayerCount; ++i)
         pack(false, Uid(i));
     for (const auto &sub : m_before->subArt)
@@ -135,10 +188,15 @@ std::optional<Drawing> DrawingDelta::restore(
         const ArtContent *live = artAt(const_cast<Drawing &>(*current), p.sub, p.key);
         if (!art || !live)
             continue;
-        art->bitmap.image = live->bitmap.image;
-        const QImage &piece = redo ? p.after : p.before;
-        if (!piece.isNull())
-            pastePixels(art->bitmap.image, piece, p.at);
+        const QRect &wanted = redo ? p.after : p.before;
+        if (wanted.isEmpty())
+            continue; // There was no picture
+        QImage img = inArea(live->bitmap.image, redo ? p.before : p.after, p.area, p.format);
+        if (img.size() != p.area)
+            continue;
+        wp_patch_apply(p.pixels.get(), reinterpret_cast<uint32_t *>(img.bits()),
+            int(img.bytesPerLine() / 4), img.width(), img.height(), redo ? 1 : 0);
+        art->bitmap.image = wanted == img.rect() ? img : img.copy(wanted);
     }
     return out;
 }
@@ -157,8 +215,23 @@ qint64 DrawingDelta::imageBytes() const
 {
     qint64 total = 0;
     for (const Patch &p : m_patches)
-        total += p.before.sizeInBytes() + p.after.sizeInBytes();
+        total += wp_patch_bytes(p.pixels.get());
     return total;
+}
+
+void DrawingDelta::setMemoryLimit(qint64 bytes)
+{
+    wp_undo_budget(bytes, nullptr);
+}
+
+qint64 DrawingDelta::memoryUsed()
+{
+    return wp_undo_usage(0);
+}
+
+qint64 DrawingDelta::diskUsed()
+{
+    return wp_undo_usage(1);
 }
 
 } // namespace wp

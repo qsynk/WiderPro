@@ -1,0 +1,11 @@
+[package]
+name = "wp-undo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Keeps the pixels that an undo step needs, small"
+
+[dependencies]
+lz4_flex.workspace = true
+rayon.workspace = true
