@@ -160,19 +160,18 @@ Sample sampleFillColor(const Document &doc, const QPointF &stage, bool allLayers
     const double safeViewScale = std::max(1e-6, viewScale);
 
     QVector<const Layer *> layers;
-    const Layer *solo = doc.layer(doc.viewOptions().soloLayer);
     const bool searchAll = onion.allLayers || allLayersOverride;
     if (searchAll) {
         // Front-to-back order, prioritizing the current layer first when visible.
         if (const Layer *cur = doc.currentLayer();
             cur && cur->isDrawingLayer() && cur->isEffectivelyVisible() && !cur->selectionStore
-            && (!solo || solo->soloIncludes(cur))) {
+            && doc.soloShows(cur)) {
             layers.push_back(cur);
         }
         for (const Layer *l : scene.layersInOrder()) {
             if (!l || !l->isDrawingLayer() || !l->isEffectivelyVisible() || l->selectionStore)
                 continue;
-            if (solo && !solo->soloIncludes(l))
+            if (!doc.soloShows(l))
                 continue;
             if (!layers.contains(l))
                 layers.push_back(l);

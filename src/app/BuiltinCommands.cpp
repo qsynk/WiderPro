@@ -2,6 +2,7 @@
 // Feature modules register their own commands next to their code.
 
 #include "app/CommandRegistry.h"
+#include "app/LayerOps.h"
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
 #include "canvas/CanvasView.h"
@@ -595,10 +596,15 @@ WP_REGISTER_COMMAND(
 WP_REGISTER_COMMAND({ "layer.newGroup", QT_TRANSLATE_NOOP("wp::Commands", "New &Group"), "Layer",
     120, keys("Ctrl+G"), [](const AppContext &c) { c.doc->addLayer(wp::LayerType::Group); } })
 WP_REGISTER_COMMAND({ "layer.duplicate", QT_TRANSLATE_NOOP("wp::Commands", "D&uplicate Layer"),
-    "Layer", 200, {}, [](const AppContext &c) { c.doc->duplicateLayer(c.doc->currentLayerUid()); },
+    "Layer", 200, {}, [](const AppContext &c) {
+        wp::layerops::duplicate(*c.doc, wp::layerops::targets(*c.doc, c.doc->currentLayerUid()));
+    },
     [](const AppContext &c) { return c.doc->currentLayer() != nullptr; } })
 WP_REGISTER_COMMAND({ "layer.delete", QT_TRANSLATE_NOOP("wp::Commands", "De&lete Layer"), "Layer",
-    210, {}, [](const AppContext &c) { c.doc->removeLayer(c.doc->currentLayerUid()); },
+    210, {},
+    [](const AppContext &c) {
+        wp::layerops::remove(*c.doc, wp::layerops::targets(*c.doc, c.doc->currentLayerUid()));
+    },
     [](const AppContext &c) { return c.doc->currentLayer() != nullptr; }, {}, "actions/delete" })
 WP_REGISTER_COMMAND({ "layer.moveUp", QT_TRANSLATE_NOOP("wp::Commands", "Move Layer &Up"), "Layer",
     300, keys("Alt+Up"), [](const AppContext &c) { moveLayerBy(c, -1); } })

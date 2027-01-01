@@ -2,6 +2,7 @@
 // correction layers (G182).
 
 #include "app/CommandRegistry.h"
+#include "app/LayerOps.h"
 #include "core/CorrectionLayers.h"
 #include "core/Document.h"
 #include "core/SelectionLayers.h"
@@ -106,16 +107,16 @@ WP_REGISTER_COMMAND({ "layer.mergeDown", QT_TRANSLATE_NOOP("wp::Commands", "Merg
 WP_REGISTER_COMMAND({ "layer.mergeSelected", QT_TRANSLATE_NOOP("wp::Commands", "Merge Selected Layers"),
     "Layer/Merge", 601, {},
     [](const AppContext &c) {
-        QVector<wp::Uid> uids = c.doc->cellSelection().layers;
+        const QVector<wp::Uid> uids = wp::layerops::selected(*c.doc);
         if (uids.size() < 2 && c.window)
             QMessageBox::information(c.window, QObject::tr("Merge Layers"),
-                QObject::tr("Select two or more layers in the timeline first."));
+                QObject::tr("Select two or more layers first."));
         else
             runMerge(c, [&](const wp::merge::Progress &p) {
                 return wp::merge::mergeSelected(*c.doc, uids, p);
             });
     },
-    [](const AppContext &c) { return c.doc && c.doc->cellSelection().layers.size() >= 2; } })
+    [](const AppContext &c) { return c.doc && wp::layerops::selected(*c.doc).size() >= 2; } })
 
 WP_REGISTER_COMMAND({ "layer.mergeVisible", QT_TRANSLATE_NOOP("wp::Commands", "Merge Visible Layers"),
     "Layer/Merge", 602, "Ctrl+Alt+Shift+E",

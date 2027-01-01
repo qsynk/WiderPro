@@ -82,6 +82,9 @@ struct LayerProps {
     bool lockAlpha = false;
     bool reference = false;
     bool draft = false;
+    QColor tint;
+    double tintAmount = 0.5;
+    bool followLength = false;
     bool selectionStore = false;
     bool selectionOutside = false;
     std::optional<CorrectionInfo> correction;

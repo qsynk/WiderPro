@@ -49,6 +49,9 @@ public:
         // Light table: layers other than `focusLayer` are drawn at this opacity.
         Uid focusLayer = 0;
         double otherLayersOpacity = 1.0;
+        // Solo: layers this turns down are drawn at `unlitOpacity` (null: all as they are).
+        std::function<bool(const Layer &)> lit;
+        double unlitOpacity = 1.0;
         // Only the current art layer of the focus layer is drawn at full opacity.
         std::optional<ArtLayer> focusArtLayer;
         bool applyEffects = true;

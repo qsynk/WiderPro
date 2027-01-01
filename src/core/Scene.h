@@ -56,6 +56,19 @@ struct TimelineMarks {
     bool followContent = false; // Playing ends with the last drawing
 };
 
+// Which layers are seen, and how strongly, saved under a name.
+struct LayerSet {
+    struct Entry {
+        Uid uid = 0;
+        bool visible = true;
+        double opacity = 100.0; // Percent
+        bool operator==(const Entry &) const = default;
+    };
+    QString name;
+    QVector<Entry> entries;
+    bool operator==(const LayerSet &) const = default;
+};
+
 class Scene {
 public:
     Scene();
@@ -78,6 +91,7 @@ public:
     QVector<Guide> guides;
     Timesheet timesheet;
     CutInfo cut;
+    QVector<LayerSet> layerSets;
     ColourModel colourModel;
     TimelineMarks marks;
     // The last frame that shows a drawing or a key; -1 when nothing does.

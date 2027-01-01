@@ -26,6 +26,9 @@ LayerProps LayerProps::from(const Layer &l)
     p.lockAlpha = l.lockAlpha;
     p.reference = l.reference;
     p.draft = l.draft;
+    p.tint = l.tint;
+    p.tintAmount = l.tintAmount;
+    p.followLength = l.followLength;
     p.selectionStore = l.selectionStore;
     p.selectionOutside = l.selectionOutside;
     p.correction = l.correction;
@@ -61,6 +64,9 @@ void LayerProps::applyTo(Layer &l) const
     l.lockAlpha = lockAlpha;
     l.reference = reference;
     l.draft = draft;
+    l.tint = tint;
+    l.tintAmount = tintAmount;
+    l.followLength = followLength;
     l.selectionStore = selectionStore;
     l.selectionOutside = selectionOutside;
     l.correction = correction;

@@ -83,7 +83,7 @@ bool animatedChain(const Layer *l)
 bool hasContainerLook(const Layer *l)
 {
     for (const Layer *p = l->parent; p && p->parent; p = p->parent) {
-        if (p->hasActiveMask() || !directGroupBlend(*p))
+        if (p->hasActiveMask() || p->tint.isValid() || !directGroupBlend(*p))
             return true;
         for (const LayerEffect &e : p->effects)
             if (e.enabled)
@@ -190,7 +190,7 @@ bool bake(Document &doc, const Job &job, const Layer *space, const Progress &pro
     bool effects = job.wholeScene;
     for (const Layer *s : job.sources)
         for (const Layer *p = s; p && p->parent; p = p->parent)
-            effects = effects || !p->effects.isEmpty() || p->hasActiveMask();
+            effects = effects || !p->effects.isEmpty() || p->tint.isValid() || p->hasActiveMask();
 
     RenderGuard guard;
     for (Layer *s : job.sources)
@@ -385,6 +385,7 @@ QString run(Document &doc, const Job &job, const Progress &progress)
             l.artMode[int(ArtLayer::Line)] = ArtMode::Bitmap;
             l.transform.channel(Channel::Opacity) = AnimatedValue(100);
             l.effects.clear();
+            l.tint = QColor();
             l.mask.reset();
         });
         for (Combo &c : combos)

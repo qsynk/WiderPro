@@ -375,7 +375,7 @@ bool CanvasView::canSplitAround(const Layer *layer) const
     for (const Layer *p = layer->parent; p; p = p->parent)
         if (!directGroupBlend(*p) || isolatesChildBlends(*p) || p->hasActiveMask() || p->clipToBelow
             || p->isClipBase()
-            || std::any_of(p->effects.begin(), p->effects.end(),
+            || p->tint.isValid() || std::any_of(p->effects.begin(), p->effects.end(),
                 [](const LayerEffect &e) { return e.enabled; }))
             return false;
     bool hasAdjustment = false;
@@ -433,6 +433,10 @@ Renderer::Options CanvasView::renderOptions() const
     if (view.lightTable) {
         base.focusLayer = m_doc->currentLayerUid();
         base.otherLayersOpacity = view.lightTableOpacity;
+    }
+    if (view.soloLayer && view.soloDim > 0) {
+        base.lit = soloShows();
+        base.unlitOpacity = view.soloDim;
     }
     if (view.showCurrentArtLayerOnly) {
         base.focusLayer = m_doc->currentLayerUid();
@@ -502,17 +506,33 @@ static const Scene *toolPreview(Tool *tool)
     return shape ? shape->liquidPreview() : nullptr;
 }
 
-std::function<bool(const Layer &)> CanvasView::soloFilter() const
+// The layers that are soloed, in the scene being drawn.
+std::function<bool(const Layer &)> CanvasView::soloShows() const
 {
-    const Uid soloUid = m_doc->viewOptions().soloLayer;
-    if (!soloUid)
+    const ViewOptions &view = m_doc->viewOptions();
+    if (!view.soloLayer)
         return {};
     const auto *preview = toolPreview(tool());
     const auto &scene = preview ? *preview : (m_blendPreview ? *m_blendPreview : m_doc->scene());
-    const Layer *solo = scene.findLayer(soloUid);
-    if (!solo)
+    QVector<const Layer *> solo;
+    if (const Layer *l = scene.findLayer(view.soloLayer))
+        solo.push_back(l);
+    if (solo.isEmpty())
         return {};
-    return [solo](const Layer &l) { return solo->soloIncludes(&l); };
+    for (Uid uid : view.soloAlso) {
+        if (const Layer *l = scene.findLayer(uid))
+            solo.push_back(l);
+    }
+    return [solo](const Layer &l) {
+        return std::any_of(
+            solo.cbegin(), solo.cend(), [&l](const Layer *s) { return s->soloIncludes(&l); });
+    };
+}
+
+// Hides the other layers, unless they are only dimmed (renderOptions).
+std::function<bool(const Layer &)> CanvasView::soloFilter() const
+{
+    return m_doc->viewOptions().soloDim > 0 ? std::function<bool(const Layer &)>() : soloShows();
 }
 
 QImage CanvasView::renderDirect() const
@@ -778,7 +798,9 @@ void CanvasView::renderScene()
     const quint64 viewKey = qHashMulti(size_t(0), stageXf.m11(), stageXf.m12(), stageXf.m21(),
         stageXf.m22(), stageXf.dx(), stageXf.dy(), px.width(), px.height(), dpr, smooth,
         base.showInvisible, base.focusLayer, base.otherLayersOpacity,
-        base.focusArtLayer ? int(*base.focusArtLayer) : -1, view.soloLayer, int(view.checkView));
+        base.focusArtLayer ? int(*base.focusArtLayer) : -1, view.soloLayer,
+        qHashRange(view.soloAlso.cbegin(), view.soloAlso.cend()), view.soloDim,
+        int(view.checkView));
     auto paintBackground = [&](QImage &img) {
         QPainter p(&img); // Unclipped, before any band (see renderLayers)
         p.setRenderHint(QPainter::Antialiasing, true);

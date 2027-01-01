@@ -59,13 +59,12 @@ public:
             return;
         const int frame = doc->currentFrame();
         const auto &s = doc->scene();
-        const auto *solo = s.findLayer(doc->viewOptions().soloLayer);
         const double zoom = canvas() ? canvas()->viewScale() : 1.;
         const bool cycle = e.modifiers.testFlag(Qt::AltModifier);
         QVector<Uid> hits;
         for (auto *l : s.layersInOrder()) {
             if (!l->isDrawingLayer() || l->selectionStore || !l->drawingAt(l->sourceFrame(frame))
-                || (solo && solo != l && !solo->isAncestorOf(l)))
+                || !doc->soloShows(l))
                 continue;
             if (!painted(s, *l, frame, e.stagePos, zoom))
                 continue;

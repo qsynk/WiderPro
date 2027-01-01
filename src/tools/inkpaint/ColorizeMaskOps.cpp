@@ -453,9 +453,8 @@ namespace {
         };
 
         if (to == fillops::ApplyTo::VisibleLayers) {
-            const Layer *solo = doc.layer(doc.viewOptions().soloLayer);
             for (const Layer *l : doc.scene().drawingLayers()) {
-                if (!layerEditable(l) || (solo && !solo->soloIncludes(l)))
+                if (!layerEditable(l) || !doc.soloShows(l))
                     continue;
                 const Uid maskUid = findMaskSubLayer(*l);
                 if (!maskUid)

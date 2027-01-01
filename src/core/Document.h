@@ -104,6 +104,11 @@ public:
     CellSelection effectiveCellSelection() const;
 
     Layer *layer(Uid uid) const; // Includes the root
+    // Layers chosen together in the Layers panel (not undoable).
+    QVector<Uid> layerSelection() const { return m_layerSelection; }
+    void setLayerSelection(const QVector<Uid> &uids) { m_layerSelection = uids; }
+    // Whether solo leaves this layer in play: always when nothing is soloed.
+    bool soloShows(const Layer *layer) const;
     Layer *rootLayer() const { return m_scene->root.get(); }
 
     // --- Selection area (raster, stage coordinates; not saved in project files) ----
@@ -215,6 +220,7 @@ public:
     void modifyTimesheet(const QString &text, const std::function<void(Timesheet &)> &fn,
         const QString &mergeKey = {});
     void setCutInfo(const CutInfo &info);
+    void modifyLayerSets(const QString &text, const std::function<void(QVector<LayerSet> &)> &fn);
     bool addTimeline(const QString &name, bool duplicate);
     bool switchTimeline(const QString &name);
     bool renameTimeline(const QString &name);
@@ -265,6 +271,7 @@ signals:
     void currentSubLayerChanged(wp::Uid subLayer);
     void editingMaskChanged(bool on);
     void timesheetChanged();
+    void layerSetsChanged();
     void cutInfoChanged();
     void colourModelChanged();
     void currentColorChanged(wp::ColorId color);
@@ -279,6 +286,7 @@ private:
     void activateTimeline(const QString &name);
     void resetEditingState();
     void ensureValidCurrentLayer();
+    QVector<Uid> m_layerSelection;
     void pushExposure(Uid layer, const QVector<QString> &before, const QString &text);
 
     std::unique_ptr<Scene> m_scene;

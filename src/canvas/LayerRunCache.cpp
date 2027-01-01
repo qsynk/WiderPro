@@ -23,8 +23,9 @@ namespace {
 
     bool hasEnabledEffects(const Layer &l)
     {
-        return std::any_of(
-            l.effects.begin(), l.effects.end(), [](const LayerEffect &e) { return e.enabled; });
+        return l.tint.isValid()
+            || std::any_of(l.effects.begin(), l.effects.end(),
+                [](const LayerEffect &e) { return e.enabled; });
     }
 
     // Draws straight into its parent with "source over" and looks the same on

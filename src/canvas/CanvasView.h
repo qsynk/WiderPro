@@ -141,6 +141,7 @@ private:
     bool canSplitAround(const Layer *layer) const;
     void onSceneChanged();
     Renderer::Options renderOptions() const;
+    std::function<bool(const Layer &)> soloShows() const;
     std::function<bool(const Layer &)> soloFilter() const;
     // The drawing layer shown at another frame (flip playback or a pinned cel).
     std::pair<Uid, int> shownOverride() const;

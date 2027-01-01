@@ -91,6 +91,8 @@ struct ViewOptions {
     bool hideShyLayers = false; // Timeline/Layers panel hide layers marked shy
     CheckView checkView = CheckView::None; // Paint check view (not saved)
     Uid soloLayer = 0; // When set, only this layer (and its parents) render in the canvas
+    QVector<Uid> soloAlso; // More layers shown with `soloLayer`
+    double soloDim = 0.0; // Opacity of the other layers while soloing; 0 hides them
 };
 
 } // namespace wp

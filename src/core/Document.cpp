@@ -83,9 +83,22 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
     resetEditingState();
 }
 
+bool Document::soloShows(const Layer *layer) const
+{
+    bool any = false;
+    for (qsizetype i = -1; i < m_view.soloAlso.size(); ++i) {
+        const Layer *solo = m_scene->findLayer(i < 0 ? m_view.soloLayer : m_view.soloAlso[i]);
+        if (solo && solo->soloIncludes(layer))
+            return true;
+        any = any || solo;
+    }
+    return !any;
+}
+
 void Document::resetEditingState()
 {
     m_view.soloLayer = 0;
+    m_view.soloAlso.clear();
     m_onion.previousCut = {};
     m_onion.nextCut = {};
     emit onionSkinChanged();
@@ -1344,6 +1357,22 @@ void Document::modifyTimesheet(
     };
     m_undo.push(new SnapshotCommand<Timesheet>(
         text, before, m_scene->timesheet, apply, CmdTimesheet, mergeKey));
+}
+
+void Document::modifyLayerSets(
+    const QString &text, const std::function<void(QVector<LayerSet> &)> &fn)
+{
+    const QVector<LayerSet> before = m_scene->layerSets;
+    QVector<LayerSet> after = before;
+    fn(after);
+    if (after == before)
+        return;
+    auto apply = [this](const QVector<LayerSet> &state) {
+        m_scene->layerSets = state;
+        bump();
+        emit layerSetsChanged();
+    };
+    m_undo.push(new SnapshotCommand<QVector<LayerSet>>(text, before, after, apply));
 }
 
 void Document::setCutInfo(const CutInfo &info)

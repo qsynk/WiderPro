@@ -669,6 +669,12 @@ QJsonObject layerToJson(const Layer &l)
     }
     if (l.draft)
         o["draft"] = true;
+    if (l.tint.isValid()) {
+        o["tint"] = colorToString(l.tint);
+        o["tintAmount"] = l.tintAmount;
+    }
+    if (l.followLength)
+        o["followLength"] = true;
     if (l.selectionStore)
         o["selectionStore"] = true;
     if (l.selectionOutside)
@@ -776,6 +782,9 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
     l->lockAlpha = o.value("lockAlpha").toBool(false);
     l->reference = o.value("reference").toBool(false);
     l->draft = o.value("draft").toBool(false);
+    l->tint = colorFromString(o.value("tint").toString());
+    l->tintAmount = std::clamp(o.value("tintAmount").toDouble(0.5), 0.0, 1.0);
+    l->followLength = o.value("followLength").toBool(false);
     l->selectionStore = o.value("selectionStore").toBool(false);
     l->selectionOutside = o.value("selectionOutside").toBool(false);
     if (o.contains("correction")) {
@@ -1036,6 +1045,17 @@ QJsonObject sceneToJson(const Scene &scene)
         if (!scene.colourModel.isEmpty())
             sceneObj["colourModel"] = QJsonObject { { "name", scene.colourModel.name },
                 { "png", imageToBase64(scene.colourModel.image) } };
+        if (!scene.layerSets.isEmpty()) {
+            QJsonArray sets;
+            for (const LayerSet &set : scene.layerSets) {
+                QJsonArray entries;
+                for (const LayerSet::Entry &e : set.entries)
+                    entries.append(QJsonObject { { "uid", idToString(e.uid) },
+                        { "visible", e.visible }, { "opacity", e.opacity } });
+                sets.append(QJsonObject { { "name", set.name }, { "layers", entries } });
+            }
+            sceneObj["layerSets"] = sets;
+        }
         const CutInfo &c = scene.cut;
         sceneObj["cut"] = QJsonObject { { "title", c.title }, { "episode", c.episode },
             { "part", c.part }, { "scene", c.scene }, { "cut", c.cut }, { "artist", c.artist },
@@ -1169,6 +1189,17 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
         scene->cut.artist = c.value("artist").toString();
         scene->cut.memo = c.value("memo").toString();
         scene->cut.slateOnRenders = c.value("slate").toBool(false);
+    }
+    for (const QJsonValue &v : s.value("layerSets").toArray()) {
+        LayerSet set;
+        set.name = v.toObject().value("name").toString().left(200);
+        for (const QJsonValue &ev : v.toObject().value("layers").toArray()) {
+            const QJsonObject eo = ev.toObject();
+            set.entries.push_back({ idFromString(eo.value("uid").toString()),
+                eo.value("visible").toBool(true),
+                std::clamp(eo.value("opacity").toDouble(100.0), 0.0, 100.0) });
+        }
+        scene->layerSets.push_back(set);
     }
     for (const QJsonValue &v : s.value("layers").toArray())
         scene->root->addChild(layerFromJson(v.toObject()));

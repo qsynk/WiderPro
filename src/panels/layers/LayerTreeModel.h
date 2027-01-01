@@ -6,6 +6,8 @@
 #include <QHash>
 #include <QPixmap>
 #include <QPointer>
+#include <QSet>
+#include <QThreadPool>
 #include <QTimer>
 
 #include <memory>
@@ -24,11 +26,10 @@ class LayerTreeModel : public QAbstractItemModel {
 public:
     enum Role { UidRole = Qt::UserRole + 1 };
 
-    static constexpr int kThumbWidth = 40;
-    static constexpr int kThumbHeight = 24;
     static const char *const kMimeType;
 
     explicit LayerTreeModel(Document *doc, QObject *parent = nullptr);
+    ~LayerTreeModel() override;
 
     Document *document() const { return m_doc; }
 
@@ -50,14 +51,16 @@ public:
     // Layers in display (pre-)order.
     QVector<Layer *> layersInDisplayOrder() const;
 
-    // Thumbnail of the layer's drawing at the current frame. Returns a null
-    // pixmap while it is still being rendered (it is queued and the view is
-    // told through dataChanged). Only call this for rows that are painted.
+    // Thumbnail of the layer's drawing at the current frame. Returns the last one
+    // (or a null pixmap) while the new one is drawn on another thread; the view
+    // is told through dataChanged. Only call this for rows that are painted.
     QPixmap thumbnail(const Layer *layer);
     // Number of thumbnails rendered so far (for tests).
     int renderedThumbnails() const { return m_rendered; }
-    void renderPendingThumbnails(); // Processes the whole queue now (tests)
+    void renderPendingThumbnails(); // Finishes the whole queue now (tests)
     void clearPendingThumbnails() { m_pending.clear(); }
+    // Size of the thumbnails, for the row size in use.
+    void setThumbnailSize(const QSize &size);
 
     // QAbstractItemModel
     QModelIndex index(int row, int column, const QModelIndex &parent = {}) const override;
@@ -114,8 +117,9 @@ private:
     void emitChildrenChanged(Node *parent);
     void invalidateThumb(Uid uid);
     quint64 revisionOf(Uid uid) const { return m_revision.value(uid, 0); }
-    void processThumbnails();
+    void processThumbnails(); // Hands queued rows to the worker threads
     void renderThumb(Node *node);
+    void storeThumb(Uid uid, const Thumb &stamp, const QImage &image);
 
     QPointer<Document> m_doc;
     std::unique_ptr<Node> m_root;
@@ -130,8 +134,11 @@ private:
     QHash<Uid, quint64> m_revision;
     quint64 m_generation = 1;
     QVector<Uid> m_pending;
+    QSet<Uid> m_busy; // Being drawn on another thread
+    QThreadPool m_pool;
     QTimer m_thumbTimer;
     int m_rendered = 0;
+    QSize m_thumbSize { 46, 30 };
 };
 
 } // namespace wp

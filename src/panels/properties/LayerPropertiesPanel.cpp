@@ -1,6 +1,6 @@
-#include "panels/layers/BlendPreview.h"
-#include "panels/layers/TagColours.h"
+#include "panels/layers/LayerForm.h"
 #include "panels/properties/LayerPropertiesPanel.h"
+#include "canvas/CanvasView.h"
 
 #include "app/Theme.h"
 #include "panels/effects/ParamEditors.h"
@@ -76,28 +76,6 @@ namespace {
         return b;
     }
 
-    QPixmap swatch(const QColor &c)
-    {
-        QPixmap pm(14, 14);
-        pm.fill(Qt::transparent);
-        if (c.isValid()) {
-            QPainter p(&pm);
-            p.setRenderHint(QPainter::Antialiasing);
-            p.setBrush(c);
-            p.setPen(QPen(Theme::colors().border, 1));
-            p.drawEllipse(QRectF(1.5, 1.5, 11, 11));
-        }
-        return pm;
-    }
-
-    QVector<TagColour> tagColors()
-    {
-        QVector<TagColour> v;
-        v.push_back({ QT_TRANSLATE_NOOP("wp::LayerPropertiesPanel", "None"), QColor() });
-        for (const TagColour &t : layerTagColours())
-            v.push_back(t);
-        return v;
-    }
 
     void clearLayout(QLayout *l)
     {
@@ -115,9 +93,9 @@ namespace {
 LayerPropertiesPanel::LayerPropertiesPanel(const AppContext &ctx, QWidget *parent)
     : QWidget(parent)
     , m_doc(ctx.doc)
+    , m_canvas(ctx.canvas)
 {
     build();
-    new BlendPreview(m_blend, ctx.canvas);
     if (m_doc) {
         connect(m_doc, &Document::currentLayerChanged, this, [this]() { refresh(); });
         connect(m_doc, &Document::layersChanged, this, [this]() { refresh(); });
@@ -173,80 +151,7 @@ void LayerPropertiesPanel::build()
     scroll->setWidget(inner);
 
     // --- Layer ---------------------------------------------------------------
-    auto *form = new OptionsForm(inner);
-    form->addSection(tr("Layer"));
-    m_name = new QLineEdit;
-    connect(m_name, &QLineEdit::editingFinished, this, [this]() {
-        if (!m_updating)
-            setLayerName(m_name->text());
-    });
-    form->addWidget(tr("Name"), m_name);
-    m_type = new QLabel;
-    m_type->setProperty("dim", true);
-    form->addWidget(tr("Type"), m_type);
-
-    auto *flags = new QWidget;
-    auto *fh = new QHBoxLayout(flags);
-    fh->setContentsMargins(0, 0, 0, 0);
-    m_visible = new QCheckBox(tr("Visible"));
-    m_locked = new QCheckBox(tr("Locked"));
-    fh->addWidget(m_visible);
-    fh->addWidget(m_locked);
-    fh->addStretch(1);
-    connect(m_visible, &QCheckBox::toggled, this, [this](bool on) {
-        if (!m_updating)
-            setLayerVisible(on);
-    });
-    connect(m_locked, &QCheckBox::toggled, this, [this](bool on) {
-        if (!m_updating)
-            setLayerLocked(on);
-    });
-    form->addFullWidthWidget(flags);
-
-    m_tag = new QComboBox;
-    for (const TagColour &t : tagColors()) {
-        const bool none = !t.colour.isValid();
-        m_tag->addItem(QIcon(swatch(t.colour)),
-            QCoreApplication::translate(none ? "wp::LayerPropertiesPanel" : "wp::LayerTags", t.name),
-            t.colour);
-    }
-    connect(m_tag, &QComboBox::activated, this, [this](int i) {
-        if (!m_updating)
-            setTagColor(m_tag->itemData(i).value<QColor>());
-    });
-    form->addWidget(tr("Colour tag"), m_tag);
-
-    m_blend = new QComboBox;
-    m_blend->addItems(blendModeNames());
-    connect(m_blend, &QComboBox::activated, this, [this](int i) {
-        if (!m_updating)
-            setBlendMode(i);
-    });
-    form->addWidget(tr("Blend mode"), m_blend);
-
-    auto *opRow = new QWidget;
-    auto *oh = new QHBoxLayout(opRow);
-    oh->setContentsMargins(0, 0, 0, 0);
-    oh->setSpacing(4);
-    m_opacity = new SliderSpin(0, 100, 100, 0, opRow);
-    m_opacity->setSuffix(QStringLiteral(" %"));
-    connect(m_opacity, &SliderSpin::valueChanged, this, [this](double v) {
-        if (!m_updating)
-            setOpacity(v);
-    });
-    oh->addWidget(m_opacity, 1);
-    m_opacityKey = miniButton(opRow, QStringLiteral("actions/keyframe"), QStringLiteral("◆"),
-        tr("Add or remove an opacity keyframe"));
-    m_opacityKey->setCheckable(true);
-    connect(m_opacityKey, &QToolButton::clicked, this, [this]() {
-        const bool was = !m_opacityKey->isChecked();
-        QSignalBlocker b(m_opacityKey);
-        m_opacityKey->setChecked(was);
-        toggleKey(Channel::Opacity);
-    });
-    oh->addWidget(m_opacityKey);
-    form->addWidget(tr("Opacity"), opRow);
-    v->addWidget(form);
+    v->addWidget(new LayerForm(m_doc, m_canvas, inner));
 
     // --- Transform -----------------------------------------------------------
     auto *tform = new OptionsForm(inner);
@@ -313,47 +218,6 @@ void LayerPropertiesPanel::refresh()
         rebuildEffects();
         return;
     }
-    m_updating = true;
-    if (m_name->text() != l->name)
-        m_name->setText(l->name);
-    {
-        QString typeName;
-        switch (l->type) {
-        case LayerType::Drawing:
-            typeName = tr("Drawing");
-            break;
-        case LayerType::Peg:
-            typeName = tr("Peg");
-            break;
-        case LayerType::Group:
-            typeName = tr("Group");
-            break;
-        case LayerType::Adjustment:
-            typeName = tr("Adjustment");
-            break;
-        case LayerType::Generator:
-            typeName = tr("Generator");
-            break;
-        }
-        m_type->setText(typeName);
-    }
-    {
-        QSignalBlocker b1(m_visible), b2(m_locked), b3(m_tag), b4(m_blend);
-        m_visible->setChecked(l->visible);
-        m_locked->setChecked(l->locked);
-        int tagIndex = 0;
-        for (int i = 0; i < m_tag->count(); ++i)
-            if (m_tag->itemData(i).value<QColor>() == l->tagColor
-                || (!l->tagColor.isValid() && !m_tag->itemData(i).value<QColor>().isValid()))
-                tagIndex = i;
-        m_tag->setCurrentIndex(tagIndex);
-        if (l->isContainer() && m_blend->count() == int(BlendMode::PassThrough))
-            m_blend->addItem(blendModeName(BlendMode::PassThrough));
-        else if (!l->isContainer() && m_blend->count() > int(BlendMode::PassThrough))
-            m_blend->removeItem(int(BlendMode::PassThrough));
-        m_blend->setCurrentIndex(int(l->blend));
-    }
-    m_updating = false;
     refreshValues();
     rebuildArt();
     if (switched || !m_selfEdit)
@@ -381,12 +245,6 @@ void LayerPropertiesPanel::refreshValues()
             a.valueAt(f) * r.displayScale, a.hasKey(f), a.isAnimated());
     }
     m_step->setValue(l->transform.step());
-    const AnimatedValue &op = l->transform.channel(Channel::Opacity);
-    m_opacity->setValue(op.valueAt(f));
-    {
-        QSignalBlocker b(m_opacityKey);
-        m_opacityKey->setChecked(op.hasKey(f));
-    }
     m_updating = false;
 }
 

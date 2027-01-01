@@ -232,10 +232,9 @@ QVector<TargetInfo> rangeTargets(Document &doc, ApplyTo to, bool allowCreate, QS
     const int frame = doc.currentFrame();
 
     if (to == ApplyTo::VisibleLayers) {
-        const Layer *solo = doc.layer(doc.viewOptions().soloLayer);
         for (Layer *l : doc.scene().drawingLayers()) {
             if (!l->isEffectivelyVisible() || l->isEffectivelyLocked()
-                || (solo && !solo->soloIncludes(l)))
+                || !doc.soloShows(l))
                 continue;
             const Drawing *drawing = l->drawingAt(frame);
             TargetInfo t;

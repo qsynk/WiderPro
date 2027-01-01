@@ -531,9 +531,33 @@ void Layer::resizeExposure(int frameCount)
 {
     if (frameCount < 0)
         frameCount = 0;
+    const bool longer = frameCount > exposure.size();
     exposure.resize(frameCount);
+    if (longer && followLength)
+        holdLastDrawing(exposure);
     for (auto &child : children)
         child->resizeExposure(frameCount);
+}
+
+void Layer::holdLastDrawing(QVector<QString> &exposure)
+{
+    int last = int(exposure.size()) - 1;
+    while (last >= 0 && exposure[last].isEmpty())
+        --last;
+    for (int f = last + 1; last >= 0 && f < exposure.size(); ++f)
+        exposure[f] = exposure[last];
+}
+
+QVector<LayerEffect> Layer::shownEffects() const
+{
+    QVector<LayerEffect> out = effects;
+    if (tint.isValid() && tintAmount > 0) {
+        LayerEffect e = LayerEffect::create(LayerEffect::Type::Tint);
+        e.params[QStringLiteral("color")] = tint;
+        e.params[QStringLiteral("amount")] = tintAmount;
+        out.push_back(e);
+    }
+    return out;
 }
 
 QList<int> Layer::drawingChangeFrames() const
@@ -569,6 +593,9 @@ std::unique_ptr<Layer> cloneTree(
     c->lockAlpha = src.lockAlpha;
     c->reference = src.reference;
     c->draft = src.draft;
+    c->tint = src.tint;
+    c->tintAmount = src.tintAmount;
+    c->followLength = src.followLength;
     c->selectionStore = src.selectionStore;
     c->selectionOutside = src.selectionOutside;
     c->correction = src.correction;

@@ -744,6 +744,8 @@ namespace {
     // changes the colours the layer is drawn with.
     bool hasEnabledEffects(const Layer &l)
     {
+        if (l.tint.isValid())
+            return true;
         return std::any_of(l.effects.begin(), l.effects.end(), [&l](const LayerEffect &e) {
             // A cel applies unmasked Colour Override while drawing; a group, peg,
             // adjustment layer, or any masked Colour Override runs in applyLayerEffects.
@@ -894,7 +896,8 @@ namespace {
 
     double focusFactor(const Layer &l, const Renderer::Options &o)
     {
-        return o.focusLayer && l.uid != o.focusLayer ? o.otherLayersOpacity : 1.0;
+        const double dim = o.lit && !l.isContainer() && !o.lit(l) ? o.unlitOpacity : 1.0;
+        return o.focusLayer && l.uid != o.focusLayer ? o.otherLayersOpacity * dim : dim;
     }
 
     // True when the view filter lets any leaf layer at or under `l` through (always
@@ -1037,7 +1040,8 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
     // Matte layers being rendered right now: a matte that reads itself (directly
     // or through another matte) is skipped instead of recursing.
     thread_local std::vector<Uid> active;
-    for (const LayerEffect &stored : owner.effects) {
+    const QVector<LayerEffect> shown = owner.shownEffects();
+    for (const LayerEffect &stored : shown) {
         if (!stored.enabled)
             continue;
         LayerEffect moved;

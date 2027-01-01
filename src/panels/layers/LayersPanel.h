@@ -2,93 +2,35 @@
 
 #include "core/Document.h"
 #include "panels/PanelRegistry.h"
+#include "panels/layers/LayerView.h"
 
 #include <QPointer>
-#include <QStyledItemDelegate>
-#include <QTreeView>
 #include <QWidget>
 
-class QComboBox;
-class QLineEdit;
+class QLabel;
 class QMenu;
-class QToolButton;
 
 namespace wp {
 
+class BlendChoice;
 class LayerTreeModel;
 class SliderSpin;
 class SubLayersSection;
 
-// Paints a layer row: type icon, thumbnail, name and the right-aligned
-// visibility / lock / solo / shy toggles.
-class LayerDelegate : public QStyledItemDelegate {
-    Q_OBJECT
+namespace kit {
+    class Card;
+    class IconButton;
+    class PanelBar;
+}
 
-public:
-    static constexpr int kRowHeight = 28;
-    static constexpr int kToggleSize = 22;
-    static constexpr int kToggleCount = 4;
-    enum Toggle { Visible = 0, Lock = 1, Solo = 2, Shy = 3 };
-
-    LayerDelegate(LayerTreeModel *model, Document *doc, QObject *parent = nullptr);
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option,
-        const QModelIndex &index) const override;
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
-    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option,
-        const QModelIndex &index) const override;
-    void setEditorData(QWidget *editor, const QModelIndex &index) const override;
-    void setModelData(
-        QWidget *editor, QAbstractItemModel *model, const QModelIndex &index) const override;
-    void updateEditorGeometry(QWidget *editor, const QStyleOptionViewItem &option,
-        const QModelIndex &index) const override;
-
-    // Geometry shared with hit testing; `viewportWidth` is the right edge.
-    static QRect toggleRect(Toggle toggle, const QRect &row, int viewportWidth);
-    static QRect nameRect(const QRect &row, const Layer *layer, int viewportWidth);
-    // Type icon plus thumbnail: Ctrl+click here is "Selection from Layer".
-    static QRect pickRect(const QRect &row, const Layer *layer);
-
-private:
-    QPointer<LayerTreeModel> m_model;
-    QPointer<Document> m_doc;
-};
-
-class LayerTreeView : public QTreeView {
-    Q_OBJECT
-
-public:
-    explicit LayerTreeView(QWidget *parent = nullptr);
-
-    // Returns the toggle under `pos` (viewport coordinates), or -1.
-    int toggleAt(const QModelIndex &index, const QPoint &pos) const;
-
-signals:
-    void toggleClicked(wp::Uid layer, int toggle);
-    void deleteRequested();
-    // Ctrl+click on a row's icon or thumbnail; `mods` without Ctrl:
-    // none = replace, Shift = add, Alt = subtract, Shift+Alt = intersect.
-    void selectionFromLayerRequested(wp::Uid layer, Qt::KeyboardModifiers mods);
-
-protected:
-    void drawBranches(QPainter *painter, const QRect &rect, const QModelIndex &index) const override;
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseMoveEvent(QMouseEvent *event) override;
-    void leaveEvent(QEvent *event) override;
-    void keyPressEvent(QKeyEvent *event) override;
-    bool event(QEvent *event) override;
-
-private:
-    QPersistentModelIndex m_hover;
-};
-
-// The Layers panel: scene layer tree with search/filters, the selected
-// layer's opacity and blend mode, and the cel's sub-layers below.
+// The Layers panel: commands on top, opacity and blend mode, the layer tree,
+// and the cel's sub-layers below.
 class LayersPanel : public QWidget {
     Q_OBJECT
 
 public:
     LayersPanel(const AppContext &ctx, QWidget *parent = nullptr);
+    ~LayersPanel() override;
 
     LayerTreeModel *model() const { return m_model; }
     LayerTreeView *view() const { return m_view; }
@@ -97,8 +39,13 @@ public:
     void setSearchText(const QString &text);
     void setDrawingLayersOnly(bool on);
     void setHideShyLayers(bool on); // ViewOptions::hideShyLayers
+    void setRowSize(LayerRowSize size);
+    // Everything about one layer, on a card beside its row.
+    void showCard(Uid layer);
+    void showSets(QWidget *anchor);
 
-    // Edits (all undoable except solo, which is a view option).
+    // Edits (all undoable except solo, which is a view option). A layer that is
+    // one of several chosen ones takes the others with it.
     void toggleVisible(Uid layer);
     void toggleLocked(Uid layer);
     void toggleShy(Uid layer);
@@ -110,29 +57,46 @@ public:
     void addGenerator(GeneratorSettings::Type type);
     void deleteCurrent();
 
+protected:
+    void hideEvent(QHideEvent *event) override;
+
 private:
-    void buildHeader(QLayout *layout);
-    void buildFooter(QLayout *layout);
+    void buildBars();
     void fillAddMenu(QMenu *menu);
-    void showContextMenu(const QPoint &pos);
+    void fillViewMenu(QMenu *menu);
+    void fillContextMenu(QMenu *menu, Uid layer);
+    void showContextMenu(Uid layer, const QPoint &viewportPos);
+    void showRowMenu(Uid layer, const QPoint &global);
+    void addCommand(QMenu *menu, const QString &id);
+    void runCommand(const QString &id);
+    AppContext context() const;
     void syncCurrent();
     void syncExpansion();
-    void syncFooter();
-    void syncHeader();
-    void refreshIcons();
+    void syncSettings(); // Blend, opacity and the toggles of the current layer
+    void syncFilters();
 
     QPointer<Document> m_doc;
+    QPointer<CanvasView> m_canvas;
     LayerTreeModel *m_model = nullptr;
     LayerTreeView *m_view = nullptr;
     SubLayersSection *m_subLayers = nullptr;
-    QLineEdit *m_search = nullptr;
-    QToolButton *m_drawingOnly = nullptr;
-    QToolButton *m_hideShy = nullptr;
-    QToolButton *m_add = nullptr;
-    QToolButton *m_delete = nullptr;
-    QWidget *m_footer = nullptr;
-    QComboBox *m_blend = nullptr;
+    kit::PanelBar *m_bar = nullptr;
+    kit::PanelBar *m_toggles = nullptr;
+    kit::IconButton *m_duplicate = nullptr;
+    kit::IconButton *m_merge = nullptr;
+    kit::IconButton *m_delete = nullptr;
+    kit::IconButton *m_mask = nullptr;
+    kit::IconButton *m_clip = nullptr;
+    kit::IconButton *m_lockAlpha = nullptr;
+    kit::IconButton *m_lock = nullptr;
+    kit::IconButton *m_solo = nullptr;
+    BlendChoice *m_blend = nullptr;
     SliderSpin *m_opacity = nullptr;
+    QWidget *m_settings = nullptr;
+    QLabel *m_filterNote = nullptr;
+    QPointer<kit::Card> m_card;
+    int m_sliderDrag = 1;
+    Uid m_revealed = 0; // Last layer the tree was opened for
     bool m_syncing = false;
 };
 

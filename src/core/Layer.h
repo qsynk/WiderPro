@@ -302,6 +302,9 @@ public:
     // Fill, magic wand and anti-overflow read the lines of reference layers.
     bool reference = false;
     bool draft = false; // Shown while working; left out of exports and fills
+    QColor tint; // Invalid = none: the art is drawn in its own colours
+    double tintAmount = 0.5; // 0..1, how far towards `tint`
+    bool followLength = false; // The last drawing is held when the scene gets longer
     // Hidden drawing layer that stores a saved selection (G12): its bitmap
     // alpha is the selection, in stage coordinates. Never rendered.
     bool selectionStore = false;
@@ -366,6 +369,10 @@ public:
     int exposureStart(int frame) const;
     int exposureLength(int frame) const;
     void resizeExposure(int frameCount);
+    // Holds the last drawing to the end of the exposure.
+    static void holdLastDrawing(QVector<QString> &exposure);
+    // The effects as they are rendered: `effects`, then the layer's tint.
+    QVector<LayerEffect> shownEffects() const;
     // Drawings that are exposed, in order of first appearance.
     QList<int> drawingChangeFrames() const;
 

@@ -67,6 +67,7 @@ private:
     void addParamEditors(OptionsForm *form, int index, const LayerEffect &fx);
 
     QPointer<Document> m_doc;
+    QPointer<CanvasView> m_canvas;
     Uid m_uid = 0;
     bool m_updating = false;
     bool m_selfEdit = false;
@@ -74,14 +75,6 @@ private:
 
     QWidget *m_emptyLabel = nullptr;
     QWidget *m_content = nullptr;
-    QLineEdit *m_name = nullptr;
-    QLabel *m_type = nullptr;
-    QCheckBox *m_visible = nullptr;
-    QCheckBox *m_locked = nullptr;
-    QComboBox *m_tag = nullptr;
-    QComboBox *m_blend = nullptr;
-    SliderSpin *m_opacity = nullptr;
-    QToolButton *m_opacityKey = nullptr;
     QSpinBox *m_step = nullptr; // Stepped keyframe evaluation (on Ns)
     std::array<KeyedSpin *, kChannelCount> m_spins {};
     QToolButton *m_lockButton = nullptr;

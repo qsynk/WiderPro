@@ -1,8 +1,9 @@
 #include "panels/layers/LayerTreeModel.h"
 
 #include "render/Renderer.h"
+#include "tools/inkpaint/FillOps.h"
 
-#include <QElapsedTimer>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QPainter>
@@ -19,6 +20,8 @@ LayerTreeModel::LayerTreeModel(Document *doc, QObject *parent)
     , m_doc(doc)
 {
     m_root = std::make_unique<Node>();
+    m_pool.setMaxThreadCount(2);
+    m_pool.setThreadPriority(QThread::LowPriority);
     m_thumbTimer.setSingleShot(true);
     m_thumbTimer.setInterval(0);
     connect(&m_thumbTimer, &QTimer::timeout, this, &LayerTreeModel::processThumbnails);
@@ -66,6 +69,12 @@ LayerTreeModel::LayerTreeModel(Document *doc, QObject *parent)
         rebuild();
         emit visualChanged();
     });
+}
+
+LayerTreeModel::~LayerTreeModel()
+{
+    m_pool.clear();
+    m_pool.waitForDone(); // The workers post their pictures to this object
 }
 
 QString LayerTreeModel::sigOf(const Layer &l)
@@ -323,11 +332,18 @@ QMimeData *LayerTreeModel::mimeData(const QModelIndexList &indexes) const
 {
     if (indexes.isEmpty())
         return nullptr;
-    const Layer *l = layerAt(indexes.first());
-    if (!l)
+    QByteArray uids;
+    for (const QModelIndex &i : indexes) {
+        if (const Layer *l = layerAt(i)) {
+            if (!uids.isEmpty())
+                uids += ',';
+            uids += QByteArray::number(qulonglong(l->uid));
+        }
+    }
+    if (uids.isEmpty())
         return nullptr;
     auto *m = new QMimeData;
-    m->setData(QString::fromLatin1(kMimeType), QByteArray::number(qulonglong(l->uid)));
+    m->setData(QString::fromLatin1(kMimeType), uids);
     return m;
 }
 
@@ -342,7 +358,8 @@ bool LayerTreeModel::dropMimeData(
 {
     if (!canDropMimeData(data, action, row, 0, parent))
         return false;
-    const Uid uid = data->data(QString::fromLatin1(kMimeType)).toULongLong();
+    const Uid uid
+        = data->data(QString::fromLatin1(kMimeType)).split(',').value(0).toULongLong();
     QModelIndex target = parent;
     int displayRow = row;
     // Dropped on a row that cannot hold children: place it just above that row.
@@ -399,6 +416,17 @@ bool LayerTreeModel::moveLayerTo(Uid uid, const QModelIndex &parent, int display
 
 // --- Thumbnails -----------------------------------------------------------------------
 
+void LayerTreeModel::setThumbnailSize(const QSize &size)
+{
+    if (size == m_thumbSize)
+        return;
+    m_thumbSize = size;
+    m_thumbs.clear();
+    m_pending.clear();
+    ++m_generation;
+    emit visualChanged();
+}
+
 void LayerTreeModel::invalidateThumb(Uid uid)
 {
     ++m_revision[uid];
@@ -412,38 +440,31 @@ QPixmap LayerTreeModel::thumbnail(const Layer *layer)
     Thumb &t = m_thumbs[layer->uid];
     const bool fresh = t.valid && t.drawing == drawing && t.revision == revisionOf(layer->uid)
         && t.generation == m_generation;
-    if (!fresh && !m_pending.contains(layer->uid)) {
+    if (!fresh && !m_busy.contains(layer->uid) && !m_pending.contains(layer->uid)) {
         m_pending.push_back(layer->uid);
         m_thumbTimer.start();
     }
-    return t.pixmap; // May be stale or null until the new one is rendered
+    return t.pixmap; // May be stale or null until the new one is drawn
 }
 
 void LayerTreeModel::renderPendingThumbnails()
 {
-    while (!m_pending.isEmpty()) {
-        const Uid uid = m_pending.takeLast();
-        if (Node *n = m_byUid.value(uid, nullptr))
-            renderThumb(n);
+    while (!m_pending.isEmpty() || !m_busy.isEmpty()) {
+        processThumbnails();
+        m_pool.waitForDone();
+        QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
     }
 }
 
 void LayerTreeModel::processThumbnails()
 {
-    // Most recently requested first (those are on screen); a few per event
-    // loop pass so scrolling and typing stay responsive.
-    QElapsedTimer timer;
-    timer.start();
-    while (!m_pending.isEmpty() && timer.elapsed() < 8) {
+    // Most recently asked for first: those are on screen. Only as many as the
+    // workers can take, so rows that scroll away can still be dropped.
+    while (!m_pending.isEmpty() && m_busy.size() < m_pool.maxThreadCount()) {
         const Uid uid = m_pending.takeLast();
-        if (Node *n = m_byUid.value(uid, nullptr)) {
+        if (Node *n = m_byUid.value(uid, nullptr))
             renderThumb(n);
-            const QModelIndex i = createIndex(n->row, 0, n);
-            emit dataChanged(i, i, { Qt::DecorationRole });
-        }
     }
-    if (!m_pending.isEmpty())
-        m_thumbTimer.start();
 }
 
 void LayerTreeModel::renderThumb(Node *node)
@@ -453,26 +474,63 @@ void LayerTreeModel::renderThumb(Node *node)
         return;
     if (m_thumbs.size() > 4000)
         m_thumbs.clear();
-    Thumb &t = m_thumbs[layer->uid];
-    t.drawing = layer->drawingNameAt(m_doc->currentFrame());
-    t.revision = revisionOf(layer->uid);
-    t.generation = m_generation;
-    t.valid = true;
+    Thumb stamp;
+    stamp.drawing = layer->drawingNameAt(m_doc->currentFrame());
+    stamp.revision = revisionOf(layer->uid);
+    stamp.generation = m_generation;
+    stamp.valid = true;
     ++m_rendered;
-    const Drawing *d = t.drawing.isEmpty() ? nullptr : layer->findDrawing(t.drawing);
-    t.empty = !d;
+    const Drawing *d = stamp.drawing.isEmpty() ? nullptr : layer->findDrawing(stamp.drawing);
+    stamp.empty = !d;
     const double dpr = std::max(1.0, qGuiApp ? qGuiApp->devicePixelRatio() : 1.0);
-    const QSize size(int(kThumbWidth * dpr), int(kThumbHeight * dpr));
-    QImage img;
-    if (d) {
-        img = Renderer::renderThumbnail(*layer, *d, m_doc->scene().palettes, size,
-            QColor(250, 250, 248));
-    } else {
-        img = QImage(size, QImage::Format_ARGB32_Premultiplied);
-        img.fill(Qt::transparent);
+    const QSize size = m_thumbSize * dpr;
+    const Uid uid = layer->uid;
+    if (!d) {
+        QImage blank(size, QImage::Format_ARGB32_Premultiplied);
+        blank.fill(Qt::transparent);
+        blank.setDevicePixelRatio(dpr);
+        storeThumb(uid, stamp, blank);
+        return;
     }
-    img.setDevicePixelRatio(dpr);
-    t.pixmap = QPixmap::fromImage(img);
+    // The worker gets copies of its own: artwork is shared until changed.
+    struct Job {
+        std::unique_ptr<Layer> layer;
+        Drawing drawing;
+        PaletteList palettes;
+    };
+    auto job = std::make_shared<Job>();
+    job->layer = std::make_unique<Layer>(LayerType::Drawing, layer->name);
+    job->layer->subLayers = layer->subLayers;
+    job->layer->artMode = layer->artMode;
+    job->layer->monochrome = layer->monochrome;
+    job->drawing = *d;
+    fillops::detachDrawingPaths(job->drawing);
+    job->palettes = m_doc->scene().palettes;
+    m_busy.insert(uid);
+    m_pool.start([this, job, stamp, uid, size, dpr]() {
+        QImage image = Renderer::renderThumbnail(
+            *job->layer, job->drawing, job->palettes, size, QColor(250, 250, 248));
+        image.setDevicePixelRatio(dpr);
+        QMetaObject::invokeMethod(
+            this, [this, uid, stamp, image]() { storeThumb(uid, stamp, image); },
+            Qt::QueuedConnection);
+    });
+}
+
+void LayerTreeModel::storeThumb(Uid uid, const Thumb &stamp, const QImage &image)
+{
+    m_busy.remove(uid);
+    if (stamp.generation == m_generation) {
+        Thumb &t = m_thumbs[uid];
+        t = stamp;
+        t.pixmap = QPixmap::fromImage(image);
+        if (Node *n = m_byUid.value(uid, nullptr)) {
+            const QModelIndex i = createIndex(n->row, 0, n);
+            emit dataChanged(i, i, { Qt::DecorationRole });
+        }
+    }
+    if (!m_pending.isEmpty())
+        m_thumbTimer.start();
 }
 
 } // namespace wp

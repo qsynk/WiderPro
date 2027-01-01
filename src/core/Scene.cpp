@@ -183,6 +183,7 @@ std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame)
     c->guides = src.guides;
     c->timesheet = src.timesheet;
     c->cut = src.cut;
+    c->layerSets = src.layerSets;
     c->colourModel = src.colourModel;
     c->marks = src.marks;
     c->timelineName = src.timelineName;
