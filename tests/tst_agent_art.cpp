@@ -1,5 +1,7 @@
 // What a connected client can draw, change, look at and save.
 
+#include "PerfSupport.h"
+
 #include "agent/Mcp.h"
 #include "agent/Output.h"
 #include "app/Preferences.h"
@@ -492,7 +494,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!reply.isEmpty(), 60000);
         qInfo() << "1500 strokes on 4K:" << all.elapsed() << "ms, longest pause" << longest << "ms";
         QVERIFY2(reply.contains("ok 1500 L"), reply.left(300));
-        QVERIFY2(longest < 250, qPrintable(QString::number(longest)));
+        QVERIFY2(longest < wptest::perfLimitMs(250), qPrintable(QString::number(longest)));
         QCOMPARE(c.doc.undoStack()->count(), 1);
     }
 

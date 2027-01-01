@@ -7,6 +7,8 @@
 // cost of one step in a large project against the same step in a small one, so
 // they hold on slow and loaded machines.
 
+#include "PerfSupport.h"
+
 #include "agent/Journal.h"
 #include "agent/Mcp.h"
 #include "agent/Store.h"
@@ -451,6 +453,7 @@ private slots:
         QString error;
         double first = 0, again = 0;
         io::SaveCache cache;
+        io::SaveStats stats;
         {
             Clock c("bitmap cut (72 paintings): first save");
             QVERIFY2(io::saveProject(*scene, path, { &cache }, &error), qPrintable(error));
@@ -464,7 +467,9 @@ private slots:
         }
         {
             Clock c("bitmap cut: save again after one stroke");
-            QVERIFY2(io::saveProject(*scene, path, { &cache }, &error), qPrintable(error));
+            io::SaveOptions options { &cache };
+            options.stats = &stats;
+            QVERIFY2(io::saveProject(*scene, path, options, &error), qPrintable(error));
             again = c.ms();
         }
         std::unique_ptr<Scene> back;
@@ -475,7 +480,10 @@ private slots:
         QVERIFY2(back, qPrintable(error));
         QVERIFY(samePixels(*scene, *back, 0));
         QVERIFY(samePixels(*scene, *back, 23));
-        QVERIFY2(again < first * 0.6, qPrintable(QStringLiteral("%1 vs %2 ms").arg(again).arg(first)));
+        // Counted, because the disk of a busy machine makes times meaningless.
+        QCOMPARE(stats.copied, 71);
+        if (wptest::perfStrict())
+            QVERIFY2(again < first * 0.6, qPrintable(QStringLiteral("%1 vs %2 ms").arg(again).arg(first)));
     }
 
     void longVectorCut()
