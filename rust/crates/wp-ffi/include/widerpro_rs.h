@@ -88,6 +88,7 @@ typedef struct WpSoundKey { uint64_t at; uint32_t gain; } WpSoundKey;
 typedef struct WpSoundClip {
     const WpSound *source;
     uint64_t start, from, to, fade_in, fade_out;
+    uint64_t fade_in_offset, fade_out_offset;
     const WpSoundKey *keys; // Sorted by source position
     int32_t key_count;
     uint32_t gain; // Thousandths

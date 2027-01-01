@@ -92,7 +92,9 @@ int TimelinePanel::fittingHeight() const
     const int bar = m_bar->sizeHint().height();
     if (m_collapsed)
         return bar;
-    const int rows = std::clamp(m_view->rowCount() + int(m_doc->scene().sound.size()), 1, m_maxRows);
+    const int sound = m_doc && m_doc->scene().kind == ProjectKind::Animation
+        ? int(m_doc->scene().sound.size()) : 0;
+    const int rows = std::clamp(m_view->rowCount() + sound, 1, m_maxRows);
     return m_view->rulerHeight() + rows * m_view->rowHeight() + 12 + bar;
 }
 

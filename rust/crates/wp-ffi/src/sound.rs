@@ -11,6 +11,8 @@ pub struct WpSoundClip {
     to: u64,
     fade_in: u64,
     fade_out: u64,
+    fade_in_offset: u64,
+    fade_out_offset: u64,
     keys: *const Key,
     key_count: i32,
     gain: u32,
@@ -111,6 +113,8 @@ pub unsafe extern "C" fn wp_sound_mix(
                     to: c.to,
                     fade_in: c.fade_in,
                     fade_out: c.fade_out,
+                    fade_in_offset: c.fade_in_offset,
+                    fade_out_offset: c.fade_out_offset,
                     gain: c.gain,
                     keys: unsafe { array(c.keys, c.key_count)? },
                 });

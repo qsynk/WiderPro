@@ -22,6 +22,7 @@ QJsonObject soundToJson(const SoundTracks &tracks, Sources *files)
                 keys.append(QJsonArray { k.at, k.gain });
             clips.append(QJsonObject { { "source", id }, { "start", c.start }, { "in", c.in },
                 { "out", c.out }, { "fadeIn", c.fadeIn }, { "fadeOut", c.fadeOut },
+                { "fadeInOffset", c.fadeInOffset }, { "fadeOutOffset", c.fadeOutOffset },
                 { "gain", c.gain }, { "keys", keys } });
         }
         rows.append(QJsonObject { { "name", track.name }, { "gain", track.gain },
@@ -73,10 +74,14 @@ bool readSound(const QJsonObject &obj, SoundTracks &tracks, const Sources *files
             c.out = clip.value("out").toInteger(-1);
             c.fadeIn = clip.value("fadeIn").toInteger();
             c.fadeOut = clip.value("fadeOut").toInteger();
+            c.fadeInOffset = clip.value("fadeInOffset").toInteger();
+            c.fadeOutOffset = clip.value("fadeOutOffset").toInteger();
             c.gain = clip.value("gain").toInt(1000);
             if (!c.source || c.start < 0 || c.start > 1000000000000LL || c.in < 0 || c.out <= c.in
                 || c.out > c.source->samples || !valid(c.gain) || c.fadeIn < 0 || c.fadeOut < 0
-                || c.fadeIn > c.source->samples || c.fadeOut > c.source->samples)
+                || c.fadeInOffset < 0 || c.fadeInOffset > c.fadeIn || c.fadeOutOffset < 0
+                || c.fadeOutOffset > c.fadeOut || c.fadeIn > c.source->samples
+                || c.fadeOut > c.source->samples)
                 return fail();
             for (const auto &point : clip.value("keys").toArray()) {
                 const auto a = point.toArray();

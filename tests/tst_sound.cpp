@@ -9,8 +9,11 @@
 #include "io/export/QtVideo.h"
 #include "panels/timeline/TimelinePanel.h"
 
+#include <QAction>
+#include <QContextMenuEvent>
 #include <QDataStream>
 #include <QFile>
+#include <QMenu>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -110,6 +113,74 @@ private slots:
         playback.play();
         QTRY_VERIFY(doc.currentFrame() > 0);
         playback.stop();
+    }
+    void splitInFade()
+    {
+        Document doc;
+        const auto file = SoundSource::decode(wave(), nullptr);
+        QVERIFY(file);
+        SoundClip clip { file, 0, 0, 48000, 36000, 32000, 1000, { { 0, 500 }, { 47000, 1250 } } };
+        doc.setSound({ { "Voice", { clip } } }, "Import");
+        QVector<int16_t> before(96000), after(96000);
+        QVERIFY(mixSound(doc.scene().sound, 0, 48000, before.data()));
+        PlaybackController playback(&doc);
+        TimelineView view(&doc, &playback);
+        view.resize(1000, 380);
+        view.show();
+        doc.setCurrentFrame(12);
+        const QPoint pos = view.cellCenter(view.rowCount(), 12);
+        QTest::mouseClick(&view, Qt::LeftButton, { }, pos);
+        QContextMenuEvent context(QContextMenuEvent::Mouse, pos, view.mapToGlobal(pos));
+        QCoreApplication::sendEvent(&view, &context);
+        auto *menu = view.findChild<QMenu *>("soundMenu");
+        QVERIFY(menu);
+        QVERIFY(!menu->actions().isEmpty());
+        menu->actions().first()->trigger();
+        QCOMPARE(doc.scene().sound.first().clips.size(), 2);
+        QVERIFY(mixSound(doc.scene().sound, 0, 48000, after.data()));
+        QCOMPARE(after, before);
+        QString error;
+        auto copy = io::sceneFromJson(io::sceneToJson(doc.scene()), &error);
+        QVERIFY2(copy, qPrintable(error));
+        QVERIFY(mixSound(copy->sound, 0, 48000, after.data()));
+        QCOMPARE(after, before);
+        doc.undoStack()->undo();
+        QCOMPARE(doc.scene().sound.first().clips.size(), 1);
+    }
+    void oneRecordingPerProject()
+    {
+        QTemporaryDir dir;
+        Document doc;
+        auto a = SoundSource::decode(wave(), nullptr);
+        auto b = SoundSource::decode(wave(), nullptr);
+        QVERIFY(a && b && a != b);
+        SoundTracks tracks { { "Voice", { { a, 0, 0, 48000 } } } };
+        doc.setSound(tracks, "Import");
+        const auto path = dir.filePath("project.wpro");
+        io::SaveStats stats;
+        io::SaveCache cache;
+        QString error;
+        QVERIFY2(io::saveProject(doc.scene(), path, { &cache, false, &stats }, &error),
+            qPrintable(error));
+        const int one = stats.encoded;
+        tracks.append(SoundTrack { "Copy", { { b, 48000, 100, 12000 } } });
+        doc.setSound(tracks, "Copy");
+        QVERIFY2(io::saveProject(doc.scene(), path, { &cache, false, &stats }, &error),
+            qPrintable(error));
+        QCOMPARE(stats.encoded, 1);
+        QCOMPARE(stats.copied, one - 1);
+        auto copy = io::loadProject(path, nullptr, nullptr, &error);
+        QVERIFY2(copy, qPrintable(error));
+        QCOMPARE(copy->sound.size(), 2);
+        QVERIFY(copy->sound[0].clips[0].source == copy->sound[1].clips[0].source);
+        auto json = io::sceneToJson(*copy);
+        auto scene = json["scene"].toObject();
+        auto sound = scene["sound"].toObject();
+        sound["files"] = QJsonObject { };
+        scene["sound"] = sound;
+        json["scene"] = scene;
+        QVERIFY(!io::sceneFromJson(json, &error));
+        QVERIFY(!error.isEmpty());
     }
     void mouth()
     {

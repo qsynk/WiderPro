@@ -49,8 +49,8 @@ bool mixSound(const SoundTracks &tracks, qint64 first, int count, int16_t *stere
             for (const auto &k : c.keys)
                 curve.push_back({ uint64_t(k.at), uint32_t(k.gain) });
             row.push_back({ c.source->audio.get(), uint64_t(c.start), uint64_t(c.in),
-                uint64_t(c.out), uint64_t(c.fadeIn), uint64_t(c.fadeOut), curve.data(),
-                int32_t(curve.size()), uint32_t(c.gain) });
+                uint64_t(c.out), uint64_t(c.fadeIn), uint64_t(c.fadeOut), uint64_t(c.fadeInOffset),
+                uint64_t(c.fadeOutOffset), curve.data(), int32_t(curve.size()), uint32_t(c.gain) });
         }
         input.push_back(
             { row.data(), int32_t(row.size()), uint32_t(track.gain), track.mute, track.solo });
@@ -62,6 +62,12 @@ void Document::setSound(const SoundTracks &tracks, const QString &text)
 {
     if (tracks == m_scene->sound || m_scene->kind != ProjectKind::Animation)
         return;
+    for (const auto &track : tracks)
+        for (const auto &clip : track.clips)
+            if (!clip.source || !clip.source->audio || clip.start < 0
+                || clip.start > 1000000000000LL || clip.in < 0 || clip.out <= clip.in
+                || clip.out > clip.source->samples)
+                return;
     m_undo.push(new SnapshotCommand<SoundTracks>(
         text, m_scene->sound, tracks, [this](const SoundTracks &state) {
             m_scene->sound = state;

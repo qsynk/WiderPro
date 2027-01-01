@@ -29,7 +29,8 @@ private:
     QRect row(int index) const;
     void menu(QPoint pos);
     void rename();
-    void volume(bool clip);
+    enum class Level { Track, Clip, Key };
+    void volume(Level level);
     void copy();
     void paste();
     void remove();

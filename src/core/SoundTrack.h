@@ -33,6 +33,8 @@ struct SoundClip {
     qint64 fadeIn = 0, fadeOut = 0;
     int gain = 1000;
     QVector<SoundKey> keys;
+    // Samples of each ramp outside this clip after splitting within a fade.
+    qint64 fadeInOffset = 0, fadeOutOffset = 0;
     qint64 end() const { return start + out - in; }
     bool operator==(const SoundClip &) const = default;
 };

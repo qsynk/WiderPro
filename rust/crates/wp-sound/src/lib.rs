@@ -77,6 +77,8 @@ pub struct Clip<'a> {
     pub to: u64,
     pub fade_in: u64,
     pub fade_out: u64,
+    pub fade_in_offset: u64,
+    pub fade_out_offset: u64,
     pub gain: u32,
     pub keys: &'a [Key],
 }
@@ -131,8 +133,12 @@ pub fn mix(tracks: &[Track<'_>], start: u64, out: &mut [Stereo]) -> io::Result<(
                 let gain = i64::from(track.gain.min(8000)) * i64::from(c.gain.min(8000));
                 for (i, s) in samples[..n].iter().enumerate() {
                     let t = skip + i as u64;
-                    let v = ramp(gain * envelope(c.keys, c.from + t), t, c.fade_in);
-                    let v = ramp(v, length - 1 - t, c.fade_out);
+                    let v = ramp(
+                        gain * envelope(c.keys, c.from + t),
+                        t.saturating_add(c.fade_in_offset),
+                        c.fade_in,
+                    );
+                    let v = ramp(v, (length - 1 - t).saturating_add(c.fade_out_offset), c.fade_out);
                     for ch in 0..2 {
                         sum[offset as usize + i][ch] += i64::from(s[ch]) * v;
                     }

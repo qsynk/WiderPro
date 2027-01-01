@@ -331,7 +331,8 @@ void TimelineView::updateScrollRanges()
     layoutScrollBars();
     const QRect gv = gridViewport();
     const int frames = m_doc ? m_doc->scene().frameCount : 0;
-    m_vbar->setRange(0, std::max(0, (rowCount() + (m_soundRows ? m_soundRows->count() : 0)) * m_rowHeight - gv.height()));
+    const int rows = rowCount() + (m_soundRows ? m_soundRows->count() : 0);
+    m_vbar->setRange(0, std::max(0, rows * m_rowHeight - gv.height()));
     m_vbar->setPageStep(std::max(1, gv.height()));
     m_vbar->setSingleStep(m_rowHeight);
     m_hbar->setRange(0, std::max(0, (frames + 8) * m_frameWidth - gv.width()));

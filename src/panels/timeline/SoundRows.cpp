@@ -74,13 +74,16 @@ void SoundRows::paint(QPainter &p) const
     const auto &col = Theme::colors();
     const int w = kit::px(21);
     const int first = std::max(0, (grid.top() - row(0).top()) / m_view->rowHeight());
+    const auto &tracks = m_doc->scene().sound;
+    const bool solo
+        = std::any_of(tracks.cbegin(), tracks.cend(), [](const auto &t) { return t.solo; });
     p.save();
     p.setClipRect(grid.united(m_view->treeViewport()), Qt::IntersectClip);
     for (int i = first; i < count(); ++i) {
         const auto rect = row(i);
         if (rect.top() > grid.bottom())
             break;
-        const auto &track = m_doc->scene().sound[i];
+        const auto &track = m_doc->scene().sound.at(i);
         p.fillRect(rect, col.panel);
         p.setPen(col.text);
         const auto name = rect.adjusted(kit::px(6), 0, 0, 0)
@@ -108,25 +111,52 @@ void SoundRows::paint(QPainter &p) const
             p.fillRect(block, selected ? kit::selected() : kit::track());
             const int mid = block.center().y();
             const double scale = double(block.height() - 4) / 65536;
-            const auto ink
-                = track.mute ? col.textDim : (selected ? kit::rowText(true) : col.accent);
+            const bool silent = track.mute || (solo && !track.solo);
+            const auto ink = silent ? col.textDim : (selected ? kit::rowText(true) : col.accent);
+            auto peakInk = ink;
+            peakInk.setAlpha(132);
             for (int k = a; k < b; ++k) {
                 auto from = std::clamp(c.in + time(k) - c.start, c.in, c.out - 1);
                 auto to = std::clamp(c.in + time(k + 1) - c.start, from + 1, c.out);
                 const auto peak
                     = wp_sound_peak(c.source->audio.get(), uint64_t(from), uint64_t(to));
-                p.setPen(ink);
+                p.setPen(peakInk);
                 p.drawLine(k, mid - int(peak.high * scale), k, mid - int(peak.low * scale));
-                p.setPen(col.text);
+                p.setPen(ink);
                 p.drawLine(k, mid - int(peak.rms * scale), k, mid + int(peak.rms * scale));
             }
             p.setPen(ink);
             const int h = kit::px(4);
-            const int left = x(c.start + c.fadeIn), right = x(c.end() - c.fadeOut);
-            p.drawLine(l, block.bottom(), left, block.top());
-            p.drawLine(right, block.top(), r - 1, block.bottom());
+            const int left = x(c.start + c.fadeIn - c.fadeInOffset);
+            const int right = x(c.end() - c.fadeOut + c.fadeOutOffset);
+            p.save();
+            p.setClipRect(block, Qt::IntersectClip);
+            p.drawLine(x(c.start - c.fadeInOffset), block.bottom(), left, block.top());
+            p.drawLine(right, block.top(), x(c.end() + c.fadeOutOffset) - 1, block.bottom());
             for (int pos : { left, right })
                 p.fillRect(QRect(pos - h, block.top(), 2 * h, h), ink);
+            if (!c.keys.isEmpty()) {
+                // Show the gain envelope in source time so it follows a trim.
+                const auto y = [&](int gain) {
+                    return block.bottom() - int(block.height() * std::min(gain, 2000) / 2000.);
+                };
+                const auto &keys = c.keys;
+                auto key = std::lower_bound(keys.begin(), keys.end(), c.in + time(a) - c.start,
+                    [](const SoundKey &k, qint64 sample) { return k.at < sample; });
+                if (key != keys.begin())
+                    --key;
+                QPoint prev(a, y(key->gain));
+                p.setPen(col.keyframe);
+                for (; key != keys.end() && prev.x() < b; ++key) {
+                    const QPoint next(x(c.start + key->at - c.in), y(key->gain));
+                    p.drawLine(prev, next);
+                    p.fillRect(QRect(next.x() - h / 2, next.y() - h / 2, h, h), col.keyframe);
+                    prev = next;
+                }
+                if (prev.x() < b)
+                    p.drawLine(prev, QPoint(b, prev.y()));
+            }
+            p.restore();
         }
         p.setPen(col.accent);
         for (int f : { m_doc->currentFrame(), m_doc->currentFrame() + 1 }) {
@@ -141,7 +171,7 @@ void SoundRows::paint(QPainter &p) const
 void SoundRows::copy()
 {
     if (m_clip >= 0)
-        m_copy = m_doc->scene().sound[m_track].clips[m_clip];
+        m_copy = m_doc->scene().sound.at(m_track).clips.at(m_clip);
 }
 void SoundRows::paste()
 {
@@ -172,9 +202,15 @@ void SoundRows::split()
     if (cut <= c.start || cut >= c.end())
         return;
     auto tail = c;
+    // Keep the original envelope on both sides, even inside a ramp.
+    tail.fadeInOffset += cut - c.start;
+    if (tail.fadeInOffset >= tail.fadeIn)
+        tail.fadeInOffset = tail.fadeIn = 0;
+    c.fadeOutOffset += c.end() - cut;
+    if (c.fadeOutOffset >= c.fadeOut)
+        c.fadeOutOffset = c.fadeOut = 0;
     tail.start = cut;
     tail.in = c.out = c.in + cut - c.start;
-    c.fadeOut = tail.fadeIn = 0;
     clips.insert(m_clip + 1, tail);
     m_doc->setSound(tracks, tr("Split Sound"));
 }
@@ -192,23 +228,59 @@ void SoundRows::rename()
             m_doc->setSound(tracks, tr("Rename Sound Track"));
         });
 }
-void SoundRows::volume(bool clip)
+void SoundRows::volume(Level level)
 {
     auto tracks = m_doc->scene().sound;
     const int i = m_track, j = m_clip;
-    const int gain = clip ? tracks[i].clips[j].gain : tracks[i].gain;
+    auto &track = tracks[i];
+    const auto sample = soundSample(m_doc->currentFrame(), m_doc->scene().fps);
+    int gain = track.gain;
+    QString label = tr("Track volume");
+    if (level != Level::Track) {
+        const auto &clip = track.clips[j];
+        gain = clip.gain;
+        label = tr("Clip volume");
+        if (level == Level::Key) {
+            label = tr("Volume key");
+            gain = 1000;
+            for (const auto &key : clip.keys) {
+                if (key.at > clip.in + sample - clip.start)
+                    break;
+                gain = key.gain;
+            }
+        }
+    }
     auto *card = new kit::Card(m_view->window());
-    auto *bar
-        = new kit::SliderBar(clip ? tr("Clip volume") : tr("Track volume"), 0, 400, gain / 10., 1);
+    connect(card, &kit::Card::closed, card, &QObject::deleteLater);
+    connect(m_doc, &Document::documentReset, card, &kit::Card::dismiss);
+    auto *bar = new kit::SliderBar(label, 0, 400, gain / 10., 1);
     bar->setSuffix("%");
     bar->setMinimumWidth(kit::px(210));
     card->setContent(bar);
-    connect(bar, &kit::SliderBar::editingFinished, this, [this, tracks, i, j, bar, clip]() mutable {
-        if (!m_doc || tracks != m_doc->scene().sound)
-            return;
-        (clip ? tracks[i].clips[j].gain : tracks[i].gain) = qRound(bar->value() * 10);
-        m_doc->setSound(tracks, tr("Sound Volume"));
-    });
+    connect(bar, &kit::SliderBar::editingFinished, this,
+        [this, tracks, i, j, bar, level, sample, card]() mutable {
+            if (!m_doc || tracks != m_doc->scene().sound)
+                return;
+            const int value = qRound(bar->value() * 10);
+            auto &row = tracks[i];
+            if (level == Level::Track)
+                row.gain = value;
+            else if (level == Level::Clip)
+                row.clips[j].gain = value;
+            else {
+                auto &clip = row.clips[j];
+                const auto at = clip.in + sample - clip.start;
+                auto &curve = clip.keys;
+                auto it = std::lower_bound(curve.begin(), curve.end(), at,
+                    [](const SoundKey &k, qint64 pos) { return k.at < pos; });
+                if (it != curve.end() && it->at == at)
+                    it->gain = value;
+                else
+                    curve.insert(it, SoundKey { at, value });
+            }
+            m_doc->setSound(tracks, tr("Sound Volume"));
+            card->dismiss();
+        });
     card->openAt(QRect(m_view->mapTo(m_view->window(), row(i).topLeft()),
                      QSize(m_view->treeWidth(), row(i).height())),
         Qt::TopEdge);
@@ -216,21 +288,34 @@ void SoundRows::volume(bool clip)
 void SoundRows::menu(QPoint pos)
 {
     auto *menu = new QMenu(m_view);
+    menu->setObjectName("soundMenu");
     menu->setAttribute(Qt::WA_DeleteOnClose);
     connect(m_doc, &Document::soundChanged, menu, &QMenu::close);
     connect(m_doc, &Document::documentReset, menu, &QMenu::close);
     if (m_clip >= 0) {
-        menu->addAction(tr("Split at Playhead"), this, &SoundRows::split);
-        menu->addAction(tr("Clip Volume…"), this, [this] { volume(true); });
+        const auto &c = m_doc->scene().sound.at(m_track).clips.at(m_clip);
+        const auto sample = soundSample(m_doc->currentFrame(), m_doc->scene().fps);
+        menu->addAction(tr("Split at Playhead"), this, &SoundRows::split)
+            ->setEnabled(sample > c.start && sample < c.end());
+        menu->addAction(tr("Volume Key at Playhead…"), this, [this] { volume(Level::Key); })
+            ->setEnabled(sample >= c.start && sample < c.end());
+        if (!c.keys.isEmpty()) {
+            menu->addAction(tr("Clear Volume Keys"), this, [this] {
+                auto tracks = m_doc->scene().sound;
+                tracks[m_track].clips[m_clip].keys.clear();
+                m_doc->setSound(tracks, tr("Clear Volume Keys"));
+            });
+        }
+        menu->addAction(tr("Clip Volume…"), this, [this] { volume(Level::Clip); });
         menu->addAction(tr("Copy"), this, &SoundRows::copy);
         menu->addAction(tr("Delete Clip"), this, &SoundRows::remove);
     }
     menu->addAction(tr("Paste at Playhead"), this, &SoundRows::paste)->setEnabled(bool(m_copy));
     menu->addSeparator();
     menu->addAction(tr("Rename Track"), this, &SoundRows::rename);
-    menu->addAction(tr("Track Volume…"), this, [this] { volume(false); });
+    menu->addAction(tr("Track Volume…"), this, [this] { volume(Level::Track); });
     for (bool solo : { false, true }) {
-        const auto &t = m_doc->scene().sound[m_track];
+        const auto &t = m_doc->scene().sound.at(m_track);
         auto *act = menu->addAction(solo ? tr("Solo") : tr("Mute"), this, [this, solo] {
             auto tracks = m_doc->scene().sound;
             auto &t = tracks[m_track];
@@ -273,7 +358,7 @@ void SoundRows::press(QMouseEvent *e)
     }
     for (int j = int(track.clips.size()) - 1; j >= 0; --j) {
         const auto &c = track.clips[j];
-        const int l = x(c.start), r = x(c.end());
+        const int l = x(c.start), r = std::max(l + 1, x(c.end()));
         if (pos.x() < l || pos.x() >= r)
             continue;
         m_clip = j;
@@ -283,9 +368,9 @@ void SoundRows::press(QMouseEvent *e)
         m_preview = c;
         const bool top = pos.y() - row(m_track).y() < kit::px(9);
         const int edge = kit::px(6);
-        if (top && std::abs(pos.x() - x(c.start + c.fadeIn)) <= edge)
+        if (top && std::abs(pos.x() - x(c.start + c.fadeIn - c.fadeInOffset)) <= edge)
             m_drag = Drag::In;
-        else if (top && std::abs(pos.x() - x(c.end() - c.fadeOut)) <= edge)
+        else if (top && std::abs(pos.x() - x(c.end() - c.fadeOut + c.fadeOutOffset)) <= edge)
             m_drag = Drag::Out;
         else if (pos.x() - l < std::min(edge, (r - l) / 3))
             m_drag = Drag::Left;
@@ -332,22 +417,26 @@ void SoundRows::move(int pixel)
         const auto delta = std::clamp(at - c.start, -std::min(c.start, c.in), c.out - c.in - 1);
         c.start += delta;
         c.in += delta;
+        c.fadeInOffset = 0;
+        c.fadeIn = std::min(c.fadeIn, c.out - c.in);
         break;
     }
     case Drag::Right:
         c.out = std::clamp(c.in + at - c.start, c.in + 1, c.source->samples);
+        c.fadeOutOffset = 0;
+        c.fadeOut = std::min(c.fadeOut, c.out - c.in);
         break;
     case Drag::In:
-        c.fadeIn = time(pixel) - c.start;
+        c.fadeInOffset = 0;
+        c.fadeIn = std::clamp(time(pixel) - c.start, 0LL, c.out - c.in);
         break;
     case Drag::Out:
-        c.fadeOut = c.end() - time(pixel);
+        c.fadeOutOffset = 0;
+        c.fadeOut = std::clamp(c.end() - time(pixel), 0LL, c.out - c.in);
         break;
     default:
         break;
     }
-    c.fadeIn = std::clamp(c.fadeIn, 0LL, c.out - c.in);
-    c.fadeOut = std::clamp(c.fadeOut, 0LL, c.out - c.in);
     m_view->update();
 }
 
@@ -386,6 +475,8 @@ bool SoundRows::eventFilter(QObject *, QEvent *event)
         return true;
     }
     if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick) {
+        if (m_drag != Drag::None)
+            return true;
         auto *e = static_cast<QMouseEvent *>(event);
         const auto pos = e->position().toPoint();
         int index = (pos.y() - row(0).y()) / m_view->rowHeight();
