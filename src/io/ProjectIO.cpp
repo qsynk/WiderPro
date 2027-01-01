@@ -1087,6 +1087,8 @@ QJsonObject sceneToJson(const Scene &scene)
         { "background", colorToString(scene.backgroundColor) }, { "palettes", palettes },
         { "camera", transformToJson(scene.camera) }, { "guides", guides }, { "layers", layers } };
     QJsonObject sceneObj = s;
+    if (!scene.sound.isEmpty())
+        sceneObj["sound"] = detail::soundToJson(scene.sound, hooks ? hooks->soundOut : nullptr);
     {
         const CameraShake &cs = scene.cameraShake;
         sceneObj["cameraShake"]
@@ -1172,6 +1174,9 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     }
     const QJsonObject s = root.value("scene").toObject();
     auto scene = std::make_unique<Scene>();
+    if (s.contains("sound") && !detail::readSound(s.value("sound").toObject(), scene->sound,
+            hooks ? hooks->soundIn : nullptr, error))
+        return nullptr;
     scene->timelineName = s.value("timelineName").toString(scene->timelineName).trimmed();
     if (scene->timelineName.isEmpty())
         scene->timelineName = QStringLiteral("Timeline 1");
