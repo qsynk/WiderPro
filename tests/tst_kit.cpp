@@ -312,6 +312,21 @@ private slots:
         QTest::keyClick(&window, Qt::Key_Escape);
         QVERIFY(!card.isVisible());
 
+        // The press that closes the card goes no further: whatever has the focus
+        // below (a canvas with something not yet finished) does not see it.
+        struct Below : QWidget {
+            using QWidget::QWidget;
+            int escapes = 0;
+            void keyPressEvent(QKeyEvent *e) override { escapes += e->key() == Qt::Key_Escape; }
+        } below(&window);
+        below.show();
+        card.openAt(&anchor);
+        QTest::keyClick(&below, Qt::Key_Escape);
+        QVERIFY(!card.isVisible());
+        QCOMPARE(below.escapes, 0);
+        QTest::keyClick(&below, Qt::Key_Escape);
+        QCOMPARE(below.escapes, 1);
+
         // At the lower right corner it opens to the other side, inside the window.
         anchor.move(760, 560);
         card.openAt(&anchor, Qt::RightEdge);

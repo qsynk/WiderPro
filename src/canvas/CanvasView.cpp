@@ -1053,11 +1053,16 @@ void CanvasView::paintEvent(QPaintEvent *)
         const double size = t->brushCursorSize();
         if (m_hovering && size > 0 && m_nav == Nav::None) {
             const double r = std::max(1.5, size * m_zoom / 2.0);
+            const double squash = std::clamp(t->brushCursorRoundness(), 0.05, 1.0);
+            p.save();
+            p.translate(m_hoverView);
+            p.rotate(-t->brushCursorAngle());
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(QColor(0, 0, 0, 160), 1));
-            p.drawEllipse(m_hoverView, r + 0.5, r + 0.5);
+            p.drawEllipse(QPointF(), r + 0.5, r * squash + 0.5);
             p.setPen(QPen(QColor(255, 255, 255, 200), 1));
-            p.drawEllipse(m_hoverView, r - 0.5, r - 0.5);
+            p.drawEllipse(QPointF(), r - 0.5, std::max(0.5, r * squash - 0.5));
+            p.restore();
         }
     }
 }

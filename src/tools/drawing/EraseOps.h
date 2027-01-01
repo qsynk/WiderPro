@@ -32,6 +32,10 @@ struct Filter {
 bool eraseVectorArea(ArtContent &art, const QPainterPath &area, const Filter &filter,
     const PaletteList &palettes, bool showInvisible);
 
+// Removes every whole stroke that `area` would cut.
+bool eraseWholeStrokes(ArtContent &art, const QPainterPath &area, const Filter &filter,
+    const PaletteList &palettes, bool showInvisible);
+
 // Soft round dab on the bitmap that only affects pixels passing the filter.
 bool eraseBitmapDab(BitmapCanvas &bm, const QPointF &localCentre, double localRadius,
     double hardness, const Filter &filter);

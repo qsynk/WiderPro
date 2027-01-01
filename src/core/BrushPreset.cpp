@@ -409,6 +409,7 @@ QJsonObject BrushPreset::toJson() const
     o["fadeLength"] = fadeLength;
     o["stabilizerMode"] = stabilizerMode;
     o["stabilizerAmount"] = stabilizerAmount;
+    o["stabilizerCatchUp"] = stabilizerCatchUp;
     o["smoothing"] = smoothing;
     o["antialias"] = antialias;
     return o;
@@ -482,6 +483,7 @@ std::optional<BrushPreset> BrushPreset::fromJson(const QJsonObject &o, QString *
     p.fadeLength = num(o, "fadeLength", p.fadeLength, 1, 1e6);
     p.stabilizerMode = int(num(o, "stabilizerMode", p.stabilizerMode, 0, 2));
     p.stabilizerAmount = num(o, "stabilizerAmount", p.stabilizerAmount, 0, 1);
+    p.stabilizerCatchUp = o.value("stabilizerCatchUp").toBool(p.stabilizerCatchUp);
     p.smoothing = num(o, "smoothing", p.smoothing, 0, 1);
     p.antialias = o.value("antialias").toBool(true);
     p.builtin = false; // Files never carry built-in status

@@ -120,7 +120,7 @@ void ToolOptionsView::rebuild()
         v->setSpacing(2);
         if (ids.size() > 1 && ids.contains(tool->id())) {
             // Families are icon rows: nine names would not fit.
-            constexpr int kPerRow = 7;
+            const int kPerRow = ids.size() > 7 ? (int(ids.size()) + 1) / 2 : 7; // Even rows
             for (int from = 0; from < ids.size(); from += kPerRow) {
                 auto *row = new kit::PillRow(m_head);
                 row->setItems(names.mid(from, kPerRow), icons.mid(from, kPerRow));
@@ -157,6 +157,12 @@ void ToolOptionsView::rebuild()
         old->deleteLater();
     m_scroll->setWidget(content);
     m_scroll->verticalScrollBar()->setValue(scrolled);
+    // Unfolding a section changes the height, which the scroll area hides.
+    for (kit::Section *section : content->findChildren<kit::Section *>())
+        connect(section, &kit::Section::foldedChanged, this, [this]() {
+            updateGeometry();
+            emit contentChanged();
+        }, Qt::QueuedConnection);
     updateGeometry();
     emit contentChanged();
 }
@@ -173,7 +179,8 @@ QVector<ToolSlot> ToolStrip::defaultSlots()
         { "fill",
             { "paint", "paint-unpainted", "repaint", "unpaint", "speedfill", "gradient",
                 "colorize-mask", "close-gap" } },
-        { "shapes", { "line", "rectangle", "ellipse", "polyline" } },
+        { "shapes", { "line", "curve", "rectangle", "ellipse", "polygon", "polyline", "focuslines",
+            "speedlines" } },
         { "dropper", { "dropper" } },
         { "warp", { "liquify", "mesh-transform", "puppet-warp", "perspective" } },
         { "lines", { "contour-editor", "adjust-line-width", "smooth-editor", "cutter", "redraw" } },

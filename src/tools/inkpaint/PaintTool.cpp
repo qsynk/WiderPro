@@ -10,7 +10,9 @@
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QLineF>
+#include <QKeyEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QPointer>
 #include <QSet>
 
@@ -66,6 +68,7 @@ PaintTool::PaintTool(Mode mode, QObject *parent)
     : Tool(parent)
     , m_mode(mode)
 {
+    connect(&m_preview, &FillPreview::changed, this, [this]() { requestRepaint(); });
     m_notify.setSingleShot(true);
     m_notify.setInterval(300);
     connect(&m_notify, &QTimer::timeout, this, &Tool::optionsChanged);
@@ -457,10 +460,160 @@ bool PaintTool::applyLassoAsync(const QVector<QPointF> &stagePoints)
         true);
 }
 
+bool PaintTool::applyShape(const QVector<QPointF> &stagePoints, bool async)
+{
+    Document *doc = document();
+    if (!doc || stagePoints.size() < 3)
+        return false;
+    const Mode mode = m_mode;
+    const ColorId color = doc->currentColor();
+    return run(
+        [stagePoints, mode, color](
+            Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
+            paintops::Result result;
+            // Like a click: pixels stay on the layer in use, vector areas go to Colour.
+            const bool bitmap = t.mode == ArtMode::Bitmap;
+            const ArtLayer layer = bitmap ? t.art : paintops::fillTargetLayer(t.art);
+            ArtContent &art = t.subLayer ? d.subArt[t.subLayer] : d.layer(layer);
+            QPainterPath path;
+            path.addPolygon(t.toLocal.map(QPolygonF(stagePoints)));
+            path.closeSubpath();
+            if (bitmap) {
+                const BitmapCanvas before = art.bitmap;
+                paintops::paintPathIntoBitmap(
+                    art, path, c.palettes.colorOf(color), mode == Mode::Unpaint);
+                // Lines stay on top of a fill; so does paint when only filling gaps.
+                if (mode != Mode::Unpaint && !before.isNull()
+                    && (mode == Mode::PaintUnpainted || t.art == ArtLayer::Line)) {
+                    QPainter p(&art.bitmap.image);
+                    p.drawImage((before.origin - art.bitmap.origin) / art.bitmap.scale, before.image);
+                }
+            } else if (mode == Mode::Unpaint) {
+                for (int i = int(art.fills.size()) - 1; i >= 0; --i) {
+                    art.fills[i].path = art.fills[i].path.subtracted(path);
+                    if (art.fills[i].path.isEmpty())
+                        art.fills.remove(i);
+                }
+                result.removed = 1;
+                return result;
+            } else {
+                FillRegion f;
+                f.uid = newUid();
+                f.color = color;
+                f.path = path;
+                if (mode == Mode::PaintUnpainted) {
+                    for (const FillRegion &other : std::as_const(art.fills))
+                        f.path = f.path.subtracted(other.path);
+                    if (f.path.isEmpty())
+                        return result;
+                }
+                art.fills.push_back(f);
+            }
+            if (mode == Mode::Unpaint)
+                result.removed = 1;
+            else
+                result.created = 1;
+            return result;
+        },
+        async);
+}
+
+bool PaintTool::fillAllAreas(bool async)
+{
+    Document *doc = document();
+    if (!doc)
+        return false;
+    const QRectF all = doc->scene().cameraRect().adjusted(-4, -4, 4, 4);
+    const QVector<QPointF> around { all.topLeft(), all.topRight(), all.bottomRight(),
+        all.bottomLeft() };
+    fillops::FillSettings fs = fillSettings();
+    fs.mode = Mode::PaintUnpainted;
+    return run(
+        [around, fs](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
+            return fillops::fillLasso(d, t, c, around, fs);
+        },
+        async);
+}
+
+void PaintTool::hover(const ToolEvent &e)
+{
+    m_hover = e.stagePos;
+    if (!m_polygon.isEmpty()) {
+        requestRepaint();
+        return;
+    }
+    if (!settings().preview || settings().onionSkinColour || fillBusy()) {
+        m_preview.clear();
+        return;
+    }
+    const fillops::FillSettings fs = fillSettings();
+    const QPointF stage = e.stagePos;
+    m_preview.request(document(), stage, fs.refer,
+        [stage, fs](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
+            return fillops::fillAt(d, t, c, stage, fs);
+        });
+}
+
+void PaintTool::finishPolygon()
+{
+    const QVector<QPointF> corners = m_polygon;
+    m_polygon.clear();
+    requestRepaint();
+    if (corners.size() >= 3)
+        applyShape(corners, true);
+}
+
+void PaintTool::doubleClick(const ToolEvent &)
+{
+    finishPolygon();
+}
+
+bool PaintTool::wantsKey(const QKeyEvent *e) const
+{
+    return !m_polygon.isEmpty()
+        && (e->key() == Qt::Key_Escape || e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter
+            || e->key() == Qt::Key_Backspace);
+}
+
+bool PaintTool::keyPress(QKeyEvent *e)
+{
+    if (!wantsKey(e))
+        return false;
+    if (e->key() == Qt::Key_Escape)
+        m_polygon.clear();
+    else if (e->key() == Qt::Key_Backspace)
+        m_polygon.removeLast();
+    else
+        finishPolygon();
+    requestRepaint();
+    return true;
+}
+
+void PaintTool::deactivate()
+{
+    m_preview.clear();
+    m_polygon.clear();
+}
+
 void PaintTool::press(const ToolEvent &e)
 {
     if (e.button != Qt::LeftButton)
         return;
+    m_preview.clear();
+    if (settings().drag == 2) {
+        // Corner by corner; the first corner closes the shape.
+        if (m_polygon.size() >= 3
+            && QLineF(m_polygon.first(), e.stagePos).length() * viewScale() < 8) {
+            finishPolygon();
+            return;
+        }
+        if (m_polygon.isEmpty())
+            showMessage(tr("Click the corners. Click the first one or press Enter to fill."));
+        m_polygon.push_back(e.stagePos);
+        m_hover = e.stagePos;
+        requestRepaint();
+        return;
+    }
     m_active = true;
     m_pressView = m_lastView = e.viewPos;
     m_pressStage = e.stagePos;
@@ -493,7 +646,10 @@ void PaintTool::release(const ToolEvent &e)
     if (isLasso) {
         if (lasso.last() != e.stagePos)
             lasso.push_back(e.stagePos);
-        applyLassoAsync(lasso);
+        if (settings().drag == 1 && m_mode != Mode::Repaint)
+            applyShape(lasso, true);
+        else
+            applyLassoAsync(lasso);
     } else {
         applyAtAsync(m_pressStage);
     }
@@ -502,6 +658,8 @@ void PaintTool::release(const ToolEvent &e)
 void PaintTool::cancel()
 {
     fillops::AsyncQueue::instance().cancelAll();
+    m_preview.clear();
+    m_polygon.clear();
     if (m_active) {
         m_active = false;
         m_lasso.clear();
@@ -511,10 +669,23 @@ void PaintTool::cancel()
 
 void PaintTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
-    if (!m_active || m_lasso.size() < 2)
+    if (!m_preview.image().isNull() && !m_active && m_polygon.isEmpty()) {
+        p.save();
+        p.setOpacity(0.55);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        p.setTransform(view.stageToView(), true);
+        p.drawImage(m_preview.origin(), m_preview.image());
+        p.restore();
+    }
+    QVector<QPointF> outline = m_polygon;
+    if (!outline.isEmpty())
+        outline.push_back(m_hover);
+    else if (m_active)
+        outline = m_lasso;
+    if (outline.size() < 2)
         return;
     QPolygonF poly;
-    for (const QPointF &s : m_lasso)
+    for (const QPointF &s : std::as_const(outline))
         poly << view.stageToView().map(s);
     const QColor c = document() ? document()->scene().palettes.colorOf(document()->currentColor())
                                 : QColor(Qt::white);
@@ -605,8 +776,7 @@ QWidget *PaintTool::createOptionsWidget(QWidget *parent)
 {
     auto *f = new OptionsForm(parent);
     PaintSettings &s = settings();
-    f->addSection(tr("Close Gap"));
-    f->addCombo(tr("Gap size"),
+    f->addCombo(tr("Close gap"),
         { tr("None"), tr("Small (3)"), tr("Medium (6)"), tr("Large (12)"), tr("Custom") },
         s.gapIndex, [f](int i) {
             settings().gapIndex = i;
@@ -614,13 +784,39 @@ QWidget *PaintTool::createOptionsWidget(QWidget *parent)
                 sl->setEnabled(i == 4);
         });
     SliderSpin *custom = f->addSlider(
-        tr("Custom"), 1, 60, s.customGap, 0, [&s](double v) { s.customGap = v; }, tr(" px"));
+        tr("Gap size"), 1, 60, s.customGap, 0, [&s](double v) { s.customGap = v; }, tr(" px"));
     custom->setEnabled(s.gapIndex == 4);
-    f->addSection(tr("Options"));
     f->addCombo(tr("Refer to"), referNames(), s.referTo, [this](int i) {
         settings().referTo = std::clamp(i, 0, 2);
         changed();
     });
+    if (m_mode != Mode::Repaint)
+        f->addCombo(tr("Drag"), { tr("Areas"), tr("Shape"), tr("Polygon") }, s.drag, [this](int i) {
+            settings().drag = i;
+            m_polygon.clear();
+            requestRepaint();
+        });
+    f->addCombo(tr("Apply to"), applyNames(), s.allDrawings ? 2 : s.applyTo, [this](int i) {
+        settings().applyTo = std::clamp(i, 0, 2);
+        settings().allDrawings = i == 2;
+        changed();
+    });
+    f->addCheck(
+        tr("Show what a click fills"), s.preview,
+        [this](bool v) {
+            settings().preview = v;
+            if (!v)
+                m_preview.clear();
+        },
+        tr("Rest the pointer over an area to see it filled before clicking."));
+    if (m_mode == Mode::Paint || m_mode == Mode::PaintUnpainted) {
+        auto *all = new QPushButton(tr("Fill All Closed Areas"));
+        all->setToolTip(tr("Colour every closed area that has no colour yet"));
+        connect(all, &QPushButton::clicked, this, [this]() { fillAllAreas(true); });
+        f->addFullWidthWidget(all);
+    }
+
+    f->addSection(tr("More"), true);
     f->addSlider(
         tr("Area scaling"), -10, 10, s.areaScale, 0,
         [this](double v) {
@@ -635,11 +831,8 @@ QWidget *PaintTool::createOptionsWidget(QWidget *parent)
             changed();
         },
         tr(" px"));
-    f->addCombo(tr("Apply to"), applyNames(), s.allDrawings ? 2 : s.applyTo, [this](int i) {
-        settings().applyTo = std::clamp(i, 0, 2);
-        settings().allDrawings = i == 2;
-        changed();
-    });
+    f->addSlider(
+        tr("Bitmap tolerance"), 0, 255, s.tolerance, 0, [&s](double v) { s.tolerance = int(v); });
     auto *onion = f->addCheck(
         tr("Pick colour from onion skin"), s.onionSkinColour,
         [this](bool v) {
@@ -649,12 +842,6 @@ QWidget *PaintTool::createOptionsWidget(QWidget *parent)
         tr("Samples the untinted colour from visible onion skins at the click point before "
            "filling."));
     onion->setEnabled(m_mode != Mode::Unpaint);
-    auto *prot = f->addCheck(tr("Respect protected colours"), true, [](bool) { });
-    prot->setChecked(true);
-    prot->setEnabled(false);
-    f->addSlider(
-        tr("Bitmap tolerance"), 0, 255, s.tolerance, 0, [&s](double v) { s.tolerance = int(v); });
-    f->addNote(tr("Drag to lasso several zones at once."));
     f->addStretch();
     return f;
 }
@@ -671,6 +858,8 @@ void PaintTool::saveSettings(QSettings &s) const
     s.setValue("narrow", p.narrow);
     s.setValue("applyTo", p.applyTo);
     s.setValue("onionSkinColour", p.onionSkinColour);
+    s.setValue("drag", p.drag);
+    s.setValue("preview", p.preview);
 }
 
 void PaintTool::loadSettings(QSettings &s)
@@ -687,6 +876,8 @@ void PaintTool::loadSettings(QSettings &s)
     if (p.allDrawings)
         p.applyTo = 2;
     p.onionSkinColour = s.value("onionSkinColour", p.onionSkinColour).toBool();
+    p.drag = std::clamp(s.value("drag", p.drag).toInt(), 0, 2);
+    p.preview = s.value("preview", p.preview).toBool();
 }
 
 } // namespace wp

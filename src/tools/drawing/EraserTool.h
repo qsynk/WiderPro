@@ -31,7 +31,8 @@ public:
         bool allArtLayers = false;
         double hardness = 0.8; // Bitmap only
         int eraseOnly = 0; // eraseops::Filter::Only: All / Current colour / Lines / Areas
-        int eraseMode = 0; // 0 Normal, 1 Lasso, 2 Segment
+        int eraseMode = 0; // 0 Normal, 1 Lasso, 2 Segment (up to the crossing), 3 whole stroke
+        bool screenSize = false; // The size stays the same on screen at any zoom
         int tolerance = 40; // Bitmap colour tolerance for "Current colour" (0..255)
         int applyTo = 0; // fillops::ApplyTo
     };
@@ -39,6 +40,7 @@ public:
         Normal = 0,
         Lasso = 1,
         Segment = 2,
+        WholeStroke = 3,
     };
 
     QString id() const override { return QStringLiteral("eraser"); }
@@ -47,7 +49,9 @@ public:
     int order() const override { return 30; }
     QKeySequence defaultShortcut() const override { return QKeySequence(QStringLiteral("Alt+E")); }
     QString description() const override { return tr("Erase strokes, fills and bitmap pixels."); }
-    double brushCursorSize() const override { return m_settings.size; }
+    double brushCursorSize() const override { return stageSize(); }
+    // The size in stage units at the present zoom.
+    double stageSize() const;
 
     bool hasBrushSize() const override { return true; }
     double brushSize() const override { return m_settings.size; }

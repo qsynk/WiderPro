@@ -4,6 +4,7 @@
 #include "render/brush/RasterBrushStroke.h"
 #include "tools/Tool.h"
 #include "tools/ToolSupport.h"
+#include "tools/drawing/HoldShape.h"
 
 #include <QTimer>
 
@@ -28,6 +29,9 @@ public:
         double snapRadius = 10.0; // Screen pixels
         bool postCorrection = false; // Vector: simplify and smooth the finished stroke
         double postStrength = 0.5;
+        bool screenSize = false; // The size stays the same on screen at any zoom
+        bool fillEnclosed = false; // Also fill the area the stroke closes
+        bool holdShape = true; // Pause at the end of a stroke for a clean shape
     };
 
     BrushTool();
@@ -43,7 +47,9 @@ public:
         return tr("Pressure and tilt sensitive brush with presets. Vector strokes on vector art, "
                   "textured paint on bitmap art.");
     }
-    double brushCursorSize() const override { return preset().size; }
+    double brushCursorSize() const override { return preset().size * sizeScale(); }
+    double brushCursorRoundness() const override { return preset().tip.roundness; }
+    double brushCursorAngle() const override { return preset().tip.angle; }
 
     bool hasBrushSize() const override { return true; }
     double brushSize() const override { return preset().size; }
@@ -66,6 +72,9 @@ public:
     void loadSettings(QSettings &s) override;
 
     Settings &settings() { return m_settings; }
+    // Stage units for one unit of the preset's size.
+    double sizeScale() const;
+    bool isShapeHeld() const { return m_hold.isHeld(); }
 
     // The preset being drawn with (including edits not yet saved).
     const BrushPreset &preset() const;
@@ -84,6 +93,10 @@ private:
     void finishVector();
     void beginRaster(PenSample first, double tipTurn = 0);
     void finishRasterCopies();
+    void applyShape(); // The held shape replaces the stroke
+    void shapePaused();
+    void fillEnclosed(); // Fills what the finished stroke goes round
+    void paintStringOverlay(QPainter &p, const CanvasView &view); // The pulled string
     BrushPreset activePreset() const; // Preset with the tool's overrides (draw behind)
 
     Settings m_settings;
@@ -93,6 +106,8 @@ private:
     QTimer m_notifyTimer;
     DrawingEdit m_edit;
     Stabilizer m_stabilizer;
+    HoldShape m_hold;
+    BitmapCanvas m_before; // Bitmap art as it was before the stroke
     std::unique_ptr<RasterBrushStroke> m_raster;
     BrushPreset m_strokePreset; // Preset frozen for the running stroke
     QColor m_paintColor;

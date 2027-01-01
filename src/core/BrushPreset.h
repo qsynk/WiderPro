@@ -201,6 +201,7 @@ struct BrushPreset {
     // Correction
     int stabilizerMode = 1; // Stabilizer::Mode
     double stabilizerAmount = 0.25;
+    bool stabilizerCatchUp = true; // The line ends where the pen ends
     double smoothing = 0.3; // Post-stroke smoothing of vector strokes
     bool antialias = true;
 

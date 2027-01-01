@@ -123,6 +123,8 @@ public:
     // amount 0..1. Average: window size; PullString: string length (stage units
     // are scaled by `stagePerPixel` so the feel doesn't change with zoom).
     void setAmount(double amount) { m_amount = amount; }
+    // Whether finish() draws on to where the pen was lifted (pull string).
+    void setCatchUp(bool on) { m_catchUp = on; }
     double amount() const { return m_amount; }
 
     void begin(const StrokePoint &first, double stagePerPixel);
@@ -136,6 +138,7 @@ public:
 private:
     Mode m_mode = Mode::Average;
     double m_amount = 0.3;
+    std::optional<bool> m_catchUp; // Unset: averaging catches up, the string does not
     double m_stagePerPixel = 1.0;
     QVector<StrokePoint> m_window;
     StrokePoint m_anchor;

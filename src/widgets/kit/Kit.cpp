@@ -1267,10 +1267,20 @@ bool Card::eventFilter(QObject *watched, QEvent *event)
         if (isVisible() && !m_pinned && !qobject_cast<InlineEdit *>(watched)
             && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
             event->accept(); // Escape closes the card, not the current gesture
+            return true;
+        }
+        break;
+    case QEvent::KeyPress: {
+        // Taken here, or the key would still reach what has the focus below.
+        auto *w = qobject_cast<QWidget *>(watched);
+        if (w && w->window() == window() && isVisible() && !m_pinned
+            && !qobject_cast<InlineEdit *>(watched)
+            && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
             dismiss();
             return true;
         }
         break;
+    }
     case QEvent::Resize:
         if (watched == window() && isVisible())
             QMetaObject::invokeMethod(this, [this]() { adjust(); }, Qt::QueuedConnection);

@@ -2,6 +2,7 @@
 
 #include "tools/Tool.h"
 #include "tools/inkpaint/FillOps.h"
+#include "tools/inkpaint/FillPreview.h"
 #include "tools/inkpaint/PaintOps.h"
 
 #include <QPolygonF>
@@ -25,6 +26,9 @@ struct PaintSettings {
     int narrow = 0; // Also fill gaps narrower than this many px (bitmap); 0 = off
     int applyTo = 0; // fillops::ApplyTo: current drawing, cell selection range, all drawings
     bool onionSkinColour = false; // Pick fill colour from active onion skins at click point (G141)
+
+    int drag = 0; // What dragging does: 0 areas inside, 1 the drawn shape, 2 polygon (clicks)
+    bool preview = true; // Show what a click would fill
 
     double gapPixels() const;
     fillops::ApplyTo effectiveApplyTo() const
@@ -56,6 +60,11 @@ public:
     void move(const ToolEvent &e) override;
     void release(const ToolEvent &e) override;
     void cancel() override;
+    void hover(const ToolEvent &e) override;
+    void doubleClick(const ToolEvent &e) override;
+    bool keyPress(QKeyEvent *e) override;
+    bool wantsKey(const QKeyEvent *e) const override;
+    void deactivate() override;
     void paintOverlay(QPainter &p, const CanvasView &view) override;
     QWidget *createOptionsWidget(QWidget *parent) override;
     QWidget *createOptionsBar(QWidget *parent) override;
@@ -76,9 +85,18 @@ public:
     // waits its turn (see fillops::AsyncQueue). True when the fill was queued.
     bool applyAtAsync(const QPointF &stage);
     bool applyLassoAsync(const QVector<QPointF> &stagePoints);
+    // Fills the drawn outline itself, whatever lines are under it.
+    bool applyShape(const QVector<QPointF> &stagePoints, bool async = false);
+    // Every closed area of the drawing that has no colour yet.
+    bool fillAllAreas(bool async = false);
+    const FillPreview &preview() const { return m_preview; }
     static bool fillBusy() { return fillops::AsyncQueue::instance().busy(); }
 
 private:
+    void finishPolygon();
+    FillPreview m_preview;
+    QVector<QPointF> m_polygon; // Corners clicked so far
+    QPointF m_hover;
     fillops::FillSettings fillSettings() const;
     double viewScale() const;
     using Op = fillops::ItemOp;

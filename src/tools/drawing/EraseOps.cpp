@@ -115,6 +115,22 @@ bool eraseVectorArea(ArtContent &art, const QPainterPath &area, const Filter &fi
     return changed;
 }
 
+bool eraseWholeStrokes(ArtContent &art, const QPainterPath &area, const Filter &filter,
+    const PaletteList &palettes, bool showInvisible)
+{
+    bool any = false;
+    for (int i = int(art.strokes.size()) - 1; i >= 0; --i) {
+        // A stroke the ordinary eraser would leave as it is was not touched.
+        ArtContent alone;
+        alone.strokes = { art.strokes[i] };
+        if (eraseVectorArea(alone, area, filter, palettes, showInvisible)) {
+            art.strokes.remove(i);
+            any = true;
+        }
+    }
+    return any;
+}
+
 bool eraseBitmapDab(BitmapCanvas &bm, const QPointF &localCentre, double localRadius,
     double hardness, const Filter &filter)
 {

@@ -1,5 +1,8 @@
 #include "panels/brushes/BrushSettingsDialog.h"
 
+#include "widgets/kit/Kit.h"
+#include "widgets/kit/Panel.h"
+
 #include <QImageReader>
 #include <QShowEvent>
 
@@ -23,6 +26,10 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QIcon>
+#include <QToolButton>
+#include <QPainterPath>
+#include <QPainter>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QVBoxLayout>
@@ -160,8 +167,10 @@ BrushSettingsDialog::~BrushSettingsDialog()
 void BrushSettingsDialog::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
-    if (m_previewStale)
-        updatePreview();
+    // The preview spans the window, whose width is only known now.
+    if (layout())
+        layout()->activate();
+    updatePreview();
 }
 
 OptionsForm *BrushSettingsDialog::addPage(const QString &title)
@@ -227,46 +236,92 @@ void BrushSettingsDialog::addComboRow(OptionsForm *form, const QString &name, co
     });
 }
 
+// A small picture of a response curve, for the button that opens it.
+static QIcon curveIcon(const ResponseCurve &curve, bool on)
+{
+    const int side = kit::px(18);
+    QPixmap pm(side * 2, side * 2);
+    pm.setDevicePixelRatio(2);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath path;
+    for (int i = 0; i <= 16; ++i) {
+        const double x = i / 16.0;
+        const QPointF at(2 + x * (side - 4), side - 2 - std::clamp(curve.map(x), 0.0, 1.0) * (side - 4));
+        if (i == 0)
+            path.moveTo(at);
+        else
+            path.lineTo(at);
+    }
+    p.setPen(QPen(on ? Theme::colors().accent : Theme::colors().textDim, 1.6));
+    p.drawPath(path);
+    return QIcon(pm);
+}
+
 void BrushSettingsDialog::addDynamic(
     OptionsForm *form, const QString &name, const QString &label, DynRef ref)
 {
     auto *host = new QWidget;
-    auto *v = new QVBoxLayout(host);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(4);
-    auto *input = new QComboBox(host);
+    auto *h = new QHBoxLayout(host);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(6);
+    auto *input = new kit::Choice(QString(), host);
     input->setObjectName(name + QStringLiteral("Input"));
     for (int i = 0; i <= int(PenInput::Fade); ++i)
         input->addItem(penInputName(PenInput(i)), i);
-    auto *curve = new ResponseCurveEditor(host);
-    curve->setObjectName(name + QStringLiteral("Curve"));
-    curve->setFixedHeight(130);
-    auto *min = new SliderSpin(0, 1, 0, 2, host);
-    min->setObjectName(name + QStringLiteral("Min"));
-    auto *minRow = new QHBoxLayout;
-    minRow->addWidget(new QLabel(tr("Minimum"), host));
-    minRow->addWidget(min, 1);
-    v->addWidget(input);
-    v->addWidget(curve);
-    v->addLayout(minRow);
+    auto *open = new QToolButton(host);
+    open->setObjectName(name + QStringLiteral("Open"));
+    open->setText(tr("Curve"));
+    open->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    open->setToolTip(tr("How strongly the pen changes it, and the smallest value"));
+    h->addWidget(input, 1);
+    h->addWidget(open);
     form->addWidget(label, host);
 
-    auto syncEnabled = [this, ref, curve, min] {
-        const bool on = ref(m_preset).enabled();
-        curve->setEnabled(on);
-        min->setEnabled(on);
+    // The curve and the minimum live in a card beside the button.
+    auto *card = new kit::Card(this);
+    auto *content = new QWidget;
+    auto *v = new QVBoxLayout(content);
+    v->setContentsMargins(kit::px(10), kit::px(10), kit::px(10), kit::px(10));
+    v->setSpacing(kit::px(6));
+    v->addWidget(new QLabel(label, content));
+    auto *curve = new ResponseCurveEditor(content);
+    curve->setObjectName(name + QStringLiteral("Curve"));
+    curve->setFixedSize(kit::px(220), kit::px(170));
+    v->addWidget(curve);
+    auto *min = new SliderSpin(0, 1, 0, 2, content);
+    min->setObjectName(name + QStringLiteral("Min"));
+    v->addWidget(new QLabel(tr("Smallest value"), content));
+    v->addWidget(min);
+    card->setContent(content);
+    card->hide();
+    connect(open, &QToolButton::clicked, card, [card, open] {
+        if (card->isVisible())
+            card->dismiss();
+        else
+            card->openAt(open, Qt::BottomEdge);
+    });
+
+    auto sync = [this, ref, curve, min, open] {
+        const BrushDynamic &d = ref(m_preset);
+        open->setEnabled(d.enabled());
+        curve->setEnabled(d.enabled());
+        min->setEnabled(d.enabled());
+        open->setIcon(curveIcon(d.curve, d.enabled()));
     };
-    connect(input, &QComboBox::currentIndexChanged, this, [this, ref, input, syncEnabled] {
+    connect(input, &QComboBox::currentIndexChanged, this, [this, ref, input, sync] {
         if (m_loading)
             return;
         ref(m_preset).input = PenInput(input->currentData().toInt());
-        syncEnabled();
+        sync();
         edited();
     });
-    connect(curve, &ResponseCurveEditor::curveChanged, this, [this, ref](const ResponseCurve &c) {
+    connect(curve, &ResponseCurveEditor::curveChanged, this, [this, ref, open](const ResponseCurve &c) {
         if (m_loading)
             return;
         ref(m_preset).curve = c;
+        open->setIcon(curveIcon(c, true));
         edited();
     });
     connect(min, &SliderSpin::valueChanged, this, [this, ref](double v) {
@@ -275,13 +330,13 @@ void BrushSettingsDialog::addDynamic(
         ref(m_preset).minimum = v;
         edited();
     });
-    m_loaders.push_back([this, ref, input, curve, min, syncEnabled] {
+    m_loaders.push_back([this, ref, input, curve, min, sync] {
         const BrushDynamic &d = ref(m_preset);
         QSignalBlocker b(input);
         input->setCurrentIndex(input->findData(int(d.input)));
         curve->setCurve(d.curve);
         min->setValue(d.minimum);
-        syncEnabled();
+        sync();
     });
 }
 
@@ -302,6 +357,9 @@ void BrushSettingsDialog::build()
     m_categories = new QListWidget(this);
     m_categories->setFixedWidth(150);
     m_pages = new QStackedWidget(this);
+    m_categories->setObjectName(QStringLiteral("sections"));
+    m_categories->setItemDelegate(new kit::RowDelegate(m_categories));
+    m_categories->setFrameShape(QFrame::NoFrame);
     body->addWidget(m_categories);
     body->addWidget(m_pages, 1);
     root->addLayout(body, 1);
@@ -480,6 +538,9 @@ void BrushSettingsDialog::build()
     addNumber(f, QStringLiteral("stabilizerAmount"), tr("Amount"), 0, 1, 2, {},
         [](const BrushPreset &p) { return p.stabilizerAmount; },
         [](BrushPreset &p, double v) { p.stabilizerAmount = v; });
+    addCheckRow(f, QStringLiteral("stabilizerCatchUp"), tr("Catch up at the end"),
+        [](const BrushPreset &p) { return p.stabilizerCatchUp; },
+        [](BrushPreset &p, bool v) { p.stabilizerCatchUp = v; });
     addNumber(f, QStringLiteral("smoothing"), tr("Smoothing"), 0, 1, 2, {},
         [](const BrushPreset &p) { return p.smoothing; },
         [](BrushPreset &p, double v) { p.smoothing = v; });

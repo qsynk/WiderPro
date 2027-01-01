@@ -232,7 +232,9 @@ void CanvasInteraction::updateDrag(const QPointF &pos, Qt::KeyboardModifiers)
         if (quickresize::sizeOf(m_dragTool)) {
             quickresize::setSize(m_dragTool, quickresize::dragSize(m_dragValue, dx));
             const double v = quickresize::sizeOf(m_dragTool).value_or(0);
-            m_overlay->setFeedback(m_dragStart, v * m_canvas->viewScale(),
+            // The outline as large as the tool will paint it.
+            const double shown = m_dragTool->brushCursorSize() > 0 ? m_dragTool->brushCursorSize() : v;
+            m_overlay->setFeedback(m_dragStart, shown * m_canvas->viewScale(),
                 tr("Size  %1 px").arg(v, 0, 'f', v < 10 ? 1 : 0), -1);
             m_dragTool->requestRepaint();
         }

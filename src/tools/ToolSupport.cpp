@@ -584,11 +584,10 @@ QVector<StrokePoint> Stabilizer::finish()
     QVector<StrokePoint> out;
     if (m_mode == Mode::None)
         return out;
-    if (m_mode == Mode::PullString) {
-        // The string snaps back: end where the stroke anchor is (clean end).
+    // Without catching up the line ends where it is (for the string: a clean end).
+    if (!m_catchUp.value_or(m_mode == Mode::Average))
         return out;
-    }
-    // Average: ease into the final pen position.
+    // Ease into the final pen position.
     const QPointF from = m_anchor.pos, to = m_lastRaw.pos;
     const double dist = QLineF(from, to).length();
     if (dist < 0.5 * m_stagePerPixel)

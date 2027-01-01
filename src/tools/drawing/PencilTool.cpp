@@ -152,15 +152,18 @@ QVector<StrokePoint> PencilTool::effectivePoints() const
 
 void PencilTool::recognizeShape()
 {
-    if (!m_active || m_straight || !m_settings.smartShape)
+    if (!m_active || m_straight)
         return;
-    auto points = m_stagePoints;
-    const auto last = m_stabilizer.lastRaw();
-    if (!points.isEmpty() && points.last().pos != last.pos)
-        points.append(last);
-    m_shape = geom::smartShape(points);
-    if (m_shape.isEmpty())
+    if (m_hold.snap(m_stagePoints))
+        showMessage(tr("%1. Keep the pen down and move to scale and turn it.")
+                        .arg(holdshape::kindName(m_hold.kind())));
+}
+
+void PencilTool::applyShape()
+{
+    if (!m_active)
         return;
+    m_shape = m_hold.points();
     if (m_bitmap)
         redrawBitmap();
     requestRepaint();
@@ -188,12 +191,8 @@ void PencilTool::press(const ToolEvent &e)
     m_active = true;
     m_pointer = e.stagePos;
     m_shape.clear();
-    if (!m_shapeTimer) {
-        m_shapeTimer = new QTimer(this);
-        m_shapeTimer->setSingleShot(true);
-        m_shapeTimer->setInterval(550);
-        connect(m_shapeTimer, &QTimer::timeout, this, &PencilTool::recognizeShape);
-    }
+    connect(&m_hold, &HoldShape::paused, this, &PencilTool::recognizeShape, Qt::UniqueConnection);
+    connect(&m_hold, &HoldShape::changed, this, &PencilTool::applyShape, Qt::UniqueConnection);
     m_straight = false;
     m_stagePoints.clear();
 
@@ -210,6 +209,7 @@ void PencilTool::press(const ToolEvent &e)
     m_stabilizer.setMode(Stabilizer::Mode(m_settings.stabilizerMode));
     m_stabilizer.setAmount(m_settings.stabilizerAmount);
     m_stabilizer.begin(first, canvas() ? 1.0 / canvas()->viewScale() : 1.0);
+    m_hold.begin(first.pos, canvas() ? 1.0 / canvas()->viewScale() : 1.0, m_settings.smartShape);
     m_overflow = stayinside::Region();
     if (m_bitmap) {
         m_snapshot = m_edit.art().bitmap;
@@ -224,19 +224,9 @@ void PencilTool::move(const ToolEvent &e)
 {
     if (!m_active)
         return;
-    // Tiny tablet position changes must not keep resetting the hold timer.
-    if (m_settings.smartShape && (m_shapeTimer->isActive() || !m_shape.isEmpty())
-        && !e.modifiers.testFlag(Qt::ShiftModifier)
-        && QLineF(m_pointer, e.stagePos).length() * (canvas() ? canvas()->viewScale() : 1.) < 1.5)
-        return;
     m_pointer = e.stagePos;
-    if (!m_shape.isEmpty()) {
-        m_shape.clear();
-        if (m_bitmap)
-            redrawBitmap();
-    }
-    if (m_settings.smartShape)
-        m_shapeTimer->start();
+    if (m_hold.move(e.stagePos))
+        return;
     StrokePoint p;
     p.pos = e.stagePos;
     if (document()->viewOptions().alignWithGuides)
@@ -264,7 +254,7 @@ void PencilTool::release(const ToolEvent &e)
 {
     if (!m_active)
         return;
-    if (m_pointer != e.stagePos && m_shape.isEmpty()) {
+    if (m_pointer != e.stagePos && !m_hold.isHeld()) {
         ToolEvent last = e;
         if (last.pressure <= 0)
             last.pressure = m_stabilizer.lastRaw().pressure;
@@ -281,7 +271,7 @@ void PencilTool::release(const ToolEvent &e)
         finishVector();
     m_stagePoints.clear();
     m_shape.clear();
-    m_shapeTimer->stop();
+    m_hold.end();
     m_snapshot = BitmapCanvas();
     m_straight = false;
     requestRepaint();
@@ -295,7 +285,7 @@ void PencilTool::cancel()
     m_edit.cancel();
     m_stagePoints.clear();
     m_shape.clear();
-    m_shapeTimer->stop();
+    m_hold.end();
     m_snapshot = BitmapCanvas();
     m_straight = false;
     requestRepaint();
@@ -477,9 +467,13 @@ void PencilTool::finishVector()
     ArtContent &art = m_edit.art();
     const auto &mirrors = m_copies;
     VectorStroke stroke = makeStroke(local);
-    if (!m_shape.isEmpty() && local.size() > 3 && local.first().pos == local.last().pos) {
-        stroke.closed = true;
-        stroke.points.removeLast();
+    if (!m_shape.isEmpty()) {
+        stroke.smooth = false;
+        if (m_hold.isClosed() && local.size() > 3) {
+            stroke.closed = true;
+            if (QLineF(local.first().pos, local.last().pos).length() < 1e-6)
+                stroke.points.removeLast();
+        }
     }
     if (!stroke.closed && mirrors.isEmpty() && !m_settings.drawBehind && mergeWithExisting(art, stroke)) {
         m_edit.commit(tr("Pencil Line"));
@@ -564,7 +558,6 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
     });
     f->addFullWidthWidget(bar);
 
-    f->addSection(tr("Tip"));
     f->addSlider(
         tr("Size"), 0.1, 100, m_settings.size, 1,
         [this](double v) {
@@ -573,46 +566,32 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
             requestRepaint();
         },
         tr(" px"));
-    f->addSlider(
-        tr("Min size"), 0, 100, m_settings.minSizeRatio * 100, 0,
-        [this](double v) { m_settings.minSizeRatio = v / 100.0; notifyOptions(); }, tr(" %"));
-    f->addCheck(tr("Pressure controls width"), m_settings.pressureSize,
+    f->addCheck(tr("Pen pressure controls size"), m_settings.pressureSize,
         [this](bool v) { m_settings.pressureSize = v; notifyOptions(); });
-    f->addCombo(tr("Cap"), { tr("Round"), tr("Flat"), tr("Square") }, m_settings.cap,
-        [this](int i) { m_settings.cap = i; notifyOptions(); });
-    f->addCombo(tr("Join"), { tr("Round"), tr("Miter"), tr("Bevel") }, m_settings.join,
-        [this](int i) { m_settings.join = i; notifyOptions(); });
-    f->addSection(tr("Smoothing"));
-    f->addCheck(tr("Smart Shape"), m_settings.smartShape,
-        [this](bool on) { m_settings.smartShape = on; notifyOptions(); });
-    f->addNote(tr("Hold the pen still for half a second to fit a line, curve or ellipse."));
     f->addCombo(tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") },
         m_settings.stabilizerMode, [this](int i) { m_settings.stabilizerMode = i; notifyOptions(); });
     f->addSlider(
         tr("Strength"), 0, 100, m_settings.stabilizerAmount * 100, 0,
         [this](double v) { m_settings.stabilizerAmount = v / 100.0; notifyOptions(); }, tr(" %"));
+    f->addCheck(
+        tr("Hold to shape"), m_settings.smartShape,
+        [this](bool on) { m_settings.smartShape = on; notifyOptions(); },
+        tr("Keep the pen still at the end of a stroke for a clean line, arc, ellipse or polygon."));
+
+    f->addSection(tr("More"), true);
+    f->addSlider(
+        tr("Hold time"), 0.2, 2.0, holdshape::holdTimeMs() / 1000.0, 2,
+        [](double v) { holdshape::setHoldTimeMs(int(v * 1000)); }, tr(" s"));
+    f->addSlider(
+        tr("Min size"), 0, 100, m_settings.minSizeRatio * 100, 0,
+        [this](double v) { m_settings.minSizeRatio = v / 100.0; notifyOptions(); }, tr(" %"));
+    f->addCombo(tr("Cap"), { tr("Round"), tr("Flat"), tr("Square") }, m_settings.cap,
+        [this](int i) { m_settings.cap = i; notifyOptions(); });
+    f->addCombo(tr("Join"), { tr("Round"), tr("Miter"), tr("Bevel") }, m_settings.join,
+        [this](int i) { m_settings.join = i; notifyOptions(); });
     f->addSlider(
         tr("Smooth stroke"), 0, 100, m_settings.smoothing * 100, 0,
         [this](double v) { m_settings.smoothing = v / 100.0; notifyOptions(); }, tr(" %"));
-    f->addSection(tr("Vector magnet"));
-    f->addCheck(tr("Snap ends to lines"), m_settings.snapEnds,
-        [this](bool v) { m_settings.snapEnds = v; notifyOptions(); },
-        tr("Vector art: the start and end of the stroke snap to the nearest point of nearby "
-           "strokes of the same art layer."));
-    f->addSlider(
-        tr("Snap radius"), 1, 60, m_settings.snapRadius, 0,
-        [this](double v) { m_settings.snapRadius = v; notifyOptions(); }, tr(" px"));
-    f->addCheck(tr("Post correction"), m_settings.postCorrection,
-        [this](bool v) { m_settings.postCorrection = v; notifyOptions(); },
-        tr("Vector art: simplify and smooth the finished stroke."));
-    f->addSlider(
-        tr("Correction strength"), 0, 100, m_settings.postStrength * 100, 0,
-        [this](double v) { m_settings.postStrength = v / 100.0; notifyOptions(); }, tr(" %"));
-    f->addSection(tr("Colour trace"));
-    f->addCombo(tr("Trace line"),
-        { tr("Off"), tr("Red (highlight)"), tr("Blue (shadow)"), tr("Green (secondary)") },
-        m_settings.traceLine, [this](int i) { setTraceLine(i); });
-    f->addSection(tr("Options"));
     f->addCheck(
         tr("Line building"), m_settings.lineBuilding,
         [this](bool v) { m_settings.lineBuilding = v; notifyOptions(); },
@@ -626,6 +605,22 @@ QWidget *PencilTool::createOptionsWidget(QWidget *parent)
         tr("Bitmap art: paint only inside the closed area under the start of the stroke."));
     f->addCombo(tr("Lines from"), { tr("Reference layers"), tr("Other visible layers") },
         m_settings.stayInsideRefer, [this](int i) { m_settings.stayInsideRefer = i; notifyOptions(); });
+    f->addCheck(tr("Snap ends to lines"), m_settings.snapEnds,
+        [this](bool v) { m_settings.snapEnds = v; notifyOptions(); },
+        tr("Vector art: the start and end of the stroke snap to the nearest point of nearby "
+           "strokes of the same art layer."));
+    f->addSlider(
+        tr("Snap radius"), 1, 60, m_settings.snapRadius, 0,
+        [this](double v) { m_settings.snapRadius = v; notifyOptions(); }, tr(" px"));
+    f->addCheck(tr("Post correction"), m_settings.postCorrection,
+        [this](bool v) { m_settings.postCorrection = v; notifyOptions(); },
+        tr("Vector art: simplify and smooth the finished stroke."));
+    f->addSlider(
+        tr("Correction strength"), 0, 100, m_settings.postStrength * 100, 0,
+        [this](double v) { m_settings.postStrength = v / 100.0; notifyOptions(); }, tr(" %"));
+    f->addCombo(tr("Trace line"),
+        { tr("Off"), tr("Red (highlight)"), tr("Blue (shadow)"), tr("Green (secondary)") },
+        m_settings.traceLine, [this](int i) { setTraceLine(i); });
     f->addStretch();
     return f;
 }

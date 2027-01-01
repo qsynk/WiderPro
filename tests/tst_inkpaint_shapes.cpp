@@ -221,7 +221,7 @@ private slots:
         square(-50, -50, 50, 50);
         QCOMPARE(strokes(ArtLayer::Line), 1);
         QCOMPARE(fills(ArtLayer::Colour), 1);
-        QCOMPARE(art(ArtLayer::Colour).fills[0].color, red);
+        QCOMPARE(art(ArtLayer::Colour).fills[0].color, doc->secondaryColor());
         // Invisible style + draw behind
         ShapeTool::settings().autoFill = false;
         ShapeTool::settings().style = 1;

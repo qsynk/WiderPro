@@ -80,6 +80,9 @@ public:
     virtual QCursor cursor() const { return Qt::CrossCursor; }
     // Canvas draws a circle of this diameter (stage units) at the pointer; 0 = none.
     virtual double brushCursorSize() const { return 0; }
+    // The shape of that outline: height over width, and degrees counter-clockwise.
+    virtual double brushCursorRoundness() const { return 1; }
+    virtual double brushCursorAngle() const { return 0; }
 
     // Brush-like tools expose their size (stage pixels) and opacity (0..1)
     // for the tool sliders next to the canvas, quick resize and shortcuts.

@@ -1,5 +1,7 @@
 #include "tools/BrushTool.h"
 
+#include "tools/inkpaint/PaintOps.h"
+
 #include "app/ActionManager.h"
 #include "app/Theme.h"
 #include "app/shell/BarWidgets.h"
@@ -44,6 +46,8 @@ bool needsBitmap(BrushBlend b)
 
 BrushTool::BrushTool()
 {
+    connect(&m_hold, &HoldShape::paused, this, &BrushTool::shapePaused);
+    connect(&m_hold, &HoldShape::changed, this, &BrushTool::applyShape);
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(400);
     connect(&m_saveTimer, &QTimer::timeout, this, &BrushTool::flushPreset);
@@ -164,6 +168,11 @@ void BrushTool::deactivate()
     flushPreset();
 }
 
+double BrushTool::sizeScale() const
+{
+    return m_settings.screenSize && canvas() ? 1.0 / std::max(1e-6, canvas()->viewScale()) : 1.0;
+}
+
 BrushPreset BrushTool::activePreset() const
 {
     BrushPreset p = preset();
@@ -182,6 +191,50 @@ PenSample BrushTool::sampleFor(const StrokePoint &stage) const
     s.rotation = m_rotation;
     s.timeMs = m_timeMs;
     return s;
+}
+
+void BrushTool::shapePaused()
+{
+    if (!m_active)
+        return;
+    QVector<StrokePoint> drawn;
+    drawn.reserve(m_stageSamples.size());
+    for (const PenSample &s : std::as_const(m_stageSamples)) {
+        StrokePoint p;
+        p.pos = s.pos;
+        p.pressure = float(s.pressure);
+        p.tiltX = float(s.tiltX);
+        p.tiltY = float(s.tiltY);
+        drawn.push_back(p);
+    }
+    if (m_hold.snap(drawn))
+        showMessage(tr("%1. Keep the pen down and move to scale and turn it.")
+                        .arg(holdshape::kindName(m_hold.kind())));
+}
+
+void BrushTool::applyShape()
+{
+    if (!m_active)
+        return;
+    m_stageSamples.clear();
+    for (const StrokePoint &p : m_hold.points())
+        m_stageSamples.push_back(sampleFor(p));
+    m_strokePreset.smoothing = 0; // It would round the corners
+    if (m_bitmap && !m_stageSamples.isEmpty()) {
+        m_raster.reset();
+        m_edit.art().bitmap = m_before;
+        PenSample first = m_stageSamples.first();
+        beginRaster(first);
+        for (qsizetype i = 1; i < m_stageSamples.size(); ++i) {
+            PenSample s = m_stageSamples.at(i);
+            s.pos = m_edit.toLocal(s.pos);
+            m_raster->add(s);
+        }
+        m_raster->takeChangedRect();
+        m_rasterChanged = true;
+        m_edit.touch();
+    }
+    requestRepaint();
 }
 
 void BrushTool::press(const ToolEvent &e)
@@ -206,6 +259,7 @@ void BrushTool::press(const ToolEvent &e)
     }
     m_bitmap = m_edit.artMode() == ArtMode::Bitmap;
     m_strokePreset = activePreset();
+    m_strokePreset.size *= sizeScale();
     if (!m_bitmap && needsBitmap(m_strokePreset.blend)) {
         m_edit.cancel();
         showMessage(tr("\"%1\" works on bitmap art. Switch the layer to bitmap art or pick "
@@ -229,9 +283,13 @@ void BrushTool::press(const ToolEvent &e)
     first.tiltY = e.tiltY;
     m_stabilizer.setMode(Stabilizer::Mode(m_strokePreset.stabilizerMode));
     m_stabilizer.setAmount(m_strokePreset.stabilizerAmount);
+    // Brushes on a string end at the string's end unless told to catch up.
+    m_stabilizer.setCatchUp(m_strokePreset.stabilizerCatchUp);
     m_stabilizer.begin(first, canvas() ? 1.0 / canvas()->viewScale() : 1.0);
+    m_hold.begin(first.pos, canvas() ? 1.0 / canvas()->viewScale() : 1.0, m_settings.holdShape);
 
     if (m_bitmap) {
+        m_before = m_edit.art().bitmap;
         m_paintColor = document()->scene().palettes.colorOf(document()->currentColor());
         m_rasterChanged = false;
         beginRaster(sampleFor(first));
@@ -307,6 +365,8 @@ void BrushTool::move(const ToolEvent &e)
     m_rotation = e.rotation;
     m_timeMs = e.timestampMs;
     m_lastPointerStage = e.stagePos;
+    if (m_hold.move(e.stagePos))
+        return;
     StrokePoint p;
     p.pos = e.stagePos;
     if (document()->viewOptions().alignWithGuides)
@@ -315,6 +375,8 @@ void BrushTool::move(const ToolEvent &e)
     p.tiltX = e.tiltX;
     p.tiltY = e.tiltY;
     addPoints(m_stabilizer.add(p));
+    if (m_stabilizer.mode() == Stabilizer::Mode::PullString)
+        requestRepaint(); // The string follows the pen
 }
 
 void BrushTool::release(const ToolEvent &e)
@@ -326,14 +388,15 @@ void BrushTool::release(const ToolEvent &e)
         m_timeMs = e.timestampMs;
     // A release can be the only event after a fast press. Feed any remaining
     // distance through the normal guide and stabilizer path exactly once.
-    if (e.stagePos != m_lastPointerStage) {
+    if (e.stagePos != m_lastPointerStage && !m_hold.isHeld()) {
         ToolEvent last = e;
         if (last.pressure <= 0)
             last.pressure = m_stabilizer.lastRaw().pressure;
         last.timestampMs = m_timeMs;
         move(last);
     }
-    addPoints(m_stabilizer.finish());
+    if (!m_hold.isHeld())
+        addPoints(m_stabilizer.finish());
     m_active = false;
     if (m_bitmap) {
         if (m_raster) {
@@ -342,6 +405,8 @@ void BrushTool::release(const ToolEvent &e)
             m_raster.reset();
             finishRasterCopies();
         }
+        if (m_rasterChanged && m_settings.fillEnclosed)
+            fillEnclosed();
         if (m_rasterChanged)
             m_edit.commit(tr("Paint"));
         else
@@ -349,6 +414,8 @@ void BrushTool::release(const ToolEvent &e)
     } else {
         finishVector();
     }
+    m_hold.end();
+    m_before = BitmapCanvas();
     m_stageSamples.clear();
     requestRepaint();
 }
@@ -359,6 +426,8 @@ void BrushTool::cancel()
         m_active = false;
         m_raster.reset();
         m_edit.cancel();
+        m_hold.end();
+        m_before = BitmapCanvas();
         m_stageSamples.clear();
         requestRepaint();
     }
@@ -394,7 +463,9 @@ void BrushTool::finishVector()
         s.pos = m_edit.toLocal(s.pos);
     VectorStroke stroke = geom::buildBrushVectorStroke(
         m_strokePreset, local, document()->currentColor(), 1.0 / std::max(1e-6, m_edit.stageScale()));
-    if (m_settings.snapEnds || m_settings.postCorrection) {
+    if (m_hold.isHeld())
+        stroke.smooth = false;
+    if (!m_hold.isHeld() && (m_settings.snapEnds || m_settings.postCorrection)) {
         geom::MagnetSettings magnet;
         magnet.snapEnds = m_settings.snapEnds;
         magnet.snapRadius = m_settings.snapRadius;
@@ -412,6 +483,8 @@ void BrushTool::finishVector()
         copy.uid = newUid();
         strokes.push_back(copy);
     }
+    if (m_settings.fillEnclosed)
+        fillEnclosed();
     ArtContent &art = m_edit.art();
     if (m_settings.drawBehind || m_strokePreset.blend == BrushBlend::Behind)
         art.strokes = strokes + art.strokes;
@@ -420,13 +493,70 @@ void BrushTool::finishVector()
     m_edit.commit(tr("Brush Stroke"));
 }
 
+void BrushTool::fillEnclosed()
+{
+    if (m_stageSamples.size() < 3 || m_edit.isMaskEdit() || m_strokePreset.blend == BrushBlend::Erase)
+        return;
+    QPainterPath path(m_edit.toLocal(m_stageSamples.first().pos));
+    for (const PenSample &s : std::as_const(m_stageSamples))
+        path.lineTo(m_edit.toLocal(s.pos));
+    path.closeSubpath();
+    path.setFillRule(Qt::WindingFill);
+    const ColorId colour = document()->currentColor();
+    if (m_bitmap) {
+        // Under what is there, so that the grain and soft edge of the stroke stay.
+        BitmapCanvas &bitmap = m_edit.art().bitmap;
+        bitmap.ensureCovers(path.boundingRect().adjusted(-2, -2, 2, 2));
+        if (bitmap.isNull())
+            return;
+        QPainter p(&bitmap.image);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
+        p.scale(1.0 / bitmap.scale, 1.0 / bitmap.scale);
+        p.translate(-bitmap.origin);
+        p.fillPath(path, document()->scene().palettes.colorOf(colour));
+        p.end();
+        m_edit.touch();
+        return;
+    }
+    FillRegion fill;
+    fill.uid = newUid();
+    fill.path = path;
+    fill.color = colour;
+    // The same art layer a fill tool would use.
+    (m_edit.subLayer() ? m_edit.art() : m_edit.art(paintops::fillTargetLayer(m_edit.artLayer())))
+        .fills.push_back(fill);
+}
+
+void BrushTool::paintStringOverlay(QPainter &p, const CanvasView &view)
+{
+    if (!m_active || m_hold.isHeld()
+        || m_stabilizer.mode() != Stabilizer::Mode::PullString)
+        return;
+    const QTransform toView = view.stageToView();
+    const QPointF tip = toView.map(m_stabilizer.anchor().pos), pen = toView.map(m_lastPointerStage);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(QColor(0, 0, 0, 150), 2.5));
+    p.drawLine(tip, pen);
+    p.setPen(QPen(QColor(255, 255, 255, 220), 1.0));
+    p.drawLine(tip, pen);
+    p.setPen(QPen(QColor(0, 0, 0, 180), 1.0));
+    p.setBrush(Qt::white);
+    p.drawEllipse(tip, 3.0, 3.0);
+    p.restore();
+}
+
 void BrushTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
+    paintStringOverlay(p, view);
     if (!m_active || m_bitmap || m_stageSamples.isEmpty())
         return;
     // Live preview: the same builder as the final stroke, in stage space.
-    const VectorStroke s = geom::buildBrushVectorStroke(
+    VectorStroke s = geom::buildBrushVectorStroke(
         m_strokePreset, m_stageSamples, document()->currentColor(), 1.0);
+    if (m_hold.isHeld())
+        s.smooth = false;
     QColor c = document()->scene().palettes.colorOf(document()->currentColor());
     c.setAlphaF(float(c.alphaF() * s.opacity));
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -466,7 +596,6 @@ QWidget *BrushTool::createOptionsWidget(QWidget *parent)
     connect(settingsButton, &QPushButton::clicked, this, [this]() { openBrushSettings(); });
     f->addFullWidthWidget(settingsButton);
 
-    f->addSection(tr("Tip"));
     f->addSlider(
         tr("Size"), 0.5, brushSizeMaximum(), cur.size, 1,
         [this](double v) {
@@ -481,6 +610,14 @@ QWidget *BrushTool::createOptionsWidget(QWidget *parent)
             notifyOptions();
         },
         tr(" %"));
+    f->addCheck(
+        tr("Same size at any zoom"), m_settings.screenSize,
+        [this](bool v) {
+            m_settings.screenSize = v;
+            notifyOptions();
+            requestRepaint();
+        },
+        tr("The size is counted on the screen, not on the drawing."));
     f->addCheck(tr("Pen pressure controls size"), cur.sizeDynamic.input == PenInput::Pressure,
         [this](bool on) {
             editPreset([on](BrushPreset &p) {
@@ -488,6 +625,24 @@ QWidget *BrushTool::createOptionsWidget(QWidget *parent)
             });
             notifyOptions();
         });
+    f->addCombo(tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") },
+        cur.stabilizerMode, [this](int i) { editPreset([i](BrushPreset &p) { p.stabilizerMode = i; }); });
+    f->addSlider(
+        tr("Strength"), 0, 100, cur.stabilizerAmount * 100, 0,
+        [this](double v) { editPreset([v](BrushPreset &p) { p.stabilizerAmount = v / 100.0; }); },
+        tr(" %"));
+    f->addCheck(
+        tr("Hold to shape"), m_settings.holdShape,
+        [this](bool v) {
+            m_settings.holdShape = v;
+            notifyOptions();
+        },
+        tr("Keep the pen still at the end of a stroke for a clean line, arc, ellipse or polygon."));
+
+    f->addSection(tr("More"), true);
+    f->addSlider(
+        tr("Hold time"), 0.2, 2.0, holdshape::holdTimeMs() / 1000.0, 2,
+        [](double v) { holdshape::setHoldTimeMs(int(v * 1000)); }, tr(" s"));
     f->addSlider(
         tr("Min size"), 0, 100, cur.sizeDynamic.minimum * 100, 0,
         [this](double v) { editPreset([v](BrushPreset &p) { p.sizeDynamic.minimum = v / 100.0; }); },
@@ -495,25 +650,27 @@ QWidget *BrushTool::createOptionsWidget(QWidget *parent)
     f->addSlider(
         tr("Spacing"), 2, 100, cur.spacing * 100, 0,
         [this](double v) { editPreset([v](BrushPreset &p) { p.spacing = v / 100.0; }); }, tr(" %"));
-    f->addSection(tr("Stroke"));
     f->addSlider(
         tr("Start taper"), 0, 200, cur.taperStart, 0,
         [this](double v) { editPreset([v](BrushPreset &p) { p.taperStart = v; }); }, tr(" px"));
     f->addSlider(
         tr("End taper"), 0, 200, cur.taperEnd, 0,
         [this](double v) { editPreset([v](BrushPreset &p) { p.taperEnd = v; }); }, tr(" px"));
-    f->addSection(tr("Smoothing"));
-    f->addCombo(tr("Stabilizer"), { tr("Off"), tr("Average"), tr("Pull String") },
-        cur.stabilizerMode, [this](int i) { editPreset([i](BrushPreset &p) { p.stabilizerMode = i; }); });
-    f->addSlider(
-        tr("Strength"), 0, 100, cur.stabilizerAmount * 100, 0,
-        [this](double v) { editPreset([v](BrushPreset &p) { p.stabilizerAmount = v / 100.0; }); },
-        tr(" %"));
     f->addSlider(
         tr("Smooth stroke"), 0, 100, cur.smoothing * 100, 0,
         [this](double v) { editPreset([v](BrushPreset &p) { p.smoothing = v / 100.0; }); },
         tr(" %"));
-    f->addSection(tr("Options"));
+    f->addCheck(
+        tr("Catch up at the end"), cur.stabilizerCatchUp,
+        [this](bool v) { editPreset([v](BrushPreset &p) { p.stabilizerCatchUp = v; }); },
+        tr("A stabilised line still ends where the pen was lifted."));
+    f->addCheck(
+        tr("Fill what the stroke encloses"), m_settings.fillEnclosed,
+        [this](bool v) {
+            m_settings.fillEnclosed = v;
+            notifyOptions();
+        },
+        tr("The area inside the stroke is filled with the same colour."));
     f->addCheck(
         tr("Draw behind"), m_settings.drawBehind, [this](bool v) { m_settings.drawBehind = v; },
         tr("New strokes go under the existing art of the layer."));
@@ -529,7 +686,6 @@ QWidget *BrushTool::createOptionsWidget(QWidget *parent)
             m_settings.stayInsideRefer = i;
             notifyOptions();
         });
-    f->addSection(tr("Vector magnet"));
     f->addCheck(tr("Snap ends to lines"), m_settings.snapEnds,
         [this](bool v) { m_settings.snapEnds = v; notifyOptions(); },
         tr("Vector art: the start and end of the stroke snap to the nearest point of nearby "
@@ -618,6 +774,11 @@ QWidget *BrushTool::createOptionsBar(QWidget *parent)
         nullptr, w);
     h->addWidget(mode);
     h->addWidget(strength);
+    h->addWidget(bar::toggle(w, QStringLiteral("tools/hold-shape"), tr("Hold to shape"),
+        m_settings.holdShape, [this](bool on) {
+            m_settings.holdShape = on;
+            notifyOptions();
+        }));
 
     h->addWidget(makeBarSeparator(w));
     h->addWidget(bar::toggle(w, QStringLiteral("actions/check"), tr("Stay inside lines (anti-overflow)"),
@@ -654,6 +815,9 @@ QWidget *BrushTool::createOptionsBar(QWidget *parent)
 
 void BrushTool::saveSettings(QSettings &s) const
 {
+    s.setValue("holdShape", m_settings.holdShape);
+    s.setValue("fillEnclosed", m_settings.fillEnclosed);
+    s.setValue("screenSize", m_settings.screenSize);
     s.setValue("drawBehind", m_settings.drawBehind);
     s.setValue("stayInside", m_settings.stayInside);
     s.setValue("stayInsideRefer", m_settings.stayInsideRefer);
@@ -665,6 +829,9 @@ void BrushTool::saveSettings(QSettings &s) const
 
 void BrushTool::loadSettings(QSettings &s)
 {
+    m_settings.screenSize = s.value("screenSize", m_settings.screenSize).toBool();
+    m_settings.fillEnclosed = s.value("fillEnclosed", m_settings.fillEnclosed).toBool();
+    m_settings.holdShape = s.value("holdShape", m_settings.holdShape).toBool();
     m_settings.drawBehind = s.value("drawBehind", m_settings.drawBehind).toBool();
     m_settings.stayInside = s.value("stayInside", m_settings.stayInside).toBool();
     m_settings.stayInsideRefer

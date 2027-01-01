@@ -85,7 +85,7 @@ BrushPreset EraserTool::eraserPreset() const
         = lib->preset(lib->currentPresetId(QStringLiteral("eraser"), QString::fromLatin1(brushgroup::Eraser)));
     BrushPreset out = p ? *p : BrushPreset::defaultPen();
     out.blend = BrushBlend::Erase;
-    out.size = m_settings.size;
+    out.size = stageSize();
     out.tip.hardness = m_settings.hardness;
     if (!m_settings.pressureSize) {
         out.sizeDynamic = BrushDynamic();
@@ -121,6 +121,7 @@ QVariantMap EraserTool::toVariant() const
     m[QStringLiteral("hardness")] = m_settings.hardness;
     m[QStringLiteral("eraseOnly")] = m_settings.eraseOnly;
     m[QStringLiteral("eraseMode")] = m_settings.eraseMode;
+    m[QStringLiteral("screenSize")] = m_settings.screenSize;
     m[QStringLiteral("tolerance")] = m_settings.tolerance;
     m[QStringLiteral("applyTo")] = m_settings.applyTo;
     return m;
@@ -136,9 +137,17 @@ void EraserTool::fromVariant(const QVariantMap &m)
     s.allArtLayers = m.value(QStringLiteral("allArtLayers"), s.allArtLayers).toBool();
     s.hardness = std::clamp(m.value(QStringLiteral("hardness"), s.hardness).toDouble(), 0.0, 1.0);
     s.eraseOnly = std::clamp(m.value(QStringLiteral("eraseOnly"), s.eraseOnly).toInt(), 0, 3);
-    s.eraseMode = std::clamp(m.value(QStringLiteral("eraseMode"), s.eraseMode).toInt(), 0, 2);
+    s.eraseMode = std::clamp(m.value(QStringLiteral("eraseMode"), s.eraseMode).toInt(), 0, 3);
+    s.screenSize = m.value(QStringLiteral("screenSize"), s.screenSize).toBool();
     s.tolerance = std::clamp(m.value(QStringLiteral("tolerance"), s.tolerance).toInt(), 0, 255);
     s.applyTo = std::clamp(m.value(QStringLiteral("applyTo"), s.applyTo).toInt(), 0, 3);
+}
+
+double EraserTool::stageSize() const
+{
+    if (!m_settings.screenSize || !canvas())
+        return m_settings.size;
+    return m_settings.size / std::max(1e-6, canvas()->viewScale());
 }
 
 eraseops::Filter EraserTool::currentFilter() const
@@ -293,7 +302,7 @@ bool EraserTool::eraseAcrossLayers(int mode, const QVector<ToolEvent> &events)
                 QPointF from = events.first().stagePos;
                 for (const auto &e : events) {
                     const double pressure = m_settings.pressureSize ? std::clamp(double(e.pressure),0.0,1.0) : 1.0;
-                    const double radius = m_settings.size * 0.5 * (m_settings.minSizeRatio
+                    const double radius = stageSize() * 0.5 * (m_settings.minSizeRatio
                         + (1 - m_settings.minSizeRatio) * pressure);
                     if (bitmap) {
                         const QLineF line(from, e.stagePos);
@@ -456,7 +465,7 @@ void EraserTool::paintOverlay(QPainter &p, const CanvasView &view)
         QColor colour = Theme::colors().accent;
         colour.setAlpha(90);
         p.save();
-        p.setPen(QPen(colour, std::max(1.0, view.viewScale() * m_settings.size),
+        p.setPen(QPen(colour, std::max(1.0, view.viewScale() * stageSize()),
             Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         if (path.size() == 1)
             p.drawPoint(path.first());
@@ -489,6 +498,16 @@ void EraserTool::press(const ToolEvent &e)
     if (m_settings.eraseMode == Segment) {
         eraseSegmentAt(e.stagePos);
         return;
+    }
+    // Painted pixels have no strokes to remove: say so rather than rub out an area.
+    if (const Layer *l = document()->currentLayer(); l && m_settings.eraseMode == WholeStroke
+        && !m_settings.allArtLayers && !document()->editingMask()) {
+        const SubLayerDef *sub = l->subLayer(document()->currentSubLayer());
+        if ((sub ? sub->mode : l->artMode[size_t(int(document()->currentArtLayer()))])
+            == ArtMode::Bitmap) {
+            showMessage(tr("Whole strokes can be erased on vector art. Choose Area for this layer."));
+            return;
+        }
     }
     if (acrossLayers() && m_settings.eraseMode == Normal) {
         m_layerStroke = { e };
@@ -570,8 +589,9 @@ void EraserTool::release(const ToolEvent &e)
         const bool allArt = m_settings.allArtLayers;
         const double hardness = m_settings.hardness;
         const bool showInv = document()->viewOptions().showInvisibleStrokes;
+        const bool whole = m_settings.eraseMode == WholeStroke;
         commitEdit(tr("Erase"),
-            [sweeps, filter, allArt, hardness, showInv](Drawing &d, const fillops::TargetInfo &t,
+            [sweeps, filter, allArt, hardness, showInv, whole](Drawing &d, const fillops::TargetInfo &t,
                 const fillops::FillContext &c) {
                 bool any = false;
                 const double scale = std::max(1e-6, t.stageScale);
@@ -585,7 +605,9 @@ void EraserTool::release(const ToolEvent &e)
                                 any |= eraseops::eraseBitmapDab(
                                     art.bitmap, t.toLocal.map(dab), radius, hardness, filter);
                         } else {
-                            any |= eraseops::eraseVectorArea(art, area, filter, c.palettes, showInv);
+                            any |= whole
+                                ? eraseops::eraseWholeStrokes(art, area, filter, c.palettes, showInv)
+                                : eraseops::eraseVectorArea(art, area, filter, c.palettes, showInv);
                         }
                     });
                 }
@@ -677,7 +699,7 @@ void EraserTool::processPoint(const QPointF &stagePos, float pressure, const Too
     const double factor
         = m_settings.pressureSize ? m_settings.minSizeRatio + (1.0 - m_settings.minSizeRatio) * p
                                   : 1.0;
-    const double radius = std::max(0.25, m_settings.size * factor / scale / 2.0);
+    const double radius = std::max(0.25, stageSize() * factor / scale / 2.0);
     const QPointF local = m_edit.toLocal(stagePos);
     const QPointF from = m_hasLast ? m_lastLocal : local;
     const QPainterPath area = capsule(from, local, radius);
@@ -722,6 +744,9 @@ void EraserTool::processPoint(const QPointF &stagePos, float pressure, const Too
             for (const QPointF &d : dabs)
                 changed |= eraseops::eraseBitmapDab(
                     art.bitmap, d, radius, m_settings.hardness, filter);
+        } else if (m_settings.eraseMode == WholeStroke) {
+            changed |= eraseops::eraseWholeStrokes(art, area, currentFilter(),
+                document()->scene().palettes, document()->viewOptions().showInvisibleStrokes);
         } else {
             changed |= eraseops::eraseVectorArea(art, area, currentFilter(),
                 document()->scene().palettes, document()->viewOptions().showInvisibleStrokes);
@@ -793,7 +818,6 @@ QWidget *EraserTool::createOptionsWidget(QWidget *parent)
                     BrushLibrary::instance()->setCurrentPresetId(QStringLiteral("eraser"), ids.at(i));
             });
     }
-    f->addSection(tr("Tip"));
     f->addSlider(
         tr("Size"), 0.5, 300, m_settings.size, 1,
         [this](double v) {
@@ -802,23 +826,32 @@ QWidget *EraserTool::createOptionsWidget(QWidget *parent)
             requestRepaint();
         },
         tr(" px"));
-    f->addSlider(
-        tr("Min size"), 0, 100, m_settings.minSizeRatio * 100, 0,
-        [this](double v) { m_settings.minSizeRatio = v / 100.0; notifyOptions(); }, tr(" %"));
-    f->addCheck(tr("Pressure controls size"), m_settings.pressureSize,
-        [this](bool v) { m_settings.pressureSize = v; notifyOptions(); });
-    f->addSection(tr("Selective erase"));
+    f->addCombo(tr("Erase"), { tr("Area"), tr("Lasso"), tr("To crossing"), tr("Stroke") },
+        m_settings.eraseMode, [this](int i) { m_settings.eraseMode = i; notifyOptions(); });
     f->addCombo(tr("Erase only"),
         { tr("All colours"), tr("Current colour"), tr("Lines only"), tr("Areas only") },
         m_settings.eraseOnly, [this](int i) { m_settings.eraseOnly = i; notifyOptions(); });
-    f->addCombo(tr("Erase mode"), { tr("Normal"), tr("Lasso"), tr("Segment") },
-        m_settings.eraseMode, [this](int i) { m_settings.eraseMode = i; notifyOptions(); });
+    f->addCheck(tr("Pen pressure controls size"), m_settings.pressureSize,
+        [this](bool v) { m_settings.pressureSize = v; notifyOptions(); });
+    f->addCheck(
+        tr("Same size at any zoom"), m_settings.screenSize,
+        [this](bool v) {
+            m_settings.screenSize = v;
+            notifyOptions();
+            requestRepaint();
+        },
+        tr("The size is counted on the screen, not on the drawing."));
+
+    f->addSection(tr("More"), true);
+    f->addSlider(
+        tr("Min size"), 0, 100, m_settings.minSizeRatio * 100, 0,
+        [this](double v) { m_settings.minSizeRatio = v / 100.0; notifyOptions(); }, tr(" %"));
+    f->addSlider(
+        tr("Hardness"), 0, 100, m_settings.hardness * 100, 0,
+        [this](double v) { m_settings.hardness = v / 100.0; notifyOptions(); }, tr(" %"));
     f->addSlider(
         tr("Colour tolerance"), 0, 255, m_settings.tolerance, 0,
         [this](double v) { m_settings.tolerance = int(v); notifyOptions(); });
-    f->addNote(tr("Current colour: only strokes and fills of the selected colour (bitmap: pixels "
-                  "close to it). Segment removes the part of a line between two crossings."));
-    f->addSection(tr("Options"));
     f->addCombo(tr("Apply to"),
         { tr("Current drawing"), tr("Cell selection range"), tr("All drawings of the layer"), tr("All visible layers at this frame") },
         m_settings.applyTo, [this](int i) { m_settings.applyTo = i; notifyOptions(); });
@@ -826,10 +859,6 @@ QWidget *EraserTool::createOptionsWidget(QWidget *parent)
         tr("Erase all art layers"), m_settings.allArtLayers,
         [this](bool v) { m_settings.allArtLayers = v; notifyOptions(); },
         tr("Erase in the Underlay, Colour, Line and Overlay art of the drawing."));
-    f->addSection(tr("Bitmap"));
-    f->addSlider(
-        tr("Hardness"), 0, 100, m_settings.hardness * 100, 0,
-        [this](double v) { m_settings.hardness = v / 100.0; notifyOptions(); }, tr(" %"));
     f->addStretch();
     return f;
 }
@@ -879,7 +908,7 @@ QWidget *EraserTool::createOptionsBar(QWidget *parent)
         { tr("All colours"), tr("Current colour"), tr("Lines only"), tr("Areas only") },
         m_settings.eraseOnly, [this](int i) { m_settings.eraseOnly = i; notifyOptions(); }, nullptr, w));
     h->addWidget(makeBarCombo(
-        tr("Mode"), { tr("Normal"), tr("Lasso"), tr("Segment") }, m_settings.eraseMode,
+        tr("Erase"), { tr("Area"), tr("Lasso"), tr("To crossing"), tr("Stroke") }, m_settings.eraseMode,
         [this](int i) { m_settings.eraseMode = i; notifyOptions(); }, nullptr, w));
     h->addWidget(makeBarCombo(tr("Apply to"),
         { tr("Current drawing"), tr("Cell selection range"), tr("All drawings of the layer"), tr("All visible layers at this frame") },

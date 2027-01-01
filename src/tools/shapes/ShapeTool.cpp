@@ -26,6 +26,8 @@ WP_REGISTER_TOOL(LineTool)
 WP_REGISTER_TOOL(RectangleTool)
 WP_REGISTER_TOOL(EllipseTool)
 WP_REGISTER_TOOL(PolylineTool)
+WP_REGISTER_TOOL(PolygonTool)
+WP_REGISTER_TOOL(CurveTool)
 
 namespace {
 
@@ -69,6 +71,32 @@ namespace {
         if (m & Qt::AltModifier)
             return QRectF(a - d, a + d).normalized();
         return QRectF(a, a + d).normalized();
+    }
+
+    constexpr int kTapered = 3;
+
+    // Points at most `step` apart along the straight segments, with a width
+    // that runs to nothing at both ends.
+    QVector<StrokePoint> tapered(const QVector<QPointF> &pts, double step)
+    {
+        QVector<QPointF> dense { pts.first() };
+        for (int i = 1; i < pts.size(); ++i) {
+            const double len = QLineF(pts[i - 1], pts[i]).length();
+            const int parts = std::clamp(int(std::ceil(len / step)), 1, 500);
+            for (int k = 1; k <= parts; ++k)
+                dense.push_back(pts[i - 1] + (pts[i] - pts[i - 1]) * (double(k) / parts));
+        }
+        QVector<double> at(dense.size(), 0.0);
+        for (int i = 1; i < dense.size(); ++i)
+            at[i] = at[i - 1] + QLineF(dense[i - 1], dense[i]).length();
+        const double total = std::max(1e-9, at.last());
+        QVector<StrokePoint> out = toStrokePoints(dense);
+        for (int i = 0; i < out.size(); ++i) {
+            const double end = std::min(at[i], total - at[i]) / (total * 0.4);
+            const double t = std::clamp(end, 0.0, 1.0);
+            out[i].pressure = float(t * (2 - t));
+        }
+        return out;
     }
 
 } // namespace
@@ -119,6 +147,10 @@ bool ShapeTool::drawShape(Document *doc, const ShapeGeometry &shape)
     const ColorId color = doc->currentColor();
     const bool invisible = s.style == 1;
     const bool fill = s.autoFill && shape.closed && supportsFill();
+    const bool line = !fill || s.outline;
+    // Fill alone takes the current colour; with an outline it takes the second.
+    const ColorId fillColor = line && !invisible ? doc->secondaryColor() : color;
+    const bool taper = s.cap == kTapered && !shape.closed && !invisible;
     const QString text = name();
 
     if (edit.artMode() == ArtMode::Bitmap) {
@@ -128,18 +160,22 @@ bool ShapeTool::drawShape(Document *doc, const ShapeGeometry &shape)
             return false;
         }
         const QColor c = doc->scene().palettes.colorOf(color);
-        const QPainterPath path = shapePath(
-            [&] {
-                QVector<QPointF> l;
-                for (const StrokePoint &p : pts)
-                    l << p.pos;
-                return l;
-            }(),
-            shape.closed, shape.smooth);
+        QVector<QPointF> local;
+        for (const StrokePoint &p : std::as_const(pts))
+            local << p.pos;
+        const QPainterPath path = shapePath(local, shape.closed, shape.smooth);
         ArtContent &art = edit.art();
         if (fill)
-            paintops::paintPathIntoBitmap(art, path, c, edit.maskInvertsPaint());
-        if (!invisible) {
+            paintops::paintPathIntoBitmap(art, path,
+                doc->scene().palettes.colorOf(fillColor), edit.maskInvertsPaint());
+        if (taper) {
+            VectorStroke t;
+            t.type = StrokeType::Brush;
+            t.width = float(s.width / scale);
+            t.smooth = false;
+            t.points = tapered(local, 2.0 / scale);
+            paintops::paintPathIntoBitmap(art, geom::strokeOutline(t), c, edit.maskInvertsPaint());
+        } else if (!invisible && line) {
             QPen pen(Qt::black, s.width / scale, Qt::SolidLine, capOf(s.cap), joinOf(s.join));
             paintops::strokePathIntoBitmap(art, path, pen, c, s.drawBehind, edit.maskInvertsPaint());
         }
@@ -155,27 +191,37 @@ bool ShapeTool::drawShape(Document *doc, const ShapeGeometry &shape)
         FillRegion f;
         f.uid = newUid();
         f.path = shapePath(local, true, shape.smooth);
-        f.color = color;
+        f.color = fillColor;
         // The selected sub-layer receives its own fill; otherwise Line art fills go to Colour.
         (edit.subLayer() ? edit.art() : edit.art(paintops::fillTargetLayer(edit.artLayer())))
             .fills.push_back(f);
     }
-    VectorStroke st;
-    st.uid = newUid();
-    st.type = invisible ? StrokeType::Invisible : StrokeType::Pencil;
-    st.color = color;
-    st.width = invisible ? 0.0f : float(s.width / scale);
-    st.minWidth = st.width;
-    st.points = pts;
-    st.closed = shape.closed;
-    st.smooth = shape.smooth;
-    st.cap = capOf(s.cap);
-    st.join = joinOf(s.join);
-    ArtContent &art = edit.art();
-    if (s.drawBehind)
-        art.strokes.push_front(st);
-    else
-        art.strokes.push_back(st);
+    if (line) {
+        VectorStroke st;
+        st.uid = newUid();
+        st.type = invisible ? StrokeType::Invisible : StrokeType::Pencil;
+        st.color = color;
+        st.width = invisible ? 0.0f : float(s.width / scale);
+        st.minWidth = st.width;
+        st.points = pts;
+        st.closed = shape.closed;
+        st.smooth = shape.smooth;
+        st.cap = capOf(s.cap);
+        st.join = joinOf(s.join);
+        if (taper) {
+            QVector<QPointF> local;
+            for (const StrokePoint &p : std::as_const(pts))
+                local << p.pos;
+            st.points = tapered(local, 4.0 / scale);
+            st.minWidth = 0;
+            st.smooth = false;
+        }
+        ArtContent &art = edit.art();
+        if (s.drawBehind)
+            art.strokes.push_front(st);
+        else
+            art.strokes.push_back(st);
+    }
     edit.touch();
     edit.commit(text);
     return true;
@@ -192,9 +238,11 @@ void ShapeTool::paintShapePreview(QPainter &p, const CanvasView &view, const Sha
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setTransform(view.stageToView(), true);
-    if (s.autoFill && shape.closed && supportsFill()) {
-        QColor f = c;
-        f.setAlpha(110);
+    const bool fill = s.autoFill && shape.closed && supportsFill();
+    const bool line = !fill || s.outline;
+    if (fill) {
+        QColor f = line ? document()->scene().palettes.colorOf(document()->secondaryColor()) : c;
+        f.setAlphaF(float(f.alphaF() * 0.6));
         p.setPen(Qt::NoPen);
         p.setBrush(f);
         p.drawPath(path);
@@ -203,8 +251,21 @@ void ShapeTool::paintShapePreview(QPainter &p, const CanvasView &view, const Sha
     if (s.style == 1) {
         QPen pen(Theme::colors().accent, 1.0 / view.viewScale(), Qt::DashLine);
         p.setPen(pen);
+    } else if (s.cap == kTapered && !shape.closed) {
+        VectorStroke t;
+        t.type = StrokeType::Brush;
+        t.width = float(s.width);
+        t.smooth = false;
+        t.points = tapered(shape.points, 4.0);
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawPath(geom::strokeOutline(t));
+        p.restore();
+        p.save(); // The outline below is not wanted
+        p.setPen(Qt::NoPen);
     } else {
-        p.setPen(QPen(c, s.width, Qt::SolidLine, capOf(s.cap), joinOf(s.join)));
+        p.setPen(line ? QPen(c, s.width, Qt::SolidLine, capOf(s.cap), joinOf(s.join))
+                      : QPen(Theme::colors().accent, 1.0 / view.viewScale()));
     }
     p.drawPath(path);
     p.restore();
@@ -234,20 +295,28 @@ QWidget *ShapeTool::createOptionsWidget(QWidget *parent)
 {
     auto *f = new OptionsForm(parent);
     ShapeSettings &s = settings();
-    f->addSection(tr("Stroke"));
     f->addSlider(
-        tr("Line width"), 0.5, 100, s.width, 1, [&s](double v) { s.width = v; }, tr(" px"));
-    f->addCombo(tr("Style"), { tr("Pencil line"), tr("Invisible stroke") }, s.style,
-        [&s](int i) { s.style = i; });
-    f->addCombo(
-        tr("Cap"), { tr("Round"), tr("Flat"), tr("Square") }, s.cap, [&s](int i) { s.cap = i; });
+        tr("Line width"), 0.5, 100, s.width, 1,
+        [this, &s](double v) {
+            s.width = v;
+            requestRepaint();
+        },
+        tr(" px"));
+    if (supportsFill())
+        f->addButtonRow(tr("Paint"), { tr("Line"), tr("Fill"), tr("Both") },
+            !s.autoFill ? 0 : (s.outline ? 2 : 1), [&s](int i) {
+                s.autoFill = i != 0;
+                s.outline = i != 1;
+            });
+    addOwnOptions(f);
+    if (hasEnds())
+        f->addCombo(tr("Ends"), { tr("Round"), tr("Flat"), tr("Square"), tr("Tapered") }, s.cap,
+            [&s](int i) { s.cap = i; });
+    f->addSection(tr("More"), true);
     f->addCombo(
         tr("Join"), { tr("Round"), tr("Miter"), tr("Bevel") }, s.join, [&s](int i) { s.join = i; });
-    f->addSection(tr("Options"));
-    if (supportsFill())
-        f->addCheck(
-            tr("Auto fill"), s.autoFill, [&s](bool v) { s.autoFill = v; },
-            tr("Also fill the closed shape with the current colour."));
+    f->addCombo(tr("Style"), { tr("Pencil line"), tr("Invisible stroke") }, s.style,
+        [&s](int i) { s.style = i; });
     f->addCheck(
         tr("Draw behind"), s.drawBehind, [&s](bool v) { s.drawBehind = v; },
         tr("New strokes go under the existing art of the layer."));
@@ -263,12 +332,14 @@ QWidget *ShapeTool::createOptionsBar(QWidget *parent)
     auto *width = new BarSlider(tr("Width"), 0.5, 100, s.width, 1, tr(" px"), 2.0, w);
     connect(width, &BarSlider::valueChanged, this, [](double v) { settings().width = v; });
     h->addWidget(width);
-    h->addWidget(makeBarCombo(tr("Style"), { tr("Pencil"), tr("Invisible") }, s.style,
-        [](int i) { settings().style = i; }, nullptr, w));
     if (supportsFill())
-        h->addWidget(bar::toggle(w, QStringLiteral("linepaint/auto-fill"),
-            tr("Auto fill the closed shape with the current colour"), s.autoFill,
-            [](bool v) { settings().autoFill = v; }));
+        h->addWidget(makeBarCombo(tr("Paint"), { tr("Line"), tr("Fill"), tr("Both") },
+            !s.autoFill ? 0 : (s.outline ? 2 : 1),
+            [](int i) {
+                settings().autoFill = i != 0;
+                settings().outline = i != 1;
+            },
+            nullptr, w));
     h->addWidget(bar::toggle(w, QStringLiteral("linepaint/draw-behind"),
         tr("Draw behind the existing art"), s.drawBehind,
         [](bool v) { settings().drawBehind = v; }));
@@ -283,6 +354,11 @@ void ShapeTool::saveSettings(QSettings &s) const
     s.setValue("join", v.join);
     s.setValue("style", v.style);
     s.setValue("autoFill", v.autoFill);
+    s.setValue("outline", v.outline);
+    s.setValue("corner", v.corner);
+    s.setValue("cornerSize", v.cornerSize);
+    s.setValue("sides", v.sides);
+    s.setValue("controls", v.controls);
     s.setValue("drawBehind", v.drawBehind);
 }
 
@@ -290,10 +366,15 @@ void ShapeTool::loadSettings(QSettings &s)
 {
     ShapeSettings &v = settings();
     v.width = std::clamp(s.value("width", v.width).toDouble(), 0.5, 100.0);
-    v.cap = std::clamp(s.value("cap", v.cap).toInt(), 0, 2);
+    v.cap = std::clamp(s.value("cap", v.cap).toInt(), 0, 3);
     v.join = std::clamp(s.value("join", v.join).toInt(), 0, 2);
     v.style = std::clamp(s.value("style", v.style).toInt(), 0, 1);
     v.autoFill = s.value("autoFill", v.autoFill).toBool();
+    v.outline = s.value("outline", v.outline).toBool();
+    v.corner = std::clamp(s.value("corner", v.corner).toInt(), 0, 2);
+    v.cornerSize = std::clamp(s.value("cornerSize", v.cornerSize).toDouble(), 1.0, 500.0);
+    v.sides = std::clamp(s.value("sides", v.sides).toInt(), 3, 12);
+    v.controls = std::clamp(s.value("controls", v.controls).toInt(), 1, 2);
     v.drawBehind = s.value("drawBehind", v.drawBehind).toBool();
 }
 
@@ -430,12 +511,41 @@ QString LineTool::readout(const QPointF &a, const QPointF &b, Qt::KeyboardModifi
 ShapeGeometry RectangleTool::build(
     const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const
 {
+    const ShapeSettings &s = settings();
+    const QRectF r = dragRect(a, b, m);
     ShapeGeometry g;
-    for (const StrokePoint &p : geom::rectanglePoints(dragRect(a, b, m)))
-        g.points << p.pos;
     g.closed = true;
     g.smooth = false;
+    const double c = std::min({ s.cornerSize, r.width() / 2, r.height() / 2 });
+    if (s.corner == 0 || c <= 0) {
+        for (const StrokePoint &p : geom::rectanglePoints(r))
+            g.points << p.pos;
+        return g;
+    }
+    // Clockwise, from the top edge: the centre of each corner and its start angle.
+    const struct {
+        QPointF centre;
+        double from;
+    } corners[] = { { { r.right() - c, r.top() + c }, -0.5 },
+        { { r.right() - c, r.bottom() - c }, 0.0 }, { { r.left() + c, r.bottom() - c }, 0.5 },
+        { { r.left() + c, r.top() + c }, 1.0 } };
+    const int steps = s.corner == 1 ? 1 : 12;
+    for (const auto &corner : corners)
+        for (int i = 0; i <= steps; ++i) {
+            const double angle = (corner.from + 0.5 * i / steps) * std::numbers::pi;
+            g.points << corner.centre + QPointF(std::cos(angle), std::sin(angle)) * c;
+        }
     return g;
+}
+
+void RectangleTool::addOwnOptions(OptionsForm *f)
+{
+    ShapeSettings &s = settings();
+    f->addButtonRow(tr("Corners"), { tr("Sharp"), tr("Bevel"), tr("Round") }, s.corner,
+        [&s](int i) { s.corner = i; });
+    f->addSlider(
+        tr("Corner size"), 1, 200, s.cornerSize, 0, [&s](double v) { s.cornerSize = v; },
+        tr(" px"));
 }
 
 QString RectangleTool::readout(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const
@@ -458,6 +568,164 @@ QString EllipseTool::readout(const QPointF &a, const QPointF &b, Qt::KeyboardMod
 {
     const QRectF r = dragRect(a, b, m);
     return tr("%1 × %2").arg(r.width(), 0, 'f', 1).arg(r.height(), 0, 'f', 1);
+}
+
+// --- Polygon / Curve ---------------------------------------------------------------
+
+ShapeGeometry PolygonTool::build(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const
+{
+    const QRectF r = dragRect(a, b, m);
+    const int n = std::clamp(settings().sides, 3, 12);
+    ShapeGeometry g;
+    g.closed = true;
+    g.smooth = false;
+    // Even-sided ones stand on a flat side, odd ones point up.
+    const double start = -std::numbers::pi / 2 + (n % 2 ? 0.0 : std::numbers::pi / n);
+    for (int i = 0; i < n; ++i) {
+        const double angle = start + 2 * std::numbers::pi * i / n;
+        g.points << r.center()
+                + QPointF(std::cos(angle) * r.width() / 2, std::sin(angle) * r.height() / 2);
+    }
+    return g;
+}
+
+QString PolygonTool::readout(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers m) const
+{
+    const QRectF r = dragRect(a, b, m);
+    return tr("%1 × %2").arg(r.width(), 0, 'f', 1).arg(r.height(), 0, 'f', 1);
+}
+
+void PolygonTool::addOwnOptions(OptionsForm *f)
+{
+    ShapeSettings &s = settings();
+    f->addSlider(tr("Sides"), 3, 12, s.sides, 0, [&s](double v) { s.sides = int(v); });
+}
+
+void CurveTool::addOwnOptions(OptionsForm *f)
+{
+    ShapeSettings &s = settings();
+    f->addButtonRow(tr("Bends"), { tr("One"), tr("Two") }, s.controls - 1,
+        [&s](int i) { s.controls = i + 1; });
+}
+
+ShapeGeometry CurveTool::geometry() const
+{
+    ShapeGeometry g;
+    if (m_stage == 0)
+        return g;
+    g.smooth = false;
+    QVector<QPointF> c = m_controls;
+    if (m_stage == 2 && c.size() < settings().controls)
+        c << m_hover; // The next bend follows the pointer
+    constexpr int parts = 64;
+    for (int i = 0; i <= parts; ++i) {
+        const double t = double(i) / parts, u = 1 - t;
+        if (c.isEmpty())
+            g.points << m_start * u + m_end * t;
+        else if (c.size() == 1)
+            g.points << m_start * (u * u) + c[0] * (2 * u * t) + m_end * (t * t);
+        else
+            g.points << m_start * (u * u * u) + c[0] * (3 * u * u * t) + c[1] * (3 * u * t * t)
+                    + m_end * (t * t * t);
+    }
+    return g;
+}
+
+bool CurveTool::finish()
+{
+    if (m_stage != 2)
+        return false;
+    ShapeGeometry g = geometry();
+    m_stage = 0;
+    m_controls.clear();
+    requestRepaint();
+    return commitShape(g);
+}
+
+void CurveTool::deactivate()
+{
+    // What has been placed is kept, without the bend still under the pointer.
+    if (m_stage == 2 && !m_controls.isEmpty()) {
+        m_hover = m_controls.last();
+        finish();
+    }
+}
+
+void CurveTool::press(const ToolEvent &e)
+{
+    if (e.button != Qt::LeftButton)
+        return;
+    if (m_stage == 2) {
+        m_hover = snapped(e.stagePos);
+        return;
+    }
+    m_stage = 1;
+    m_controls.clear();
+    m_start = m_end = m_hover = snapped(e.stagePos);
+    requestRepaint();
+}
+
+void CurveTool::move(const ToolEvent &e)
+{
+    if (m_stage == 1)
+        m_end = snapped(e.stagePos);
+    else if (m_stage == 2)
+        m_hover = snapped(e.stagePos);
+    requestRepaint();
+}
+
+void CurveTool::release(const ToolEvent &e)
+{
+    if (m_stage == 1) {
+        m_end = m_hover = snapped(e.stagePos);
+        m_stage = QLineF(m_start, m_end).length() * viewScale() < 2.0 ? 0 : 2;
+    } else if (m_stage == 2) {
+        m_hover = snapped(e.stagePos);
+        m_controls << m_hover;
+        if (m_controls.size() >= settings().controls)
+            finish();
+    }
+    requestRepaint();
+}
+
+void CurveTool::hover(const ToolEvent &e)
+{
+    if (m_stage != 2)
+        return;
+    m_hover = snapped(e.stagePos);
+    requestRepaint();
+}
+
+bool CurveTool::wantsKey(const QKeyEvent *e) const
+{
+    return m_stage != 0
+        && (e->key() == Qt::Key_Escape || e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter
+            || e->matches(QKeySequence::Undo));
+}
+
+bool CurveTool::keyPress(QKeyEvent *e)
+{
+    if (!wantsKey(e))
+        return false;
+    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
+        finish();
+    else
+        cancel();
+    return true;
+}
+
+void CurveTool::cancel()
+{
+    m_stage = 0;
+    m_controls.clear();
+    requestRepaint();
+}
+
+void CurveTool::paintOverlay(QPainter &p, const CanvasView &view)
+{
+    if (m_stage == 0)
+        return;
+    paintShapePreview(p, view, geometry(), m_stage == 1 ? m_end : m_hover, {});
 }
 
 // --- PolylineTool -------------------------------------------------------------------
