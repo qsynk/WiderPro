@@ -116,7 +116,8 @@ pub fn mix(tracks: &[Track<'_>], start: u64, out: &mut [Stereo]) -> io::Result<(
     let solo = tracks.iter().any(|t| t.solo);
     for (block, output) in out.chunks_mut(2048).enumerate() {
         let pos = start.saturating_add(block as u64 * 2048);
-        let mut sum = [[0i64; 2]; 2048];
+        // At maximum gain 550 coincident clips could overflow a signed 64-bit sum.
+        let mut sum = [[0i128; 2]; 2048];
         let mut samples = [[0i16; 2]; 2048];
         for track in tracks.iter().filter(|t| !t.mute && (!solo || t.solo)) {
             for c in &track.clips {
@@ -140,7 +141,7 @@ pub fn mix(tracks: &[Track<'_>], start: u64, out: &mut [Stereo]) -> io::Result<(
                     );
                     let v = ramp(v, (length - 1 - t).saturating_add(c.fade_out_offset), c.fade_out);
                     for ch in 0..2 {
-                        sum[offset as usize + i][ch] += i64::from(s[ch]) * v;
+                        sum[offset as usize + i][ch] += i128::from(i64::from(s[ch]) * v);
                     }
                 }
             }

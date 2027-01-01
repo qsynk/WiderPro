@@ -124,3 +124,23 @@ fn unindexed_mp3() {
     assert!(Sound::decode(stream.to_vec()).is_ok());
     assert!(Sound::decode(stream[..stream.len() - 2].to_vec()).is_err());
 }
+
+#[test]
+fn high_gain_overlap() {
+    let s = Sound::decode(wave(&[32767, -32767], 48000, 1)).unwrap();
+    let mut tracks = Vec::new();
+    for i in 0..2000 {
+        let mut t = track(&s);
+        t.gain = 8000;
+        let c = &mut t.clips[0];
+        c.gain = 8000;
+        c.keys = &[Key { at: 0, gain: 8000 }];
+        c.from = u64::from(i >= 1000);
+        tracks.push(t);
+    }
+    let mut out = [[0; 2]];
+    mix(&tracks[..1000], 0, &mut out).unwrap();
+    assert_eq!(out, [[32767; 2]]);
+    mix(&tracks, 0, &mut out).unwrap();
+    assert_eq!(out, [[0; 2]]);
+}
