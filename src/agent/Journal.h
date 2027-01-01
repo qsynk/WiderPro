@@ -69,6 +69,7 @@ public:
     static Journal *active(Document *doc);
     bool good() const { return m_good && (!m_work || m_work->good); }
     bool paused() const { return m_paused; }
+    int count() const { return m_count; } // Steps so far, written or still waiting
     void pause(bool on);
     void note(QString action);
     void checkpoint(QString action);

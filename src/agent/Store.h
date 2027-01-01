@@ -1,6 +1,7 @@
 #pragma once
 #include "agent/Journal.h"
 
+#include <QElapsedTimer>
 #include <QSqlDatabase>
 #include <QTimer>
 
@@ -35,6 +36,7 @@ public:
     QByteArray picture(const QByteArray &id) const; // A stored PNG by its hash
     bool flush();
     int count() const;
+    int saved() const { return m_saved; } // Steps that a crash cannot take away any more
     int checkpoint(int number) const;
     Step read(int number, QString *phase = nullptr) const;
     // Every step from `first` on, in order, until `take` says no. Much faster
@@ -58,6 +60,7 @@ private:
     QSqlDatabase m_db;
     QTimer m_timer;
     bool m_good = false, m_writing = false, m_pending = false;
-    int m_count = 0;
+    int m_count = 0, m_saved = 0;
+    QElapsedTimer m_since; // The first step that is not saved
 };
 }

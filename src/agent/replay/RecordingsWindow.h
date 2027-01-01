@@ -26,6 +26,8 @@ public:
     // `active` says which recordings are being written now.
     explicit RecordingsWindow(std::function<QStringList()> active, QWidget *parent = nullptr);
     ~RecordingsWindow() override;
+    // Those that are stopped and still being written.
+    void setSaving(std::function<QStringList()> saving);
 
     QListWidget *list() const { return m_list; }
     void refresh(); // Looks at the folder again
@@ -46,7 +48,7 @@ private:
     void menuAt(const QPoint &at);
     QString current() const;
 
-    std::function<QStringList()> m_active;
+    std::function<QStringList()> m_active, m_saving;
     QLineEdit *m_search;
     QListWidget *m_list;
     QLabel *m_empty;

@@ -42,7 +42,8 @@ namespace {
     class Recording {
     public:
         Recording(AppContext c, const QString &path, std::function<QString()> phase)
-            : m_worker(new QObject)
+            : m_path(path)
+            , m_worker(new QObject)
             , m_store(std::make_shared<std::unique_ptr<Store>>())
         {
             m_worker->moveToThread(&m_thread);
@@ -86,20 +87,27 @@ namespace {
             m_thread.wait();
         }
         Journal *journal() const { return m_journal.get(); }
+        const QString &path() const { return m_path; }
         // Ends the recording. The remaining steps are written in the
-        // background; `done(saved)` then runs on that thread.
-        void close(std::function<void(bool)> done)
+        // background; `done` then runs on that thread and is told how many
+        // steps are in the file.
+        void close(std::function<void(int)> done)
         {
             m_journal.reset();
             if (std::exchange(m_closed, true))
                 return; // The worker object may be gone already
+            m_thread.setPriority(QThread::NormalPriority); // Nothing is drawn that it could disturb
             QMetaObject::invokeMethod(
                 m_worker,
                 [this, store = m_store, worker = m_worker, done = std::move(done)] {
-                    const bool saved = *store && (*store)->flush();
+                    int steps = 0;
+                    if (*store) {
+                        (*store)->flush();
+                        steps = (*store)->saved();
+                    }
                     store->reset();
                     if (done)
-                        done(saved);
+                        done(steps);
                     worker->deleteLater();
                     m_thread.quit();
                 },
@@ -108,6 +116,7 @@ namespace {
         bool finished() const { return m_thread.isFinished(); }
 
     private:
+        QString m_path;
         QThread m_thread;
         QObject *m_worker; // Lives in the thread and is deleted there
         bool m_closed = false;
@@ -147,11 +156,21 @@ namespace {
             , c(ctx)
         {
             setObjectName("wpTraining");
-            connect(c.doc, &Document::projectReplaced, this, [this] {
-                stop(false);
-                QTimer::singleShot(0, this, [this] { autoStart(); });
+            // Another project ends the recording of this one, complete and with
+            // its last picture. Who forgot to stop is still recorded there.
+            connect(c.doc, &Document::projectAboutToBeReplaced, this, [this] {
+                goOn = journal() && !paused();
+                stop();
             });
-            connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { stop(true); });
+            connect(c.doc, &Document::projectReplaced, this, [this] {
+                QTimer::singleShot(0, this, [this, again = std::exchange(goOn, false)] {
+                    if (again)
+                        begin();
+                    else
+                        autoStart();
+                });
+            });
+            connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { finish(); });
             health.setInterval(500);
             connect(&health, &QTimer::timeout, this, [this] { tick(); });
             ensureButton();
@@ -167,7 +186,7 @@ namespace {
         void toggleRecording()
         {
             if (journal())
-                stop(true);
+                stop();
             else if (consented())
                 begin();
             else
@@ -212,22 +231,65 @@ namespace {
             return true;
         }
 
-        void stop(bool finish)
+        // Ends the recording. What is still waiting is written in the background,
+        // and then it is compared with what was drawn: nobody should find out
+        // later that a part is missing.
+        void stop()
         {
             health.stop();
             if (!recording)
                 return;
-            if (auto *j = journal(); j && finish && !j->paused())
+            Journal *j = journal();
+            if (j && !j->paused())
                 j->checkpoint("end");
-            recording->close([self = QPointer(this), finish](bool saved) {
-                if (finish && !saved)
-                    QMetaObject::invokeMethod(
-                        qApp, [self] { if (self) self->warnWrite(); }, Qt::QueuedConnection);
+            const int drawn = j ? j->count() : 0;
+            say(tr("Saving the recording..."));
+            recording->close([self = QPointer(this), drawn](int saved) {
+                QMetaObject::invokeMethod(
+                    qApp,
+                    [self, drawn, saved] {
+                        if (!self)
+                            return;
+                        if (saved < drawn)
+                            self->warnWrite(saved, drawn);
+                        else
+                            self->say(self->journal()
+                                    ? tr("Recording saved: %1 steps. This project is recorded too.")
+                                          .arg(QLocale().toString(saved))
+                                    : tr("Recording saved: %1 steps").arg(QLocale().toString(saved)));
+                    },
+                    Qt::QueuedConnection);
             });
             closing.push_back(std::move(recording));
             update();
-            if (finish)
-                say(tr("Recording saved"));
+        }
+        // Before the program ends: waits for the last steps, and says so.
+        void finish()
+        {
+            stop();
+            QElapsedTimer waiting;
+            waiting.start();
+            std::unique_ptr<QLabel> notice;
+            while (!saving().isEmpty()) {
+                if (!notice && waiting.elapsed() > 400) {
+                    notice = std::make_unique<QLabel>(tr("Saving the recording..."));
+                    notice->setWindowTitle(QStringLiteral("WiderPro"));
+                    notice->setMargin(kit::px(24));
+                    notice->show();
+                }
+                QCoreApplication::processEvents();
+                QThread::msleep(10);
+            }
+            QCoreApplication::processEvents(); // A warning, if there is one
+        }
+        // The recordings that are stopped but not completely written.
+        QStringList saving() const
+        {
+            QStringList out;
+            for (const auto &r : closing)
+                if (!r->finished())
+                    out << r->path();
+            return out;
         }
         void togglePause()
         {
@@ -257,6 +319,7 @@ namespace {
             if (!recordings) {
                 recordings = new RecordingsWindow(
                     [this] { return recording ? QStringList(recordingPath) : QStringList(); }, c.window);
+                recordings->setSaving([this] { return saving(); });
             }
             recordings->show();
             recordings->raise();
@@ -298,7 +361,7 @@ namespace {
                 connect(adult, &QCheckBox::toggled, &start, &QPushButton::setEnabled);
             connect(&start, &QPushButton::clicked, &dlg, [&] {
                 if (journal()) {
-                    stop(true);
+                    stop();
                 } else {
                     if (!consented()) {
                         if (!adult || !adult->isChecked())
@@ -324,7 +387,7 @@ namespace {
                     Preferences::instance()->setValue(kEveryProject, on);
                 });
                 connect(&withdraw, &QPushButton::clicked, &dlg, [&] {
-                    stop(true);
+                    stop();
                     Preferences::instance()->setValue(kConsent, QString());
                     Preferences::instance()->setValue(kEveryProject, false);
                     say(tr("Agreement withdrawn. Your recordings are still on this computer."));
@@ -398,12 +461,10 @@ namespace {
         }
         void tick()
         {
-            if (auto *j = journal(); j && !j->good()) {
-                stop(false);
-                warnWrite();
-            } else {
+            if (auto *j = journal(); j && !j->good())
+                stop(); // Warns, as steps are missing
+            else
                 update();
-            }
         }
         void say(const QString &text)
         {
@@ -414,13 +475,17 @@ namespace {
         {
             QMessageBox::warning(c.window, tr("Recording"), text);
         }
-        void warnWrite()
+        void warnWrite(int saved = 0, int drawn = 0)
         {
             const QStorageInfo disk(root());
-            warn(tr("The recording stopped because it could not be written.\n\nFolder: %1\nFree space: "
-                    "%2 MB")
-                    .arg(QDir::toNativeSeparators(root()))
-                    .arg(disk.isValid() ? disk.bytesAvailable() / (1024 * 1024) : 0));
+            const QString what = saved > 0
+                ? tr("The recording is not complete: %1 of %2 steps could be written.")
+                      .arg(QLocale().toString(saved), QLocale().toString(drawn))
+                : tr("The recording stopped because it could not be written.");
+            warn(what
+                + tr("\n\nFolder: %1\nFree space: %2 MB")
+                      .arg(QDir::toNativeSeparators(root()))
+                      .arg(disk.isValid() ? disk.bytesAvailable() / (1024 * 1024) : 0));
         }
 
         AppContext c;
@@ -431,6 +496,7 @@ namespace {
         QPointer<RecordButton> button;
         std::unique_ptr<Recording> recording;
         QString recordingPath;
+        bool goOn = false; // While one project takes the place of another
         QPointer<RecordingsWindow> recordings;
         std::vector<std::unique_ptr<Recording>> closing; // Stopped, still writing
     };

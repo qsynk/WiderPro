@@ -14,6 +14,7 @@
 #include <QCheckBox>
 #include <QDialog>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -125,6 +126,86 @@ private slots:
         QTRY_COMPARE(recordings().size(), first + 1);
         QCOMPARE(button->state(), RecordButton::State::Recording);
         button->click();
+    }
+
+    // Nothing that was drawn may be missing, however the recording ends.
+    void everyStepIsKeptHoweverItEnds_data()
+    {
+        QTest::addColumn<QString>("end");
+        for (const char *end : { "stop", "new project", "close the window" })
+            QTest::newRow(end) << QString::fromLatin1(end);
+    }
+    void everyStepIsKeptHoweverItEnds()
+    {
+        QFETCH(QString, end);
+        Preferences::instance()->setValue("training/consent", "2027-01-01T00:00:00");
+        int expected = 0;
+        {
+            MainWindow w;
+            w.show();
+            QTRY_VERIFY(w.findChild<RecordButton *>());
+            auto *button = w.findChild<RecordButton *>();
+            button->click();
+            QCOMPARE(button->state(), RecordButton::State::Recording);
+            Journal *log = Journal::active(w.document());
+            QVERIFY(log);
+            for (int i = 0; i < 400; ++i) {
+                const auto r = draw(*w.document(), QStringLiteral("P 2 0 %1 %2 500 500").arg(i * 2).arg(i));
+                QVERIFY2(!r.error, qPrintable(r.text));
+                for (int n = 0; n < 4; ++n)
+                    w.document()->setCurrentFrame(n % 2);
+            }
+            expected = log->count();
+            w.document()->undoStack()->setClean();
+            if (end == "stop")
+                button->click();
+            else if (end == "new project") {
+                w.document()->resetScene(Scene::createDefault());
+                QTRY_COMPARE(recordings().size(), 2);
+                QCOMPARE(button->state(), RecordButton::State::Recording);
+            }
+            else
+                w.close();
+        }
+        // Whoever forgets to stop is recorded in the new project as well.
+        QCOMPARE(recordings().size(), end == "new project" ? 2 : 1);
+        int most = 0;
+        QString last;
+        bool picture = false;
+        for (const QString &file : recordings()) {
+            Store db(recordingsRoot() + "/" + file, false);
+            QVERIFY(db.good());
+            if (db.count() > most) {
+                most = db.count();
+                last = db.read(most).action;
+                picture = db.hasSnapshot(most);
+            }
+        }
+        QVERIFY(expected > 2000);
+        QVERIFY2(most > expected, qPrintable(QStringLiteral("%1 of %2").arg(most).arg(expected)));
+        // The program itself ends a recording before its window goes.
+        if (end != "close the window") {
+            QCOMPARE(last, QStringLiteral("end"));
+            QVERIFY(picture);
+        }
+    }
+
+    // A program that is ended while many steps wait has to leave a file with
+    // everything but the last moment.
+    void aBusyWriterSavesAllTheSame()
+    {
+        QTemporaryDir dir;
+        Document doc;
+        Store db(dir.filePath("busy.db"), true);
+        Journal log({ &doc }, [&](const Step &s) { return db.append(s, s.picture.get(), "rough"); });
+        QElapsedTimer t;
+        t.start();
+        for (int i = 0; t.elapsed() < 2500; ++i) // Without coming back to the event loop
+            log.note(QStringLiteral("fr %1").arg(i));
+        Store seen(dir.filePath("busy.db"), false); // As another program sees it now
+        QVERIFY(seen.good());
+        QVERIFY2(seen.count() > log.count() / 4, qPrintable(QStringLiteral("%1 of %2").arg(seen.count()).arg(log.count())));
+        QCOMPARE(db.saved(), seen.count());
     }
 
     // Switching or adding a timeline used to end the recording without a word.

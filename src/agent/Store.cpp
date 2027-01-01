@@ -67,7 +67,7 @@ Store::Store(const QString &path, bool create)
     }
     if (created().isEmpty() || !q.exec("SELECT coalesce(max(n),0) FROM steps") || !q.next())
         return;
-    m_count = q.value(0).toInt();
+    m_count = m_saved = q.value(0).toInt();
     m_good = true;
 }
 
@@ -103,6 +103,7 @@ bool Store::flush()
     if (m_pending && !m_db.commit())
         return fail();
     m_pending = false;
+    m_saved = m_count;
     return true;
 }
 bool Store::append(const Step &s, const Scene *picture, const QString &phase)
@@ -111,6 +112,8 @@ bool Store::append(const Step &s, const Scene *picture, const QString &phase)
         return false;
     if (!m_pending && !m_db.transaction())
         return fail();
+    if (!m_pending)
+        m_since.start();
     m_pending = true;
     QSqlQuery q(m_db);
     const auto keep = [&](const QByteArray &id, const QByteArray &bytes) {
@@ -156,7 +159,8 @@ bool Store::append(const Step &s, const Scene *picture, const QString &phase)
     if (!q.exec())
         return fail();
     ++m_count;
-    return !s.checkpoint || flush();
+    // The timer does not come while many steps wait for this thread.
+    return !(s.checkpoint || m_since.elapsed() > 1000) || flush();
 }
 int Store::count() const
 {

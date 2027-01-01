@@ -96,6 +96,7 @@ void Document::setFilePath(const QString &path)
 
 void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
 {
+    emit projectAboutToBeReplaced();
     m_batch.reset();
     m_undo.clear();
     m_scene = std::move(scene);

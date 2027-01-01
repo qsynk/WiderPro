@@ -286,6 +286,7 @@ signals:
     void documentReset(); // Another scene is edited: another project or another page
     // Only another project. Sent first, before documentReset and the others.
     void projectReplaced();
+    void projectAboutToBeReplaced(); // The old one can still be read
     void projectKindChanged();
     void pagesChanged(); // Order, names or notes, or another page is edited
     void filePathChanged(const QString &path);

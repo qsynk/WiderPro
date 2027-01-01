@@ -231,13 +231,16 @@ button shows the running time; its arrow has pause, note, phase, the list of
 recordings and **Record Every Project** (off unless turned on). Ctrl+Alt+Pause
 pauses, Ctrl+Alt+N adds a note. Recording is independent of the MCP connection.
 Resume captures a complete new checkpoint, which includes edits made during the
-pause. Stop recording before opening sensitive content. Nothing here contacts a
-model or uploads recordings.
+pause. Another project ends the recording of the one before, complete, and is
+recorded as well until Record is pressed again: stop recording before opening
+sensitive content. At the end the number of steps in the file is compared with
+the number drawn and shown; a part that could not be written gives a warning.
+Nothing here contacts a model or uploads recordings.
 
 Recordings are unencrypted SQLite files under AppData/training-v1, with the
 name of each beside it. They contain full projects, including linked source
 names and artwork. The writer commits checkpoints immediately and otherwise
-uses a one-second timer. A step stores only what changed. The strokes a client
+saves every second, also while many steps are waiting. A step stores only what changed. The strokes a client
 draws are stored as pen movements when they are drawn; the artwork follows once
 for the whole request. Per-stroke previews (WebP or PNG) are left out while the
 writer is behind. Commands are identified by ID. Hover-only motion and

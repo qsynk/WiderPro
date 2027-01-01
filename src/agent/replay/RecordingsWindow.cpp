@@ -76,6 +76,8 @@ namespace {
         }
     };
 
+    enum { Done = 0, BeingRecorded = 1, BeingSaved = 2 };
+
     QString timeText(qint64 ms)
     {
         const qint64 s = ms / 1000;
@@ -177,6 +179,12 @@ RecordingsWindow::~RecordingsWindow()
     m_reader.waitForDone();
 }
 
+void RecordingsWindow::setSaving(std::function<QStringList()> saving)
+{
+    m_saving = std::move(saving);
+    refresh();
+}
+
 void RecordingsWindow::refresh()
 {
     const QString root = recordingsRoot();
@@ -185,14 +193,17 @@ void RecordingsWindow::refresh()
     QStringList found;
     const auto files = QDir(root).entryInfoList({ "*.db" }, QDir::Files | QDir::NoSymLinks, QDir::Time);
     const QStringList active = m_active ? m_active() : QStringList();
+    const QStringList saving = m_saving ? m_saving() : QStringList();
     for (const auto &file : files) {
         const QString path = file.filePath();
         found << path;
         auto *item = m_items.value(path);
-        // Read again only what is new or has grown.
+        // Read again only what is new or has changed. One that is being written
+        // may grow without its files getting larger.
+        const int state = active.contains(path) ? BeingRecorded : saving.contains(path) ? BeingSaved : Done;
         const qint64 stamp = file.size() + QFileInfo(path + "-wal").size();
-        if (item && item->data(Qt::UserRole + 20).toLongLong() == stamp
-            && item->data(Qt::UserRole + 21).toBool() == active.contains(path))
+        if (item && state == Done && item->data(Qt::UserRole + 20).toLongLong() == stamp
+            && item->data(Qt::UserRole + 21).toInt() == state)
             continue;
         if (!item) {
             item = new QListWidgetItem;
@@ -207,7 +218,7 @@ void RecordingsWindow::refresh()
             m_list->insertItem(at, item);
         }
         item->setData(Qt::UserRole + 20, stamp);
-        item->setData(Qt::UserRole + 21, active.contains(path));
+        item->setData(Qt::UserRole + 21, state);
         m_reader.start([this, path] {
             const RecordingInfo info = recordingInfo(path);
             QMetaObject::invokeMethod(this, [this, info] { add(info); }, Qt::QueuedConnection);
@@ -229,13 +240,15 @@ void RecordingsWindow::add(const RecordingInfo &info)
     auto *item = m_items.value(info.path);
     if (!item)
         return;
-    const bool recording = item->data(Qt::UserRole + 21).toBool();
+    const int state = item->data(Qt::UserRole + 21).toInt();
     item->setData(NameRole, info.name.isEmpty() ? tr("Untitled") : info.name);
     item->setData(PictureRole, info.picture);
     QStringList note;
     note << QLocale().toString(info.made, QLocale::ShortFormat);
-    if (recording)
+    if (state == BeingRecorded)
         note << tr("recording now");
+    else if (state == BeingSaved)
+        note << tr("being saved");
     else if (!info.steps)
         note << tr("cannot be read");
     if (info.steps) {
@@ -323,7 +336,7 @@ bool RecordingsWindow::eventFilter(QObject *watched, QEvent *event)
 
 bool RecordingsWindow::remove(const QStringList &databases)
 {
-    const QStringList active = m_active ? m_active() : QStringList();
+    const QStringList active = (m_active ? m_active() : QStringList()) + (m_saving ? m_saving() : QStringList());
     bool ok = true;
     for (const auto &path : databases) {
         if (active.contains(path)) {
