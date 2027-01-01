@@ -11,6 +11,9 @@ publish = false
 [workspace.dependencies]
 wp-fx = { path = "crates/wp-fx" }
 wp-undo = { path = "crates/wp-undo" }
+wp-project = { path = "crates/wp-project" }
+crc32fast = "1.4"
+zstd = { version = "0.13", default-features = false }
 lz4_flex = "0.11"
 png = "0.18"
 rayon = "1.10"

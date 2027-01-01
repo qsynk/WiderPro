@@ -2,7 +2,7 @@
 
 #include "panels/PanelRegistry.h"
 
-#include <QFuture>
+#include "app/ProjectSaver.h"
 #include <QHash>
 #include <QLockFile>
 #include <QMainWindow>
@@ -59,7 +59,11 @@ public:
     bool save();
     bool saveAs();
     bool saveIncremental();
-    bool saveAsPath(const QString &path); // Binds the document to path only if saving succeeds
+    // save(), saveAs() and saveIncremental() write in the background and return
+    // at once; true means the save is under way. saveAsPath() waits for it. The
+    // document is bound to the path only if saving succeeds.
+    bool saveAsPath(const QString &path);
+    bool waitForSaves(); // False when a save failed or was cancelled
     static QString untitledAutosavePath();
     bool recoverUntitledAutosave(bool prompt = true); // Offers the autosave of an unsaved scene
     bool maybeSave(); // Asks to save unsaved changes; false = cancelled
@@ -97,19 +101,21 @@ private:
     void updateRecentMenu();
     void updateMenuStates(QMenu *menu);
 public:
-    void autosave();
-    // Waits for an autosave that is still being written (or stops it).
+    Q_INVOKABLE void autosave();
+    // Stops an autosave that is still being written.
     void leaveCanvasOnly();
-    void finishAutosave(bool cancel = false);
+    void finishAutosave();
 
 private:
-    bool writeProject(const QString &path, bool numbered);
+    bool startSave(const QString &path, bool numbered);
+    void saveFinished(const ProjectSaver::Result &result);
     void clearOwnedAutosave();
     QString claimUntitledAutosave();
     QString m_untitledAutosave; // This window's autosave of an unsaved scene
     std::unique_ptr<QLockFile> m_untitledLock;
-    QFuture<void> m_autosave;
-    std::atomic<bool> m_cancelAutosave { false };
+    ProjectSaver *m_saver = nullptr;
+    quint64 m_documentNumber = 0; // Which document a running save belongs to
+    quint64 m_autosaved = 0; // Document::editSerial() of the last autosave
     QMenu *menuFor(const QString &path);
 
     Document *m_doc;

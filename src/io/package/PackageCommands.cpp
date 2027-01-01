@@ -6,6 +6,7 @@
 #include "app/Preferences.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
+#include "io/ProjectProgress.h"
 #include "io/package/Package.h"
 
 #include <QApplication>
@@ -44,9 +45,17 @@ void savePackageCommand(const AppContext &ctx)
         != 0)
         path += QLatin1Char('.') + QLatin1String(io::kPackageExtension);
     QString error;
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const bool ok = io::savePackage(doc->scene(), path, &error);
-    QApplication::restoreOverrideCursor();
+    // On a worker, from a copy: a large project takes a while.
+    const std::unique_ptr<Scene> copy = doc->scene().snapshot();
+    bool cancelled = false;
+    const bool ok = io::runWithProgress(
+        ctx.window, QObject::tr("Saving %1...").arg(QFileInfo(path).fileName()),
+        [&](const io::Progress &progress) {
+            return io::savePackage(*copy, path, &error, [&] { return progress(0); });
+        },
+        &cancelled);
+    if (cancelled)
+        return;
     if (!ok) {
         QMessageBox::warning(ctx.window, QObject::tr("Save as Package"),
             QObject::tr("Could not save %1.\n%2").arg(QFileInfo(path).fileName(), error));

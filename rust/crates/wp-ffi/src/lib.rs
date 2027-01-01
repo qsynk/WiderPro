@@ -3,6 +3,8 @@
 //! Nothing here may panic across the border: every call catches a panic and
 //! reports an error instead.
 
+mod project;
+
 use serde_json::{Value, json};
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};

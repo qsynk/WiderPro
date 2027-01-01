@@ -172,7 +172,7 @@ private slots:
         Document doc;
         const auto path = dir.filePath("test.wpro");
         QString error;
-        QVERIFY(io::saveScene(doc.scene(), path, &error));
+        QVERIFY(io::saveSceneText(doc.scene(), path, &error)); // An older file
         QFile f(path);
         QVERIFY(f.open(QIODevice::ReadOnly));
         auto json = QJsonDocument::fromJson(f.readAll()).object();
@@ -301,6 +301,7 @@ private slots:
         existing.close();
         QVERIFY(window.document()->addTimeline("Alternate", false));
         QVERIFY(window.saveIncremental());
+        QVERIFY(window.waitForSaves());
         QCOMPARE(window.document()->filePath(), dir.filePath("cut_002.wpro"));
         QVERIFY(existing.open(QIODevice::ReadOnly));
         QCOMPARE(existing.readAll(), QByteArray("keep"));

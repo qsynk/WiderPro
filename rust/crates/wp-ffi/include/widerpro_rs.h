@@ -54,6 +54,49 @@ void wp_patch_free(WpPatch *patch);
 void wp_undo_budget(int64_t bytes, const char *dir);
 int64_t wp_undo_usage(int32_t disk);
 
+// The project file (rust/crates/wp-project): compressed chunks, written beside
+// the old file and moved over it at the end.
+typedef struct WpPart {
+    int32_t kind; // 0 bytes, 1 numbers, 2 pixels
+    uint32_t a, b; // Numbers: b per row. Pixels: width, height
+    const void *data; // Bytes, doubles or 32-bit pixels
+    uint64_t len; // Bytes; numbers: how many; pixels: bytes from row to row
+} WpPart;
+typedef struct WpEntry { // Where a chunk lies in its file
+    int32_t kind;
+    uint64_t offset, stored, raw;
+    uint32_t crc;
+} WpEntry;
+typedef struct WpError {
+    int32_t code; // 1 disk full, 2 not allowed, 3 newer, 4 damaged, 5 exists, 6 other
+    char text[200];
+} WpError;
+typedef struct WpPacked WpPacked; // A compressed chunk
+typedef struct WpWriter WpWriter;
+typedef struct WpReader WpReader;
+typedef struct WpChunk WpChunk;
+
+// Paths are UTF-8. `error` may be null.
+WpPacked *wp_packed_new(const WpPart *parts, int32_t count, WpError *error);
+void wp_packed_free(WpPacked *packed);
+WpWriter *wp_writer_new(const char *path, WpError *error);
+// The number of the new chunk; -2 on error.
+int64_t wp_writer_add(WpWriter *writer, int32_t kind, const WpPacked *packed, WpError *error);
+// The same for a chunk copied from another file; -1 when that does not hold it.
+int64_t wp_writer_copy(WpWriter *writer, const char *source, const WpEntry *entry, WpError *error);
+int32_t wp_writer_entry(const WpWriter *writer, uint32_t index, WpEntry *out);
+// Frees the writer. Returns 1 when the file is in place.
+int32_t wp_writer_finish(WpWriter *writer, int32_t keep_existing, WpError *error);
+void wp_writer_free(WpWriter *writer); // Gives up
+WpReader *wp_reader_open(const char *path, WpError *error);
+uint32_t wp_reader_count(const WpReader *reader);
+int32_t wp_reader_entry(const WpReader *reader, uint32_t index, WpEntry *out);
+// Reads, checks and unpacks; several threads may do this at once.
+WpChunk *wp_reader_read(const WpReader *reader, uint32_t index, WpError *error);
+void wp_reader_free(WpReader *reader);
+int32_t wp_chunk_part(const WpChunk *chunk, uint32_t index, WpPart *out);
+void wp_chunk_free(WpChunk *chunk);
+
 #ifdef __cplusplus
 }
 #endif

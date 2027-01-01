@@ -10,6 +10,8 @@
 #include <QDateTime>
 #include <QString>
 
+#include <functional>
+
 #include <memory>
 
 namespace wp::io {
@@ -29,7 +31,9 @@ struct PackageInfo {
     CutInfo cut;
 };
 
-bool savePackage(const Scene &scene, const QString &path, QString *error = nullptr);
+// `goOn` is asked while writing; false cancels and leaves any old file.
+bool savePackage(const Scene &scene, const QString &path, QString *error = nullptr,
+    const std::function<bool()> &goOn = {});
 std::unique_ptr<Scene> loadPackage(
     const QString &path, QString *error = nullptr, PackageInfo *info = nullptr);
 bool readPackageInfo(const QString &path, PackageInfo *info, QString *error = nullptr);

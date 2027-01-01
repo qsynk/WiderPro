@@ -59,7 +59,8 @@ bool runWithProgress(QWidget *parent, const QString &label,
     return ok;
 }
 
-std::unique_ptr<Scene> loadSceneWithProgress(QWidget *parent, const QString &path, QString *error)
+std::unique_ptr<Scene> loadSceneWithProgress(QWidget *parent, const QString &path, QString *error,
+    SaveCache *cache, QStringList *missing)
 {
     std::unique_ptr<Scene> scene;
     QString message;
@@ -67,28 +68,15 @@ std::unique_ptr<Scene> loadSceneWithProgress(QWidget *parent, const QString &pat
     runWithProgress(parent,
         QCoreApplication::translate("wp::io", "Opening %1...").arg(QFileInfo(path).fileName()),
         [&](const Progress &progress) {
-            scene = loadScene(path, &message, progress);
+            scene = isProjectContainer(path)
+                ? loadProject(path, cache, missing, &message, progress)
+                : loadScene(path, &message, progress);
             return scene != nullptr;
         },
         &cancelled);
     if (error)
         *error = cancelled ? QString() : message;
     return scene;
-}
-
-bool saveSceneWithProgress(QWidget *parent, const Scene &scene, const QString &path, QString *error)
-{
-    // The dialog is modal, but timers and scripts still run: save a copy.
-    const std::unique_ptr<Scene> copy = scene.snapshot();
-    QString message;
-    bool cancelled = false;
-    const bool ok = runWithProgress(parent,
-        QCoreApplication::translate("wp::io", "Saving %1...").arg(QFileInfo(path).fileName()),
-        [&](const Progress &progress) { return saveScene(*copy, path, &message, progress); },
-        &cancelled);
-    if (error)
-        *error = cancelled ? QString() : message;
-    return ok;
 }
 
 } // namespace wp::io

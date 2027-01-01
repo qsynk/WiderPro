@@ -9,8 +9,10 @@
 
 namespace wp::io {
 
-// Project files (.wpro) are UTF-8 JSON. Ids are stored as hex strings because
-// JSON numbers can't hold 64-bit integers exactly. Bitmaps are embedded PNGs.
+// Project files (.wpro) are written by ProjectContainer: compressed chunks
+// around the JSON made here. Older files are that JSON with bitmaps embedded as
+// PNGs, and still open. Ids are stored as hex strings because JSON numbers
+// can't hold 64-bit integers exactly.
 constexpr int kFormatVersion = 2; // Multiple independent timelines
 inline constexpr const char *kProjectExtension = "wpro";
 inline constexpr const char *kTemplateExtension = "wptl";
@@ -26,6 +28,9 @@ bool saveScene(const Scene &scene, const QString &path, QString *error = nullptr
     const Progress &progress = {});
 std::unique_ptr<Scene> loadScene(
     const QString &path, QString *error = nullptr, const Progress &progress = {});
+// The older, all-text form of a project file.
+bool saveSceneText(const Scene &scene, const QString &path, QString *error = nullptr,
+    const Progress &progress = {});
 
 // Artwork taken out of a piece of project JSON. In the text, image i is the
 // string token(i); expand() puts the encoded pictures back.

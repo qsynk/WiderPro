@@ -165,7 +165,8 @@ bool parseManifest(const QByteArray &bytes, PackageInfo *info, QString *error)
     return true;
 }
 
-bool writeZip(const Scene &scene, QIODevice *dev, QString *error)
+bool writeZip(const Scene &scene, QIODevice *dev, QString *error,
+    const std::function<bool()> &goOn = {})
 {
     QJsonObject project = sceneToJson(scene);
     Assets assets;
@@ -188,8 +189,11 @@ bool writeZip(const Scene &scene, QIODevice *dev, QString *error)
     bool ok = zip.add(QStringLiteral("manifest.json"),
         QJsonDocument(manifest).toJson(QJsonDocument::Indented));
     ok = ok && zip.add(QStringLiteral("project.json"), QJsonDocument(project).toJson(QJsonDocument::Compact));
-    for (const auto &a : assets.files)
+    for (const auto &a : assets.files) {
+        if (goOn && !goOn())
+            return false;
         ok = ok && zip.add(a.first, a.second);
+    }
     ok = ok && zip.finish();
     if (!ok && error)
         *error = zip.error();
@@ -249,7 +253,8 @@ std::unique_ptr<Scene> packageFromBytes(const QByteArray &bytes, QString *error,
     return readZip(&buf, error, info);
 }
 
-bool savePackage(const Scene &scene, const QString &path, QString *error)
+bool savePackage(const Scene &scene, const QString &path, QString *error,
+    const std::function<bool()> &goOn)
 {
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly)) {
@@ -257,7 +262,7 @@ bool savePackage(const Scene &scene, const QString &path, QString *error)
             *error = tr("Could not write %1.").arg(path);
         return false;
     }
-    if (!writeZip(scene, &f, error)) {
+    if (!writeZip(scene, &f, error, goOn) || (goOn && !goOn())) {
         f.cancelWriting();
         return false;
     }

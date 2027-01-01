@@ -120,10 +120,19 @@ are undoable so commands from earlier edits run against the correct tree.
 A duplicate keeps internal IDs for matte and timesheet references. A document
 reset invalidates view caches when switching, even if IDs match.
 
-`ProjectIO` writes version 1 for single timelines and version 2 for multiple
-timelines. The optional SHA-256 field covers compact project JSON with the
-digest field omitted. It detects accidental changes. Older files without a
-digest still load. Local file-object paths are relative to the project folder
+A `.wpro` file is a container (`io/ProjectContainer`, crate `wp-project`): one
+compressed chunk with its own checksum per drawing and per mask picture, then
+the rest of the project, then an index. The JSON inside is the one `ProjectIO`
+makes (`io/ProjectHooks.h` takes out the coordinates, pictures and drawings),
+so a new field only needs adding there. A `SaveCache` lets the next save copy
+the chunks of drawings that did not change. It knows them by their shared data:
+a member added to `Drawing`, `ArtContent` or `BitmapCanvas` must be added to the
+comparison in `ProjectContainer.cpp`, which stops compiling until it is.
+The window writes through `app/ProjectSaver` on a thread of its own.
+
+Older files are that JSON as text and still open (version 1 for single
+timelines, 2 for multiple; the optional SHA-256 field covers the compact JSON
+with the field omitted). Local file-object paths are relative to the project folder
 on disk and absolute in memory. Opening a project uses embedded artwork.
 Only an explicit reload or relink reads the source image.
 

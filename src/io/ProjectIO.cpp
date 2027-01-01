@@ -1,4 +1,6 @@
 #include "io/ProjectIO.h"
+#include "io/ProjectContainer.h"
+#include "io/ProjectHooks.h"
 #include <QScopedValueRollback>
 
 #include <QBuffer>
@@ -38,6 +40,8 @@ namespace {
     // Project saves round coordinates for compactness. Replay needs the
     // original subpixel positions and pressures, including nested timelines.
     thread_local bool exactCoordinates = false;
+    // See ProjectHooks.h.
+    thread_local const detail::Hooks *hooks = nullptr;
     double round3(double v)
     {
         if (exactCoordinates)
@@ -73,6 +77,16 @@ namespace {
     QJsonObject pathToJson(const QPainterPath &path)
     {
         QJsonArray elems;
+        std::vector<double> *out = hooks ? hooks->elementsOut : nullptr;
+        if (out) {
+            const auto first = qint64(out->size());
+            for (int i = 0; i < path.elementCount(); ++i) {
+                const QPainterPath::Element e = path.elementAt(i);
+                out->insert(out->end(), { double(int(e.type)), e.x, e.y });
+            }
+            return { { "fill", path.fillRule() == Qt::WindingFill ? "winding" : "oddeven" },
+                { "eAt", QJsonArray { first, path.elementCount() * 3 } } };
+        }
         for (int i = 0; i < path.elementCount(); ++i) {
             const QPainterPath::Element e = path.elementAt(i);
             elems.append(int(e.type));
@@ -88,7 +102,15 @@ namespace {
         QPainterPath path;
         path.setFillRule(
             obj.value("fill").toString() == "winding" ? Qt::WindingFill : Qt::OddEvenFill);
-        const QJsonArray e = obj.value("e").toArray();
+        QJsonArray e = obj.value("e").toArray();
+        if (hooks && hooks->elementsIn) {
+            const QJsonArray at = obj.value("eAt").toArray();
+            const qint64 first = at.at(0).toInteger(), count = at.at(1).toInteger();
+            const auto &all = *hooks->elementsIn;
+            if (first >= 0 && count >= 0 && first + count <= qint64(all.size()))
+                for (qint64 i = first; i < first + count; ++i)
+                    e.append(all[size_t(i)]);
+        }
         for (int i = 0; i + 2 < e.size(); i += 3) {
             const int type = e.at(i).toInt();
             const QPointF p(e.at(i + 1).toDouble(), e.at(i + 2).toDouble());
@@ -183,7 +205,13 @@ namespace {
     QJsonObject strokeToJson(const VectorStroke &s)
     {
         QJsonArray pts;
-        for (const StrokePoint &p : s.points) {
+        std::vector<double> *out = hooks ? hooks->pointsOut : nullptr;
+        const auto first = out ? qint64(out->size()) : 0;
+        if (out)
+            for (const StrokePoint &p : s.points)
+                out->insert(
+                    out->end(), { p.pos.x(), p.pos.y(), p.pressure, p.tiltX, p.tiltY });
+        for (const StrokePoint &p : out ? QVector<StrokePoint>() : s.points) {
             pts.append(round3(p.pos.x()));
             pts.append(round3(p.pos.y()));
             pts.append(round3(p.pressure));
@@ -194,6 +222,10 @@ namespace {
             { "color", idToString(s.color) }, { "width", round3(s.width) },
             { "minWidth", round3(s.minWidth) }, { "cap", int(s.cap) }, { "join", int(s.join) },
             { "pts", pts } };
+        if (out) {
+            o.remove("pts");
+            o["ptsAt"] = QJsonArray { first, s.points.size() * 5 };
+        }
         const auto &m = s.modifiers;
         if (m.enabled())
             o["modifiers"] = QJsonObject { { "buildFrames", m.buildFrames }, { "boil", m.boil },
@@ -236,8 +268,21 @@ namespace {
             s.modifiers.grainStep = std::clamp(m.value("grainStep").toInt(2), 1, 240);
             s.modifiers.grainScale = std::clamp(m.value("grainScale").toDouble(1), .25, 8.);
         }
+        if (hooks && hooks->pointsIn) {
+            const QJsonArray at = o.value("ptsAt").toArray();
+            const qint64 first = at.at(0).toInteger(), count = at.at(1).toInteger();
+            const auto &all = *hooks->pointsIn;
+            if (first >= 0 && count >= 0 && first + count <= qint64(all.size())) {
+                s.points.reserve(count / 5);
+                for (qint64 i = first; i + 4 < first + count; i += 5) {
+                    const double *v = all.data() + i;
+                    s.points.push_back(
+                        { QPointF(v[0], v[1]), float(v[2]), float(v[3]), float(v[4]) });
+                }
+            }
+        }
         const QJsonArray pts = o.value("pts").toArray();
-        s.points.reserve(pts.size() / 5);
+        s.points.reserve(s.points.size() + pts.size() / 5);
         for (int i = 0; i + 4 < pts.size(); i += 5) {
             StrokePoint p;
             p.pos = QPointF(pts.at(i).toDouble(), pts.at(i + 1).toDouble());
@@ -477,6 +522,25 @@ namespace {
 
 } // namespace
 
+namespace detail {
+
+ScopedHooks::ScopedHooks(const Hooks &h)
+    : m_before(hooks), m_imagesOut(collectImages), m_imagesIn(decodedImages)
+{
+    hooks = &h;
+    collectImages = h.imagesOut;
+    decodedImages = h.imagesIn;
+}
+
+ScopedHooks::~ScopedHooks()
+{
+    hooks = m_before;
+    collectImages = m_imagesOut;
+    decodedImages = m_imagesIn;
+}
+
+} // namespace detail
+
 EmbeddedImages::EmbeddedImages()
     : nonce(QByteArray::number(QRandomGenerator::system()->generate64(), 36))
 {
@@ -584,6 +648,8 @@ QJsonObject drawingToJson(const Drawing &d)
 
 Drawing drawingFromJson(const QJsonObject &o)
 {
+    if (hooks && hooks->drawingIn)
+        return hooks->drawingIn(o);
     Drawing d;
     d.name = o.value("name").toString();
     const auto refs = o.value("references").toArray();
@@ -703,7 +769,8 @@ QJsonObject layerToJson(const Layer &l)
         QJsonArray drawings;
         if (!omitDrawings)
             for (const auto &kv : l.drawings)
-                drawings.append(drawingToJson(kv.second));
+                drawings.append(hooks && hooks->drawingOut ? hooks->drawingOut(kv.second)
+                                                           : QJsonValue(drawingToJson(kv.second)));
         o["drawings"] = drawings;
         o["exposure"] = exposureToJson(l.exposure);
         if (!l.subLayers.isEmpty()) {
@@ -1289,7 +1356,7 @@ static QString digest(const QJsonObject &obj)
 
 // Keep links inside the project folder portable across moves and Save As.
 // Runtime paths stay absolute. Loading never reads the linked artwork.
-static void mapSources(QJsonObject &scene, const QDir &dir, bool saving)
+void detail::mapSources(QJsonObject &scene, const QDir &dir, bool saving)
 {
     auto mapArray = [&](const QString &key) {
         QJsonArray data = scene.value(key).toArray();
@@ -1297,7 +1364,7 @@ static void mapSources(QJsonObject &scene, const QDir &dir, bool saving)
         for (qsizetype i = 0; i < data.size(); ++i) {
             QJsonObject child = data.at(i).toObject();
             const auto before = child;
-            mapSources(child, dir, saving);
+            detail::mapSources(child, dir, saving);
             if (child != before) {
                 data.replace(i, child);
                 changed = true;
@@ -1322,7 +1389,7 @@ static void mapSources(QJsonObject &scene, const QDir &dir, bool saving)
 }
 
 // Worker threads for image coding: leaves a core for the UI.
-static QThreadPool *codecPool()
+QThreadPool *detail::codecPool()
 {
     static QThreadPool *pool = [] {
         auto *p = new QThreadPool; // Never destroyed: safe during exit
@@ -1334,6 +1401,12 @@ static QThreadPool *codecPool()
 
 bool saveScene(const Scene &scene, const QString &path, QString *error, const Progress &progress)
 {
+    return saveProject(scene, path, {}, error, progress);
+}
+
+bool saveSceneText(
+    const Scene &scene, const QString &path, QString *error, const Progress &progress)
+{
     // Build the project text once with small tokens for the pictures, then
     // stream it to the file with each picture put in place, hashing on the
     // way. The result is exactly QJsonDocument's compact form.
@@ -1343,7 +1416,7 @@ bool saveScene(const Scene &scene, const QString &path, QString *error, const Pr
         const QScopedValueRollback<EmbeddedImages *> collect(collectImages, &art);
         auto project = sceneToJson(scene);
         auto data = project.value("scene").toObject();
-        mapSources(data, QFileInfo(path).absoluteDir(), true);
+        detail::mapSources(data, QFileInfo(path).absoluteDir(), true);
         project["scene"] = data;
         text = QJsonDocument(project).toJson(QJsonDocument::Compact);
     }
@@ -1375,13 +1448,13 @@ bool saveScene(const Scene &scene, const QString &path, QString *error, const Pr
         places.append({ pos, end + 1 - pos, text.mid(digits, end - digits).toLongLong() });
         pos = text.indexOf(prefix, end);
     }
-    const qsizetype window = 4 * codecPool()->maxThreadCount();
+    const qsizetype window = 4 * detail::codecPool()->maxThreadCount();
     qsizetype at = 0;
     for (qsizetype i = 0; i < places.size(); i += window) {
         if (progress && !progress(double(i) / double(places.size())))
             return fail(tr("Cancelled."));
         const auto batch = places.mid(i, window);
-        const auto encoded = QtConcurrent::blockingMapped<QList<QByteArray>>(codecPool(), batch,
+        const auto encoded = QtConcurrent::blockingMapped<QList<QByteArray>>(detail::codecPool(), batch,
             [&art](const Slot &slot) { return encodedPng(art.images.at(slot.image)).toBase64(); });
         for (qsizetype k = 0; k < batch.size(); ++k) {
             if (encoded.at(k).isEmpty())
@@ -1425,6 +1498,8 @@ static bool rawChecksumMatches(const QByteArray &bytes)
 
 std::unique_ptr<Scene> loadScene(const QString &path, QString *error, const Progress &progress)
 {
+    if (isProjectContainer(path))
+        return loadProject(path, nullptr, nullptr, error, progress);
     const auto fail = [&](const QString &message) -> std::unique_ptr<Scene> {
         setError(error, message);
         return nullptr;
@@ -1481,11 +1556,11 @@ std::unique_ptr<Scene> loadScene(const QString &path, QString *error, const Prog
     if (!data.value("layers").isArray())
         return fail(tr("The project is missing its layer list."));
 
-    const qsizetype window = 8 * codecPool()->maxThreadCount();
+    const qsizetype window = 8 * detail::codecPool()->maxThreadCount();
     for (qsizetype i = 0; i < pictures.size(); i += window) {
         if (progress && !progress(double(i) / double(pictures.size())))
             return fail(tr("Cancelled."));
-        art.images += QtConcurrent::blockingMapped<QList<QImage>>(codecPool(),
+        art.images += QtConcurrent::blockingMapped<QList<QImage>>(detail::codecPool(),
             pictures.mid(i, window), [](QByteArrayView base64) {
                 return decodePng(QByteArray::fromBase64(
                     QByteArray::fromRawData(base64.data(), base64.size())));
@@ -1493,7 +1568,7 @@ std::unique_ptr<Scene> loadScene(const QString &path, QString *error, const Prog
     }
     pictures.clear();
     bytes = {};
-    mapSources(data, QFileInfo(path).absoluteDir(), false);
+    detail::mapSources(data, QFileInfo(path).absoluteDir(), false);
     obj["scene"] = data;
     const QScopedValueRollback<const EmbeddedImages *> decode(decodedImages, &art);
     auto scene = sceneFromJson(obj, error);

@@ -12,6 +12,7 @@
 #include "agent/Store.h"
 #include "core/Document.h"
 #include "core/DrawingDelta.h"
+#include "io/ProjectContainer.h"
 #include "io/ProjectIO.h"
 #include "render/Renderer.h"
 #include "tools/ToolManager.h"
@@ -211,6 +212,10 @@ private slots:
         QVERIFY2(back, qPrintable(error));
         check(*back);
 
+        // The older, all-text files.
+        QVERIFY2(io::saveSceneText(*scene, path, &error), qPrintable(error));
+        QVERIFY(back = io::loadScene(path, &error));
+        check(*back);
         QFile file(path);
         QVERIFY(file.open(QIODevice::ReadOnly));
         const QByteArray good = file.readAll();
@@ -445,9 +450,10 @@ private slots:
         auto scene = bitmapCut(24, 3, 1920, 1080);
         QString error;
         double first = 0, again = 0;
+        io::SaveCache cache;
         {
             Clock c("bitmap cut (72 paintings): first save");
-            QVERIFY2(io::saveScene(*scene, path, &error), qPrintable(error));
+            QVERIFY2(io::saveProject(*scene, path, { &cache }, &error), qPrintable(error));
             first = c.ms();
         }
         qInfo("file size %.1f MB", QFileInfo(path).size() / 1e6);
@@ -458,7 +464,7 @@ private slots:
         }
         {
             Clock c("bitmap cut: save again after one stroke");
-            QVERIFY2(io::saveScene(*scene, path, &error), qPrintable(error));
+            QVERIFY2(io::saveProject(*scene, path, { &cache }, &error), qPrintable(error));
             again = c.ms();
         }
         std::unique_ptr<Scene> back;
