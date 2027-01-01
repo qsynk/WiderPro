@@ -1,0 +1,12 @@
+[package]
+name = "rkern"
+version = "0.1.0"
+edition = "2024"
+[lib]
+crate-type = ["staticlib", "cdylib"]
+[workspace]
+# the repository's release profile
+[profile.release]
+lto = "thin"
+codegen-units = 4
+debug = "line-tables-only"

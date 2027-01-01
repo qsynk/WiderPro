@@ -1,0 +1,284 @@
+namespace wpk
+
+// ---- a) box blur, premultiplied 0xAARRGGBB, stride = width -----------------
+
+@overflow(wrap)
+priv fn argb(sa: u32, sr: u32, sg: u32, sb: u32, inv: u64) -> u32 {
+    let a = (sa.to_u64() * inv >> 24).to_u32()
+    let r = (sr.to_u64() * inv >> 24).to_u32()
+    let g = (sg.to_u64() * inv >> 24).to_u32()
+    let b = (sb.to_u64() * inv >> 24).to_u32()
+    (a << 24) | (r << 16) | (g << 8) | b
+}
+
+@overflow(wrap)
+priv fn blur_line(mut line: [u32], mut tmp: [u32], r: u64, inv: u64) {
+    let w = line.len()
+    for x in 0..w { tmp[x] = line[x] }
+    let sa = 0u32
+    let sr = 0u32
+    let sg = 0u32
+    let sb = 0u32
+    for k in 0..2 * r + 1 {
+        let i = if k < r { 0 } else { std.num.min(k - r, w - 1) }
+        let c = tmp[i]
+        sa += c >> 24
+        sr += (c >> 16) & 255
+        sg += (c >> 8) & 255
+        sb += c & 255
+    }
+    for x in 0..w {
+        line[x] = argb(sa, sr, sg, sb, inv)
+        let o = tmp[if x < r { 0 } else { x - r }]
+        let n = tmp[std.num.min(x + r + 1, w - 1)]
+        sa += (n >> 24) - (o >> 24)
+        sr += ((n >> 16) & 255) - ((o >> 16) & 255)
+        sg += ((n >> 8) & 255) - ((o >> 8) & 255)
+        sb += (n & 255) - (o & 255)
+    }
+}
+
+@overflow(wrap)
+priv fn blur_h(mut rows: [u32], w: u64, r: u64, inv: u64) {
+    let tmp: Vec<u32> = rows[0..w].to_vec()
+    for y in 0..rows.len() / w {
+        blur_line(mut rows[y * w..(y + 1) * w], mut tmp, r, inv)
+    }
+}
+
+// Rows y0.. of the output, from an unchanged copy of the whole picture.
+@overflow(wrap)
+priv fn blur_v(mut out: [u32], src: [u32], w: u64, h: u64, y0: u64, r: u64, inv: u64) {
+    let sum: Vec<u32> = Vec.with_capacity<u32>(w * 4)
+    for _i in 0..w * 4 { sum.push(0) }
+    for k in 0..2 * r + 1 {
+        let at = y0 + k
+        let y = if at < r { 0 } else { std.num.min(at - r, h - 1) }
+        let row = src[y * w..(y + 1) * w]
+        for x in 0..w {
+            let c = row[x]
+            sum[x * 4] += c >> 24
+            sum[x * 4 + 1] += (c >> 16) & 255
+            sum[x * 4 + 2] += (c >> 8) & 255
+            sum[x * 4 + 3] += c & 255
+        }
+    }
+    for j in 0..out.len() / w {
+        let y = y0 + j
+        let base = j * w
+        for x in 0..w {
+            out[base + x] = argb(sum[x * 4], sum[x * 4 + 1], sum[x * 4 + 2], sum[x * 4 + 3], inv)
+        }
+        let oy = if y < r { 0 } else { y - r }
+        let ny = std.num.min(y + r + 1, h - 1)
+        let old = src[oy * w..(oy + 1) * w]
+        let new = src[ny * w..(ny + 1) * w]
+        for x in 0..w {
+            let o = old[x]
+            let n = new[x]
+            sum[x * 4] += (n >> 24) - (o >> 24)
+            sum[x * 4 + 1] += ((n >> 16) & 255) - ((o >> 16) & 255)
+            sum[x * 4 + 2] += ((n >> 8) & 255) - ((o >> 8) & 255)
+            sum[x * 4 + 3] += (n & 255) - (o & 255)
+        }
+    }
+}
+
+priv fn band_rows(h: u64, threads: u32) -> u64 {
+    let bands = threads.to_u64() * 4
+    (h + bands - 1) / bands
+}
+
+@export("bk_blur")
+pub fn bk_blur(mut px: [u32], w: u32, h: u32, radius: u32, passes: u32, threads: u32) {
+    let w = w.to_u64()
+    let h = h.to_u64()
+    let r = radius.to_u64()
+    if w == 0 || h == 0 || r == 0 || px.len() < w * h { return }
+    let inv = (1u64 << 24) / (2 * r + 1) + 1
+    let n = w * h
+    for _p in 0..passes {
+        if threads <= 1 {
+            blur_h(mut px[0..n], w, r, inv)
+            let src: Vec<u32> = px[0..n].to_vec()
+            blur_v(mut px[0..n], src, w, h, 0, r, inv)
+        } else {
+            let rows = band_rows(h, threads)
+            provide { std.tasks.PoolTasks } {
+                std.tasks.par_for_chunks_mut(mut px[0..n], rows * w, |_i: u64, mut chunk: [u32]| -> () {
+                    blur_h(mut chunk, w, r, inv)
+                })
+                let src: Vec<u32> = px[0..n].to_vec()
+                std.tasks.par_for_chunks_mut(mut px[0..n], rows * w, |i: u64, mut chunk: [u32]| -> () {
+                    blur_v(mut chunk, src, w, h, i * rows, r, inv)
+                })
+            }
+        }
+    }
+}
+
+// ---- b) XOR difference of two tiles, then a word run-length code ------------
+
+@overflow(wrap)
+@export("bk_diff")
+pub fn bk_diff(before: [u32], after: [u32], mut out: [u32]) -> u64 {
+    let n = std.num.min(before.len(), after.len())
+    if out.len() < n * 2 { return 0 }
+    let i = 0u64
+    let at = 0u64
+    while i < n {
+        let v = before[i] ^ after[i]
+        let j = i + 1
+        while j < n && (before[j] ^ after[j]) == v { j += 1 }
+        if j - i >= 3 {
+            out[at] = 0x80000000u32 | (j - i).to_u32()
+            out[at + 1] = v
+            at += 2
+            i = j
+        } else {
+            let k = i
+            while k < n {
+                if k + 2 < n {
+                    let d = before[k] ^ after[k]
+                    if d == (before[k + 1] ^ after[k + 1]) && d == (before[k + 2] ^ after[k + 2]) { break }
+                }
+                k += 1
+            }
+            out[at] = (k - i).to_u32()
+            at += 1
+            while i < k {
+                out[at] = before[i] ^ after[i]
+                at += 1
+                i += 1
+            }
+        }
+    }
+    at
+}
+
+// ---- c) antialiased polygons, even-odd, 4 scan lines a pixel row ------------
+
+@overflow(wrap)
+priv fn div255(v: u32) -> u32 { (v + 127) / 255 }
+
+priv fn ceil_u(v: f32) -> u64 {
+    let t = v.to_u64()
+    if t.to_f32() < v { t + 1 } else { t }
+}
+
+@overflow(wrap)
+priv fn fill_band(mut px: [u32], w: u64, top: u64, xy: [f32], start: [u32], colour: [u32]) {
+    let bottom = top + px.len() / w
+    let cover: Vec<f32> = Vec.with_capacity<f32>(w)
+    for _i in 0..w { cover.push(0.0f32) }
+    let xs: Vec<f32> = Vec.with_capacity<f32>(64)
+    let wf = w.to_f32()
+    for s in 0..colour.len() {
+        let a = start[s].to_u64()
+        let b = start[s + 1].to_u64()
+        if b - a < 3 { continue }
+        let minx = xy[a * 2]
+        let maxx = xy[a * 2]
+        let miny = xy[a * 2 + 1]
+        let maxy = xy[a * 2 + 1]
+        for i in a + 1..b {
+            let x = xy[i * 2]
+            let y = xy[i * 2 + 1]
+            if x < minx { minx = x }
+            if x > maxx { maxx = x }
+            if y < miny { miny = y }
+            if y > maxy { maxy = y }
+        }
+        if maxx <= 0.0f32 || maxy <= 0.0f32 { continue }
+        let y0 = std.num.max(if miny > 0.0f32 { miny.to_u64() } else { 0u64 }, top)
+        let y1 = std.num.min(ceil_u(maxy), bottom)
+        let x0 = if minx > 0.0f32 { minx.to_u64() } else { 0 }
+        let x1 = std.num.min(ceil_u(maxx), w)
+        if y0 >= y1 || x0 >= x1 { continue }
+        let col = colour[s]
+        for y in y0..y1 {
+            for x in x0..x1 { cover[x] = 0.0f32 }
+            for k in 0..4u64 {
+                let sy = y.to_f32() + (k.to_f32() + 0.5f32) * 0.25f32
+                xs.clear()
+                for i in a..b {
+                    let j = if i + 1 == b { a } else { i + 1 }
+                    let yi = xy[i * 2 + 1]
+                    let yj = xy[j * 2 + 1]
+                    if (yi <= sy) != (yj <= sy) {
+                        let xi = xy[i * 2]
+                        let xj = xy[j * 2]
+                        let at = xi + (xj - xi) * (sy - yi) / (yj - yi)
+                        xs.push(at)
+                        let p = xs.len() - 1
+                        while p > 0 && xs[p - 1] > at {
+                            xs[p] = xs[p - 1]
+                            p -= 1
+                        }
+                        xs[p] = at
+                    }
+                }
+                let p = 0u64
+                while p + 1 < xs.len() {
+                    let l = if xs[p] > 0.0f32 { xs[p] } else { 0.0f32 }
+                    let r = if xs[p + 1] < wf { xs[p + 1] } else { wf }
+                    p += 2
+                    if r > l {
+                        let il = l.to_u64()
+                        let ir = r.to_u64()
+                        if il == ir {
+                            cover[il] += (r - l) * 0.25f32
+                        } else {
+                            cover[il] += ((il + 1).to_f32() - l) * 0.25f32
+                            for x in il + 1..ir { cover[x] += 0.25f32 }
+                            if ir < w { cover[ir] += (r - ir.to_f32()) * 0.25f32 }
+                        }
+                    }
+                }
+            }
+            let base = (y - top) * w
+            for x in x0..x1 {
+                let c = cover[x]
+                if c <= 0.0f32 { continue }
+                if c > 1.0f32 { c = 1.0f32 }
+                let al = (c * 255.0f32 + 0.5f32).to_u32()
+                let sa = div255((col >> 24) * al)
+                let sr = div255(((col >> 16) & 255) * al)
+                let sg = div255(((col >> 8) & 255) * al)
+                let sb = div255((col & 255) * al)
+                let inv = 255 - sa
+                let d = px[base + x]
+                let na = sa + div255((d >> 24) * inv)
+                let nr = sr + div255(((d >> 16) & 255) * inv)
+                let ng = sg + div255(((d >> 8) & 255) * inv)
+                let nb = sb + div255((d & 255) * inv)
+                px[base + x] = (na << 24) | (nr << 16) | (ng << 8) | nb
+            }
+        }
+    }
+}
+
+@export("bk_fill")
+pub fn bk_fill(mut px: [u32], w: u32, h: u32, xy: [f32], start: [u32], colour: [u32], threads: u32) {
+    let w = w.to_u64()
+    let h = h.to_u64()
+    if w == 0 || h == 0 || px.len() < w * h || start.len() <= colour.len() { return }
+    if threads <= 1 {
+        fill_band(mut px[0..w * h], w, 0, xy, start, colour)
+    } else {
+        let rows = band_rows(h, threads)
+        provide { std.tasks.PoolTasks } {
+            std.tasks.par_for_chunks_mut(mut px[0..w * h], rows * w, |i: u64, mut chunk: [u32]| -> () {
+                fill_band(mut chunk, w, i * rows, xy, start, colour)
+            })
+        }
+    }
+}
+
+// For the border tests: index out of range traps.
+@export("bk_trap")
+pub fn bk_trap(xs: [u32], i: u64) -> u32 { xs[i] }
+
+// Overflow check.
+@export("bk_add")
+pub fn bk_add(a: u32, b: u32) -> u32 { a + b }
