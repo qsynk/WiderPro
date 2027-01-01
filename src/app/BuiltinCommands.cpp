@@ -2,6 +2,7 @@
 // Feature modules register their own commands next to their code.
 
 #include "app/CommandRegistry.h"
+#include "app/DropTarget.h"
 #include "app/LayerOps.h"
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
@@ -150,7 +151,7 @@ WP_REGISTER_COMMAND({ "edit.copy", QT_TRANSLATE_NOOP("wp::Commands", "&Copy"), "
     } })
 WP_REGISTER_COMMAND({ "edit.paste", QT_TRANSLATE_NOOP("wp::Commands", "&Paste"), "Edit", 220,
     QKeySequence::Paste, [](const AppContext &c) {
-        if (canvasHasFocus(c))
+        if (canvasHasFocus(c) && !wp::DropTarget::paste(c))
             editAction(c, wp::EditAction::Paste);
     } })
 WP_REGISTER_COMMAND({ "edit.delete", QT_TRANSLATE_NOOP("wp::Commands", "&Delete"), "Edit", 230,

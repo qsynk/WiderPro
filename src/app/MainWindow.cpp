@@ -4,6 +4,7 @@
 
 #include "app/ActionManager.h"
 #include "app/CommandRegistry.h"
+#include "app/DropTarget.h"
 #include "app/PlaybackController.h"
 #include "app/Preferences.h"
 #include "app/shell/CanvasOnlyMode.h"
@@ -101,7 +102,6 @@ MainWindow::MainWindow(QWidget *parent)
     , m_doc(new Document(this))
 {
     setObjectName(QStringLiteral("mainWindow"));
-    setAcceptDrops(true);
 
     Preferences *prefs = Preferences::instance();
     m_doc->undoStack()->setUndoLimit(prefs->undoLimit());
@@ -136,6 +136,10 @@ MainWindow::MainWindow(QWidget *parent)
     setupPanels();
     setupTopBar();
     setupMenus();
+    new DropTarget(context(), [this](const QString &path) {
+        if (maybeSave())
+            openFile(path);
+    });
     setupMessages();
 
     connect(m_doc, &Document::modifiedChanged, this, &MainWindow::updateTitle);
@@ -1133,33 +1137,6 @@ void MainWindow::closeEvent(QCloseEvent *event)
     m_pages->saveCurrent();
     prefs->settings().sync();
     event->accept();
-}
-
-void MainWindow::dragEnterEvent(QDragEnterEvent *event)
-{
-    if (event->mimeData()->hasUrls())
-        event->acceptProposedAction();
-}
-
-void MainWindow::dropEvent(QDropEvent *event)
-{
-    for (const QUrl &url : event->mimeData()->urls()) {
-        const QString path = url.toLocalFile();
-        if (path.endsWith(QStringLiteral(".") + io::kProjectExtension, Qt::CaseInsensitive)
-            || path.endsWith(QStringLiteral(".wpkg"), Qt::CaseInsensitive)
-            || path.endsWith(QStringLiteral(".clip"), Qt::CaseInsensitive)) {
-            if (maybeSave())
-                openFile(path);
-            return;
-        }
-    }
-    // Other files (images...) are handled by the import command if present.
-    if (QAction *import = ActionManager::instance()->action(QStringLiteral("file.importDropped"))) {
-        import->setData(event->mimeData()->urls().isEmpty()
-                ? QString()
-                : event->mimeData()->urls().first().toLocalFile());
-        import->trigger();
-    }
 }
 
 } // namespace wp

@@ -3,8 +3,11 @@
 #include "core/Types.h"
 
 #include <QImage>
+#include <QPointF>
 #include <QString>
 #include <QStringList>
+
+#include <optional>
 
 namespace wp {
 class Document;
@@ -16,6 +19,10 @@ namespace wp::io {
 struct ImageImportOptions {
     bool fitToCamera = true;
     ArtLayer artLayer = ArtLayer::Colour;
+    // For placeImage: where its middle goes on the stage (else the middle of
+    // the page), and whether it becomes exactly as wide as the page.
+    std::optional<QPointF> at;
+    bool fillWidth = false;
 };
 
 // Image formats QImageReader knows, plus SVG: "*.png *.jpg ...".
@@ -34,6 +41,10 @@ QImage loadImageFile(const QString &path, const QSize &svgBounds, QString *error
 // One undo step. Returns the new layer or nullptr.
 Layer *importImageAsLayer(
     Document *doc, const QString &path, const ImageImportOptions &options, QString *error = nullptr);
+
+// The same with a picture that is there already. It keeps its size in pixels
+// unless it is larger than the page.
+Layer *placeImage(Document *doc, const QImage &image, const QString &name, const ImageImportOptions &options);
 
 // One drawing per file, exposed one per frame from frame 0. With
 // `extendScene` the scene grows to fit; otherwise extra files are skipped.

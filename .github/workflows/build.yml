@@ -136,6 +136,16 @@ jobs:
           WP_REQUIRE_CAMERA: "1"
         run: ctest --test-dir build -C Release --output-on-failure
 
+      - name: Show what failed (Windows tests have no console)
+        if: failure() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          for f in build/test-logs/*.txt; do
+            if grep -qE "^(FAIL!|QFATAL)" "$f" || ! grep -q "^Totals" "$f"; then
+              echo "== $f"; grep -E -A4 "^(FAIL!|QFATAL)" "$f" || tail -n 15 "$f"
+            fi
+          done
+
       - name: Verify the HTTP transport with the Python MCP client
         if: matrix.id == 'linux-x64'
         timeout-minutes: 5

@@ -196,6 +196,40 @@ Layer *importImageAsLayer(
     return l;
 }
 
+Layer *placeImage(Document *doc, const QImage &image, const QString &name, const ImageImportOptions &options)
+{
+    if (!doc || image.isNull())
+        return nullptr;
+    const Scene &scene = doc->scene();
+    const QRectF page = scene.cameraMatrixAt(doc->currentFrame()).mapRect(scene.cameraRect());
+    double scale = 1;
+    if (options.fillWidth)
+        scale = page.width() / image.width();
+    else if (options.fitToCamera)
+        scale = std::min({ 1.0, page.width() / image.width(), page.height() / image.height() });
+
+    auto layer = makeLayer(doc, name, options);
+    layer->exposure.resize(scene.frameCount);
+    Uid parent = 0;
+    int index = 0;
+    insertionPoint(doc, &parent, &index);
+    doc->beginMacro(tr("Import Image"));
+    Layer *l = doc->insertLayer(std::move(layer), parent, index, tr("Import Image"));
+    if (l) {
+        const QString cel = QStringLiteral("1");
+        Drawing d = makeBitmapDrawing(cel, image.convertToFormat(QImage::Format_ARGB32_Premultiplied),
+            options.artLayer, scale);
+        // The layer may lie in a group that is moved.
+        const QPointF middle = l->worldTransform(doc->currentFrame()).inverted().map(options.at.value_or(page.center()));
+        d.layer(options.artLayer).bitmap.origin += middle;
+        doc->setDrawing(l->uid, d, tr("Import Image"));
+        doc->setExposure(l->uid, QVector<QString>(scene.frameCount, cel), tr("Import Image"));
+        doc->setCurrentArtLayer(options.artLayer);
+    }
+    doc->endMacro();
+    return l;
+}
+
 Layer *importImageSequence(Document *doc, const QStringList &files, const ImageImportOptions &options,
     bool extendScene, QString *error)
 {

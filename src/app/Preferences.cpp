@@ -2,6 +2,8 @@
 
 #include "app/pen/PressureCalibration.h"
 
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QDir>
 #include <QJsonDocument>
 #include <QFileInfo>
@@ -10,7 +12,28 @@
 
 #include <cmath>
 
+#include <memory>
+
 namespace wp {
+
+namespace {
+
+    // For tests: settings in a folder that is deleted at the end, before
+    // anything can read others.
+    struct TestSettings {
+        TestSettings()
+        {
+            if (qEnvironmentVariableIntValue("WIDERPRO_TEST_SETTINGS") != 1)
+                return;
+            m_dir = std::make_unique<QTemporaryDir>();
+            QSettings::setDefaultFormat(QSettings::IniFormat);
+            for (const auto format : { QSettings::IniFormat, QSettings::NativeFormat })
+                QSettings::setPath(format, QSettings::UserScope, m_dir->path());
+        }
+        std::unique_ptr<QTemporaryDir> m_dir;
+    } testSettings;
+
+} // namespace
 
 namespace {
 const QString kPressureKey = QStringLiteral("pen/pressureCurve");

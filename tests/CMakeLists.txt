@@ -9,6 +9,7 @@ if(WIDERPRO_PCH)
         <QtWidgets/QtWidgets> <QtTest/QtTest> <algorithm> <cmath> <functional> <memory> <optional> <vector>)
 endif()
 
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/test-logs")
 # One executable per tests/tst_*.cpp file.
 file(GLOB test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tst_*.cpp")
 foreach(src IN LISTS test_sources)
@@ -18,9 +19,17 @@ foreach(src IN LISTS test_sources)
     if(WIDERPRO_PCH)
         target_precompile_headers(${name} REUSE_FROM widerpro_test_pch)
     endif()
-    add_test(NAME ${name} COMMAND ${name})
-    # Run without a display, so tests work on CI machines too.
-    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(WIN32)
+        # Without a console the results are not seen anywhere: keep them in a
+        # file, which the CI prints when a test fails.
+        add_test(NAME ${name} COMMAND ${name} -o "${CMAKE_BINARY_DIR}/test-logs/${name}.txt,txt")
+    else()
+        add_test(NAME ${name} COMMAND ${name})
+    endif()
+    # Run without a display, so tests work on CI machines too, and with
+    # settings of their own that no other test changes.
+    set_tests_properties(${name} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WIDERPRO_TEST_SETTINGS=1")
     if(WIN32)
         # Let the test find Qt's DLLs without deploying them.
         set_tests_properties(${name} PROPERTIES
