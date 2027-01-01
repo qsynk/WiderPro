@@ -38,6 +38,13 @@ int32_t wp_fx_moves(int32_t kind, const double *values, int32_t count);
 // size (0xAARRGGBB, `stride` pixels from row to row), small.
 typedef struct WpPatch WpPatch;
 
+/* Mean of the pixels around each one, in place: rx pixels to both sides, ry up
+ * and down (0 to 1000), several times over. Edges repeat. Rows are `stride`
+ * pixels apart. Uses all cores and the fastest instructions of the processor.
+ * 0: the numbers do not fit. */
+int32_t wp_box_blur(uint32_t *pixels, int32_t stride, int32_t w, int32_t h, int32_t rx, int32_t ry,
+    int32_t passes);
+
 // Null for wrong arguments.
 WpPatch *wp_patch_new(const uint32_t *before, int32_t before_stride, const uint32_t *after,
     int32_t after_stride, int32_t width, int32_t height);

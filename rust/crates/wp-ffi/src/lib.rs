@@ -33,6 +33,34 @@ impl WpFxView {
     }
 }
 
+/// See the header. The caller holds `h` rows of `stride` pixels.
+///
+/// # Safety
+/// `pixels` has to point to `stride * (h - 1) + w` pixels that nobody else uses.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_box_blur(
+    pixels: *mut u32,
+    stride: i32,
+    w: i32,
+    h: i32,
+    rx: i32,
+    ry: i32,
+    passes: i32,
+) -> i32 {
+    let size = |v: i32| usize::try_from(v).ok();
+    let run = || -> Option<bool> {
+        let (stride, w, h) = (size(stride)?, size(w)?, size(h)?);
+        if pixels.is_null() || w == 0 || h == 0 || stride < w {
+            return None;
+        }
+        let len = stride.checked_mul(h - 1)?.checked_add(w)?;
+        // SAFETY: promised by the caller.
+        let all = unsafe { std::slice::from_raw_parts_mut(pixels, len) };
+        Some(wp_fx::boxblur::box_blur(all, stride, w, h, size(rx)?, size(ry)?, size(passes)?))
+    };
+    i32::from(catch_unwind(AssertUnwindSafe(run)).ok().flatten() == Some(true))
+}
+
 fn param(p: &ParamSpec) -> Value {
     let mut o = json!({ "key": p.key, "label": p.label });
     let more = match p.kind {

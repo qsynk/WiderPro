@@ -6,6 +6,7 @@
 //! an effect means adding it in one file here.
 
 pub mod blurs;
+pub mod boxblur;
 pub mod catalog;
 pub mod colour;
 pub mod detail;

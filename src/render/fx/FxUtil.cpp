@@ -1,4 +1,6 @@
 #include "render/fx/FxUtil.h"
+
+#include "widerpro_rs.h"
 #include "render/gpu/ComputeBlur.h"
 
 #include <QList>
@@ -80,88 +82,6 @@ void parallelBands(int width, int bandWidth, const std::function<void(int, int)>
     runRanges(ranges, fn);
 }
 
-namespace {
-
-    void boxPassH(QImage &img, int radius)
-    {
-        const int w = img.width(), h = img.height();
-        const int window = 2 * radius + 1;
-        const uint64_t inv = (uint64_t(1) << 24) / uint64_t(window) + 1u;
-        uchar *const bits = img.bits(); // Detaches here, not in the workers
-        const qsizetype bpl = img.bytesPerLine();
-        parallelRows(h, [&](int y0, int y1) {
-            std::vector<uint32_t> tmp(static_cast<size_t>(w));
-            for (int y = y0; y < y1; ++y) {
-                uint32_t *line = reinterpret_cast<uint32_t *>(bits + qsizetype(y) * bpl);
-                std::copy(line, line + w, tmp.begin());
-                int sa = 0, sr = 0, sg = 0, sb = 0;
-                // The edge pixel repeats beyond the image (also in the GPU kernel).
-                for (int i = -radius; i <= radius; ++i) {
-                    const uint32_t c = tmp[size_t(std::clamp(i, 0, w - 1))];
-                    sa += qAlpha(c);
-                    sr += qRed(c);
-                    sg += qGreen(c);
-                    sb += qBlue(c);
-                }
-                for (int x = 0; x < w; ++x) {
-                    line[x] = qRgba(int((uint64_t(sr) * inv) >> 24),
-                        int((uint64_t(sg) * inv) >> 24), int((uint64_t(sb) * inv) >> 24),
-                        int((uint64_t(sa) * inv) >> 24));
-                    const uint32_t out = tmp[size_t(std::max(x - radius, 0))];
-                    const uint32_t in = tmp[size_t(std::min(x + radius + 1, w - 1))];
-                    sa += qAlpha(in) - qAlpha(out);
-                    sr += qRed(in) - qRed(out);
-                    sg += qGreen(in) - qGreen(out);
-                    sb += qBlue(in) - qBlue(out);
-                }
-            }
-        });
-    }
-
-    // Vertical pass processed in column bands so rows are read sequentially.
-    void boxPassV(QImage &img, int radius)
-    {
-        const int w = img.width(), h = img.height();
-        const int window = 2 * radius + 1;
-        const uint64_t inv = (uint64_t(1) << 24) / uint64_t(window) + 1u;
-        const qsizetype stride = img.bytesPerLine() / 4;
-        uint32_t *base = reinterpret_cast<uint32_t *>(img.bits());
-        parallelBands(w, 64, [&](int x0, int x1) {
-            const int n = x1 - x0;
-            std::vector<int> sum(static_cast<size_t>(n) * 4, 0);
-            std::vector<uint32_t> src(static_cast<size_t>(h) * static_cast<size_t>(n));
-            for (int y = 0; y < h; ++y)
-                std::copy(base + y * stride + x0, base + y * stride + x1,
-                    src.begin() + std::ptrdiff_t(size_t(y) * size_t(n)));
-            auto add = [&](int y, int sign) {
-                const uint32_t *row = src.data() + size_t(y) * size_t(n);
-                for (int i = 0; i < n; ++i) {
-                    const uint32_t c = row[i];
-                    int *s = &sum[size_t(i) * 4];
-                    s[0] += sign * qAlpha(c);
-                    s[1] += sign * qRed(c);
-                    s[2] += sign * qGreen(c);
-                    s[3] += sign * qBlue(c);
-                }
-            };
-            for (int y = -radius; y <= radius; ++y)
-                add(std::clamp(y, 0, h - 1), 1);
-            for (int y = 0; y < h; ++y) {
-                uint32_t *dst = base + y * stride + x0;
-                for (int i = 0; i < n; ++i) {
-                    const int *s = &sum[size_t(i) * 4];
-                    dst[i] = qRgba(int((uint64_t(s[1]) * inv) >> 24),
-                        int((uint64_t(s[2]) * inv) >> 24), int((uint64_t(s[3]) * inv) >> 24),
-                        int((uint64_t(s[0]) * inv) >> 24));
-                }
-                add(std::max(y - radius, 0), -1);
-                add(std::min(y + radius + 1, h - 1), 1);
-            }
-        });
-    }
-
-} // namespace
-
 void boxBlur(QImage &image, int radiusX, int radiusY, int passes)
 {
     if (image.isNull())
@@ -169,13 +89,9 @@ void boxBlur(QImage &image, int radiusX, int radiusY, int passes)
     ensurePremultiplied(image);
     if (gpu::computeBlur(image, radiusX, radiusY, passes))
         return;
-    image.detach();
-    for (int i = 0; i < passes; ++i) {
-        if (radiusX > 0)
-            boxPassH(image, radiusX);
-        if (radiusY > 0)
-            boxPassV(image, radiusY);
-    }
+    auto *pixels = reinterpret_cast<uint32_t *>(image.bits()); // Detaches
+    wp_box_blur(pixels, int(image.bytesPerLine() / 4), image.width(), image.height(),
+        std::clamp(radiusX, 0, 1000), std::clamp(radiusY, 0, 1000), passes);
 }
 
 void blur(QImage &image, double radiusPx)

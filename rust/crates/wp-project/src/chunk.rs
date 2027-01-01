@@ -5,9 +5,16 @@ use std::io::{self, Read};
 pub enum Part {
     Bytes(Vec<u8>),
     /// Rows of `stride` numbers each.
-    Numbers { values: Vec<f64>, stride: usize },
+    Numbers {
+        values: Vec<f64>,
+        stride: usize,
+    },
     /// 32-bit pixels, rows without gaps.
-    Pixels { width: u32, height: u32, data: Vec<u8> },
+    Pixels {
+        width: u32,
+        height: u32,
+        data: Vec<u8>,
+    },
 }
 
 /// A chunk as it lies in the file.

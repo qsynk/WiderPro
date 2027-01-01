@@ -200,8 +200,13 @@ pub unsafe extern "C" fn wp_writer_copy(
         // SAFETY: promised by the caller.
         let (writer, source, e) = unsafe { (writer.as_mut(), path_of(source)?, entry.as_ref()) };
         let (writer, e) = (writer.ok_or_else(wrong)?, e.ok_or_else(wrong)?);
-        let entry =
-            Entry { kind: e.kind as u8, offset: e.offset, stored: e.stored, raw: e.raw, crc: e.crc };
+        let entry = Entry {
+            kind: e.kind as u8,
+            offset: e.offset,
+            stored: e.stored,
+            raw: e.raw,
+            crc: e.crc,
+        };
         Ok(writer.copy(&source, entry)?.map_or(-1, i64::from))
     })
 }
