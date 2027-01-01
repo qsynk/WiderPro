@@ -321,6 +321,7 @@ dependencies = [
  "wp-brush",
  "wp-fx",
  "wp-project",
+ "wp-trace",
  "wp-undo",
 ]
 
@@ -338,6 +339,13 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "zstd",
+]
+
+[[package]]
+name = "wp-trace"
+version = "0.1.0"
+dependencies = [
+ "rayon",
 ]
 
 [[package]]

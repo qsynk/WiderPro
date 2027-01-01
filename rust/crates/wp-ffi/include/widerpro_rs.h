@@ -1,6 +1,7 @@
 // What the Qt application calls in the Rust library (rust/crates/wp-ffi).
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -145,6 +146,23 @@ void wp_brush_compose(uint32_t *out, const float *mask, float *cov, const uint32
 void wp_brush_grain(float *mask, const float *grain, int32_t count, float strength, int32_t mode);
 // Adds the colour under the mask, weighted by it: red, green, blue, alpha, weight.
 void wp_brush_colour_sums(const float *mask, const uint32_t *pixels, int32_t count, double sums[5]);
+
+// Trace tightly packed RGBA premultiplied pixels. All lengths are in source pixels.
+typedef struct WpTraceOptions {
+    uint32_t what, specks, gap, separate; // what: 1 lines, 2 areas, 3 both
+    float tolerance, smooth; // 0.05..10 px, 0..1
+} WpTraceOptions;
+typedef struct WpTracePoint {
+    float x, y, width;
+} WpTracePoint;
+// Kind 0/1: open/closed stroke. 2: first ring of a fill, 3: another ring
+// (odd-even). A ring starts with a move then groups of three cubic points.
+// The callback borrows the points until return. Return zero to stop.
+typedef int32_t (*WpTraceSink)(void *context, uint32_t kind, uint32_t argb,
+    const WpTracePoint *points, size_t count);
+// 1 success, 0 stopped by sink, -1 invalid input, complexity limit or failure.
+int32_t wp_trace_rgba(const uint8_t *pixels, size_t bytes, int32_t width, int32_t height,
+    const WpTraceOptions *options, void *context, WpTraceSink sink);
 
 #ifdef __cplusplus
 }

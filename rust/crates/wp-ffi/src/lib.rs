@@ -5,6 +5,7 @@
 
 mod brush;
 mod project;
+mod trace;
 mod track;
 
 use serde_json::{Value, json};
