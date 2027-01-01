@@ -6,6 +6,10 @@
 //! runs; older processors take the plain one and get the same pixels (there is
 //! no fused multiply-add in either).
 
+// `max` then `min` also turns a NaN (a hard edge has a ramp of zero length) into
+// the lower limit; `clamp` would hand it on.
+#![allow(clippy::manual_clamp)]
+
 use rayon::prelude::*;
 
 /// Stamps with more pixels than this are made by several threads.
@@ -217,10 +221,7 @@ unsafe fn tip_avx2(mask: &mut [f32], width: usize, s: &Tip, img: &Gray<'_>) {
             _mm256_and_si256(_mm256_cmpgt_epi32(x, minus), _mm256_cmpgt_epi32(cols, x)),
             _mm256_and_si256(_mm256_cmpgt_epi32(y, minus), _mm256_cmpgt_epi32(rows_n, y)),
         );
-        let offset = _mm256_and_si256(
-            _mm256_add_epi32(_mm256_mullo_epi32(y, stride), x),
-            inside,
-        );
+        let offset = _mm256_and_si256(_mm256_add_epi32(_mm256_mullo_epi32(y, stride), x), inside);
         // The last bytes of the picture are read from further back and shifted down.
         let from = _mm256_min_epi32(offset, end);
         let shift = _mm256_slli_epi32(_mm256_sub_epi32(offset, from), 3);
@@ -254,18 +255,12 @@ unsafe fn tip_avx2(mask: &mut [f32], width: usize, s: &Tip, img: &Gray<'_>) {
             let (x0f, y0f) = (_mm256_floor_ps(px), _mm256_floor_ps(py));
             let (ax, ay) = (_mm256_sub_ps(px, x0f), _mm256_sub_ps(py, y0f));
             let (x0, y0) = (_mm256_cvttps_epi32(x0f), _mm256_cvttps_epi32(y0f));
-            let (x1, y1) = (
-                _mm256_add_epi32(x0, seti(1)),
-                _mm256_add_epi32(y0, seti(1)),
-            );
+            let (x1, y1) = (_mm256_add_epi32(x0, seti(1)), _mm256_add_epi32(y0, seti(1)));
             let ix = _mm256_sub_ps(one, ax);
             let a = _mm256_add_ps(_mm256_mul_ps(at(x0, y0), ix), _mm256_mul_ps(at(x1, y0), ax));
             let b = _mm256_add_ps(_mm256_mul_ps(at(x0, y1), ix), _mm256_mul_ps(at(x1, y1), ax));
             let mut v = _mm256_mul_ps(
-                _mm256_add_ps(
-                    _mm256_mul_ps(a, _mm256_sub_ps(one, ay)),
-                    _mm256_mul_ps(b, ay),
-                ),
+                _mm256_add_ps(_mm256_mul_ps(a, _mm256_sub_ps(one, ay)), _mm256_mul_ps(b, ay)),
                 unit,
             );
             if s.antialias == 0 {
@@ -349,9 +344,8 @@ fn sum_body(mask: &[f32], pixels: &[u32], sums: &mut [f64; 5]) {
     let n = mask.len().min(pixels.len());
     let mut lanes = [[0f64; LANES]; 5];
     let whole_lanes = n - n % LANES;
-    for (m, p) in mask[..whole_lanes]
-        .chunks_exact(LANES)
-        .zip(pixels[..whole_lanes].chunks_exact(LANES))
+    for (m, p) in
+        mask[..whole_lanes].chunks_exact(LANES).zip(pixels[..whole_lanes].chunks_exact(LANES))
     {
         for i in 0..LANES {
             let w = m[i].max(0.0);
@@ -404,12 +398,7 @@ pub struct Ink {
 
 #[inline(always)]
 fn channels(p: u32) -> (f32, f32, f32, f32) {
-    (
-        ((p >> 16) & 255) as f32,
-        ((p >> 8) & 255) as f32,
-        (p & 255) as f32,
-        (p >> 24) as f32,
-    )
+    (((p >> 16) & 255) as f32, ((p >> 8) & 255) as f32, (p & 255) as f32, (p >> 24) as f32)
 }
 
 #[inline(always)]
@@ -449,21 +438,11 @@ fn compose_row<const MODE: i32>(
             }
             BEHIND => {
                 let k = 1.0 - oa * (1.0 / 255.0);
-                pack(
-                    or + ink.r * c * k,
-                    og + ink.g * c * k,
-                    ob + ink.b * c * k,
-                    oa + ink.a * c * k,
-                )
+                pack(or + ink.r * c * k, og + ink.g * c * k, ob + ink.b * c * k, oa + ink.a * c * k)
             }
             _ => {
                 let k = 1.0 - c * ink.alpha;
-                pack(
-                    ink.r * c + or * k,
-                    ink.g * c + og * k,
-                    ink.b * c + ob * k,
-                    ink.a * c + oa * k,
-                )
+                pack(ink.r * c + or * k, ink.g * c + og * k, ink.b * c + ob * k, ink.a * c + oa * k)
             }
         };
         out[i] = if paints { new } else { out[i] };
@@ -482,11 +461,8 @@ fn compose_colours<const MODE: i32>(
 ) {
     let n = out.len();
     let (mask, cov, orig, rgb) = (&mask[..n], &mut cov[..n], &orig[..n], &mut rgb[..n]);
-    let (ir, ig, ib) = (
-        ((ink.rgb >> 16) & 255) as i32,
-        ((ink.rgb >> 8) & 255) as i32,
-        (ink.rgb & 255) as i32,
-    );
+    let (ir, ig, ib) =
+        (((ink.rgb >> 16) & 255) as i32, ((ink.rgb >> 8) & 255) as i32, (ink.rgb & 255) as i32);
     for i in 0..n {
         let a = mask[i] * ink.flow;
         let old = cov[i];
@@ -498,20 +474,14 @@ fn compose_colours<const MODE: i32>(
         let w = (c - old) / c;
         let mix = |have: i32, new: i32| {
             // SAFETY: a value between two bytes, or not used at all.
-            let v: i32 = unsafe { (have as f32 + (new - have) as f32 * w + 0.5).to_int_unchecked() };
+            let v: i32 =
+                unsafe { (have as f32 + (new - have) as f32 * w + 0.5).to_int_unchecked() };
             v & 255
         };
-        let (hr, hg, hb) = (
-            ((s >> 16) & 255) as i32,
-            ((s >> 8) & 255) as i32,
-            (s & 255) as i32,
-        );
+        let (hr, hg, hb) = (((s >> 16) & 255) as i32, ((s >> 8) & 255) as i32, (s & 255) as i32);
         // `w` is not a number where nothing is painted; that pixel keeps its own.
-        let (r, g, b) = if first || !paints {
-            (ir, ig, ib)
-        } else {
-            (mix(hr, ir), mix(hg, ig), mix(hb, ib))
-        };
+        let (r, g, b) =
+            if first || !paints { (ir, ig, ib) } else { (mix(hr, ir), mix(hg, ig), mix(hb, ib)) };
         let colour = 0xff00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
         rgb[i] = if paints { colour } else { s };
         let (r, g, b) = (r as f32 * ink.alpha, g as f32 * ink.alpha, b as f32 * ink.alpha);
@@ -523,21 +493,11 @@ fn compose_colours<const MODE: i32>(
             }
             BEHIND => {
                 let k = 1.0 - oa * (1.0 / 255.0);
-                pack(
-                    or + r * c * k,
-                    og + g * c * k,
-                    ob + b * c * k,
-                    oa + ink.a * c * k,
-                )
+                pack(or + r * c * k, og + g * c * k, ob + b * c * k, oa + ink.a * c * k)
             }
             _ => {
                 let k = 1.0 - c * ink.alpha;
-                pack(
-                    r * c + or * k,
-                    g * c + og * k,
-                    b * c + ob * k,
-                    ink.a * c + oa * k,
-                )
+                pack(r * c + or * k, g * c + og * k, b * c + ob * k, ink.a * c + oa * k)
             }
         };
         out[i] = if paints { new } else { out[i] };
@@ -583,12 +543,7 @@ mod tests {
     #[test]
     fn wide_and_plain_tips_agree() {
         let pixels: Vec<u8> = (0..37 * 23).map(|i| (i * 31 % 251) as u8).collect();
-        let img = Gray {
-            pixels: &pixels,
-            width: 37,
-            height: 23,
-            stride: 37,
-        };
+        let img = Gray { pixels: &pixels, width: 37, height: 23, stride: 37 };
         for (flip, aa) in [(0, 1), (1, 1), (0, 0)] {
             let s = Tip {
                 left: -31,

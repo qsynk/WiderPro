@@ -17,10 +17,7 @@ pub unsafe extern "C" fn wp_brush_round_mask(
     }
     // SAFETY: promised by the caller.
     let (mask, stamp) = unsafe {
-        (
-            std::slice::from_raw_parts_mut(mask, width as usize * height as usize),
-            &*stamp,
-        )
+        (std::slice::from_raw_parts_mut(mask, width as usize * height as usize), &*stamp)
     };
     wp_brush::round_mask(mask, width as usize, stamp);
 }
@@ -52,12 +49,7 @@ pub unsafe extern "C" fn wp_brush_tip_mask(
             std::slice::from_raw_parts(pixels, stride as usize * rows as usize),
         )
     };
-    let img = Gray {
-        pixels,
-        width: columns,
-        height: rows,
-        stride: stride as usize,
-    };
+    let img = Gray { pixels, width: columns, height: rows, stride: stride as usize };
     wp_brush::tip_mask(mask, width as usize, stamp, &img);
 }
 
