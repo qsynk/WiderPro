@@ -49,6 +49,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QStatusBar>
 #include <QScreen>
 #include <QStandardPaths>
 #include <QThread>
@@ -434,6 +435,14 @@ void MainWindow::setupTopBar()
 {
     m_topBar = new TopBar(this);
     setMenuWidget(m_topBar);
+    // There is no status bar. Commands that report to one are heard anyway.
+    auto *unseen = new QStatusBar(this);
+    unseen->hide();
+    setStatusBar(unseen);
+    connect(unseen, &QStatusBar::messageChanged, this, [this](const QString &message) {
+        if (m_frame && !message.isEmpty())
+            m_frame->showMessage(message, 4000);
+    });
     connect(m_topBar, &TopBar::pageRequested, this, &MainWindow::switchPage);
     connect(m_topBar, &TopBar::pageSaveRequested, this, &MainWindow::savePageLayout);
     connect(m_topBar, &TopBar::pageResetRequested, this, &MainWindow::resetPage);

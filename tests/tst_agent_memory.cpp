@@ -37,16 +37,15 @@ private slots:
         Document doc;
         doc.resetScene(Scene::createDefault());
         doc.setSceneSettings(3840, 2160, 24, 48, Qt::white);
-        if (bitmap)
-            doc.modifyLayer(doc.currentLayerUid(), "bmp", [](Layer &l) { l.artMode.fill(ArtMode::Bitmap); });
+        doc.modifyLayer(doc.currentLayerUid(), "mode",
+            [bitmap](Layer &l) { l.artMode.fill(bitmap ? ArtMode::Bitmap : ArtMode::Vector); });
         AppContext ctx;
         ctx.doc = &doc;
         agent::McpSession mcp(ctx);
         auto send = [&](const QString &script) {
             const QJsonObject r = mcp.call("wp_do", { { "script", script } });
             const QString t = r["content"].toArray()[0].toObject()["text"].toString();
-            if (r["isError"].toBool())
-                qWarning() << t;
+            QVERIFY2(!r["isError"].toBool(), qPrintable(t));
         };
         const double start = memoryMb();
         QElapsedTimer t;
@@ -59,6 +58,18 @@ private slots:
             if (i % 20 == 19)
                 qInfo() << i + 1 << "batches" << int(memoryMb() - start) << "MB more," << t.elapsed() << "ms," << doc.undoStack()->count() << "undo steps";
         }
+        // It was 2000 MB when each step kept the whole layer twice.
+        if (start > 0)
+            QVERIFY2(memoryMb() - start < 600, qPrintable(QString::number(memoryMb() - start)));
+        // Everything can still be taken back.
+        const auto painted = [&doc]() {
+            const Drawing *d = doc.currentDrawing();
+            return d && !d->layer(ArtLayer::Line).isEmpty();
+        };
+        QVERIFY(painted());
+        while (doc.undoStack()->canUndo())
+            doc.undoStack()->undo();
+        QVERIFY(!painted());
         doc.undoStack()->clear();
         qInfo() << "without undo" << int(memoryMb() - start) << "MB more";
     }

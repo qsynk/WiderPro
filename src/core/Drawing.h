@@ -2,6 +2,7 @@
 
 #include "core/Types.h"
 
+#include <QBrush>
 #include <QImage>
 #include <QJsonObject>
 #include <QPainterPath>
@@ -67,10 +68,25 @@ struct VectorStroke {
     bool isValid() const { return !points.isEmpty(); }
 };
 
+// A colour ramp across one fill. The places are in the box around the path
+// (0..1 each way), so the ramp follows when the fill is moved or scaled.
+struct FillGradient {
+    bool radial = false; // `from` is the centre and `to` lies on the rim
+    QPointF from { 0, 0 }, to { 1, 0 };
+    QGradientStops stops; // Empty: no gradient, the fill has one colour
+
+    bool isNull() const { return stops.isEmpty(); }
+    QBrush brush(const QRectF &box) const;
+    // The same ramp given in the coordinates of the path.
+    static FillGradient across(
+        const QRectF &box, bool radial, const QPointF &from, const QPointF &to, QGradientStops stops);
+};
+
 struct FillRegion {
     Uid uid = 0;
     QPainterPath path; // Filled area, drawing-local coordinates
     ColorId color = 0;
+    FillGradient gradient; // Instead of the colour
     // Optional editable typesetting source. The path remains the portable render fallback.
     QJsonObject textSource {};
 };

@@ -259,6 +259,14 @@ namespace {
                     { "color", idToString(f.color) }, { "path", pathToJson(f.path) } };
                 if (!f.textSource.isEmpty())
                     item["textSource"] = f.textSource;
+                if (!f.gradient.isNull()) {
+                    QJsonArray stops;
+                    for (const auto &[at, colour] : f.gradient.stops)
+                        stops << at << colorToString(colour);
+                    item["gradient"] = QJsonObject { { "radial", f.gradient.radial },
+                        { "from", pointToJson(f.gradient.from) }, { "to", pointToJson(f.gradient.to) },
+                        { "stops", stops } };
+                }
                 fills.append(item);
             }
             o["fills"] = fills;
@@ -288,6 +296,16 @@ namespace {
             f.color = idFromString(fo.value("color").toString());
             f.path = pathFromJson(fo.value("path").toObject());
             f.textSource = fo.value("textSource").toObject();
+            const QJsonObject go = fo.value("gradient").toObject();
+            const QJsonArray stops = go.value("stops").toArray();
+            for (int i = 0; i + 1 < stops.size(); i += 2) {
+                const QColor c = colorFromString(stops.at(i + 1).toString());
+                f.gradient.stops << QGradientStop(
+                    std::clamp(stops.at(i).toDouble(), 0.0, 1.0), c.isValid() ? c : QColor(Qt::black));
+            }
+            f.gradient.radial = go.value("radial").toBool();
+            f.gradient.from = pointFromJson(go.value("from"));
+            f.gradient.to = pointFromJson(go.value("to"));
             a.fills.push_back(f);
         }
         for (const QJsonValue &v : o.value("strokes").toArray())

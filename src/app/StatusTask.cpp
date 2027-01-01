@@ -1,5 +1,8 @@
 #include "app/StatusTask.h"
 
+#include "app/MainWindow.h"
+#include "app/shell/TopBar.h"
+
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMainWindow>
@@ -11,11 +14,19 @@
 
 namespace wp {
 
+void showIndicator(QMainWindow *window, QWidget *widget)
+{
+    if (auto *main = qobject_cast<MainWindow *>(window))
+        main->topBar()->addIndicator(widget);
+    else if (window)
+        window->statusBar()->addPermanentWidget(widget);
+}
+
 StatusTask::StatusTask(QMainWindow *window, const QString &label, std::function<void()> onCancel)
     : QObject(window)
     , m_window(window)
 {
-    if (!window || !window->statusBar())
+    if (!window)
         return;
     m_widget = new QWidget(window);
     auto *h = new QHBoxLayout(m_widget);
@@ -36,16 +47,12 @@ StatusTask::StatusTask(QMainWindow *window, const QString &label, std::function<
         if (onCancel)
             onCancel();
     });
-    window->statusBar()->addPermanentWidget(m_widget);
+    showIndicator(window, m_widget);
 }
 
 StatusTask::~StatusTask()
 {
-    if (m_widget) {
-        if (m_window && m_window->statusBar())
-            m_window->statusBar()->removeWidget(m_widget);
-        delete m_widget;
-    }
+    delete m_widget;
 }
 
 void StatusTask::setProgress(int done, int total)

@@ -27,6 +27,9 @@ public:
     void setDocument(const QString &name, bool modified, const QString &cut);
     QToolButton *documentButton() const { return m_document; }
     QToolButton *pageButton() const { return m_page; }
+    // Something that is going on, such as a running export: shown at the right
+    // until the widget is deleted.
+    void addIndicator(QWidget *widget);
 
     QSize minimumSizeHint() const override;
     QSize sizeHint() const override;

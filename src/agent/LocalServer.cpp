@@ -1,6 +1,8 @@
 #include "agent/Mcp.h"
 #include "agent/HttpServer.h"
 #include "app/Preferences.h"
+#include "app/StatusTask.h"
+#include "agent/Output.h"
 
 #include "app/CommandRegistry.h"
 #include "core/Document.h"
@@ -10,9 +12,11 @@
 #include <QMainWindow>
 #include <QApplication>
 #include <QClipboard>
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -46,13 +50,12 @@ public:
         setObjectName(listenerObjectName);
         setSocketOptions(QLocalServer::UserAccessOption);
         connect(this, &QLocalServer::newConnection, this, &Listener::acceptClient);
-        connect(ctx.doc, &Document::documentReset, this, &Listener::disable);
     }
 
     void showIndicator()
     {
         m_stop = new QPushButton(tr("MCP listening · Stop"), m_ctx.window);
-        m_ctx.window->statusBar()->addPermanentWidget(m_stop);
+        wp::showIndicator(m_ctx.window, m_stop);
         connect(m_stop, &QPushButton::clicked, this, &Listener::disable);
     }
 
@@ -88,6 +91,7 @@ private:
             m_stop->setText(tr("MCP connected · Stop"));
             connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
                 m_client = nullptr;
+                m_busy = false;
                 m_session.reset();
                 socket->deleteLater();
                 m_stop->setText(tr("MCP listening · Stop"));
@@ -111,20 +115,23 @@ private:
             m_client->abort();
             return;
         }
-        // A tool may enter a nested dialog loop. A disconnect during that
-        // loop must neither destroy the active session nor leak its reply.
+        // The answer may come later: long work is done in slices so that the
+        // window stays usable. A tool may also enter a nested dialog loop. A
+        // disconnect meanwhile must neither destroy the session in the middle
+        // of its work nor leak its reply.
         QPointer<Listener> guard(this);
         auto session = m_session;
         m_busy = true;
-        const auto reply = session->receive(line);
-        if (!guard)
-            return;
-        m_busy = false;
-        if (m_client && session == m_session && !reply.isEmpty())
-            m_client->write(reply);
-        // Yield between batches so paint, Stop and other UI events run.
-        if (m_client && m_client->bytesAvailable())
-            QMetaObject::invokeMethod(this, &Listener::readRequest, Qt::QueuedConnection);
+        session->receive(line, [this, guard, session = std::weak_ptr(session)](const QByteArray &reply) {
+            if (!guard)
+                return;
+            m_busy = false;
+            if (m_client && m_session && session.lock() == m_session && !reply.isEmpty())
+                m_client->write(reply);
+            // Yield between batches so paint, Stop and other UI events run.
+            if (m_client && m_client->bytesAvailable())
+                QMetaObject::invokeMethod(this, &Listener::readRequest, Qt::QueuedConnection);
+        });
     }
 
     bool m_busy = false;
@@ -202,9 +209,18 @@ QWidget *httpPage(const AppContext &ctx, QTabWidget *tabs)
     auto *help = new QLabel(QObject::tr(
         "Choose Streamable HTTP in your client on this computer. Use the URL above and "
         "the bearer token, or copy the JSON configuration. Both the token and JSON are "
-        "private. Each start creates a new token."), page);
+        "private."), page);
     help->setWordWrap(true);
     layout->addWidget(help);
+    auto *keep = new QCheckBox(QObject::tr("Use the same key at every start (it is stored in the settings)"), page);
+    keep->setObjectName("httpKeepKey");
+    keep->setChecked(Preferences::instance()->value("mcp/keepKey", false).toBool());
+    QObject::connect(keep, &QCheckBox::toggled, page, [](bool on) {
+        Preferences::instance()->setValue("mcp/keepKey", on);
+        if (!on)
+            Preferences::instance()->setValue("mcp/key", QVariant());
+    });
+    layout->addWidget(keep);
     auto *actions = new QHBoxLayout;
     auto *copyToken = new QPushButton(QObject::tr("Copy bearer token"), page);
     copyToken->setObjectName("httpCopyToken");
@@ -280,6 +296,47 @@ QWidget *httpPage(const AppContext &ctx, QTabWidget *tabs)
     return page;
 }
 
+QWidget *filesPage(QTabWidget *tabs)
+{
+    auto *page = new QWidget(tabs);
+    auto *layout = new QVBoxLayout(page);
+    auto *allow = new QCheckBox(QObject::tr("The client may save pictures and copies of the project"), page);
+    allow->setObjectName("mcpFiles");
+    allow->setChecked(Preferences::instance()->value("mcp/files", true).toBool());
+    layout->addWidget(allow);
+    auto *row = new QHBoxLayout;
+    auto *folder = new QLineEdit(filesFolder(), page);
+    folder->setObjectName("mcpFolder");
+    folder->setReadOnly(true);
+    auto *choose = new QPushButton(QObject::tr("Choose..."), page);
+    row->addWidget(folder);
+    row->addWidget(choose);
+    layout->addLayout(row);
+    auto *info = new QLabel(QObject::tr(
+        "Only this folder is used. The client can also read pictures that lie in it, to draw after them. "
+        "Files that exist are never replaced or deleted."), page);
+    info->setWordWrap(true);
+    layout->addWidget(info);
+    layout->addStretch();
+    const auto refresh = [=]() {
+        folder->setText(filesFolder());
+        folder->setEnabled(allow->isChecked());
+        choose->setEnabled(allow->isChecked());
+    };
+    QObject::connect(allow, &QCheckBox::toggled, page, [=](bool on) {
+        Preferences::instance()->setValue("mcp/files", on);
+        refresh();
+    });
+    QObject::connect(choose, &QPushButton::clicked, page, [=]() {
+        const QString path = QFileDialog::getExistingDirectory(page, QObject::tr("Folder for MCP Files"), filesFolder());
+        if (!path.isEmpty())
+            setFilesFolder(path);
+        refresh();
+    });
+    refresh();
+    return page;
+}
+
 void settings(const AppContext &ctx)
 {
     if (!ctx.window || !ctx.doc)
@@ -299,7 +356,7 @@ void settings(const AppContext &ctx)
     status->setObjectName("mcpStatus");
     auto *info = new QLabel(QObject::tr(
         "A local client can read images and edit this project. Only connect a trusted client. "
-        "Access ends when you stop it, change projects or quit WiderPro."), dialog);
+        "It keeps access when you open another project. Stop ends it, and so does closing WiderPro."), dialog);
     info->setWordWrap(true);
     layout->addWidget(info);
     auto *tabs = new QTabWidget(dialog);
@@ -308,6 +365,7 @@ void settings(const AppContext &ctx)
     auto *stdio = new QVBoxLayout(stdioPage);
     tabs->addTab(stdioPage, QObject::tr("Local helper (stdio)"));
     tabs->addTab(httpPage(ctx, tabs), QObject::tr("HTTP"));
+    tabs->addTab(filesPage(tabs), QObject::tr("Files"));
     if (http::status(ctx.doc).running && !listener(ctx))
         tabs->setCurrentIndex(1);
     stdio->addWidget(status);

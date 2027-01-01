@@ -1,5 +1,8 @@
 #include "agent/HttpServer.h"
 
+#include "app/Preferences.h"
+#include "app/StatusTask.h"
+
 #include "agent/Mcp.h"
 #include "core/Document.h"
 
@@ -91,6 +94,8 @@ namespace {
             = "HTTP/1.1 " + status + "\r\nConnection: close\r\nCache-Control: no-store\r\n";
         if (status.startsWith("401"))
             headers += "WWW-Authenticate: Bearer\r\n";
+        if (status.startsWith("503"))
+            headers += "Retry-After: 1\r\n";
         if (status.startsWith("405"))
             headers += "Allow: POST, DELETE\r\n";
         if (!session.isEmpty())
@@ -114,7 +119,6 @@ namespace {
             , context(ctx)
         {
             setProxy(QNetworkProxy::NoProxy);
-            connect(ctx.doc, &Document::documentReset, this, &Server::shutdown);
             if (ctx.window)
                 connect(ctx.window, &QObject::destroyed, this, &Server::shutdown);
             connect(this, &QTcpServer::newConnection, this, &Server::acceptSockets);
@@ -129,7 +133,14 @@ namespace {
                 info.error = errorString();
                 return info;
             }
-            token = randomId();
+            // The user may want to keep the key, so that a client need not be set
+            // up again after each start.
+            auto *prefs = Preferences::instance();
+            const bool keep = prefs->value("mcp/keepKey", false).toBool();
+            token = keep ? prefs->value("mcp/key").toByteArray() : QByteArray();
+            if (token.size() < 32)
+                token = randomId();
+            prefs->setValue("mcp/key", keep ? QVariant(token) : QVariant());
             authHash = QCryptographicHash::hash(token, QCryptographicHash::Sha256);
             authority = "127.0.0.1:" + QByteArray::number(serverPort());
             info.port = serverPort();
@@ -141,7 +152,7 @@ namespace {
                 indicator = new QPushButton(QObject::tr("MCP HTTP %1 · Stop").arg(info.port),
                     context.window);
                 indicator->setObjectName("httpStop");
-                context.window->statusBar()->addPermanentWidget(indicator);
+                wp::showIndicator(context.window, indicator);
                 connect(indicator, &QPushButton::clicked, this, &Server::shutdown);
             }
             return info;
@@ -320,22 +331,25 @@ namespace {
             QPointer<Server> alive(this);
             QPointer<QTcpSocket> peer(socket);
             busy = true;
-            auto body = client->receive(payload);
-            if (!alive)
-                return;
-            busy = false;
-            if (!current.running || !peer || peer->state() != QAbstractSocket::ConnectedState)
-                return;
-            QByteArray newId;
-            if (init) {
-                newId = randomId();
-                clients.insert(newId, client);
-            }
-            if (body.isEmpty())
-                return reply(socket, "202 Accepted");
-            if (body.endsWith('\n'))
-                body.chop(1);
-            reply(socket, "200 OK", body, newId);
+            // The answer may come later. `client` is held until then, so that a
+            // DELETE cannot take the session away in the middle of its work.
+            client->receive(payload, [this, alive, peer, init, client](QByteArray body) {
+                if (!alive)
+                    return;
+                busy = false;
+                if (!current.running || !peer || peer->state() != QAbstractSocket::ConnectedState)
+                    return;
+                QByteArray newId;
+                if (init) {
+                    newId = randomId();
+                    clients.insert(newId, client);
+                }
+                if (body.isEmpty())
+                    return reply(peer, "202 Accepted");
+                if (body.endsWith('\n'))
+                    body.chop(1);
+                reply(peer, "200 OK", body, newId);
+            });
         }
 
         AppContext context;
