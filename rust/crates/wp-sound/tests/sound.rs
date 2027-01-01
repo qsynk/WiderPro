@@ -88,3 +88,28 @@ fn stereo_peaks_and_speech() {
     assert_eq!(speech(&[[0; 2]; 2000]).shape, 0);
     assert_eq!(speech(&[[4000; 2], [-4000; 2]].repeat(1000)).shape, 5);
 }
+
+#[test]
+#[ignore = "writes a one-hour temporary audio cache"]
+fn hour() {
+    use std::time::Instant;
+    let bytes = wave(&vec![3000; 8000 * 3600], 8000, 1);
+    let now = Instant::now();
+    let s = Sound::decode(bytes).unwrap();
+    println!("decode and build waveform {:?}", now.elapsed());
+    assert_eq!(s.frames(), RATE * 3600);
+    let now = Instant::now();
+    for _ in 0..100 {
+        for i in 0..1920 {
+            std::hint::black_box(s.peak(i * 90000, (i + 1) * 90000));
+        }
+    }
+    println!("1920 columns {:?}", now.elapsed() / 100);
+    let tracks = [track(&s)];
+    let mut data = [[0; 2]; 2048];
+    let now = Instant::now();
+    for i in 0..1000 {
+        mix(&tracks, i * 2048, &mut data).unwrap();
+    }
+    println!("2048 stereo frames {:?}", now.elapsed() / 1000);
+}
