@@ -257,9 +257,10 @@ private slots:
             m_plainMedian = median;
             m_plainAdded = added;
         } else if (m_plainMedian > 0) {
-            // Recording may cost a fifth more time and 100 MB, no more. A
-            // few milliseconds of a busy machine are not a fifth of anything.
-            QVERIFY2(median < m_plainMedian * 1.2 + wptest::perfLimitMs(10),
+            // Recording may cost a fifth more time and 100 MB, no more. Some
+            // milliseconds of a busy machine are not a fifth of anything (it
+            // once cost 200 ms).
+            QVERIFY2(median < m_plainMedian * 1.2 + wptest::perfLimitMs(30),
                 qPrintable(QStringLiteral("%1 ms, %2 without recording").arg(median).arg(m_plainMedian)));
 #ifdef Q_OS_LINUX
             QVERIFY2(added - m_plainAdded < 100,
