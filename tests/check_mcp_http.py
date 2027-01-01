@@ -21,12 +21,12 @@ async def main():
                 drawn = await session.call_tool("wp_do", {"script": "ly+ Test\nP 0 0 50 80\n> 30 20"})
                 assert not drawn.isError
                 frame = await session.call_tool("wp_get", {"what": "frame"})
-                assert "1 strokes" in frame.content[0].text
+                assert "1 lines" in frame.content[0].text
                 images = []
                 for number in (1, 2):
                     result = await session.call_tool("wp_see", {"frame": number, "size": 256})
                     assert not result.isError
-                    image = base64.b64decode(result.content[0].data, validate=True)
+                    image = base64.b64decode(result.content[-1].data, validate=True)
                     assert image.startswith(b"\x89PNG")
                     images.append(image)
                 assert images[0] != images[1]

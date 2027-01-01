@@ -96,7 +96,7 @@ def run(app, helper, mode, root, output, scenario=None):
         def call(name, **args):
             result = rpc("tools/call", {"name": name, "arguments": args})
             assert not result.get("isError"), result
-            return result["content"][0]
+            return result["content"][-1]
 
         assert len(rpc("tools/list", {})["tools"]) == 5
         if scenario:
@@ -108,7 +108,7 @@ def run(app, helper, mode, root, output, scenario=None):
         elapsed = time.perf_counter() - then
         assert all(s.startswith("ok 480 ") for s in replies), replies
         assert "F720" in call("wp_get")["text"]
-        assert "4 strokes" in call("wp_get", what="frame")["text"]
+        assert "4 lines" in call("wp_get", what="frame")["text"]
         renders = []
         for frame in range(1, 721, 8):
             shot = call("wp_see", frame=frame, size=128, count=8)

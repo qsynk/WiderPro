@@ -16,13 +16,13 @@ operate on the same open project and have independent Stop controls.
 
 1. Open the intended project in WiderPro. Choose **Window → MCP Settings**.
 2. Click **Start local access**, then **Copy configuration**. Close the
-   dialog to continue drawing. Access stays on for this project.
+   dialog to continue drawing. Access stays on until you stop it, also for other projects.
 3. In a desktop client that supports stdio, merge the copied `widerpro` entry
    into its MCP server configuration. Preserve its other servers. If the
    client uses a form, enter the copied command and each argument separately.
    Restart the client connection and look for **MCP connected** in WiderPro.
 4. Ask the agent to call `wp_get` and describe the current scene before
-   making edits. Click **Stop** in the status bar to disconnect. A new start
+   making edits. Click **Stop** in the top bar to disconnect. A new start
    generates a new name, so copy the updated configuration before reconnecting.
 
 There is no TCP port or URL in this transport. The client launches
@@ -42,73 +42,106 @@ random connection name (8–64 ASCII letters, digits, underscores or hyphens).
 Omit `--minimized` to watch the canvas. Use a trusted local machine. Local
 sockets are restricted to the current user where the platform supports it.
 Other processes under that account may be able to discover a connection name.
-One client connects at a time. **Stop** in the status bar disables the listener.
-Resetting the document also ends access. Disconnecting the helper alone leaves
+One client connects at a time. **Stop** in the top bar disables the listener.
+Another project can be opened meanwhile. Disconnecting the helper alone leaves
 the listener available until stopped. Save completed art in the desktop app.
 
 The adapter uses newline-delimited JSON-RPC and MCP 2025-11-25. It forwards
-requests serially, up to 512 KiB each. Desktop command requests and persistent settings edits require local confirmation. No shell or direct filesystem API is exposed.
+requests serially, up to 512 KiB each. Desktop command requests and persistent
+settings edits require local confirmation. Files are limited to one folder (see
+below); there is no shell.
 
 ## Short client reference
 
 | Tool | Arguments and result |
 | --- | --- |
-| `wp_do` | `script`, optional `rev` string from the previous reply (omit the r prefix). Returns stroke count, layer ID, last frame and new revision. |
-| `wp_get` | `what` is `scene` (default), `layers` (16 per page) or `frame` (current Line vector stroke count). |
-| `wp_see` | `frame`, `count` 1–8, `step` and `size` 64–1024. Returns one PNG strip without moving the playhead. Defaults to one current frame at 512 px on the long edge. |
-| `wp_help` | Omit `topic` for WPL. Use `desktop` or `settings` for controls, `tools`, `panels`, `brush`, `cmds layer.`, `fx`, `gen` for IDs. Append ` @N` to continue a page. |
-| `wp_log` | Most recent successful script, or first after `since`. Last 16 scripts held in memory for this connection. Pages are 512 characters, with `more N` indicating the next `offset`. |
+| `wp_do` | `script`: one operation a line. `rev` (optional): only if the project is still at this revision. `id` (optional): a call that is repeated with the same id and script is not done twice, also after a new connection. Answers such as `ok 3 L2 vec F1 ids 4-6 box 100 90 400 300 rk3x.12`: marks, layer and its kind, frame, the numbers of the new objects, what they cover, revision. |
+| `wp_get` | `scene` (default), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `caps` (limits as key=value), `mem` (undo memory). |
+| `wp_see` | A picture. `frame`, `size` 64–2048, `count` 1–16 and `step` for several frames, `region` as `x y w h` of 1000 or in page pixels as `x y w h px`, `layer` alone on a clear ground, `grid`, and `ref` to compare with a picture: `NAME.png side`, `NAME.png over 40`, `NAME.png diff`. |
+| `wp_help` | The language. Topics: `layers brushes shading animation files desktop settings tools cmds panels brush fx gen`. |
+| `wp_log` | Scripts that were sent, for this connection (the last 32). |
 
-One call to `wp_do` draws on one layer, starting at the current frame. Each
-batch is one undo step. Validate the revision before retrying an interrupted
-write. No automatic retry or cancellation within a batch. The UI processes
-events between batches. Use small batches for interactive drawing.
+A script is read completely before anything happens. It is then drawn in slices
+of a few milliseconds, so the window can be used meanwhile; Escape stops it. All
+of it is one undo step. After an error nothing is changed, and the answer names
+the line, the reason and what would be right. `check` on a line of its own only
+reads the script.
 
-## WPL
+An answer that starts with `busy` says why and how far the work is: a dialog is
+open, the user is drawing, the animation plays, or another client is at work.
+Nothing was changed then; send the same again.
 
-Send one operation per line. Use `ly+ Name` for a new vector drawing layer
-or `ly 123` for an existing layer ID (omit the L prefix). Omitting the layer
-uses the current layer. WPL draws on Line art and preserves separate cells
-even when Extend on Draw is enabled. Appends to single-exposure drawings.
-Held cells, locked or hidden layers, retimed or linked layers, masks,
-sub-layers and active selections are protected. Normal scene guides still apply.
+The revision names the project as well (`rk3x.12`: project `k3x`, edit 12). When
+the user opens another project, the connection stays, but the first script is
+refused until the client has looked at it.
 
-- `len 720` extends the timeline. Set 24 FPS in the project for 30 seconds.
-- `fr 1` selects the first frame. `+` starts the next independent frame.
-- `grid 4000` changes the coordinate grid for this batch before drawing.
-  Default 1000. Camera top left is (0,0), bottom right is (grid,grid).
-- `sz 4` sets pencil size in stage pixels. `col #20304a` sets RGB.
-  Defaults are 3 pixels and the current colour. Style resets per request.
-- `P x y ...` draws a full-pressure path. `S x y p ...` uses pressures
-  0–9. Lowercase `s` uses an absolute first point then dx, dy and pressure.
-- `C x y p cx cy cx cy x y p` draws a cubic segment with two controls.
-  Append seven numbers per additional segment. Each segment is sampled
-  in 24 steps and fed to the same pencil as straight paths.
-- `> dx dy` redraws the preceding frame's paths from this batch on the next
-  frame. Give one pair per point for deformation. `* N dx dy` repeats N times.
-- `@ dx dy index dx dy ...` moves the drawing and adds sparse point offsets.
-  Points are numbered from 1 across all paths, including cubic handles.
-- `T dx dy channels : samples` redraws one frame per sample row. Each channel
-  is an axis (`x` or `y`), optionally followed by increasing, comma-separated
-  point indices. Samples are signed deltas from the **previous frame**.
-  Global movement and overlapping channels add. There is no interpolation
-  across frames. Each completed path is a new editable stroke.
+## The language
 
-Example with four distinct drawings. The overall path moves right 4 units
-each frame. The second point moves an extra 8, −12 and 4 units vertically.
+The page is 1000 units wide and 1000 high, (0,0) at the top left, whatever its
+size in pixels; `grid N` on the first line chooses another number. Decimals are
+fine, and so are points up to one page outside. Sizes of lines are in page pixels.
+
+Layers and frames
+- `ly+ NAME vec|ras [options]` makes a layer on top. `vec` keeps lines and fills as
+  objects, `ras` is for paint. `ly ID` chooses one. `lay ID|. options` changes it:
+  `op=60 blend=multiply clip lock alpha draft ref hide show in=GROUP above=ID
+  below=ID`; a minus turns something off (`-clip`). `lay- ID` removes it.
+- `fr N`, `+` the next frame, `len N`, `held` to draw into a drawing that stands for
+  several frames, `new` to start one of its own there.
+
+Shapes, filled
+- `D svg-path` with any SVG path commands, `F x y ...` a polygon, `O x1 y1 x2 y2`
+  an ellipse in a box, `R x y w h [corner]`.
+- `fill odd` makes holes where parts overlap. `out #c px` adds an outline.
+
+Lines
+- `P x y ...`, `S x y pressure ...` (pressure 0–9), `s` with steps instead of
+  points, `C x y p (cx cy cx cy x y p)+` with handles. Lines curve through their points.
+- `sz px [thinnest]`: the second number is the width at no pressure; 0 tapers to a
+  point, as an eyelash needs.
+
+Style, kept until changed
+- `col #RRGGBB[AA]`, `op 0-100`, `cap`, `join`, `fill lin x1 y1 x2 y2 0 #a 1 #b` or
+  `fill rad cx cy r 0 #a 1 #b` for ramps with any number of stops.
+- On `ras` layers also `soft px`, `in PATH` to paint only inside a shape, `mode
+  over|behind|erase`, and `br ID [flow=.4 hard=0 ...]` for a brush; its settings count
+  for this script only. `br -` is the plain pencil.
+- `mask hide` or `mask show`, marks, `mask end` paint the layer's mask.
+
+Objects have short numbers, which stay the same while the project is open. Use
+them, ranges (`4-9,12`), a name given with `tag NAME`, or `last`:
+- `move IDS dx dy`, `turn IDS degrees`, `size IDS %`, `paint IDS #c`, `width IDS px`,
+  `rep ID MARK` (another shape in its place), `z IDS top|bottom|up|down`,
+  `cp IDS dx dy`, `rm IDS`.
+- Effects: `fx+ ID key=value`, `fx 0 radius=8 @12` (a key on frame 12), `fx- 0`.
+
+Repeating and motion
+- `> dx dy` draws the marks of the frame again on the next one, moved (one pair, or
+  one for each point). `* N dx dy` does so N times. `@ dx dy index dx dy ...` moves
+  single points more. `T dx dy channels : samples` takes one sample row a frame.
+
+Example: a face with a soft shadow that stays inside it.
 
 ```text
-ly+ Wing
-fr 1
-sz 6
-P 100 500 220 390 340 500
-T 4 0 y2 : 8 -12 4
+ly+ Face vec
+col #ffd0b0
+O 300 300 700 700
+ly+ Shade ras clip blend=multiply op=80
+col #d06070
+soft 40
+O 550 350 950 750
 ```
 
-Scripts are validated before mutation. A script error includes its line
-number. Batches are bounded to 65,536 characters, 4,096 strokes and 32,768
-sample points, with smaller limits for raster undo memory and individual
-frame groups. Use fresh absolute paths at the start of the next batch.
+## Files
+
+`render NAME.png [FRAME|A-B] [x2|3840x2160] [alpha] [layer=ID]` writes pictures at full
+size, `save NAME` a copy of the project, `ref NAME.png [op=40]` puts a picture on a
+locked draft layer that is never exported, `files` lists what is there. Everything
+is in one folder that the user chooses in **MCP Settings → Files**, where files can
+also be switched off. Nothing outside is read or written, and no file is replaced.
+Writing goes on in the background.
+
+`checkpoint [NAME]`, `restore NAME` and `checkpoints` go back in the undo history.
 
 ## Reproduce the line test
 
@@ -211,9 +244,7 @@ sharing. The application does not train a model.
 
 ## Poses and motion
 
-Use `F x y x y x y ...` for a filled polygon and `O x1 y1 x2 y2` for a
-filled ellipse given opposite corners. Both use the current ink and require
-vector art. As in the desktop editor, fills are behind strokes. Define one
+Define one
 pose per call using `def NAME` on the first line followed by styles and paths.
 Definitions can have up to 512 paths. The connection keeps up to 128 named
 poses. Save the source scripts on the client for reuse across connections.

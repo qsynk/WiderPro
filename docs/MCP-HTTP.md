@@ -20,7 +20,8 @@ open project. A client may share content with external services.
 3. Ask the client to call `wp_get` to verify the open scene. Closing settings
    keeps HTTP active. Click **Stop HTTP** or the HTTP status-bar button to
    disconnect all HTTP sessions. Switching projects or quitting stops both
-   transports. Restarting HTTP changes the token and may change the port.
+   transports. Restarting HTTP changes the token, unless **Use the same key at every start** is
+on, and may change the port. Opening another project does not end the access.
 
 ### Codex
 
