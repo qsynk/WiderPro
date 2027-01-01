@@ -1,3 +1,4 @@
+#include "io/export/MovieSound.h"
 #include "io/export/QtVideo.h"
 #include "VideoEncoding.h"
 #include <QElapsedTimer>
@@ -752,7 +753,7 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
         if (ffmpeg.isEmpty() && s.format == ExportFormat::VideoMp4) {
             // What Qt and the system bring; where that fails too, pictures.
             const auto frame = [&](int i) { return render(first + i); };
-            auto result = encodeWithQt(s.path, size, scene.fps, total, frame, report);
+            auto result = encodeWithQt(s.path, size, scene.fps, total, frame, report, {}, scene.sound, first);
             if (result.cancelled)
                 return false;
             if (result.ok)
@@ -764,15 +765,20 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
         }
         if (ffmpeg.isEmpty())
             return fail(ffmpegMissingMessage());
+        MovieSound mix;
+        const auto soundError = mix.prepare(scene, first, last);
+        if (!soundError.isEmpty())
+            return fail(soundError);
         if (s.format == ExportFormat::VideoMp4) {
             auto result = encodeMp4(ffmpeg, s.path, size, scene.fps, total, VideoChoice::load(),
-                [&](int i) { return render(first + i); }, report);
+                [&](int i) { return render(first + i); }, report, {}, mix.path());
             if (result.cancelled)
                 return false;
             return result.ok || fail(result.error);
         }
         FfmpegPipe pipe;
-        if (!pipe.start(ffmpeg, ffmpegArguments(s.format, size, scene.fps, s.path)))
+        if (!pipe.start(ffmpeg, MovieSound::attach(ffmpegArguments(s.format, size, scene.fps, s.path),
+                mix.path(), s.format == ExportFormat::VideoMov ? "pcm_s16le" : "libopus")))
             return fail(pipe.error());
         for (int f = first; f <= last; ++f) {
             if (!pipe.writeFrame(render(f))) {

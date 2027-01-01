@@ -5,12 +5,17 @@
 #include "core/Document.h"
 #include "io/ProjectContainer.h"
 #include "io/ProjectIO.h"
+#include "io/export/ExportWriters.h"
+#include "io/export/QtVideo.h"
 #include "panels/timeline/TimelinePanel.h"
 
 #include <QDataStream>
 #include <QFile>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
 
 using namespace wp;
 
@@ -126,6 +131,60 @@ private slots:
         doc.undoStack()->undo();
         QCOMPARE(layer->exposure, before);
         QVERIFY(!doc.scene().timesheet.dialogueAt(2));
+    }
+    void video_data()
+    {
+        QTest::addColumn<bool>("qt");
+        QTest::newRow("ffmpeg") << false;
+        QTest::newRow("qt") << true;
+    }
+
+    void video()
+    {
+        QFETCH(bool, qt);
+        const auto ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+        if (ffmpeg.isEmpty() || (qt && !io::qtVideoAvailable()))
+            QSKIP("Requires a video encoder and FFmpeg to inspect the result");
+        QTemporaryDir dir;
+        auto s = Scene::createDefault();
+        s->width = s->height = 64;
+        s->sound = { { "Voice", { { SoundSource::decode(wave(), nullptr), 16000, 0, 48000 } } } };
+        io::ExportSettings settings;
+        settings.from = 6;
+        settings.to = 17;
+        settings.path = dir.filePath("test.mp4");
+        settings.format = io::ExportFormat::VideoMp4;
+        if (qt) {
+            auto result = io::encodeWithQt(
+                settings.path, QSize(64, 64), 24, 12,
+                [](int) {
+                    QImage picture(64, 64, QImage::Format_RGB32);
+                    picture.fill(Qt::red);
+                    return picture;
+                },
+                { }, { }, s->sound, 6);
+            QVERIFY2(result.ok, qPrintable(result.error));
+        } else {
+            QString error;
+            QVERIFY2(io::exportScene(*s, settings, { }, &error), qPrintable(error));
+        }
+        QProcess process;
+        process.start(ffmpeg,
+            { "-v", "error", "-i", settings.path, "-map", "0:a:0", "-f", "s16le", "-ac", "1", "-ar",
+                "48000", "-" });
+        QVERIFY(process.waitForFinished());
+        QCOMPARE(process.exitCode(), 0);
+        auto audio = process.readAllStandardOutput();
+        QVERIFY(audio.size() >= 46000 && audio.size() < 51000);
+        // The selected picture range starts 4000 samples before the clip.
+        auto energy = [&](int from) {
+            qint64 sum = 0;
+            for (int i = from; i < from + 1000; ++i)
+                sum += std::abs(int(qFromLittleEndian<qint16>(audio.constData() + 2 * i)));
+            return sum;
+        };
+        QVERIFY(energy(1000) < 50000);
+        QVERIFY(energy(5000) > 200000);
     }
     void roundTrip()
     {

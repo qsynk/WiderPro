@@ -19,7 +19,7 @@ using NextFrame = std::function<QImage(int)>;
 using Sent = std::function<bool(int)>;
 Encoding encodeMp4(const QString &ffmpeg, const QString &path, QSize size, double fps, int count,
     const VideoChoice &choice, const NextFrame &image, const Sent &sent = { },
-    const Stop &stop = { });
+    const Stop &stop = { }, const QString &sound = {});
 QString encoderDiagnostics(const QString &ffmpeg, const Stop &stop = { });
 QString lastEncoding();
 }

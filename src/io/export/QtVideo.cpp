@@ -10,7 +10,11 @@
 #include <QUrl>
 
 #if defined(QT_MULTIMEDIA_LIB) && QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+#include <QAudioBufferInput>
+#include <QAudioBuffer>
+#include <QAudioFormat>
 #include <QMediaCaptureSession>
+#include <algorithm>
 #include <QMediaFormat>
 #include <QMediaRecorder>
 #include <QVideoFrame>
@@ -48,7 +52,7 @@ bool qtVideoAvailable()
 }
 
 Encoding encodeWithQt(const QString &path, QSize size, double fps, int count, const NextFrame &image,
-    const Sent &sent, const Stop &stop)
+    const Sent &sent, const Stop &stop, const SoundTracks &sound, int first)
 {
     Encoding out;
 #ifdef WP_QT_VIDEO
@@ -65,11 +69,26 @@ Encoding encodeWithQt(const QString &path, QSize size, double fps, int count, co
 
     QMediaCaptureSession session;
     QVideoFrameInput input;
+    QAudioFormat pcm;
+    pcm.setSampleRate(soundRate);
+    pcm.setSampleFormat(QAudioFormat::Int16);
+    pcm.setChannelCount(2);
+    // Let the first buffer announce the format. With a preset format Qt 6.8
+    // can start the video encoder without ever accepting the first buffer.
+    QAudioBufferInput audio;
     QMediaRecorder recorder;
     session.setVideoFrameInput(&input);
-    session.setRecorder(&recorder);
     QMediaFormat format(QMediaFormat::MPEG4);
     format.setVideoCodec(codec());
+    if (!sound.isEmpty()) {
+        if (!format.supportedAudioCodecs(QMediaFormat::Encode).contains(QMediaFormat::AudioCodec::AAC))
+            return fail(said("No AAC encoder is available."));
+        session.setAudioBufferInput(&audio);
+        format.setAudioCodec(QMediaFormat::AudioCodec::AAC);
+        recorder.setAudioSampleRate(soundRate);
+        recorder.setAudioChannelCount(2);
+    }
+    session.setRecorder(&recorder);
     recorder.setMediaFormat(format);
     recorder.setOutputLocation(QUrl::fromLocalFile(part));
     recorder.setVideoResolution(size);
@@ -87,6 +106,7 @@ Encoding encodeWithQt(const QString &path, QSize size, double fps, int count, co
         QElapsedTimer waited;
         waited.start();
         QObject::connect(&input, &QVideoFrameInput::readyToSendVideoFrame, &loop, &QEventLoop::quit);
+        QObject::connect(&audio, &QAudioBufferInput::readyToSendAudioBuffer, &loop, &QEventLoop::quit);
         QObject::connect(&tick, &QTimer::timeout, &loop, &QEventLoop::quit);
         tick.start(10);
         while (!done()) {
@@ -97,7 +117,8 @@ Encoding encodeWithQt(const QString &path, QSize size, double fps, int count, co
         return true;
     };
     recorder.record();
-    const qint64 step = qint64(1000000 / fps);
+    const qint64 begin = soundSample(first, fps);
+    qint64 cursor = begin;
     for (int i = 0; i < count; ++i) {
         const QImage picture = image(i);
         if (picture.isNull() || picture.size() != size) {
@@ -105,10 +126,21 @@ Encoding encodeWithQt(const QString &path, QSize size, double fps, int count, co
             return fail(said("Frame %1 could not be drawn.").arg(i + 1));
         }
         QVideoFrame frame(picture.convertToFormat(QImage::Format_RGBX8888));
-        frame.setStartTime(i * step);
-        frame.setEndTime((i + 1) * step);
+        frame.setStartTime(qRound64(i * 1000000.0 / fps));
+        frame.setEndTime(qRound64((i + 1) * 1000000.0 / fps));
         frame.setStreamFrameRate(fps);
-        const bool sentNow = until([&] { return input.sendVideoFrame(frame); });
+        bool sentNow = until([&] { return input.sendVideoFrame(frame); });
+        const auto end = soundSample(first + i + 1, fps);
+        while (sentNow && !sound.isEmpty() && cursor < end) {
+            const int n = int(std::min<qint64>(1024, end - cursor));
+            QAudioBuffer buffer(n, pcm, (cursor - begin) * 1000000 / soundRate);
+            if (!buffer.isValid() || !mixSound(sound, cursor, n, buffer.data<int16_t>())) {
+                recorder.stop();
+                return fail(said("Could not mix the sound."));
+            }
+            sentNow = until([&] { return audio.sendAudioBuffer(buffer); });
+            cursor += n;
+        }
         if (!sentNow || (sent && !sent(i + 1))) {
             out.cancelled = sentNow || (stop && stop());
             recorder.stop();
@@ -117,6 +149,10 @@ Encoding encodeWithQt(const QString &path, QSize size, double fps, int count, co
         }
     }
     // An empty frame ends the stream.
+    if (!sound.isEmpty() && !until([&] { return audio.sendAudioBuffer(QAudioBuffer()); })) {
+        recorder.stop();
+        return fail(said("Could not finish the sound track."));
+    }
     until([&] { return input.sendVideoFrame(QVideoFrame()); });
     recorder.stop();
     until([&] { return recorder.recorderState() == QMediaRecorder::StoppedState; });
