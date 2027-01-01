@@ -10,6 +10,8 @@
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
 #include "core/Document.h"
+#include "core/PageImport.h"
+#include "core/Pages.h"
 #include "core/DrawingDelta.h"
 #include "io/ProjectIO.h"
 #include "tools/ToolManager.h"
@@ -355,6 +357,65 @@ Reply McpSession::project(const QString &op, QStringList words)
     return { QStringLiteral("ok ") + text(get(QStringLiteral("scene"))) };
 }
 
+// bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] [pages=1-5]
+Reply McpSession::bring(const QString &words)
+{
+    const auto bad = [](const QString &text) { return Reply { text, true }; };
+    static const QRegularExpression form(
+        QStringLiteral("^(.+?\\.%1)((?:\\s+\\S+)*)$").arg(QLatin1String(io::kProjectExtension)),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto parts = form.match(words);
+    if (!parts.hasMatch())
+        return bad(QStringLiteral("bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] [still] [pages=1-5]"));
+    QFileInfo file(parts.captured(1));
+    if (file.isRelative())
+        file = QFileInfo(QDir(filesFolder()).filePath(parts.captured(1)));
+    pageimport::Options o;
+    o.at = m_ctx.doc->currentFrame();
+    int first = 1, last = 1 << 30;
+    for (const QString &w : parts.captured(2).split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        static const QRegularExpression range(QStringLiteral("^pages=(\\d+)(?:-(\\d+))?$"));
+        bool ok = true;
+        if (w == QLatin1String("turn"))
+            o.arrange = pageimport::Arrange::InTurn;
+        else if (w == QLatin1String("strip"))
+            o.arrange = pageimport::Arrange::Strip;
+        else if (w == QLatin1String("scenes"))
+            o.arrange = pageimport::Arrange::Scenes;
+        else if (w == QLatin1String("still"))
+            o.travel = false;
+        else if (w == QLatin1String("fit=width"))
+            o.fit = pageimport::Fit::Width;
+        else if (w == QLatin1String("fit=whole"))
+            o.fit = pageimport::Fit::Whole;
+        else if (w == QLatin1String("fit=none"))
+            o.fit = pageimport::Fit::None;
+        else if (w.startsWith(QLatin1String("hold=")))
+            o.hold = w.mid(5).toInt(&ok);
+        else if (const auto m = range.match(w); m.hasMatch()) {
+            first = m.captured(1).toInt();
+            last = m.captured(2).isEmpty() ? first : m.captured(2).toInt();
+        } else
+            ok = false;
+        if (!ok || o.hold < 1 || o.hold > 100000)
+            return bad(QStringLiteral("\"%1\" is not known here").arg(w.left(40)));
+    }
+    QString error;
+    const auto from = file.isFile() ? io::loadScene(file.absoluteFilePath(), &error) : nullptr;
+    if (!from)
+        return bad(QStringLiteral("no project \"%1\". files lists the MCP folder").arg(parts.captured(1).left(200)));
+    const QStringList names = pages::names(*from);
+    for (int i = std::max(first, 1); i <= std::min<qint64>(last, names.size()); ++i)
+        o.pages << names[i - 1];
+    if (o.pages.isEmpty())
+        return bad(QStringLiteral("it has %1 pages").arg(names.size()));
+    const AgentScope scope(m_ctx.doc);
+    const auto result = pageimport::bring(*m_ctx.doc, *from, o);
+    if (!result.ok())
+        return bad(result.error);
+    return { QStringLiteral("ok %1 pages until F%2 ").arg(result.pages).arg(result.end) + text(get(QStringLiteral("scene"))) };
+}
+
 void McpSession::edit(const QJsonObject &args, bool wait, Done done)
 {
     Document &doc = *m_ctx.doc;
@@ -368,9 +429,14 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
         return done(textResult(why, true));
     const QString request = script.trimmed();
     if (!request.contains(QLatin1Char('\n'))
-        && (request.startsWith(QLatin1String("new ")) || request.startsWith(QLatin1String("open ")))) {
+        && (request.startsWith(QLatin1String("new ")) || request.startsWith(QLatin1String("open "))
+            || request.startsWith(QLatin1String("bring ")))) {
         QStringList words = request.simplified().split(QLatin1Char(' '));
         const QString op = words.takeFirst();
+        if (op == QLatin1String("bring")) {
+            const Reply r = bring(request.mid(6).trimmed());
+            return done(textResult(r.text, r.error));
+        }
         const Reply r = project(op, op == QLatin1String("open") ? QStringList { request.section(QLatin1Char(' '), 1).trimmed() } : words);
         return done(textResult(r.text, r.error));
     }

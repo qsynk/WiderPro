@@ -2,6 +2,7 @@
 
 #include "app/Preferences.h"
 #include "core/Document.h"
+#include "core/PageImport.h"
 #include "io/ProjectIO.h"
 #include "render/Renderer.h"
 
@@ -142,18 +143,8 @@ Layer *insertTemplate(Document *doc, const QString &path, QString *error)
     fitExposure(*copy, doc->scene().frameCount);
 
     doc->beginMacro(tr("Insert from Library"));
-    doc->modifyPalettes(tr("Merge Palettes"), [&](PaletteList &list) {
-        for (const Palette &p : incoming.palettes) {
-            Palette *existing = list.findPalette(p.uid);
-            if (!existing) {
-                list.palettes.push_back(p);
-                continue;
-            }
-            for (const Swatch &s : p.swatches)
-                if (!existing->find(s.id))
-                    existing->swatches.push_back(s);
-        }
-    });
+    doc->modifyPalettes(
+        tr("Merge Palettes"), [&](PaletteList &list) { pageimport::mergePalettes(list, incoming); });
 
     Uid parent = doc->rootLayer()->uid;
     int index = 0;

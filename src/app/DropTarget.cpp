@@ -1,6 +1,7 @@
 #include "app/DropTarget.h"
 
 #include "app/Theme.h"
+#include "app/pageimport/PageImportCard.h"
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
@@ -151,7 +152,23 @@ bool DropTarget::drop(const QMimeData *mime, QWidget *on, const QPoint &pos)
     for (const QString &f : localFiles(mime)) {
         if (isProject(f)) {
             // The drag has to end before a question may open.
-            QMetaObject::invokeMethod(this, [this, f]() { m_open(f); }, Qt::QueuedConnection);
+            const bool choose = m_ctx.doc && m_ctx.doc->scene().kind == ProjectKind::Animation && ends(f, { "wpro" });
+            QMetaObject::invokeMethod(
+                this,
+                [this, f, choose, global = on->mapToGlobal(pos)]() {
+                    if (!choose)
+                        return m_open(f);
+                    QMenu menu(m_ctx.window);
+                    menu.addSection(QFileInfo(f).completeBaseName());
+                    QAction *open = menu.addAction(tr("Open it"));
+                    QAction *bring = menu.addAction(tr("Bring its pages into this animation..."));
+                    QAction *chosen = menu.exec(global);
+                    if (chosen == open)
+                        m_open(f);
+                    else if (chosen == bring)
+                        bringPagesFromFile(m_ctx, f);
+                },
+                Qt::QueuedConnection);
             return true;
         }
         if (isBrush(f))

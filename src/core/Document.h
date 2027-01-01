@@ -229,6 +229,9 @@ public:
     void setCutInfo(const CutInfo &info);
     void modifyLayerSets(const QString &text, const std::function<void(QVector<LayerSet> &)> &fn);
     bool addTimeline(const QString &name, bool duplicate);
+    // One that was made elsewhere, without going there. Returns its name, which
+    // has a number when there is one of that name already.
+    QString addTimelineScene(const QString &name, std::unique_ptr<Scene> scene);
     bool switchTimeline(const QString &name);
     bool renameTimeline(const QString &name);
     bool removeTimeline(const QString &name); // Inactive timeline only

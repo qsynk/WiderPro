@@ -111,6 +111,25 @@ bool Document::addTimeline(const QString &requested, bool duplicate)
     return true;
 }
 
+QString Document::addTimelineScene(const QString &requested, std::unique_ptr<Scene> scene)
+{
+    QString base = requested.simplified().left(120), name = base;
+    if (base.isEmpty())
+        base = name = tr("Timeline");
+    for (int n = 2; !available(*m_scene, name); ++n)
+        name = QStringLiteral("%1 %2").arg(base).arg(n);
+    scene->timelineName = name;
+    auto held = std::make_shared<std::unique_ptr<Scene>>(std::move(scene));
+    m_undo.push(new SnapshotCommand<bool>(tr("New Timeline"), false, true, [this, name, held](bool add) {
+        if (add)
+            m_scene->otherTimelines.emplace(name, std::move(*held));
+        else
+            *held = std::move(m_scene->otherTimelines.extract(name).mapped());
+        notifySceneSettingsChanged();
+    }));
+    return name;
+}
+
 bool Document::renameTimeline(const QString &requested)
 {
     const auto name = requested.trimmed();

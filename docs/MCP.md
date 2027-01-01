@@ -159,6 +159,10 @@ Writing goes on in the background.
 `new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48]` starts a project
 and `open NAME.wpro` opens one, also from the start screen. With unsaved changes they
 refuse, unless `discard` stands at the end.
+`bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] [still] [pages=1-5]`
+puts the pages of a drawing, a webtoon or slides into the open animation from the
+current frame on: one after the other, as one strip that moves past like a scrolled page, or
+each as a timeline of its own. Layers and lines stay what they are.
 
 `checkpoint [NAME]`, `restore NAME` and `checkpoints` go back in the undo history.
 

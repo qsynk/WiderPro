@@ -1259,7 +1259,8 @@ QString syntaxMore(const QString &topic)
                 "Written to the MCP folder that the user chose; replies name the file. render NAME.png [FRAME|A-B] "
                 "[x2 or 3840x2160] [alpha] [layer=ID] at full size; save NAME.wpro a copy of the project; "
                 "new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48] starts a project, open NAME.wpro opens one "
-                "(discard at the end drops unsaved changes). checkpoint [NAME], restore NAME, checkpoints. Large ones answer when done. wp_see is for looking.") },
+                "(discard at the end drops unsaved changes), bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] "
+                "[pages=1-5] puts the pages of a drawing or webtoon into this animation. checkpoint [NAME], restore NAME, checkpoints. Large ones answer when done. wp_see is for looking.") },
     };
     const QString text = all.value(topic);
     return topic == QLatin1String("brushes") ? text.arg(brushKeys()) : text;

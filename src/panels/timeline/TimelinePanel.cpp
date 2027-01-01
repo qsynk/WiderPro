@@ -161,6 +161,7 @@ QWidget *TimelinePanel::makeBar()
         entry(QStringLiteral("actions/import"), tr("Image..."), "file.importImage");
         entry(QStringLiteral("actions/import"), tr("Image Sequence..."), "file.importSequence");
         entry(QStringLiteral("actions/import"), tr("Video..."), "file.importVideo");
+        entry(QStringLiteral("actions/import"), tr("Pages from a Project..."), "file.importPages");
         entry(QStringLiteral("actions/duplicate"), tr("Duplicate This Layer"), "layer.duplicate");
         menu.exec(add->mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)));
     });
