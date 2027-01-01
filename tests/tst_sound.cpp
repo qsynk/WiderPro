@@ -1,4 +1,5 @@
 #include "app/PlaybackController.h"
+#include "app/sound/Mouth.h"
 #include "app/sound/SoundFiles.h"
 #include "app/sound/SoundPlayer.h"
 #include "core/Document.h"
@@ -104,6 +105,27 @@ private slots:
         playback.play();
         QTRY_VERIFY(doc.currentFrame() > 0);
         playback.stop();
+    }
+    void mouth()
+    {
+        Document doc;
+        auto *layer = doc.currentLayer();
+        QVERIFY(layer);
+        const auto name = doc.createDrawing(layer->uid, 40);
+        const auto before = layer->exposure;
+        SoundTrack track { "Voice", { { SoundSource::decode(wave(), nullptr), 2000, 0, 8000 } } };
+        const auto plan = analyseMouth(track, 24, 48);
+        QCOMPARE(plan.first, 1);
+        QCOMPARE(plan.shapes.size(), 4);
+        QCOMPARE(plan.shapes[0], 1);
+        const int n = doc.undoStack()->count();
+        QVERIFY(applyMouth(doc, layer->uid, plan, QStringList(6, name), track.name));
+        QCOMPARE(doc.undoStack()->count(), n + 1);
+        QCOMPARE(layer->exposure[2], name);
+        QVERIFY(doc.scene().timesheet.dialogueAt(2));
+        doc.undoStack()->undo();
+        QCOMPARE(layer->exposure, before);
+        QVERIFY(!doc.scene().timesheet.dialogueAt(2));
     }
     void roundTrip()
     {
