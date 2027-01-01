@@ -1,11 +1,13 @@
 #include "app/CommandRegistry.h"
 #include "app/trace/TraceOps.h"
+#include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "io/ProjectIO.h"
 
 #include <QComboBox>
 #include <QMainWindow>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTest>
@@ -85,6 +87,38 @@ private slots:
         QVERIFY(!source->drawingAt(0)->layer(ArtLayer::Line).bitmap.isNull());
         doc.undoStack()->redo();
         QVERIFY(!source->visible && doc.scene().findLayer(uid));
+    }
+    void previewAndCancel()
+    {
+        Document doc;
+        draw(doc, 0);
+        QMainWindow window;
+        auto *canvas = new CanvasView(&doc);
+        window.setCentralWidget(canvas);
+        window.resize(900, 760);
+        window.show();
+        const auto previous = canvas->children();
+        const int before = doc.undoStack()->index();
+        AppContext ctx { &doc, nullptr, canvas, nullptr, &window };
+        auto cmd = command();
+        QVERIFY(cmd.run && cmd.enabled(ctx));
+        cmd.run(ctx);
+        QPointer<QWidget> overlay;
+        for (auto *child : canvas->children())
+            if (!previous.contains(child) && child->isWidgetType())
+                overlay = qobject_cast<QWidget *>(child);
+        QVERIFY(overlay);
+        QTRY_VERIFY_WITH_TIMEOUT(overlay && overlay->isVisible(), 15000);
+        QCOMPARE(overlay->size(), canvas->size());
+        QCOMPARE(doc.undoStack()->index(), before);
+        auto *convert = window.findChild<QPushButton *>("traceConvert");
+        auto *cancel = window.findChild<QPushButton *>("traceCancel");
+        QVERIFY(convert && cancel);
+        convert->click();
+        cancel->click();
+        QTRY_VERIFY(overlay.isNull());
+        QCOMPARE(doc.undoStack()->index(), before);
+        QVERIFY(doc.currentLayer()->visible);
     }
     void cancelAndStaleResult()
     {
