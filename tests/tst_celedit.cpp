@@ -1,3 +1,5 @@
+#include "PerfSupport.h"
+
 #include "app/CommandRegistry.h"
 #include "app/PlaybackController.h"
 #include "core/Document.h"
@@ -425,7 +427,7 @@ private slots:
         }
         const double each = clock.elapsed() / 60.0;
         qInfo("timeline frame: %.1f ms", each);
-        QVERIFY2(each < 16.0, qPrintable(QString::number(each)));
+        QVERIFY2(each < wptest::perfLimitMs(16), qPrintable(QString::number(each)));
     }
 
     void multiFrameEditsEveryDrawingOfTheRangeInOneStep()
