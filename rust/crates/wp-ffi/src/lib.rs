@@ -5,6 +5,7 @@
 
 mod brush;
 mod project;
+mod trace;
 
 use serde_json::{Value, json};
 use std::ffi::{CString, c_char};

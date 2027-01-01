@@ -321,6 +321,7 @@ dependencies = [
  "wp-brush",
  "wp-fx",
  "wp-project",
+ "wp-trace",
  "wp-undo",
 ]
 
