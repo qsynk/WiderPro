@@ -96,11 +96,10 @@ public:
         tracks = input;
         clock = c;
         written = lastPlayed = 0;
-        limit = scrub ? soundRate / 14
-            : c.loop
-            ? -1
-            : qint64(std::ceil(
-                  (soundSample(c.last + 1, c.fps) - soundSample(c.start, c.fps)) / c.speed));
+        const auto span = soundSample(c.last + 1, c.fps) - soundSample(c.start, c.fps);
+        limit = c.loop ? -1 : qint64(std::ceil(span / c.speed));
+        if (scrub)
+            limit = std::min<qint64>(limit, soundRate / 14);
         progress.start();
         timer->start(5);
         pump();
@@ -124,7 +123,9 @@ public:
         *frame = clock.frame(played);
         if (limit >= 0 && played >= limit) {
             timer->stop();
-            sink->reset();
+            // Let the device drain its last period, especially for short scrubs.
+            sink->stop();
+            tracks.clear();
             return;
         }
         int room = int(std::min<qsizetype>(2400, sink->bytesFree() / 4));
@@ -135,8 +136,14 @@ public:
             // A single read never straddles a loop point.
             const double phase = written * clock.speed - std::floor(written * clock.speed);
             n = int(std::min<double>(n, std::ceil((end - at - phase) / clock.speed)));
-            if (n <= 0)
-                break;
+            // A non-binary speed can round a boundary in the opposite
+            // direction to position(). Shorten the read before indexing it.
+            while (n > 0 && clock.position(written + n - 1) < at)
+                --n;
+            if (n <= 0) {
+                stop();
+                return;
+            }
             const int size = int(clock.position(written + n - 1) - at + 1);
             samples.resize(size * 2);
             if (!mixSound(tracks, at, size, samples.data())) {
@@ -146,6 +153,10 @@ public:
             output.resize(n * 2);
             for (int i = 0; i < n; ++i) {
                 const int pos = int(clock.position(written + i) - at);
+                if (pos < 0 || pos >= size) {
+                    stop();
+                    return;
+                }
                 output[i * 2] = samples[pos * 2];
                 output[i * 2 + 1] = samples[pos * 2 + 1];
             }

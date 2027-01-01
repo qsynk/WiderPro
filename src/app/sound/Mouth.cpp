@@ -11,7 +11,6 @@
 #include <QFutureWatcher>
 #include <QLabel>
 #include <QMainWindow>
-#include <QPointer>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QtConcurrentRun>
@@ -19,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace wp {
 
@@ -28,9 +28,10 @@ MouthPlan analyseMouth(SoundTrack track, double fps, int frames)
     int end = 0;
     plan.first = frames;
     for (const auto &c : track.clips) {
-        plan.first = std::min(
-            plan.first, int(std::floor(c.start * fps / soundRate + 0.5 * fps / soundRate)));
-        end = std::max(end, int(std::ceil((c.end() - .5) * fps / soundRate)));
+        plan.first = std::min(plan.first,
+            int(std::min<double>(frames, std::floor((c.start + .5) * fps / soundRate))));
+        end = std::max(
+            end, int(std::min<double>(frames, std::ceil((c.end() - .5) * fps / soundRate))));
     }
     track.mute = false;
     const SoundTracks source { track };
