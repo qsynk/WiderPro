@@ -1,3 +1,4 @@
+#include "panels/timeline/SoundRows.h"
 #include "widgets/KeyUtil.h"
 #include "panels/timeline/TimelinePanel.h"
 #include "panels/timeline/CelClipboard.h"
@@ -16,6 +17,7 @@
 #include <QHelpEvent>
 #include <QToolTip>
 #include "app/PlaybackController.h"
+#include "app/sound/SoundPlayer.h"
 #include "app/Preferences.h"
 #include "app/Theme.h"
 
@@ -152,6 +154,8 @@ TimelineView::TimelineView(Document *doc, PlaybackController *playback, QWidget 
         rebuild();
     });
     connect(m_doc, &Document::layersChanged, this, &TimelineView::rebuild);
+    m_soundRows = new SoundRows(this, doc);
+    connect(doc, &Document::soundChanged, this, [this] { updateScrollRanges(); update(); });
     connect(m_doc, &Document::marksChanged, this, [this]() { update(0, 0, width(), rulerHeight()); });
     connect(m_doc, &Document::viewOptionsChanged, this, [this]() {
         update();
@@ -327,7 +331,7 @@ void TimelineView::updateScrollRanges()
     layoutScrollBars();
     const QRect gv = gridViewport();
     const int frames = m_doc ? m_doc->scene().frameCount : 0;
-    m_vbar->setRange(0, std::max(0, rowCount() * m_rowHeight - gv.height()));
+    m_vbar->setRange(0, std::max(0, (rowCount() + (m_soundRows ? m_soundRows->count() : 0)) * m_rowHeight - gv.height()));
     m_vbar->setPageStep(std::max(1, gv.height()));
     m_vbar->setSingleStep(m_rowHeight);
     m_hbar->setRange(0, std::max(0, (frames + 8) * m_frameWidth - gv.width()));
@@ -433,6 +437,7 @@ void TimelineView::paintEvent(QPaintEvent *)
     p.setFont(font());
     paintGrid(p);
     paintTree(p);
+    m_soundRows->paint(p);
     paintRuler(p);
     p.fillRect(QRect(0, 0, m_treeWidth, rulerHeight()), c.window);
     kit::drawLabel(p, QRectF(12, 0, m_treeWidth - 24, rulerHeight()),
@@ -1262,6 +1267,17 @@ void TimelineView::clickCell(int row, int frame)
     selectCells(row, frame, row, frame);
 }
 
+void TimelineView::scrubSound(int frame)
+{
+    if (m_playback && m_playback->isPlaying())
+        m_playback->stop();
+    m_doc->setCurrentFrame(frame);
+    if (m_playback && m_playback->sound()->scrubbing) {
+        const Scene &scene = m_doc->scene();
+        m_playback->sound()->start(scene, { scene.fps, 1, 0, scene.frameCount - 1, frame, false }, true);
+    }
+}
+
 void TimelineView::mousePressEvent(QMouseEvent *e)
 {
     if (!m_doc || e->button() != Qt::LeftButton) {
@@ -1282,7 +1298,7 @@ void TimelineView::mousePressEvent(QMouseEvent *e)
     if (pos.y() < rulerHeight()) {
         if (pos.x() >= m_treeWidth - 3 && !rulerPress(pos)) {
             m_drag = Drag::Scrub;
-            m_doc->setCurrentFrame(scrubFrame(pos.x()));
+            scrubSound(scrubFrame(pos.x()));
         }
         return;
     }
@@ -1471,9 +1487,12 @@ void TimelineView::mouseMoveEvent(QMouseEvent *e)
     case Drag::MultiEnd:
         rulerDrag(pos);
         break;
-    case Drag::Scrub:
-        m_doc->setCurrentFrame(scrubFrame(pos.x()));
+    case Drag::Scrub: {
+        const int frame = scrubFrame(pos.x());
+        if (frame != m_doc->currentFrame())
+            scrubSound(frame);
         break;
+    }
     case Drag::Select: {
         const QRect gv = gridViewport();
         // Auto-scroll while dragging outside the grid

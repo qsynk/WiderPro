@@ -1,6 +1,10 @@
+#include "app/PlaybackController.h"
+#include "app/sound/SoundFiles.h"
+#include "app/sound/SoundPlayer.h"
 #include "core/Document.h"
 #include "io/ProjectContainer.h"
 #include "io/ProjectIO.h"
+#include "panels/timeline/TimelinePanel.h"
 
 #include <QDataStream>
 #include <QFile>
@@ -36,6 +40,71 @@ class TestSound : public QObject {
         return file.readAll();
     }
 private slots:
+    void clock()
+    {
+        for (double fps : { 24., 25., 24000. / 1001., 30000. / 1001. }) {
+            SoundClock c { fps, 1, 0, 20000, 0, false };
+            for (int i = 1; i <= int(600 * fps); ++i) {
+                const auto sample = qRound64(double(i) * 48000 / fps);
+                QCOMPARE(c.frame(sample), i);
+                QCOMPARE(c.frame(sample - 1), i - 1);
+            }
+        }
+        SoundClock loop { 24, 1, 5, 7, 6, true };
+        QCOMPARE(loop.frame(3999), 7);
+        QCOMPARE(loop.frame(4000), 5);
+        QCOMPARE(loop.frame(6000 * 4000 + 4000), 5);
+        loop.speed = 0.5;
+        QCOMPARE(loop.frame(8000), 5);
+    }
+    void importAndEdit()
+    {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("voice.wav"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(wave()), 96044);
+        file.close();
+        Document doc;
+        PlaybackController playback(&doc);
+        TimelineView view(&doc, &playback);
+        view.resize(1000, 340);
+        view.show();
+        importSound(&doc, nullptr, file.fileName(), 0);
+        QTRY_COMPARE(doc.scene().sound.size(), 1);
+        const auto &tracks = doc.scene().sound;
+        QCOMPARE(tracks[0].name, QString("voice"));
+        QCOMPARE(doc.undoStack()->count(), 1);
+        const auto cell = view.cellRect(view.rowCount(), 4);
+        const auto delta = QPoint(view.frameWidth() * 2, 0);
+        QTest::mousePress(&view, Qt::LeftButton, { }, cell.center());
+        QTest::mouseMove(&view, cell.center() + delta);
+        QTest::mouseRelease(&view, Qt::LeftButton, { }, cell.center() + delta);
+        QCOMPARE(tracks[0].clips[0].start, 4000);
+        QCOMPARE(doc.undoStack()->count(), 2);
+        doc.undoStack()->undo();
+        QCOMPARE(tracks[0].clips[0].start, 0);
+        const auto edge
+            = view.cellRect(view.rowCount(), 0).center() - QPoint(view.frameWidth() / 2 - 1, 0);
+        QTest::mousePress(&view, Qt::LeftButton, { }, edge);
+        QTest::mouseMove(&view, edge + delta);
+        QTest::mouseRelease(&view, Qt::LeftButton, { }, edge + delta);
+        QCOMPARE(tracks[0].clips[0].in, 4000);
+        QCOMPARE(tracks[0].clips[0].end(), 48000);
+        const auto path = dir.filePath("mix.wav");
+        QVERIFY(writeSound(path, tracks, 3000, 5000).isEmpty());
+        QString error;
+        auto saved = SoundSource::decode(read(path), &error);
+        QVERIFY2(saved, qPrintable(error));
+        QCOMPARE(saved->samples, 5000);
+        const SoundTracks reloaded { { "Mix", { { saved, 0, 0, 5000 } } } };
+        int16_t samples[4] { };
+        QVERIFY(mixSound(reloaded, 999, 2, samples));
+        QCOMPARE(samples[0], 0);
+        QCOMPARE(samples[2], 1000);
+        playback.play();
+        QTRY_VERIFY(doc.currentFrame() > 0);
+        playback.stop();
+    }
     void roundTrip()
     {
         QTemporaryDir dir;

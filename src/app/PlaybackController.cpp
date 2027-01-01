@@ -1,6 +1,7 @@
 #include "app/PlaybackController.h"
 
 #include "app/Preferences.h"
+#include "app/sound/SoundPlayer.h"
 #include "core/Document.h"
 #include "core/Scene.h"
 #include "core/FlipSequence.h"
@@ -14,6 +15,7 @@ PlaybackController::PlaybackController(Document *doc, QObject *parent)
     : QObject(parent)
     , m_doc(doc)
 {
+    m_sound = new SoundPlayer(this);
     m_returnToStart = Preferences::instance()->value("timeline/returnToStart", false).toBool();
     m_timer.setTimerType(Qt::PreciseTimer);
     connect(&m_timer, &QTimer::timeout, this, &PlaybackController::tick);
@@ -28,15 +30,27 @@ PlaybackController::PlaybackController(Document *doc, QObject *parent)
         // The frame number is elapsed * fps: changing fps mid-play would jump the playhead.
         // Re-base the clock so it continues from the current frame at the new rate.
         m_startFrame = std::clamp(m_doc->currentFrame(), first(), last());
-        m_clock.restart();
+        restartSound();
         m_timer.start(std::max(4, int(1000.0 / (fps * m_speed) / 2)));
     });
     connect(doc, &Document::documentReset, this, [this]() {
         m_playedFrom = 0;
         stop();
+        m_sound->stop();
         emit settingsChanged();
     });
     connect(doc, &Document::marksChanged, this, &PlaybackController::settingsChanged);
+    connect(doc, &Document::marksChanged, this, &PlaybackController::restartSound);
+    connect(doc, &Document::soundChanged, this, &PlaybackController::restartSound);
+}
+
+void PlaybackController::restartSound()
+{
+    if (!m_playing)
+        return;
+    m_startFrame = std::clamp(m_doc->currentFrame(), first(), last());
+    m_clock.start();
+    m_sound->start(m_doc->scene(), { m_doc->scene().fps, m_speed, first(), last(), m_startFrame, m_loop });
 }
 
 int PlaybackController::first() const
@@ -56,6 +70,7 @@ int PlaybackController::last() const
 void PlaybackController::setLoop(bool loop)
 {
     m_loop = loop;
+    restartSound();
     emit settingsChanged();
 }
 
@@ -101,8 +116,8 @@ void PlaybackController::setSpeed(double speed)
     if (m_playing && clamped != m_speed) {
         // Re-base the clock so the playhead continues from where it is now.
         m_startFrame = std::clamp(m_doc->currentFrame(), first(), last());
-        m_clock.restart();
         m_speed = clamped;
+        restartSound();
         m_timer.start(std::max(4, int(1000.0 / (m_doc->scene().fps * m_speed) / 2)));
     } else {
         m_speed = clamped;
@@ -137,8 +152,8 @@ void PlaybackController::play()
     m_doc->setCurrentFrame(start);
     m_startFrame = start;
     m_lastFps = m_doc->scene().fps;
-    m_clock.start();
     m_playing = true;
+    restartSound();
     m_timer.start(std::max(4, int(1000.0 / (m_doc->scene().fps * m_speed) / 2)));
     emit playingChanged(true);
 }
@@ -148,6 +163,7 @@ void PlaybackController::stop()
     if (!m_playing)
         return;
     m_timer.stop();
+    m_sound->stop();
     m_playing = false;
     emit layerFrameOverride(0, -1);
     if (m_returnToStart)
@@ -166,7 +182,8 @@ void PlaybackController::tick()
     const int elapsedFrames = int(std::floor(m_clock.elapsed() / 1000.0 * fps));
     const int a = first(), b = last();
     const int span = b - a + 1;
-    int frame = m_startFrame + elapsedFrames;
+    const int audible = m_sound->frame();
+    int frame = audible >= 0 ? audible : m_startFrame + elapsedFrames;
     if (frame > b) {
         if (!m_loop) {
             m_doc->setCurrentFrame(b);

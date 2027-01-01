@@ -1,6 +1,7 @@
 #include "app/DropTarget.h"
 
 #include "app/Theme.h"
+#include "app/sound/SoundFiles.h"
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
@@ -97,7 +98,7 @@ DropTarget::DropTarget(const AppContext &ctx, std::function<void(const QString &
 bool DropTarget::takes(const QMimeData *mime)
 {
     for (const QString &f : localFiles(mime))
-        if (isProject(f) || isBrush(f) || io::isSupportedImageFile(f))
+        if (isProject(f) || isBrush(f) || isSoundFile(f) || io::isSupportedImageFile(f))
             return true;
     return mime->hasImage(); // From a browser
 }
@@ -153,6 +154,10 @@ bool DropTarget::drop(const QMimeData *mime, QWidget *on, const QPoint &pos)
             // The drag has to end before a question may open.
             QMetaObject::invokeMethod(this, [this, f]() { m_open(f); }, Qt::QueuedConnection);
             return true;
+        }
+        if (isSoundFile(f) && m_ctx.doc) {
+            importSound(m_ctx.doc, m_ctx.window, f, m_ctx.doc->currentFrame());
+            continue;
         }
         if (isBrush(f))
             brushes << f;

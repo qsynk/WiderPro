@@ -2,6 +2,7 @@
 
 #include "app/ActionManager.h"
 #include "app/PlaybackController.h"
+#include "app/sound/SoundPlayer.h"
 #include "app/Preferences.h"
 #include "app/Theme.h"
 #include "core/Timesheet.h"
@@ -88,6 +89,7 @@ TimelinePanel::TimelinePanel(const AppContext &ctx, QWidget *parent)
                 QMetaObject::invokeMethod(this, &TimelinePanel::applyHeight, Qt::QueuedConnection);
         };
         connect(m_doc, &Document::layersChanged, this, fit);
+        connect(m_doc, &Document::soundChanged, this, fit);
         connect(m_doc, &Document::documentReset, this, [this, fit]() {
             m_view->pushDrawingOptions();
             fit();
@@ -158,6 +160,7 @@ QWidget *TimelinePanel::makeBar()
         entry(QStringLiteral("actions/import"), tr("Image..."), "file.importImage");
         entry(QStringLiteral("actions/import"), tr("Image Sequence..."), "file.importSequence");
         entry(QStringLiteral("actions/import"), tr("Video..."), "file.importVideo");
+        entry(QStringLiteral("actions/import"), tr("Sound..."), "file.importSound");
         entry(QStringLiteral("actions/duplicate"), tr("Duplicate This Layer"), "layer.duplicate");
         menu.exec(add->mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)));
     });
@@ -180,6 +183,24 @@ QWidget *TimelinePanel::makeBar()
     m_loop->setEnabled(m_playback);
     connect(m_loop, &QToolButton::clicked, this, [this](bool on) { m_playback->setLoop(on); });
     h->addWidget(m_loop);
+    if (m_playback) {
+        auto *sound = m_playback->sound();
+        auto *mute = button(nullptr, QStringLiteral("sound/speaker"), tr("Mute sound"));
+        mute->setCheckable(true);
+        connect(mute, &QToolButton::toggled, sound, &SoundPlayer::setMuted);
+        h->addWidget(mute);
+        auto *level = new kit::SliderBar({}, 0, 100, 100, 0, bar);
+        level->setToolTip(tr("Playback volume"));
+        level->setSuffix("%");
+        level->setFixedWidth(kit::px(74));
+        connect(level, &kit::SliderBar::valueChanged, sound, [sound](double v) { sound->setVolume(v / 100); });
+        h->addWidget(level);
+        auto *scrub = button(nullptr, QStringLiteral("sound/scrub"), tr("Hear sound while scrubbing"));
+        scrub->setCheckable(true);
+        scrub->setChecked(sound->scrubbing);
+        connect(scrub, &QToolButton::toggled, sound, [sound](bool on) { sound->scrubbing = on; });
+        h->addWidget(scrub);
+    }
     auto step = [this](const QString &iconName, const QString &tip, void (PlaybackController::*go)()) {
         auto *b = button(nullptr, iconName, tip);
         b->setEnabled(m_playback);
