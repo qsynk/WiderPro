@@ -104,3 +104,31 @@ fn gaps() {
         )
     }
 }
+
+#[test]
+fn uneven_paper_and_light_ink() {
+    let paper = image(128, 32, |x, y| {
+        let v = (175 + x / 2 - if (14..19).contains(&y) { 50 } else { 0 }) as u8;
+        [v, v, v, 255]
+    });
+    let a = trace(&paper, 128, 32, Options::default()).unwrap();
+    assert_eq!(a.strokes.len(), 1);
+    assert!(a.strokes[0].points.iter().all(|p| (p.y - 16.5).abs() < 1.));
+    let white = image(50, 20, |_, y| if y == 10 { [255; 4] } else { AIR });
+    assert_eq!(trace(&white, 50, 20, Options::default()).unwrap().strokes.len(), 1);
+}
+
+#[test]
+fn every_small_mask_has_closed_boundaries() {
+    let opt = Options { what: 3, specks: 1, ..Options::default() };
+    rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap().install(|| {
+        for bits in 1..512 {
+            let data = image(3, 3, |x, y| if bits & (1 << (3 * y + x)) != 0 { INK } else { AIR });
+            let art = trace(&data, 3, 3, opt).unwrap();
+            for ring in &art.fills[0].rings {
+                assert_eq!(ring.first(), ring.last());
+                assert_eq!(ring.len() % 3, 1);
+            }
+        }
+    });
+}
