@@ -1,5 +1,7 @@
 #include "core/Layer.h"
 
+#include "core/Scene.h"
+
 #include "core/EffectCatalog.h"
 #include "core/EffectParams.h"
 
@@ -413,8 +415,16 @@ std::unique_ptr<Layer> Layer::takeChild(int index)
 QTransform Layer::worldTransform(double frame) const
 {
     QTransform t = transform.matrixAt(frame);
-    for (const Layer *p = parent; p; p = p->parent)
+    double depth = transform.channel(Channel::PosZ).valueAt(frame);
+    const Layer *top = this;
+    for (const Layer *p = parent; p; p = p->parent) {
         t = t * p->transform.matrixAt(frame);
+        depth += p->transform.channel(Channel::PosZ).valueAt(frame);
+        top = p;
+    }
+    // Far layers are moved less by the camera than near ones (multiplane).
+    if (depth != 0 && top->stage)
+        t = t * camera::parallax(*top->stage, frame, depth);
     return t;
 }
 

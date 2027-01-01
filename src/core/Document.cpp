@@ -60,6 +60,12 @@ quint64 Document::layerGeneration(Uid layer) const
 void Document::bump()
 {
     ++m_revision;
+    // What the camera follows may have moved, and with it the layers at a depth.
+    if (m_scene->rig.anyFollow()) {
+        m_scene->rig.touch();
+        if (camera::hasDepth(*m_scene))
+            m_changeScope = 0;
+    }
     if (m_changeScope)
         m_layerGenerations.insert(m_changeScope, nextGeneration());
     else

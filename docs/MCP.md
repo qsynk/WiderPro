@@ -55,7 +55,7 @@ Several clients can be connected. Their scripts run one after the other.
 | Tool | Arguments and result |
 | --- | --- |
 | `wp_do` | `script`: one operation a line. `rev` (optional): only if the project is still at this revision. `id` (optional): a call that is repeated with the same id and script is not done twice, also after a new connection. Answers such as `ok 3 L2 vec F1 ids 4-6 box 100 90 400 300 rk3x.12`: marks, layer and its kind, frame, the numbers of the new objects, what they cover, revision. |
-| `wp_get` | `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `caps` (limits as key=value), `mem` (undo memory). |
+| `wp_get` | `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `cam` (cameras, their keys, follow and switches), `caps` (limits as key=value), `mem` (undo memory). |
 | `wp_see` | A picture. `frame`, `size` 64–2048, `count` 1–16 and `step` for several frames, `region` as `x y w h` of 1000 or in page pixels as `x y w h px`, `layer` alone on a clear ground, `grid`, and `ref` to compare with a picture: `NAME.png side`, `NAME.png over 40`, `NAME.png diff`. `strip` true: the webtoon parts around the current one. |
 | `wp_help` | The language. Topics: `layers brushes shading animation files desktop settings tools cmds panels brush fx gen`. |
 | `wp_log` | Scripts that were sent, for this connection (the last 32). |
@@ -291,6 +291,22 @@ and batch limits still apply. Define new poses to change facial expressions,
 secondary motion or costume details. Use `hold 720` on a background to extend
 the current drawing through empty cells up to frame 720. Use `key` for layer
 motion and `cam` for camera channels. Repeated pose instances receive fresh IDs.
+
+### The camera
+
+These lines work alone or inside a script, and a script that fails takes them
+back with everything else. Places are 0..1000 both ways over the picture as the
+camera first sees it, frames count from 1.
+
+| Line | What it does |
+| --- | --- |
+| `cam look X Y ZOOM` | Keys the camera at the current frame: its middle and the zoom in percent. |
+| `cam follow ID` or `off` | The camera goes after that layer, group or peg. Optional: `close=0..100`, `dead=0..80`, `ahead=N`, `border=bg`, `border=off` or `border=X,Y,W,H`, `from=N`, `to=N`. |
+| `cam preset NAME from=N to=N` | A ready-made move: `push-in`, `pull-out`, `pan-left`, `pan-right`, `truck-in`, `whip-pan`, `zoom-burst`, `arc-roll`, `focus` (with `on=ID`), `shake-small`, `shake-strong`, `handheld`. Optional `ease=soft`, `even`, `in` or `out`. |
+| `cam FRAME x\|y\|sx\|sy\|rot VALUE` | One channel of camera A, as before. |
+
+A layer's `z` channel (`key ID FRAME z VALUE`) puts it at a distance: at 1000
+the camera passes it half as fast.
 
 ## Small context requests
 

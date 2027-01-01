@@ -13,6 +13,7 @@ Scene::Scene()
     : name(QCoreApplication::translate("wp", "Untitled"))
     , root(std::make_unique<Layer>(LayerType::Group, QStringLiteral("Root")))
 {
+    root->stage = this;
 }
 
 Scene::~Scene() = default;
@@ -48,10 +49,14 @@ namespace {
 
 QTransform Scene::cameraMatrixAt(double frame) const
 {
-    const QTransform cam = camera.matrixAt(frame);
+    return camera::pose(*this, rig.cameraAt(frame), frame);
+}
+
+QTransform Scene::shakeAt(double frame) const
+{
     const CameraShake &s = cameraShake;
     if (!s.enabled || frame < s.startFrame || (s.endFrame >= 0 && frame > s.endFrame))
-        return cam;
+        return {};
     double strength = 1.0;
     if (s.decay > 0 && s.endFrame > s.startFrame)
         strength = std::pow(
@@ -61,7 +66,7 @@ QTransform Scene::cameraMatrixAt(double frame) const
     shake.translate(valueNoise(s.seed, t) * s.amplitude * strength,
         valueNoise(s.seed + 17, t + 31.7) * s.amplitude * strength);
     shake.rotate(valueNoise(s.seed + 41, t + 7.3) * s.rotation * strength);
-    return shake * cam;
+    return shake;
 }
 
 static Layer *findIn(const Layer *parent, Uid uid)
@@ -180,6 +185,7 @@ std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame, bool ot
     c->palettes = src.palettes;
     c->camera = src.camera;
     c->cameraShake = src.cameraShake;
+    c->rig = src.rig;
     c->guides = src.guides;
     c->timesheet = src.timesheet;
     c->cut = src.cut;
@@ -188,6 +194,7 @@ std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame, bool ot
     c->marks = src.marks;
     c->timelineName = src.timelineName;
     c->root = onlyFrame ? src.root->cloneForFrame(*onlyFrame) : src.root->clone(false);
+    c->root->stage = c.get();
     c->kind = src.kind;
     c->pageNotes = src.pageNotes;
     c->pageSeconds = src.pageSeconds;

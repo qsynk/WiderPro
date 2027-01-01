@@ -397,10 +397,12 @@ std::unique_ptr<Scene> copyScene(const Scene &scene)
     c->palettes = scene.palettes;
     c->camera = scene.camera;
     c->cameraShake = scene.cameraShake;
+    c->rig = scene.rig;
     c->guides = scene.guides;
     c->timesheet = scene.timesheet;
     c->cut = scene.cut;
     c->root = scene.root->clone(false);
+    c->root->stage = c.get();
     detachLayerPaths(*c->root);
     return c;
 }

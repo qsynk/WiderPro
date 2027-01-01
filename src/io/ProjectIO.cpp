@@ -1094,6 +1094,8 @@ QJsonObject sceneToJson(const Scene &scene)
                   { "rotation", cs.rotation }, { "frequency", cs.frequency }, { "seed", cs.seed },
                   { "start", cs.startFrame }, { "end", cs.endFrame }, { "decay", cs.decay } };
     }
+    if (!scene.rig.isDefault())
+        sceneObj["cameraRig"] = scene.rig.toJson();
     {
         const Timesheet &ts = scene.timesheet;
         QJsonArray dialogue;
@@ -1229,6 +1231,7 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
         cs.endFrame = sh.value("end").toInt(cs.endFrame);
         cs.decay = sh.value("decay").toDouble(cs.decay);
     }
+    scene->rig.fromJson(s.value("cameraRig").toObject());
     for (const QJsonValue &v : s.value("guides").toArray())
         scene->guides.push_back(guideFromJson(v.toObject()));
     {

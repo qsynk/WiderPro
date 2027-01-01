@@ -23,6 +23,8 @@ bool slideMoves(const Scene &scene)
     for (Channel c : { Channel::PosX, Channel::PosY, Channel::ScaleX, Channel::ScaleY, Channel::Rotation })
         if (scene.camera.channel(c).isAnimated())
             return true;
+    if (scene.cameraShake.enabled || scene.rig.anyFollow() || !scene.rig.cuts.isEmpty())
+        return true;
     for (const Layer *l : scene.drawingLayers()) {
         if (!l->transform.keyFrames().isEmpty())
             return true;

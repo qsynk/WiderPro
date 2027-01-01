@@ -1,11 +1,11 @@
 #include "panels/properties/CameraPanel.h"
 
 #include "panels/properties/PropertyWidgets.h"
+#include "tools/camera/CameraOptions.h"
 #include "widgets/OptionsForm.h"
 
 #include <QFrame>
 #include <QLabel>
-#include <QPushButton>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
@@ -63,15 +63,14 @@ CameraPanel::CameraPanel(const AppContext &ctx, QWidget *parent)
         m_spins[d.field] = s;
         const Field fld = d.field;
         connect(s, &KeyedSpin::valueEdited, this, [this, fld](double v) {
-            if (!m_updating)
-                setField(fld, fld == Zoom ? v / 100.0 : v);
+            if (!m_updating) // 200 % shows half as much of the stage
+                setField(fld, fld == Zoom ? 100.0 / std::max(1.0, v) : v);
         });
         connect(s, &KeyedSpin::keyToggled, this, [this, fld]() { toggleKey(fld); });
         form->addWidget(tr(d.label), s);
     }
-    auto *reset = new QPushButton(tr("Reset camera"));
-    connect(reset, &QPushButton::clicked, this, [this]() { resetCamera(); });
-    form->addFullWidthWidget(reset);
+    if (m_doc)
+        form->addFullWidthWidget(new CameraOptions(ctx, form));
 
     form->addSection(tr("Scene"));
     m_info = new QLabel;
@@ -114,7 +113,7 @@ void CameraPanel::refresh()
             animated = animated || c.channel(ch).isAnimated();
         }
         const double v = c.channel(chans.first()).valueAt(f);
-        m_spins[i]->setDisplay(i == Zoom ? v * 100.0 : v, keyed, animated);
+        m_spins[i]->setDisplay(i == Zoom ? 100.0 / std::max(1e-4, v) : v, keyed, animated);
     }
     m_updating = false;
 }

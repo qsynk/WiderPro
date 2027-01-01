@@ -33,7 +33,7 @@ namespace {
     bool plainAndStill(const Layer &l)
     {
         return directGroupBlend(l) && !hasEnabledEffects(l) && !l.transform.isAnimated()
-            && !l.hasActiveMask();
+            && !l.hasActiveMask() && l.transform.channel(Channel::PosZ).baseValue() == 0;
     }
 
     bool isCacheable(const Layer &leaf, int frameCount, bool &holdable)
@@ -54,7 +54,8 @@ namespace {
         // composited, so a run holding it still equals drawing it directly,
         // as long as no effect changes with the frame.
         if (leaf.type != LayerType::Drawing || leaf.blend != BlendMode::Normal
-            || leaf.transform.isAnimated())
+            || leaf.transform.isAnimated()
+            || leaf.transform.channel(Channel::PosZ).baseValue() != 0) // Moves with the camera
             return false;
         for (const LayerEffect &e : leaf.effects)
             if (e.enabled && effectChangesOverTime(e))

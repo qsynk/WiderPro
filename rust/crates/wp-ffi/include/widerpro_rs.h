@@ -38,6 +38,12 @@ int32_t wp_fx_moves(int32_t kind, const double *values, int32_t count);
 // size (0xAARRGGBB, `stride` pixels from row to row), small.
 typedef struct WpPatch WpPatch;
 
+// Finds the grey picture `what` (tw x th) inside `area` (w x h), both rows
+// without gaps. out: left, top (between pixels) and likeness -1..1. `pull`
+// prefers places near (expect_x, expect_y). 0: nothing to compare.
+int32_t wp_track_find(const uint8_t *area, int32_t w, int32_t h, const uint8_t *what, int32_t tw,
+    int32_t th, float expect_x, float expect_y, float pull, float *out);
+
 /* Mean of the pixels around each one, in place: rx pixels to both sides, ry up
  * and down (0 to 1000), several times over. Edges repeat. Rows are `stride`
  * pixels apart. Uses all cores and the fastest instructions of the processor.

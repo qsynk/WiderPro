@@ -102,6 +102,8 @@ public:
     virtual void release(const ToolEvent &) { }
     virtual void hover(const ToolEvent &) { } // No button held
     virtual void doubleClick(const ToolEvent &) { }
+    // The wheel turned `steps` notches. True: the tool used it, else it zooms.
+    virtual bool wheel(const ToolEvent &, double /*steps*/) { return false; }
     virtual bool keyPress(QKeyEvent *) { return false; }
     virtual bool keyRelease(QKeyEvent *) { return false; }
     // Return true for keys the tool needs right now (e.g. Return to finish a

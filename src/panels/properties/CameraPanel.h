@@ -21,8 +21,8 @@ public:
 
     CameraPanel(const AppContext &ctx, QWidget *parent = nullptr);
 
-    // Sets a field at the current frame. Pan in stage units, zoom as a factor
-    // (1 = 100%), roll in degrees. Creates keys in animate mode.
+    // Sets a field at the current frame. Pan in stage units, zoom as the size
+    // of the frame (1 = the whole picture, 0.5 = twice as close), roll in degrees. Creates keys in animate mode.
     void setField(Field field, double value);
     void toggleKey(Field field);
     void resetCamera();

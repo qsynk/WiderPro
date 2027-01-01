@@ -25,6 +25,8 @@ namespace {
             copy->root = s.root->clone(false);
             copy->camera = s.camera;
             copy->cameraShake = s.cameraShake;
+            copy->rig = s.rig;
+            copy->root->stage = copy.get();
             copy->guides = s.guides;
             copy->timesheet = s.timesheet;
             copy->marks = s.marks;

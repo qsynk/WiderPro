@@ -1,4 +1,5 @@
 #include "agent/Controls.h"
+#include "agent/CameraOps.h"
 #include "agent/PageOps.h"
 #include "agent/Ids.h"
 
@@ -597,6 +598,8 @@ std::optional<Reply> control(AppContext c, const QString &script)
     auto label = QObject::tr("MCP edit");
     if (isPageOperation(op))
         return pageOperation(c, line);
+    if (isCameraOperation(line))
+        return cameraOperation(c, line, d.currentFrame());
     if (op == "run" && a.size() == 2) {
         // Agreements and who has access are for the person at the computer.
         if (id.startsWith("training.") || id == "window.mcp")

@@ -162,6 +162,14 @@ namespace {
                     doc.notifyCameraChanged();
                 }));
         }
+        if (!scene.rig.isDefault()) {
+            doc.modifyCameraState(text, [&](CameraState &state) {
+                for (CameraSetup &other : state.rig.others)
+                    if (factor != 1)
+                        transform(other.move, factor, { });
+                camera::mapStage(state.rig, factor, delta);
+            });
+        }
         if (!scene.guides.isEmpty()) {
             doc.modifyGuides(text, [&](QVector<Guide> &guides) {
                 for (auto &g : guides) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/CameraRig.h"
 #include "core/Pages.h"
 #include "core/Animation.h"
 #include "core/Guide.h"
@@ -31,6 +32,17 @@ struct CameraShake {
     int startFrame = 0;
     int endFrame = -1; // -1 = until the end
     double decay = 0.0; // 0 = constant; > 0 fades out towards endFrame
+};
+
+// Everything about the cameras that one undo step keeps.
+struct CameraState {
+    LayerTransform move; // Of camera A
+    CameraRig rig;
+    CameraShake shake;
+    LayerTransform &transform(int camera)
+    {
+        return camera > 0 && camera <= rig.others.size() ? rig.others[camera - 1].move : move;
+    }
 };
 
 // Colour model / colour designation sheet shown by the Colour Model panel
@@ -89,6 +101,7 @@ public:
     // Camera: PosX/PosY pan, ScaleX zoom (ScaleY mirrors it), Rotation roll.
     LayerTransform camera;
     CameraShake cameraShake;
+    CameraRig rig; // Follow, further cameras
     QVector<Guide> guides;
     Timesheet timesheet;
     CutInfo cut;
@@ -109,8 +122,10 @@ public:
     QString pageNotes; // What is said or explained on this page
     double pageSeconds = 0; // How long a slide stays in a video; 0: as chosen at export
 
-    // Camera transform at `frame` including camera shake (camera-local -> stage).
+    // Camera transform at `frame` (camera-local -> stage): the camera that is
+    // on at that frame, with its follow rig and the camera shake.
     QTransform cameraMatrixAt(double frame) const;
+    QTransform shakeAt(double frame) const; // The shake alone, camera-local
     QRectF cameraRect() const { return QRectF(-width / 2.0, -height / 2.0, width, height); }
     // Maps stage coordinates to output image pixels at `frame` (0,0 = top-left of the frame).
     QTransform cameraToOutput(double frame, double outputScale = 1.0) const;

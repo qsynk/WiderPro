@@ -334,7 +334,13 @@ import/export) rather than pixels where possible.
   `ResponseCurve` point list, Layer another layer's uid picked in the UI, ColorMap
   colour override pairs, see `core/EffectParams.h`) so panels build editors
   generically.
-* **Camera**: `Scene::cameraMatrixAt(frame)` includes `Scene::cameraShake`;
-  use it (not `camera.matrixAt`) wherever the rendered camera is needed.
+* **Camera**: `Scene::cameraMatrixAt(frame)` is the camera that is on at that
+  frame, with its follow rig and `cameraShake`; use it (not `camera.matrixAt`)
+  wherever the rendered camera is needed. `core/CameraRig` holds the rest
+  (follow, further cameras and switches, ready-made moves); changes go through
+  `Document::modifyCameraState`. The followed path is worked out once and dropped
+  on every document change. A layer's `PosZ` is its distance: `worldTransform`
+  applies the parallax, so canvas, tools and export agree. `tools/camera` has
+  the tool, looking through, tracking (Rust `wp_track_find`) and the views.
 * **Tool options bar**: tools may implement `Tool::createOptionsBar()` (one
   compact row of their most used options).

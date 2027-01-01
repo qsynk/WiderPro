@@ -339,6 +339,8 @@ public:
 
     // --- Tree --------------------------------------------------------------
     Layer *parent = nullptr;
+    // Set on the root only: the scene whose camera gives layers their depth.
+    const class Scene *stage = nullptr;
     // Children, front to back (index 0 is drawn on top, as in the timeline).
     std::vector<std::unique_ptr<Layer>> children;
 

@@ -1798,6 +1798,14 @@ void CanvasView::wheelEvent(QWheelEvent *event)
         event->accept();
         return;
     }
+    if (pixel.isNull() && angle.y() && !(event->modifiers() & Qt::ControlModifier) && tool()
+        && tool()->wheel(makeEvent(event->position(), Qt::NoButton, event->buttons(),
+                             event->modifiers()),
+            angle.y() / 120.0)) {
+        update();
+        event->accept();
+        return;
+    }
     const bool zoomGesture = (event->modifiers() & Qt::ControlModifier) || pixel.isNull();
     if (zoomGesture) {
         const double steps = angle.y() / 120.0;

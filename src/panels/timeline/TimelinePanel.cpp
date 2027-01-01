@@ -1,5 +1,7 @@
 #include "panels/timeline/TimelinePanel.h"
 
+#include "tools/camera/CameraSwitches.h"
+
 #include "app/ActionManager.h"
 #include "app/PlaybackController.h"
 #include "app/Preferences.h"
@@ -55,6 +57,7 @@ TimelinePanel::TimelinePanel(const AppContext &ctx, QWidget *parent)
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
     m_view = new TimelineView(m_doc, m_playback, this);
+    root->addWidget(new CameraSwitchTrack(m_doc, m_view, this));
     root->addWidget(m_view, 1);
     m_bar = makeBar();
     root->addWidget(m_bar);

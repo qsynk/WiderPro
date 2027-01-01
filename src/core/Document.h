@@ -36,6 +36,8 @@ struct CellSelection {
 //   1. Drawing *d = doc->editableDrawing(&createdName) (creates one on an empty cell)
 //   2. Drawing before = *d;  ...modify *d while previewing...
 //   3. doc->commitDrawing(layerUid, d->name, before, tr("Brush Stroke"));
+struct CameraState;
+
 class Document : public QObject {
     Q_OBJECT
 
@@ -209,6 +211,9 @@ public:
     void modifyPalettes(const QString &text, const std::function<void(PaletteList &)> &fn,
         const QString &mergeKey = {});
     void modifyCamera(const QString &text, const std::function<void(LayerTransform &)> &fn,
+        const QString &mergeKey = {});
+    // The same for everything about the cameras: follow, cameras, cuts, shake.
+    void modifyCameraState(const QString &text, const std::function<void(CameraState &)> &fn,
         const QString &mergeKey = {});
     // Ruler flags: an undoable step. The list is kept sorted by frame.
     void modifyFlags(const QString &text, const std::function<void(QVector<FrameFlag> &)> &fn,

@@ -304,16 +304,16 @@ void MainWindow::followInterface()
     if (!studio) {
         switch (kind) {
         case ProjectKind::Illustration:
-            unfit = { { "lines", "text" }, { "panel:pages", "panel:onionskin", "panel:effects" } };
+            unfit = { { "camera", "lines", "text" }, { "panel:pages", "panel:onionskin", "panel:effects" } };
             break;
         case ProjectKind::Animation:
             unfit = { { "text", "ruler", "warp" }, { "panel:pages", "panel:library", "panel:navigator" } };
             break;
         case ProjectKind::Webtoon:
-            unfit = { { "warp", "lines", "ruler" }, { "panel:onionskin", "panel:effects", mirror, upright } };
+            unfit = { { "camera", "warp", "lines", "ruler" }, { "panel:onionskin", "panel:effects", mirror, upright } };
             break;
         case ProjectKind::Slides:
-            unfit = { { "fill", "warp", "lines", "ruler" },
+            unfit = { { "camera", "fill", "warp", "lines", "ruler" },
                 { "panel:onionskin", "panel:effects", "panel:library", "panel:navigator", mirror, upright,
                     "brushOpacity" } };
             break;

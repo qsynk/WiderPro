@@ -4,6 +4,7 @@
 #include "agent/Controls.h"
 #include "agent/Journal.h"
 #include "agent/Objects.h"
+#include "agent/CameraOps.h"
 #include "agent/PageOps.h"
 #include "agent/PathText.h"
 #include "canvas/CanvasView.h"
@@ -955,7 +956,8 @@ bool Script::step(int ms)
             // Work on the layer and frame that the script had chosen by then.
             Cel &where = s.cels.first();
             const bool page = isPageOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page)
+            const bool camera = isCameraOperation(s.operation);
+            if (page || camera)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -964,6 +966,8 @@ bool Script::step(int ms)
             Reply r;
             if (page)
                 r = pageOperation(m_ctx, s.operation);
+            else if (camera)
+                r = cameraOperation(m_ctx, s.operation, where.frame);
             else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
                 r = editObjects(m_ctx, s.operation, m_grid, *m_memory, &m_made);
             else
@@ -1247,7 +1251,9 @@ QString syntaxMore(const QString &topic)
                 "@ dx dy (point dx dy)+ with single points moved more; T dx dy channels : samples, e.g. T 1 0 y y2,5 "
                 ": 0 3 1 -3. def NAME, then marks: a pose; vary NAME BASE y1,3=2; use NAME dx dy [%]; cycle A,B "
                 "frames x y dx dy; tween A B frames x y dx dy; seq NAME A,B. hold END keeps a drawing. key FRAME "
-                "x|y|rot|sx|sy|opacity VALUE moves the layer, cam the camera.") },
+                "x|y|rot|sx|sy|opacity VALUE moves the layer, cam the camera. Camera: cam look X Y ZOOM% keys "
+                "this frame; cam follow ID|off close= dead= border=bg from= to=; cam preset push-in|pan-right|"
+                "handheld... from= to=; wp_get cam. Far layers: key FRAME z 1000.") },
         { "files",
             QStringLiteral(
                 "Written to the MCP folder that the user chose; replies name the file. render NAME.png [FRAME|A-B] "

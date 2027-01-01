@@ -1,3 +1,4 @@
+#include "agent/CameraOps.h"
 #include "agent/Mcp.h"
 
 #include "agent/Controls.h"
@@ -53,7 +54,7 @@ namespace {
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
                 "scene (default), pages, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
-                "tool, caps, mem.",
+                "tool, cam, caps, mem.",
                 { { "what", text } }),
             tool("wp_see",
                 "Picture of a frame. size 64..2048, count and step for more frames, region \"x y w h\" of 1000 "
@@ -471,6 +472,8 @@ QJsonObject McpSession::get(const QString &what)
                        .arg(m_step);
         return textResult(out);
     }
+    if (op == QLatin1String("cam"))
+        return textResult(describeCamera(doc).text);
     if (op == QLatin1String("pages")) {
         const Reply r = listPages(doc, words.value(0).remove(QLatin1Char('@')).toInt());
         return textResult(r.text, r.error);

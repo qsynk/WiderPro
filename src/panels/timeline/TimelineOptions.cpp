@@ -93,7 +93,9 @@ int TimelinePanel::fittingHeight() const
     if (m_collapsed)
         return bar;
     const int rows = std::clamp(m_view->rowCount(), 1, m_maxRows);
-    return m_view->rulerHeight() + rows * m_view->rowHeight() + 12 + bar;
+    const auto *cameras = findChild<QWidget *>(QStringLiteral("cameraSwitches"));
+    const int switches = cameras && !cameras->isHidden() ? cameras->sizeHint().height() : 0;
+    return m_view->rulerHeight() + rows * m_view->rowHeight() + 12 + bar + switches;
 }
 
 // The divider that decides the height: the first one above the panel that runs

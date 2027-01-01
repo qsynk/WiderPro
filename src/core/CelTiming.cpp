@@ -209,7 +209,12 @@ QString retime(Document &doc, int frames, double fps)
                 remapNotes(layer.cellNotes, 0, count, frames);
             });
     }
-    doc.modifyCamera(label, [&](LayerTransform &t) { remapKeys(t.channels, ratio, frames); });
+    doc.modifyCameraState(label, [&](CameraState &c) {
+        remapKeys(c.move.channels, ratio, frames);
+        for (CameraSetup &other : c.rig.others)
+            remapKeys(other.move.channels, ratio, frames);
+        camera::mapFrames(c.rig, scale);
+    });
     auto shake = s.cameraShake;
     shake.startFrame = scale(shake.startFrame);
     if (shake.endFrame >= 0)
