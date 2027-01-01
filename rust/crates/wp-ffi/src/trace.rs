@@ -46,7 +46,7 @@ pub unsafe extern "C" fn wp_trace_rgba(
             }
         }
         for s in art.strokes {
-            if !emit(u32::from(s.closed), s.colour, &s.points) {
+            if !emit(u32::from(s.closed) + 4 * u32::from(s.corners), s.colour, &s.points) {
                 return 0;
             }
         }

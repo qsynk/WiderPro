@@ -5,6 +5,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QTextBoundaryFinder>
+#include <QRawFont>
 #include <QTextLayout>
 #include <QTransform>
 #include <QVector>
@@ -384,8 +385,10 @@ QString missingGlyphs(const QString &text, const TextStyle &style)
         layout.endLayout();
         const auto runs = layout.glyphRuns();
         bool drawn = !runs.isEmpty();
+        // Where no font has it, some systems draw a box of their own and call it a
+        // glyph like any other. That one comes from no font file.
         for (const QGlyphRun &run : runs)
-            drawn = drawn && !run.glyphIndexes().contains(0);
+            drawn = drawn && !run.glyphIndexes().contains(0) && !run.rawFont().fontTable("cmap").isEmpty();
         if (drawn) {
             QPainterPath path;
             path.addText(QPointF(), font, one);

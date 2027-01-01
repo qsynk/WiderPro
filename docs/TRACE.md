@@ -7,7 +7,7 @@ Choose an unlocked drawing layer and **Drawing > Turn into Vector Lines…**. Th
 - **Detail** reduces the fitting tolerance from 2.25 to 0.25 source pixels. **Smoothness** softens small bends. Set it to zero for straight segments. **Close gaps up to** joins facing tips of the same colour. **Ignore specks below** removes small connected components by pixel count.
 - **Line width** keeps pressure or uses each stroke’s maximum throughout. **Colours** samples the drawing, uses the current colour or splits the result into layers. Separate lines use coarse colour bins during thinning. The output uses opaque sampled colours. Clean flat inks work best. Shading and antialiasing on paper may produce many small regions.
 
-The worker checks cancellation between bitmaps and during path delivery. A running engine pass can finish in the background. A failed or stale job leaves the document unchanged. The engine accepts up to 40 million pixels per image, at most 65,535 on either axis. It limits complexity including 100,000 strokes, two million centre samples, 1.5 million boundary corners and 4,096 fill colours. The command allows 128 output layers. Thinning and gap joining are approximate. Inspect crowded crossings, short branches, pale scans and sharp bends before discarding the bitmap.
+The worker checks cancellation between bitmaps and during path delivery. A running engine pass can finish in the background. A failed or stale job leaves the document unchanged. The engine accepts up to 40 million pixels per image, at most 65,535 on either axis. It limits complexity including 100,000 strokes, two million centre samples, 1.5 million boundary corners and 4,096 fill colours. The command allows 128 output layers. At a crossing each line goes on in its own direction, so that a cross gives two lines and not four pieces; short hairs beside thick lines are left out. Lines with sharp bends are drawn straight from point to point, all others as a curve. Inspect crowded crossings and pale scans before discarding the bitmap.
 
 ## Measurements
 
@@ -15,7 +15,7 @@ Run `RAYON_NUM_THREADS=4 cargo run --locked --release -p wp-trace --example meas
 
 | Pixels | Two runs | Peak process RSS |
 | --- | --- | --- |
-| 1920 × 1080 | 168 ms, 82 ms | 15,280 KiB |
-| 4961 × 7016 | 787 ms, 699 ms | 215,320 KiB |
+| 1920 × 1080 | 59 ms, 127 ms | 16 MB |
+| 4961 × 7016 | 821 ms, 686 ms | 213 MB |
 
-Linux x86-64, release Rust, four Rayon threads sharing a two-CPU quota. Peak RSS includes the input and was measured with the child process resource counters. The first small run exceeded 150 ms. Four dedicated cores, other architectures, dense drawings and end-to-end editor memory remain unmeasured. The editor also holds the original bitmap, RGBA conversion, vector output and preview.
+Linux x86-64, release Rust, on a four-core machine that was compiling at the same time. Peak RSS includes the input and was measured with the child process resource counters. A quiet machine, other architectures, dense drawings and end-to-end editor memory remain unmeasured. The editor also holds the original bitmap, RGBA conversion, vector output and preview.

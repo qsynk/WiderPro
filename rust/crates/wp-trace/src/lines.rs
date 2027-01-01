@@ -41,7 +41,9 @@ fn thin(g: &mut Grid<'_>, d: &[u16]) -> Option<()> {
     for (phase, table) in rules.iter_mut().enumerate() {
         for b in 0u8..=255 {
             let t = b.rotate_right(phase as u32 * 4);
-            table[b as usize] = (2..=6).contains(&b.count_ones())
+            // With two neighbours it may be the end of a diagonal two pixels
+            // wide, which would vanish from its end on: slim() sees to those.
+            table[b as usize] = (3..=6).contains(&b.count_ones())
                 && (b ^ b.rotate_left(1)).count_ones() == 2
                 && t & 0x15 != 0x15
                 && t & 0x54 != 0x54;
@@ -107,7 +109,35 @@ fn thin(g: &mut Grid<'_>, d: &[u16]) -> Option<()> {
         }
         std::mem::swap(&mut frontier, &mut next);
     }
+    slim(g);
     Some(())
+}
+
+/// What is left can still be two pixels wide, mostly on diagonals: a ladder,
+/// whose rungs would all become lines of their own. Takes away the inner
+/// corners of its steps, one direction after the other. An end has no such
+/// corner, so that no line gets shorter.
+fn slim(g: &mut Grid<'_>) {
+    let mut spare = [false; 256];
+    for (b, out) in spare.iter_mut().enumerate() {
+        let free = |k: usize| b >> (k % 8) & 1 == 0;
+        // Separate pieces of line around the pixel (eight neighbours count).
+        let pieces =
+            (0..8).step_by(2).filter(|&k| free(k) && !(free(k + 1) && free(k + 2))).count();
+        *out = pieces == 1;
+    }
+    // North and east, south and west, north and west, south and east.
+    for corner in [0x05u8, 0x50, 0x41, 0x14] {
+        for i in g.stride..g.mask.len() - g.stride {
+            if g.mask[i] == 0 {
+                continue;
+            }
+            let b = neighbours(g, i);
+            if b & corner == corner && spare[b as usize] {
+                g.mask[i] = 0;
+            }
+        }
+    }
 }
 
 fn edges(g: &Grid<'_>, i: usize) -> u8 {
@@ -116,110 +146,414 @@ fn edges(g: &Grid<'_>, i: usize) -> u8 {
     b & !(((b << 1) | b.rotate_right(1)) & 0xaa)
 }
 
-pub(super) fn skeleton(mut g: Grid<'_>) -> Option<Vec<Stroke>> {
-    let d = distance(&g);
-    thin(&mut g, &d)?;
-    let mut used = vec![0u8; d.len()];
-    let mut strokes = Vec::new();
-    let mut budget = 2_000_000usize;
-    for endpoints in [true, false] {
-        for start in g.stride..d.len() - g.stride {
+/// The width of the line at a pixel of its middle.
+fn width(g: &Grid<'_>, d: &[u16], i: usize) -> f32 {
+    // A ridge between pixels has a second equally deep sample across its
+    // normal. Recover the missing fraction of a pixel.
+    let a = g.around(i);
+    let mut correction = 0;
+    for j in 0..4 {
+        let l = d[a[j]];
+        let r = d[a[j + 4]];
+        if l.max(r).saturating_add(3) <= d[i] {
+            correction = 0;
+            break;
+        }
+        if l.min(r) < d[i] && l.max(r) <= d[i] {
+            correction = correction.max(l.abs_diff(r).min(3));
+        }
+    }
+    (2. * d[i] as f32 / 3. - 1. + correction as f32 / 3.).max(1.)
+}
+
+/// Pixels between two ends or crossings, both included; or a ring.
+struct Chain {
+    px: Vec<u32>,
+    ring: bool,
+}
+
+fn chains(g: &Grid<'_>) -> Option<Vec<Chain>> {
+    let mut used = vec![0u8; g.mask.len()];
+    let mut out = Vec::new();
+    let mut budget = 8_000_000usize;
+    // First from every end and crossing; what is left then are rings.
+    for rings in [false, true] {
+        for start in g.stride..g.mask.len() - g.stride {
             if g.mask[start] == 0 {
                 continue;
             }
-            let first = edges(&g, start);
-            if endpoints != (first.count_ones() <= 1) {
+            let all = edges(g, start);
+            if rings != (all.count_ones() == 2) {
                 continue;
             }
-            if first != 0 && first & !used[start] == 0 {
-                continue;
+            if all == 0 {
+                out.push(Chain { px: vec![start as u32], ring: false });
             }
-            let mut i = start;
-            let mut incoming = 0;
-            let mut points = Vec::new();
-            let mut closed = false;
             loop {
-                // A ridge between pixels has a second equally deep sample
-                // across its normal. Recover the missing fraction of a pixel.
-                let a = g.around(i);
-                let mut correction = 0;
-                for j in 0..4 {
-                    let l = d[a[j]];
-                    let r = d[a[j + 4]];
-                    if l.max(r).saturating_add(3) <= d[i] {
-                        correction = 0;
+                let free = all & !used[start];
+                if free == 0 {
+                    break;
+                }
+                let mut dir = free.trailing_zeros() as usize;
+                let mut i = start;
+                let mut px = vec![start as u32];
+                let mut ring = false;
+                loop {
+                    used[i] |= 1 << dir;
+                    i = g.around(i)[dir];
+                    used[i] |= 1 << ((dir + 4) % 8);
+                    if rings && i == start {
+                        ring = true;
                         break;
                     }
-                    if l.min(r) < d[i] && l.max(r) <= d[i] {
-                        correction = correction.max(l.abs_diff(r).min(3));
+                    px.push(i as u32);
+                    let on = edges(g, i);
+                    let free = on & !used[i];
+                    if on.count_ones() != 2 || free == 0 {
+                        break;
                     }
+                    dir = free.trailing_zeros() as usize;
                 }
-                let width = (2. * d[i] as f32 / 3. - 1. + correction as f32 / 3.).max(1.);
-                points.push(Point {
-                    x: (i % g.stride) as f32 - 0.5,
-                    y: (i / g.stride) as f32 - 0.5,
-                    width,
-                });
-                if points.len() > 1_000_000 {
-                    return None;
-                }
-                let available = edges(&g, i) & !used[i];
-                let Some(dir) = (0usize..8).filter(|j| available & (1 << j) != 0).min_by_key(|j| {
-                    let turn = j.abs_diff(incoming);
-                    turn.min(8 - turn)
-                }) else {
-                    break;
-                };
-                used[i] |= 1 << dir;
-                i = g.around(i)[dir];
-                incoming = dir;
-                used[i] |= 1 << ((dir + 4) % 8);
-                if i == start {
-                    closed = true;
-                    break;
-                }
+                budget = budget.checked_sub(px.len())?;
+                out.push(Chain { px, ring });
             }
-            if !closed
-                && edges(&g, i).count_ones() > 2
-                && points.len() as f32 <= points.last()?.width * 0.6
-            {
-                continue;
-            }
-            budget = budget.checked_sub(points.len())?;
-            strokes.push(Stroke { points, closed, colour: g.colour(start) });
-            if strokes.len() > 100_000 {
+            if out.len() > 1_000_000 {
                 return None;
             }
         }
     }
+    Some(out)
+}
+
+fn root(parent: &mut [usize], mut k: usize) -> usize {
+    while parent[k] != k {
+        parent[k] = parent[parent[k]];
+        k = parent[k];
+    }
+    k
+}
+
+/// Puts the chains together to lines as a hand has drawn them: at a crossing
+/// each goes on in its own direction.
+fn assemble(g: &Grid<'_>, d: &[u16], chains: &[Chain]) -> Option<Vec<Stroke>> {
+    let at = |i: u32| {
+        let i = i as usize;
+        ((i % g.stride) as f32 - 0.5, (i / g.stride) as f32 - 0.5)
+    };
+    let wide = |i: u32| width(g, d, i as usize);
+    let crossing = |i: u32| edges(g, i as usize).count_ones() > 2;
+    let end = |c: &Chain, last: bool| if last { c.px[c.px.len() - 1] } else { c.px[0] };
+
+    let mut nodes: Vec<u32> = chains
+        .iter()
+        .filter(|c| !c.ring)
+        .flat_map(|c| [end(c, false), end(c, true)])
+        .filter(|&i| crossing(i))
+        .collect();
+    nodes.sort_unstable();
+    nodes.dedup();
+    let node = |i: u32| nodes.binary_search(&i).ok();
+
+    // Thick lines meet in several crossings with short bridges in between:
+    // they are one place.
+    let mut parent: Vec<usize> = (0..nodes.len()).collect();
+    let mut gone = vec![false; chains.len()];
+    for (k, c) in chains.iter().enumerate() {
+        let (Some(a), Some(b)) = (node(end(c, false)), node(end(c, true))) else { continue };
+        let reach = wide(nodes[a]).max(wide(nodes[b]));
+        if !c.ring && (c.px.len() as f32 - 1.) <= (reach * 0.9).max(2.) {
+            gone[k] = true;
+            let (a, b) = (root(&mut parent, a), root(&mut parent, b));
+            parent[a.max(b)] = a.min(b);
+        }
+    }
+    let mut meeting = vec![Vec::<(usize, bool)>::new(); nodes.len()];
+    for (k, c) in chains.iter().enumerate() {
+        if gone[k] || c.ring {
+            continue;
+        }
+        for last in [false, true] {
+            if let Some(n) = node(end(c, last)) {
+                let n = root(&mut parent, n);
+                meeting[n].push((k, last));
+            }
+        }
+    }
+    // Little hairs, where the outline of a thick line is not even.
+    for ends in &mut meeting {
+        let hair = |&(k, last): &(usize, bool)| {
+            let c = &chains[k];
+            !crossing(end(c, !last)) && c.px.len() as f32 <= wide(end(c, last)) * 0.6 + 1.
+        };
+        if ends.iter().all(hair) {
+            // A dot: its longest hair stays.
+            let keep = ends.iter().map(|e| e.0).max_by_key(|&k| (chains[k].px.len(), k));
+            ends.retain(|e| {
+                gone[e.0] |= Some(e.0) != keep;
+                Some(e.0) == keep
+            });
+        } else {
+            ends.retain(|e| {
+                let drop = hair(e);
+                gone[e.0] |= drop;
+                !drop
+            });
+        }
+    }
+
+    // Who goes on where. Partners are 2 * chain + (1 for its last pixel).
+    let mut partner = vec![usize::MAX; chains.len() * 2];
+    for ends in &meeting {
+        let away = |&(k, last): &(usize, bool)| {
+            let px = &chains[k].px;
+            let n = px.len();
+            let half = wide(px[n / 2]) * 0.5;
+            let pick = |t: f32| {
+                let t = (t as usize).min(n - 1);
+                at(px[if last { n - 1 - t } else { t }])
+            };
+            let (a, b) = (pick(half), pick(half * 3. + 6.));
+            let (x, y) =
+                if a == b { (b.0 - pick(0.).0, b.1 - pick(0.).1) } else { (b.0 - a.0, b.1 - a.1) };
+            let long = x.hypot(y).max(1e-3);
+            (x / long, y / long)
+        };
+        let ways: Vec<_> = ends.iter().map(away).collect();
+        let mut pairs = Vec::new();
+        for i in 0..ends.len().min(64) {
+            for j in i + 1..ends.len().min(64) {
+                let bend = ways[i].0 * ways[j].0 + ways[i].1 * ways[j].1;
+                if bend < -0.6 || ends.len() == 2 {
+                    pairs.push((bend, i, j));
+                }
+            }
+        }
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        for (_, i, j) in pairs {
+            let id = |e: (usize, bool)| e.0 * 2 + usize::from(e.1);
+            let (a, b) = (id(ends[i]), id(ends[j]));
+            if a != b && partner[a] == usize::MAX && partner[b] == usize::MAX {
+                partner[a] = b;
+                partner[b] = a;
+            }
+        }
+    }
+
+    let mut strokes = Vec::new();
+    let mut budget = 2_000_000usize;
+    for first in 0..chains.len() {
+        if gone[first] {
+            continue;
+        }
+        // Back to where this line begins, or around once.
+        let mut entry = first * 2;
+        let mut closed = chains[first].ring;
+        while !closed && partner[entry] != usize::MAX {
+            entry = partner[entry] ^ 1;
+            closed = entry == first * 2;
+        }
+        let start = entry;
+        let colour = g.colour(chains[start / 2].px[chains[start / 2].px.len() / 2] as usize);
+        let mut points: Vec<Point> = Vec::new();
+        loop {
+            let c = &chains[entry / 2];
+            gone[entry / 2] = true;
+            let n = c.px.len();
+            let pixel = |k: usize| c.px[if entry & 1 == 1 { n - 1 - k } else { k }];
+            // The middle line is bent where another one joins it: leave that out.
+            let calm = |i: u32| (wide(i) * 0.5) as usize;
+            let (mut from, mut to) = (0, n);
+            if !c.ring && n > 2 {
+                if crossing(pixel(0)) {
+                    from = calm(pixel(n / 2)).min((n - 1) / 2);
+                }
+                if crossing(pixel(n - 1)) {
+                    to = n - calm(pixel(n / 2)).min((n - 1) / 2);
+                }
+            }
+            let put = |i: u32, w: f32| {
+                let (x, y) = at(i);
+                Point { x, y, width: w }
+            };
+            // An end at another line reaches its middle.
+            if from > 0 && partner[entry] == usize::MAX {
+                points.push(put(pixel(0), wide(pixel(from))));
+            }
+            points.extend((from..to).map(|k| put(pixel(k), wide(pixel(k)))));
+            if to < n && partner[entry ^ 1] == usize::MAX {
+                points.push(put(pixel(n - 1), wide(pixel(to - 1))));
+            }
+            let next = partner[entry ^ 1];
+            if c.ring || next == usize::MAX || next == start {
+                break;
+            }
+            entry = next;
+        }
+        if !closed && points.len() > 1 {
+            // Thinning takes a little from the ends.
+            for _ in 0..2 {
+                points.reverse();
+                blunt(&mut points);
+                let last = points[points.len() - 1];
+                let i = c_index(g, last.x, last.y);
+                if i.is_some_and(|i| !crossing(i as u32)) {
+                    lengthen(g, d, &mut points);
+                }
+            }
+        }
+        budget = budget.checked_sub(points.len())?;
+        closed &= points.len() > 2;
+        strokes.push(Stroke { points, closed, colour, corners: false });
+        if strokes.len() > 100_000 {
+            return None;
+        }
+    }
+    Some(strokes)
+}
+
+fn c_index(g: &Grid<'_>, x: f32, y: f32) -> Option<usize> {
+    let i = (y.floor() + 1.) * g.stride as f32;
+    let i = i as usize + (x.floor() + 1.) as usize;
+    (x >= 0. && y >= 0. && x < (g.stride - 2) as f32 && i < g.mask.len() - g.stride).then_some(i)
+}
+
+/// Takes away the last bit of a blunt end, where the middle line runs into one
+/// of its corners and gets thin at once. The tip of a tapered line, which gets
+/// thin slowly, stays.
+fn blunt(points: &mut Vec<Point>) {
+    let n = points.len();
+    let last = points[n - 1];
+    let away = |p: &Point| (p.x - last.x).hypot(p.y - last.y);
+    for i in (1..n).rev() {
+        let (p, s) = (points[i], away(&points[i]));
+        if s > 200. {
+            return;
+        }
+        // Does the end lie within the width of this place?
+        if p.width * 0.73 + 0.7 < s {
+            continue;
+        }
+        let most = points[..i]
+            .iter()
+            .rev()
+            .take_while(|q| away(q) < s + p.width)
+            .fold(p.width, |w, q| w.max(q.width));
+        if p.width >= most * 0.92 {
+            points.truncate(i + 1);
+            return;
+        }
+    }
+}
+
+/// Lets a line end where the middle of its round end was.
+fn lengthen(g: &Grid<'_>, d: &[u16], points: &mut Vec<Point>) {
+    let n = points.len();
+    let last = points[n - 1];
+    let back = points[n - 1 - (last.width as usize + 4).min(n - 1)];
+    let half = back.width * 0.5;
+    let (x, y) = (last.x - back.x, last.y - back.y);
+    let long = x.hypot(y);
+    if long < 1. {
+        return;
+    }
+    let (x, y) = (x / long, y / long);
+    let mut ink = 0.;
+    while ink < half * 2. + 6. {
+        let t = ink + 0.5;
+        match c_index(g, last.x + x * t, last.y + y * t) {
+            Some(i) if d[i] > 0 => ink = t,
+            _ => break,
+        }
+    }
+    let more = ink - half;
+    if more > 0.5 {
+        let steps = more.ceil() as usize;
+        points.extend((1..=steps).map(|k| {
+            let t = more * k as f32 / steps as f32;
+            Point {
+                x: last.x + x * t,
+                y: last.y + y * t,
+                width: back.width.min(last.width.max(1.)),
+            }
+        }));
+    }
+}
+
+pub(super) fn skeleton(mut g: Grid<'_>) -> Option<Vec<Stroke>> {
+    let d = distance(&g);
+    thin(&mut g, &d)?;
+    let mut strokes = assemble(&g, &d, &chains(&g)?)?;
     if g.opt.gap > 0 {
         join(&mut strokes, g.opt.gap as f32)
     }
     for line in &mut strokes {
-        let p = &mut line.points;
-        if line.closed {
-            p.push(p[0])
-        }
-        // Symmetric local filter; leave sharp bends and endpoints in place.
-        let mut prev = p[0];
-        for i in 1..p.len() - 1 {
-            let a = p[i];
-            let b = p[i + 1];
-            let t = g.opt.smooth * 0.4;
-            if (a.x - prev.x) * (b.x - a.x) + (a.y - prev.y) * (b.y - a.y) > 0. {
-                p[i].x += t * (prev.x + b.x - 2. * a.x);
-                p[i].y += t * (prev.y + b.y - 2. * a.y);
-            }
-            p[i].width += t * (prev.width + b.width - 2. * a.width);
-            prev = a;
-        }
-        simplify(p, g.opt.tolerance);
-        if line.closed {
-            p.pop();
-            line.closed = p.len() >= 3
-        }
+        finish(line, g.opt)
     }
     Some(strokes)
+}
+
+/// Takes the steps of the pixels out of a line, and points that it does not need.
+fn finish(line: &mut Stroke, opt: crate::Options) {
+    let p = &mut line.points;
+    let n = p.len();
+    if n < 3 {
+        line.closed = false;
+        return;
+    }
+    let closed = line.closed;
+    let other = |i: usize, by: isize| {
+        let k = i as isize + by;
+        if closed { k.rem_euclid(n as isize) as usize } else { k.clamp(0, n as isize - 1) as usize }
+    };
+    // Real corners stay: a clear turn between the next few pixels on both sides.
+    let mut turn = vec![0f32; n];
+    for i in 0..n {
+        let s = (p[i].width * 0.5).clamp(4., 12.) as isize;
+        let (a, b) = (p[other(i, -s)], p[other(i, s)]);
+        let (ux, uy) = (p[i].x - a.x, p[i].y - a.y);
+        let (vx, vy) = (b.x - p[i].x, b.y - p[i].y);
+        let long = ux.hypot(uy) * vx.hypot(vy);
+        if long > 9. {
+            turn[i] = (0.68 - (ux * vx + uy * vy) / long).max(0.);
+        }
+    }
+    let corner: Vec<bool> = (0..n)
+        .map(|i| {
+            let s = (p[i].width * 0.5).clamp(4., 12.) as isize;
+            turn[i] > 0.
+                && (-s..=s).all(|k| {
+                    let j = other(i, k);
+                    turn[j] < turn[i] || (turn[j] == turn[i] && j >= i)
+                })
+        })
+        .collect();
+    line.corners = corner.iter().any(|&c| c);
+    let t = 0.5 * opt.smooth;
+    for _ in 0..(2. + opt.smooth * 10.) as usize {
+        let mut before = p[other(0, -1)];
+        let first = p[0];
+        for i in 0..n {
+            let now = p[i];
+            let after = if closed && i == n - 1 { first } else { p[other(i, 1)] };
+            let inner = closed || (i > 0 && i < n - 1);
+            if inner && !corner[i] {
+                p[i].x += t * ((before.x + after.x) * 0.5 - now.x);
+                p[i].y += t * ((before.y + after.y) * 0.5 - now.y);
+            }
+            p[i].width += t * ((before.width + after.width) * 0.5 - now.width);
+            before = now;
+        }
+    }
+    if closed {
+        p.push(p[0])
+    }
+    // Curves are drawn through the points; a line with corners is drawn straight
+    // from one to the next, and needs more of them.
+    simplify(p, if line.corners { opt.tolerance * 0.4 } else { opt.tolerance });
+    if closed {
+        p.pop();
+        line.closed = p.len() >= 3
+    }
 }
 
 fn join(strokes: &mut Vec<Stroke>, gap: f32) {
@@ -328,9 +662,47 @@ pub(super) fn simplify(p: &mut Vec<Point>, tol: f32) {
             stack.push((mid, hi))
         }
     }
+    even_out(p, &mut keep);
     let mut i = 0;
     p.retain(|_| {
         i += 1;
         keep[i - 1]
     })
+}
+
+/// A curve through points folds where a very short piece meets a very long one.
+/// Keeps more points there, each piece at most three times as long as the next.
+fn even_out(p: &[Point], keep: &mut [bool]) {
+    let mut along = Vec::with_capacity(p.len());
+    let mut s = 0f32;
+    for (i, a) in p.iter().enumerate() {
+        if i > 0 {
+            s += (a.x - p[i - 1].x).hypot(a.y - p[i - 1].y);
+        }
+        along.push(s);
+    }
+    for reverse in [false, true] {
+        let n = p.len();
+        let at = |k: usize| if reverse { n - 1 - k } else { k };
+        let long = |a: usize, b: usize| (along[at(a)] - along[at(b)]).abs();
+        let (mut before, mut last) = (None, 0);
+        let mut k = 1;
+        while k < n {
+            if !keep[at(k)] {
+                k += 1;
+                continue;
+            }
+            if let Some(b) = before {
+                let reach = long(b, last).max(2.) * 3.;
+                if long(last, k) > reach * 1.5 {
+                    // The dense line has a pixel in every step.
+                    k = last + 1 + (last + 1..k).position(|j| long(last, j) >= reach).unwrap_or(0);
+                    keep[at(k)] = true;
+                }
+            }
+            before = Some(last);
+            last = k;
+            k += 1;
+        }
+    }
 }

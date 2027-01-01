@@ -136,6 +136,8 @@ public:
     // Icons without text; the texts become tooltips.
     void setIconsOnly(bool on);
     int count() const { return int(m_texts.size()); }
+    QString text(int index) const { return m_texts.value(index); }
+    bool isItemEnabled(int index) const { return m_enabled.value(index, true); }
     int current() const { return m_current; }
     void setCurrent(int index); // No signal
     void setItemEnabled(int index, bool on);

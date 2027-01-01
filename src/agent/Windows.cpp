@@ -1,5 +1,8 @@
 #include "agent/Windows.h"
 
+#include "widgets/kit/Kit.h"
+#include "widgets/kit/Panel.h"
+
 #include <QAbstractButton>
 #include <QAbstractSlider>
 #include <QApplication>
@@ -43,14 +46,16 @@ namespace {
     {
         QList<QWidget *> out;
         for (QWidget *w : window->findChildren<QWidget *>()) {
-            if (!w->isVisibleTo(window) || !w->isEnabled() || w->window() != window)
+            // A card lies inside the window that it belongs to.
+            if (!w->isVisibleTo(window) || !w->isEnabled() || w->window() != window->window())
                 continue;
             // The parts of a field that count for it.
             if (qobject_cast<QAbstractSpinBox *>(w->parentWidget()) || qobject_cast<QComboBox *>(w->parentWidget()))
                 continue;
             if (qobject_cast<QAbstractButton *>(w) || qobject_cast<QLineEdit *>(w) || qobject_cast<QAbstractSpinBox *>(w)
                 || qobject_cast<QComboBox *>(w) || qobject_cast<QAbstractSlider *>(w) || qobject_cast<QPlainTextEdit *>(w)
-                || qobject_cast<QTextEdit *>(w) || qobject_cast<QListView *>(w))
+                || qobject_cast<QTextEdit *>(w) || qobject_cast<QListView *>(w) || qobject_cast<kit::SliderBar *>(w)
+                || qobject_cast<kit::PillRow *>(w) || qobject_cast<kit::Chips *>(w))
                 out << w;
         }
         std::stable_sort(out.begin(), out.end(), [window](QWidget *a, QWidget *b) {
@@ -65,6 +70,8 @@ namespace {
     {
         if (const auto *b = qobject_cast<QAbstractButton *>(w))
             return plain(b->text().isEmpty() ? b->toolTip() : b->text());
+        if (const auto *s = qobject_cast<kit::SliderBar *>(w); s && !s->label().isEmpty())
+            return plain(s->label());
         if (!w->accessibleName().isEmpty())
             return plain(w->accessibleName());
         QString best;
@@ -106,7 +113,23 @@ namespace {
             value = QStringLiteral("%1 {%2}").arg(c->currentText(), items.join(QLatin1Char('|')));
         } else if (const auto *s = qobject_cast<QAbstractSlider *>(w))
             value = QStringLiteral("%1 (%2..%3)").arg(s->value()).arg(s->minimum()).arg(s->maximum());
-        else if (const auto *t = qobject_cast<QPlainTextEdit *>(w))
+        else if (const auto *b = qobject_cast<kit::SliderBar *>(w))
+            value = QStringLiteral("%1 (%2..%3)%4").arg(b->value()).arg(b->minimum()).arg(b->maximum()).arg(b->suffix());
+        else if (const auto *p = qobject_cast<kit::PillRow *>(w)) {
+            QStringList items;
+            for (int i = 0; i < p->count(); ++i)
+                items << p->text(i);
+            value = QStringLiteral("%1 {%2}").arg(p->text(p->current()), items.join(QLatin1Char('|')));
+        } else if (const auto *c = qobject_cast<kit::Chips *>(w)) {
+            QStringList items;
+            QString now;
+            for (const auto &item : c->items()) {
+                items << item.text;
+                if (item.id == c->current())
+                    now = item.text;
+            }
+            value = QStringLiteral("%1 {%2}").arg(now, items.join(QLatin1Char('|')));
+        } else if (const auto *t = qobject_cast<QPlainTextEdit *>(w))
             value = t->toPlainText().left(120);
         else if (const auto *l = qobject_cast<QListView *>(w)) {
             QStringList items;
@@ -185,6 +208,32 @@ namespace {
             const int n = value.toInt(&ok);
             if (ok)
                 s->setValue(n);
+        } else if (auto *b = qobject_cast<kit::SliderBar *>(w)) {
+            const double n = value.toDouble(&ok);
+            if (ok &= n >= b->minimum() && n <= b->maximum(); ok) {
+                b->setValue(n);
+                emit b->valueChanged(b->value());
+                emit b->editingFinished();
+            }
+        } else if (auto *p = qobject_cast<kit::PillRow *>(w)) {
+            int i = value.toInt(&ok) - 1;
+            for (int k = 0; k < p->count(); ++k)
+                if (p->text(k).compare(value, Qt::CaseInsensitive) == 0)
+                    i = k;
+            if (ok = i >= 0 && i < p->count() && p->isItemEnabled(i); ok) {
+                p->setCurrent(i);
+                emit p->picked(i);
+            }
+        } else if (auto *c = qobject_cast<kit::Chips *>(w)) {
+            ok = false;
+            for (const auto &item : c->items())
+                if (item.text.compare(value, Qt::CaseInsensitive) == 0) {
+                    const QString id = item.id;
+                    c->setCurrent(id);
+                    emit c->picked(id);
+                    ok = true;
+                    break;
+                }
         } else if (auto *t = qobject_cast<QPlainTextEdit *>(w)) {
             t->setPlainText(QString(value).replace(QLatin1String("\\n"), QLatin1String("\n")));
         } else if (auto *l = qobject_cast<QListView *>(w)) {
@@ -214,6 +263,11 @@ QWidget *openWindow()
     for (QWidget *w : QApplication::topLevelWidgets())
         if (w->isVisible() && qobject_cast<QDialog *>(w) && !isForPersonOnly(w))
             return w;
+    for (QWidget *w : QApplication::topLevelWidgets())
+        if (w->isVisible())
+            for (auto *card : w->findChildren<kit::Card *>())
+                if (card->isVisible() && !isForPersonOnly(card))
+                    return card;
     return nullptr;
 }
 
@@ -236,6 +290,8 @@ Reply operateWindow(const QString &rest)
         QTimer::singleShot(0, window, [window]() {
             if (auto *d = qobject_cast<QDialog *>(window))
                 d->reject();
+            else if (auto *card = qobject_cast<kit::Card *>(window))
+                card->dismiss();
             else
                 window->close();
         });

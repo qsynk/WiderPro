@@ -132,3 +132,105 @@ fn every_small_mask_has_closed_boundaries() {
         }
     });
 }
+
+/// A round brush drawn along `way`, with soft edges.
+fn brush(w: usize, h: usize, way: &[(f32, f32)], radius: f32) -> Vec<u8> {
+    let mut alpha = vec![0f32; w * h];
+    for pair in way.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let long = (dx * dx + dy * dy).max(1e-6);
+        for y in 0..h {
+            for x in 0..w {
+                let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+                let t = ((px * dx + py * dy) / long).clamp(0., 1.);
+                let away = (px - t * dx).hypot(py - t * dy);
+                let k = &mut alpha[y * w + x];
+                *k = k.max((radius + 0.5 - away).clamp(0., 1.));
+            }
+        }
+    }
+    alpha.iter().flat_map(|a| [0, 0, 0, (a * 255.) as u8]).collect()
+}
+
+fn lay(a: &mut [u8], b: &[u8]) {
+    for (x, y) in a.iter_mut().zip(b) {
+        *x = (*x).max(*y);
+    }
+}
+
+#[test]
+fn one_line_stays_one_line_in_every_direction() {
+    for step in 0..36 {
+        let turn = step as f32 * 5f32.to_radians();
+        let (x, y) = (70. * turn.cos(), 70. * turn.sin());
+        let (left, top) = [(0., 0.), (0.5, 0.), (0.3, 0.7), (0.5, 0.5)][step % 4];
+        let (x, y) = (x + left, y + top);
+        for radius in [1.2, 2.5, 4.3, 7.] {
+            let pixels = brush(200, 200, &[(100. - x, 100. - y), (100. + x, 100. + y)], radius);
+            let art = trace(&pixels, 200, 200, Options::default()).unwrap();
+            assert_eq!(art.strokes.len(), 1, "{} degrees, radius {radius}", step * 5);
+            let p = &art.strokes[0].points;
+            for a in p {
+                let wrong = (a.width - radius * 2.).abs();
+                assert!(wrong < 1. + radius * 0.15, "{} wide, radius {radius}", a.width);
+            }
+            let long = (p[0].x - p[p.len() - 1].x).hypot(p[0].y - p[p.len() - 1].y);
+            assert!((long - 140.).abs() < radius * 2. + 3., "{long} at {} degrees", step * 5);
+        }
+    }
+}
+
+#[test]
+fn a_cross_in_a_ring_keeps_its_arms() {
+    for shift in [0., 0.5] {
+        cross_in_a_ring(shift);
+    }
+}
+
+fn cross_in_a_ring(o: f32) {
+    let ring: Vec<_> = (0..=90)
+        .map(|i| (i as f32 * 4f32.to_radians()).sin_cos())
+        .map(|(s, c)| (150. + 80. * c, 150. + 80. * s))
+        .collect();
+    let mut pixels = brush(300, 300, &ring, 4.);
+    lay(&mut pixels, &brush(300, 300, &[(30. + o, 30.), (270. + o, 270.)], 4.));
+    lay(&mut pixels, &brush(300, 300, &[(270. + o, 30.), (30. + o, 270.)], 4.));
+    let art = trace(&pixels, 300, 300, Options::default()).unwrap();
+    // Two arms and the ring, however the ring is cut at the crossings.
+    assert!(art.strokes.len() <= 8, "{} pieces", art.strokes.len());
+    for end in [(30., 30.), (270., 270.), (270., 30.), (30., 270.)] {
+        let near = art
+            .strokes
+            .iter()
+            .flat_map(|s| &s.points)
+            .any(|p| (p.x - end.0).hypot(p.y - end.1) < 7.);
+        assert!(near, "nothing at {end:?}");
+    }
+    let straight = art
+        .strokes
+        .iter()
+        .filter(|s| {
+            let (a, b) = (s.points[0], s.points[s.points.len() - 1]);
+            (a.x - b.x).hypot(a.y - b.y) > 320.
+        })
+        .count();
+    assert_eq!(straight, 2, "both diagonals go through the crossings in one piece");
+}
+
+#[test]
+fn no_piece_is_much_longer_than_the_next() {
+    let way = [(20., 60.), (150., 40.), (160., 41.), (580., 90.)];
+    let art = trace(&brush(600, 120, &way, 4.), 600, 120, Options::default()).unwrap();
+    assert_eq!(art.strokes.len(), 1);
+    let long: Vec<f32> = art.strokes[0]
+        .points
+        .windows(2)
+        .map(|p| (p[0].x - p[1].x).hypot(p[0].y - p[1].y))
+        .collect();
+    for pair in long.windows(2) {
+        let (a, b) = (pair[0].max(2.), pair[1].max(2.));
+        assert!(a < b * 5. && b < a * 5., "{long:?}");
+    }
+    assert!(long.len() < 24, "{long:?}");
+}

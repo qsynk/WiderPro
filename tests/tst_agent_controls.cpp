@@ -1,3 +1,6 @@
+#include "widgets/kit/Panel.h"
+#include "widgets/kit/Kit.h"
+#include "agent/Windows.h"
 #include "agent/Controls.h"
 #include "app/CommandRegistry.h"
 #include "canvas/CanvasView.h"
@@ -5,6 +8,9 @@
 #include "core/Document.h"
 #include "tools/ToolManager.h"
 
+#include <QVBoxLayout>
+#include <QSignalSpy>
+#include <QPushButton>
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QTest>
@@ -156,6 +162,48 @@ private slots:
         QVERIFY(!control(ctx, "add generator Sky")->error);
         QVERIFY(
             !control(ctx, "gen " + QString::number(int(GeneratorSettings::Type::Gradient)))->error);
+    }
+
+    // The program's own sliders, choices and cards, not only those of the toolkit.
+    void ownControlsAndCards()
+    {
+        QMainWindow window;
+        window.resize(900, 700);
+        window.show();
+        auto *card = new kit::Card(&window);
+        auto *content = new QWidget;
+        auto *rows = new QVBoxLayout(content);
+        auto *size = new kit::SliderBar(QStringLiteral("Size"), 0, 50, 5, 0);
+        auto *what = new kit::PillRow({ "Lines", "Areas", "Both" }, 0);
+        what->setAccessibleName(QStringLiteral("What"));
+        auto *chips = new kit::Chips;
+        chips->setAccessibleName(QStringLiteral("Group"));
+        chips->setItems({ { "p", "Pen", {} }, { "q", "Pencil", {} } });
+        auto *go = new QPushButton(QStringLiteral("Convert"));
+        for (QWidget *w : { static_cast<QWidget *>(size), static_cast<QWidget *>(what), static_cast<QWidget *>(chips), static_cast<QWidget *>(go) })
+            rows->addWidget(w);
+        card->setContent(content);
+        card->openAt(QRect(100, 100, 10, 10));
+        QTest::qWait(30);
+
+        const QString all = agent::operateWindow({}).text;
+        QVERIFY2(all.contains("1 Size = 5 (0..50)"), qPrintable(all));
+        QVERIFY2(all.contains("2 What = Lines {Lines|Areas|Both}"), qPrintable(all));
+        QVERIFY2(all.contains("{Pen|Pencil}"), qPrintable(all));
+        QSignalSpy sized(size, &kit::SliderBar::valueChanged), picked(what, &kit::PillRow::picked), pressed(go, &QPushButton::clicked);
+        QVERIFY(!agent::operateWindow("1 20").error);
+        QCOMPARE(size->value(), 20.0);
+        QCOMPARE(sized.count(), 1);
+        QVERIFY(agent::operateWindow("1 200").error);
+        QVERIFY(!agent::operateWindow("2 both").error);
+        QCOMPARE(picked.value(0).value(0).toInt(), 2);
+        QVERIFY(agent::operateWindow("2 neither").error);
+        QVERIFY(!agent::operateWindow("3 Pencil").error);
+        QCOMPARE(chips->current(), QStringLiteral("q"));
+        QVERIFY(!agent::operateWindow("Convert").error);
+        QTRY_COMPARE(pressed.count(), 1);
+        QVERIFY(!agent::operateWindow("close").error);
+        QTRY_VERIFY(!card->isVisible());
     }
 };
 

@@ -83,7 +83,7 @@ namespace {
             drawing.pivot = input.pivot;
             auto &art = drawing.art[slot];
             auto at = [&](std::size_t i) { return bitmap.toLocal({ p[i].x, p[i].y }); };
-            if (kind >= 2) {
+            if (kind == 2 || kind == 3) {
                 if (kind == 2) {
                     FillRegion fill;
                     fill.uid = newUid();
@@ -99,18 +99,11 @@ namespace {
                 VectorStroke s;
                 s.uid = newUid();
                 s.color = colour;
-                s.closed = kind == 1;
-                s.smooth = settings.options.smooth > 0;
+                s.closed = kind & 1;
+                s.smooth = kind < 4 && settings.options.smooth > 0;
                 float width = p[0].width;
                 for (std::size_t i = 1; i < count; ++i)
                     width = std::max(width, p[i].width);
-                // A smooth spline across a right angle overshoots both legs.
-                for (std::size_t i = 1; i + 1 < count; ++i) {
-                    const auto a = at(i) - at(i - 1);
-                    const auto b = at(i + 1) - at(i);
-                    if (QPointF::dotProduct(a, b) <= 0)
-                        s.smooth = false;
-                }
                 s.width = float(width * bitmap.scale);
                 s.points.reserve(qsizetype(count));
                 for (std::size_t i = 0; i < count; ++i)

@@ -33,6 +33,24 @@ class TestCore : public QObject {
     Q_OBJECT
 
 private slots:
+    // The round ends of a line with pressure had a white notch: they were turned
+    // the other way round than its body.
+    void endsOfPressureLinesAreSolid()
+    {
+        for (const QPointF &way : { QPointF(100, 0), QPointF(0, 100), QPointF(-70, 70), QPointF(-90, -30) }) {
+            VectorStroke s;
+            s.width = 20;
+            s.points = { { QPointF(0, 0), 0.8f }, { way * 0.5, 1.0f }, { way, 0.7f } };
+            const QPainterPath path = geom::strokeOutline(s);
+            const double length = std::hypot(way.x(), way.y());
+            const QPointF along = way / length, across(-along.y(), along.x());
+            for (double t = -5; t <= length + 4; t += 0.5)
+                for (const double u : { -5.0, -2.0, 0.0, 2.0, 5.0 })
+                    QVERIFY2(path.contains(along * t + across * u),
+                        qPrintable(QStringLiteral("hole at %1, %2").arg(t).arg(u)));
+        }
+    }
+
     void uniqueLayerNamesFillGaps()
     {
         Document doc;

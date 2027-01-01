@@ -194,10 +194,12 @@ QPainterPath strokeOutline(const VectorStroke &s)
 
     QPolygonF poly;
     poly.reserve(2 * n + 2);
+    // Clockwise, as the discs at the ends and bends are: turned the other way
+    // they would cancel each other out where they overlap.
     for (int i = 0; i < n; ++i)
-        poly << left[i];
-    for (int i = n - 1; i >= 0; --i)
         poly << right[i];
+    for (int i = n - 1; i >= 0; --i)
+        poly << left[i];
     out.addPolygon(poly);
     out.closeSubpath();
 

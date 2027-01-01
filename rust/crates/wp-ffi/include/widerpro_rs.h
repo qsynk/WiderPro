@@ -155,7 +155,8 @@ typedef struct WpTraceOptions {
 typedef struct WpTracePoint {
     float x, y, width;
 } WpTracePoint;
-// Kind 0/1: open/closed stroke. 2: first ring of a fill, 3: another ring
+// Kind 0/1: open/closed stroke, a curve through its points; 4/5: the same with
+// sharp bends, straight from point to point. 2: first ring of a fill, 3: another ring
 // (odd-even). A ring starts with a move then groups of three cubic points.
 // The callback borrows the points until return. Return zero to stop.
 typedef int32_t (*WpTraceSink)(void *context, uint32_t kind, uint32_t argb,

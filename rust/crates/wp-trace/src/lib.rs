@@ -30,6 +30,8 @@ pub struct Point {
 pub struct Stroke {
     pub points: Vec<Point>,
     pub closed: bool,
+    /// It has sharp bends: straight from point to point, not a curve through them.
+    pub corners: bool,
     pub colour: u32,
 }
 #[derive(Debug, PartialEq)]
