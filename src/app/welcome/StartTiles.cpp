@@ -6,8 +6,10 @@
 
 #include <QEvent>
 #include <QPainter>
+#include <QPainterPath>
 
 #include <algorithm>
+#include <utility>
 
 namespace wp {
 
@@ -21,10 +23,10 @@ namespace {
     }
 } // namespace
 
-StartTile::StartTile(const QString &iconName, const QString &name, const QString &detail, QWidget *parent)
+StartTile::StartTile(const QString &name, const QString &detail, Picture picture, QWidget *parent)
     : QAbstractButton(parent)
-    , m_iconName(iconName)
     , m_detail(detail)
+    , m_picture(std::move(picture))
 {
     setText(name);
     setCheckable(true);
@@ -35,17 +37,10 @@ StartTile::StartTile(const QString &iconName, const QString &name, const QString
     setAccessibleDescription(detail);
 }
 
-void StartTile::setDetail(const QString &detail)
-{
-    m_detail = detail;
-    setAccessibleDescription(detail);
-    update();
-}
-
 QSize StartTile::sizeHint() const
 {
     const QFontMetrics name(font()), detail(smaller(font()));
-    const int picture = m_iconName.isEmpty() ? 0 : kit::px(52);
+    const int picture = m_picture ? kit::px(112) : 0;
     const int height = kit::px(14) + picture + name.height() + (m_detail.isEmpty() ? 0 : detail.height())
         + kit::px(12);
     const int width = std::max({ name.horizontalAdvance(text()), detail.horizontalAdvance(m_detail),
@@ -74,31 +69,40 @@ void StartTile::paintEvent(QPaintEvent *)
     const ThemeColors &c = Theme::colors();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
     const bool chosen = isChecked();
-    p.setPen(QPen(chosen ? c.accent : c.border, chosen ? 2 : 1));
-    p.setBrush(chosen ? kit::selected() : underMouse() ? kit::hover() : kit::card());
-    p.drawRoundedRect(r, kit::px(10), kit::px(10));
+    const double line = chosen ? 2 : 1, round = kit::px(12);
+    const QRectF r = QRectF(rect()).adjusted(line / 2, line / 2, -line / 2, -line / 2);
+    p.setPen(Qt::NoPen);
+    p.setBrush(chosen ? kit::selected() : underMouse() ? kit::hover() : m_picture ? kit::card() : kit::track());
+    p.drawRoundedRect(r, round, round);
+
+    const QFontMetrics nameMetrics(font()), detailMetrics(smaller(font()));
+    const int lines = nameMetrics.height() + (m_detail.isEmpty() ? 0 : detailMetrics.height());
+    double top = 0;
+    if (m_picture) {
+        top = height() - lines - kit::px(24);
+        QPainterPath card;
+        card.addRoundedRect(r, round, round);
+        p.save();
+        p.setClipPath(card);
+        p.setClipRect(QRectF(0, 0, width(), top), Qt::IntersectClip);
+        p.setOpacity(chosen || underMouse() ? 1.0 : 0.82);
+        m_picture(p, QRectF(0, 0, width(), top));
+        p.restore();
+    }
+    p.setPen(QPen(chosen ? c.accent : c.border, line));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(r, round, round);
     if (hasFocus()) {
         p.setPen(QPen(c.accent, 1, Qt::DashLine));
-        p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(r.adjusted(4, 4, -4, -4), kit::px(7), kit::px(7));
+        p.drawRoundedRect(r.adjusted(4, 4, -4, -4), round - 3, round - 3);
     }
-    const QColor ink = kit::rowText(chosen);
-    const QFontMetrics nameMetrics(font()), detailMetrics(smaller(font()));
-    const int picture = m_iconName.isEmpty() ? 0 : kit::px(52);
-    const int block = picture + nameMetrics.height() + (m_detail.isEmpty() ? 0 : detailMetrics.height());
-    double y = (height() - block) / 2.0;
-    if (picture) {
-        const int s = kit::px(44);
-        wp::icon(m_iconName).paint(&p, QRect((width() - s) / 2, int(y), s, s));
-        y += picture;
-    }
-    p.setFont(font());
+
+    const double y = top + (height() - top - lines) / 2.0;
     QFont bold = font();
     bold.setBold(true);
     p.setFont(bold);
-    kit::drawLabel(p, QRectF(4, y, width() - 8, nameMetrics.height()), text(), ink, Qt::AlignCenter);
+    kit::drawLabel(p, QRectF(4, y, width() - 8, nameMetrics.height()), text(), kit::rowText(chosen), Qt::AlignCenter);
     if (!m_detail.isEmpty()) {
         p.setFont(smaller(font()));
         kit::drawLabel(p, QRectF(4, y + nameMetrics.height(), width() - 8, detailMetrics.height()), m_detail,
@@ -108,9 +112,10 @@ void StartTile::paintEvent(QPaintEvent *)
 
 // ---- FlowGrid ------------------------------------------------------------------------
 
-FlowGrid::FlowGrid(int minimumColumnWidth, QWidget *parent)
+FlowGrid::FlowGrid(int minimumColumnWidth, QWidget *parent, int gap)
     : QWidget(parent)
     , m_minimum(minimumColumnWidth)
+    , m_gap(gap)
 {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 }
@@ -144,7 +149,7 @@ QVector<QWidget *> FlowGrid::items() const
 
 int FlowGrid::columnsFor(int width) const
 {
-    const int gap = kit::px(8);
+    const int gap = kit::px(m_gap);
     const int count = std::max<int>(1, int(items().size()));
     int columns = std::clamp((width + gap) / (kit::px(m_minimum) + gap), 1, count);
     // No row with a single one left over.
@@ -158,7 +163,7 @@ void FlowGrid::arrange()
     const QVector<QWidget *> shown = items();
     if (shown.isEmpty())
         return;
-    const int gap = kit::px(8), columns = columnsFor(width());
+    const int gap = kit::px(m_gap), columns = columnsFor(width());
     const int column = (width() - gap * (columns - 1)) / columns;
     int y = 0;
     for (int first = 0; first < shown.size(); first += columns) {

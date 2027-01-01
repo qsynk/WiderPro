@@ -17,7 +17,8 @@ namespace recent {
     void saveThumbnail(const Scene &scene, int frame, const QString &projectFile);
 } // namespace recent
 
-// What was worked on last, as rows with a picture. Unsaved work that was left
+// What was worked on last, as a gallery of pictures. It is as high as its
+// pictures need, so that the page around it scrolls. Unsaved work that was left
 // by a program that did not close properly comes first. Files are looked at
 // and pictures read in the background.
 class RecentList : public QListWidget {
@@ -44,6 +45,7 @@ signals:
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     struct Entry {
@@ -57,6 +59,7 @@ private:
     };
     friend class RecentDelegate;
     void fill();
+    void arrange(); // As many equal columns as fit
     void activate(const QString &file);
     void showMenu(const QString &file, const QPoint &global);
     const Entry *entry(const QString &file) const;

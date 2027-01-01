@@ -23,8 +23,8 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPointer>
-#include <QScroller>
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QThreadPool>
@@ -37,7 +37,7 @@ namespace wp {
 
 namespace recent {
 
-    constexpr int kThumbWidth = 240;
+    constexpr int kThumbWidth = 480;
 
     QString thumbnailPath(const QString &projectFile)
     {
@@ -79,7 +79,7 @@ namespace {
 
 } // namespace
 
-// One row: picture, name, date, the kind and the button for more.
+// One card: the picture, and under it the name, the date and the button for more.
 class RecentDelegate : public QStyledItemDelegate {
 public:
     explicit RecentDelegate(RecentList *list)
@@ -88,13 +88,20 @@ public:
     {
     }
 
-    static int height() { return std::max(kit::px(64), QFontMetrics(qApp->font()).height() * 2 + kit::px(18)); }
-    static int moreWidth() { return kit::px(44); }
-
-    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
+    static constexpr int kGap = 12;
+    static int textHeight() { return QFontMetrics(qApp->font()).height() * 2 + kit::px(16); }
+    static int height(int width) { return width * 9 / 16 + textHeight(); }
+    static QRect card(const QRect &cell)
     {
-        return QSize(kit::px(200), height());
+        return cell.adjusted(0, 0, -kit::px(kGap), -kit::px(kGap));
     }
+    static QRect more(const QRect &cell)
+    {
+        const QRect r = card(cell);
+        return QRect(r.right() - kit::px(40), r.bottom() - textHeight(), kit::px(40), textHeight());
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return m_list->gridSize(); }
 
     void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
@@ -104,37 +111,52 @@ public:
         const ThemeColors &c = Theme::colors();
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
-        const QRect r = option.rect.adjusted(1, 2, -1, -2);
-        const bool focus = option.state & QStyle::State_HasFocus;
-        kit::drawRow(*p, r, false, focus || (option.state & QStyle::State_MouseOver));
-        const QRect thumb(r.left() + 6, r.top() + 4, kit::px(80), r.height() - 8);
-        p->setPen(QPen(c.border, 1));
-        p->setBrush(c.base);
-        p->drawRoundedRect(thumb, 5, 5);
+        const QRectF r = QRectF(card(option.rect)).adjusted(0.5, 0.5, -0.5, -0.5);
+        const bool lit = option.state & (QStyle::State_HasFocus | QStyle::State_MouseOver);
+        const double round = kit::px(10);
+        QPainterPath shape;
+        shape.addRoundedRect(r, round, round);
+        p->fillPath(shape, lit ? kit::hover() : kit::card());
+
+        const QRectF picture(r.left(), r.top(), r.width(), r.height() - textHeight());
+        p->save();
+        p->setClipPath(shape);
+        p->setClipRect(picture, Qt::IntersectClip);
+        p->fillRect(picture, c.base);
         if (!e->picture.isNull()) {
-            const QSizeF s = QSizeF(e->picture.size()).scaled(QSizeF(thumb.size()) - QSizeF(4, 4), Qt::KeepAspectRatio);
+            // Fills the card; of a long strip one sees its beginning.
+            const QSizeF full = e->picture.size();
+            const bool tall = full.height() > full.width() * 1.6;
+            const QSizeF s = full.scaled(picture.size(), tall ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio);
             p->setRenderHint(QPainter::SmoothPixmapTransform);
-            p->drawImage(QRectF(QPointF(thumb.center().x() - s.width() / 2, thumb.center().y() - s.height() / 2), s),
+            p->drawImage(QRectF(QPointF(picture.center().x() - s.width() / 2,
+                                    tall ? picture.top() : picture.center().y() - s.height() / 2),
+                             s),
                 e->picture);
         } else {
+            const int s = kit::px(32);
             icon(e->kind.isEmpty() ? QStringLiteral("actions/layer-drawing") : kindIcon(e->kind))
-                .paint(p, QRect(thumb.center().x() - 12, thumb.center().y() - 12, 24, 24));
+                .paint(p, QRect(int(picture.center().x()) - s / 2, int(picture.center().y()) - s / 2, s, s));
         }
-        const int left = thumb.right() + kit::px(10);
-        const int right = r.right() - moreWidth();
+        p->restore();
+        p->setPen(QPen(option.state & QStyle::State_HasFocus ? c.accent : c.border, 1));
+        p->setBrush(Qt::NoBrush);
+        p->drawPath(shape);
+
         const int line = QFontMetrics(option.font).height();
-        const int top = r.top() + (r.height() - line * 2) / 2;
-        int nameLeft = left;
+        const double left = r.left() + kit::px(10), right = more(option.rect).left();
+        const double top = picture.bottom() + (textHeight() - line * 2) / 2.0;
+        double nameLeft = left;
         if (!e->kind.isEmpty()) {
             const int s = kit::px(16);
-            icon(kindIcon(e->kind)).paint(p, QRect(left, top + (line - s) / 2, s, s));
-            nameLeft += s + kit::px(4);
+            icon(kindIcon(e->kind)).paint(p, QRect(int(left), int(top + (line - s) / 2.0), s, s));
+            nameLeft += s + kit::px(5);
         }
         const QString name = e->unsaved ? RecentList::tr("Unsaved project") : QFileInfo(e->path).completeBaseName();
         kit::drawLabel(*p, QRectF(nameLeft, top, right - nameLeft, line), name, c.text);
         QString under = e->modified.isValid() ? QLocale().toString(e->modified, QLocale::ShortFormat) : QString();
         if (e->unsaved || e->newerAutosave)
-            under = RecentList::tr("Not closed properly") + QStringLiteral(" · ") + under;
+            under = RecentList::tr("Not closed properly");
         else if (e->pinned)
             under = RecentList::tr("Pinned") + QStringLiteral(" · ") + under;
         QFont small = option.font;
@@ -142,8 +164,9 @@ public:
         p->setFont(small);
         kit::drawLabel(*p, QRectF(left, top + line, right - left, line), under,
             e->unsaved || e->newerAutosave || e->pinned ? c.accent : c.textDim);
+        const QRect dots = more(option.rect);
         const int s = kit::px(18);
-        icon(QStringLiteral("actions/more")).paint(p, QRect(r.right() - (moreWidth() + s) / 2, r.center().y() - s / 2, s, s));
+        icon(QStringLiteral("actions/more")).paint(p, QRect(dots.center().x() - s / 2, dots.center().y() - s / 2, s, s));
         p->restore();
     }
 
@@ -169,7 +192,7 @@ namespace {
             const QPoint pos = e->position().toPoint();
             QListWidgetItem *item = m_list->itemAt(pos);
             if (!item || e->button() != Qt::LeftButton
-                || pos.x() < m_list->visualItemRect(item).right() - RecentDelegate::moreWidth())
+                || !RecentDelegate::more(m_list->visualItemRect(item)).contains(pos))
                 return false;
             m_show(item->data(Qt::UserRole).toString(), e->globalPosition().toPoint());
             return true;
@@ -189,10 +212,13 @@ RecentList::RecentList(QWidget *parent)
     setItemDelegate(new RecentDelegate(this));
     setMouseTracking(true);
     setUniformItemSizes(true);
-    setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    setViewMode(QListView::IconMode);
+    setMovement(QListView::Static);
+    setResizeMode(QListView::Adjust);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setViewportMargins(0, 0, -kit::px(RecentDelegate::kGap), 0);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setContextMenuPolicy(Qt::CustomContextMenu);
-    QScroller::grabGesture(viewport(), QScroller::TouchGesture);
     viewport()->installEventFilter(
         new MoreFilter(this, [this](const QString &f, const QPoint &g) { showMenu(f, g); }));
     m_byName = Preferences::instance()->value("welcome/sortByName", false).toBool();
@@ -395,6 +421,27 @@ void RecentList::reload()
     });
 }
 
+void RecentList::resizeEvent(QResizeEvent *event)
+{
+    arrange();
+    QListWidget::resizeEvent(event);
+}
+
+void RecentList::arrange()
+{
+    // Each cell has its gap on the right. The one of the last column lies outside
+    // (see setViewportMargins), so that the cards end where the page does.
+    const int gap = kit::px(RecentDelegate::kGap), room = viewport()->width();
+    const int columns = std::max(1, room / (kit::px(200) + gap));
+    const int cell = std::max(gap * 2, (room - 1) / columns);
+    const QSize grid(cell, RecentDelegate::height(cell - gap) + gap);
+    if (gridSize() != grid)
+        setGridSize(grid);
+    const int height = ((count() + columns - 1) / columns) * grid.height() + 2;
+    if (minimumHeight() != height || maximumHeight() != height)
+        setFixedHeight(height);
+}
+
 void RecentList::fill()
 {
     const QString current = currentItem() ? currentItem()->data(Qt::UserRole).toString() : QString();
@@ -424,6 +471,7 @@ void RecentList::fill()
         if (e->path == current)
             setCurrentItem(item);
     }
+    arrange();
     emit changed();
 }
 

@@ -21,8 +21,8 @@ namespace kit {
 }
 
 // The first screen, filling the window: what to make (a drawing, an animation,
-// a long strip or slides) and its size on the left, what was worked on before
-// on the right.
+// a long strip, slides, or anything with all tools), its size, and below it what
+// was worked on before.
 class StartScreen : public QWidget {
     Q_OBJECT
 
@@ -80,13 +80,12 @@ private:
     QLineEdit *m_width = nullptr, *m_height = nullptr, *m_fps = nullptr, *m_seconds = nullptr,
               *m_search = nullptr;
     QWidget *m_fpsBox = nullptr, *m_secondsBox = nullptr;
-    QLabel *m_heightLabel = nullptr, *m_empty = nullptr;
+    QLabel *m_heightLabel = nullptr, *m_empty = nullptr, *m_hint = nullptr;
     kit::PillRow *m_layer = nullptr;
     QPushButton *m_create = nullptr, *m_back = nullptr;
     RecentList *m_recent = nullptr;
-    // Side by side, or below each other in a narrow window.
-    QBoxLayout *m_body = nullptr, *m_footer = nullptr;
-    QWidget *m_atStart = nullptr; // Left out where there is hardly any room
+    QWidget *m_before = nullptr; // The recent projects with their search
+    QBoxLayout *m_numbers = nullptr; // The fields and Create, below each other in a narrow window
 };
 
 } // namespace wp
