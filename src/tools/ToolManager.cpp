@@ -1,6 +1,8 @@
 #include "tools/ToolManager.h"
 
 #include "app/ActionManager.h"
+#include "app/Preferences.h"
+#include "app/shell/ToolKeys.h"
 #include "app/Theme.h"
 #include "tools/ToolRegistry.h"
 
@@ -8,6 +10,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QKeyEvent>
+#include <QShortcutEvent>
 
 #include <algorithm>
 
@@ -108,6 +111,16 @@ QAction *ToolManager::actionFor(const QString &id) const
 void ToolManager::activateFromShortcut(const QString &id)
 {
     Tool *before = m_current;
+    // The key of the tool that is already chosen, pressed again.
+    const bool pressed = m_keyPressTimer.isValid() && m_keyPressTimer.elapsed() < 250;
+    if (before && before->id() == id && pressed) {
+        const QString next = toolAfterRepeat(id, m_previous ? m_previous->id() : QString(),
+            [this](const QString &other) { return tool(other) != nullptr; });
+        if (next != id) {
+            setCurrentTool(next);
+            return;
+        }
+    }
     setCurrentTool(id);
     // Remember for spring-loading if this came from a key press.
     QAction *a = m_actions.value(id);
@@ -123,6 +136,17 @@ void ToolManager::activateFromShortcut(const QString &id)
 
 bool ToolManager::eventFilter(QObject *watched, QEvent *event)
 {
+    // One key given to several tools: each press goes to the next of them.
+    if (event->type() == QEvent::Shortcut) {
+        auto *se = static_cast<QShortcutEvent *>(event);
+        if (se->isAmbiguous()) {
+            if (const QString next = nextToolForKey(se->key(), m_current ? m_current->id() : QString());
+                !next.isEmpty()) {
+                setCurrentTool(next);
+                return true;
+            }
+        }
+    }
     if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(event);
         if (!ke->isAutoRepeat()) {
@@ -142,7 +166,7 @@ bool ToolManager::eventFilter(QObject *watched, QEvent *event)
                 const Qt::KeyboardModifiers extra
                     = ke->modifiers() & chordMods & ~m_springKey[0].keyboardModifiers();
                 const bool plain = extra == Qt::NoModifier;
-                const bool held = plain && m_springTimer.isValid() && m_springTimer.elapsed() > 350;
+                const bool held = plain && m_springTimer.isValid() && m_springTimer.elapsed() > springHoldMs();
                 const QString id = m_springTool;
                 m_springTool.clear();
                 if (held && m_springReturn && m_current && m_current->id() == id)

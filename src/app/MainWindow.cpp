@@ -9,7 +9,11 @@
 #include "app/shell/CanvasOnlyMode.h"
 #include "app/Theme.h"
 #include "app/shell/CanvasInteraction.h"
+#include "app/prefs/PreferencesDialog.h"
 #include "app/shell/CommandPalette.h"
+#include "app/shell/PaletteSources.h"
+#include "core/BrushLibrary.h"
+#include "panels/brushes/BrushListModel.h"
 #include "app/shell/CutInfoDialog.h"
 #include "app/shell/CanvasFrame.h"
 #include "app/shell/PageManager.h"
@@ -228,11 +232,15 @@ MainWindow::MainWindow(QWidget *parent)
     QTimer::singleShot(0, this, [this]() {
         if (property("mcpStartup").toBool() || QGuiApplication::platformName() == QLatin1String("offscreen"))
             return;
-        if (!Preferences::instance()->value("welcome/showOnStartup", true).toBool())
-            return;
         if (!m_doc->filePath().isEmpty() || m_doc->isModified())
             return;
-        showWelcome();
+        if (atStart() == AtStart::Screen)
+            showWelcome();
+        else if (atStart() == AtStart::LastFile) {
+            const QStringList recent = Preferences::instance()->recentFiles();
+            if (!recent.isEmpty() && QFileInfo::exists(recent.first()))
+                openFile(recent.first());
+        }
     });
 }
 
@@ -397,6 +405,7 @@ void MainWindow::setupMenus()
         };
         connect(ActionManager::instance(), &ActionManager::shortcutsChanged, b, hint);
         hint();
+        b->setProperty("wpCommand", QString::fromLatin1(id));
         return b;
     };
     command("shell.palette", QStringLiteral("actions/search"), tr("Search commands, tools and panels"));
@@ -407,6 +416,7 @@ void MainWindow::setupMenus()
     });
     command("edit.preferences", QStringLiteral("actions/settings"), tr("Preferences"));
     command("view.canvasOnly", QStringLiteral("shell/fullscreen"), tr("Hide everything but the canvas"));
+    m_quickBar->finishSetup();
 }
 
 void MainWindow::updateMenuStates(QMenu *menu)
@@ -562,6 +572,8 @@ void MainWindow::showCommandPalette()
         entries.push_back(e);
     }
 
+    addPaletteExtras(entries, &m_doc->scene());
+
     if (!m_palette) {
         m_palette = new CommandPalette(this);
         connect(m_palette, &CommandPalette::entryActivated, this, [this](const PaletteEntry &e) {
@@ -582,6 +594,27 @@ void MainWindow::showCommandPalette()
                 break;
             case PaletteEntry::Kind::Page:
                 switchPage(id);
+                break;
+            case PaletteEntry::Kind::Setting: {
+                PreferencesDialog dlg(this);
+                dlg.showSetting(id);
+                dlg.exec();
+                break;
+            }
+            case PaletteEntry::Kind::Brush:
+                if (const BrushPreset *p = BrushLibrary::instance()->preset(id)) {
+                    const QString toolId = BrushListModel::toolIdForGroup(p->group);
+                    BrushListModel::rememberUse(id);
+                    BrushLibrary::instance()->setCurrentPresetId(toolId, id);
+                    m_tools->setCurrentTool(toolId);
+                }
+                break;
+            case PaletteEntry::Kind::Layer:
+                m_doc->setCurrentLayer(id.toULongLong());
+                break;
+            case PaletteEntry::Kind::File:
+                if (maybeSave())
+                    openFile(id);
                 break;
             }
         });
@@ -647,6 +680,9 @@ void MainWindow::newSceneFromPreset(const ScenePreset &preset)
     scene->height = preset.height;
     scene->fps = preset.fps;
     scene->setFrameCount(preset.frameCount());
+    if (preset.vector)
+        for (Layer *layer : scene->drawingLayers())
+            layer->artMode.fill(ArtMode::Vector);
     m_playback->stop();
     m_doc->resetScene(std::move(scene));
     m_canvas->resetView();

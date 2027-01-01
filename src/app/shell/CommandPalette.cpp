@@ -1,8 +1,11 @@
 #include "app/shell/CommandPalette.h"
 
+#include "app/Preferences.h"
 #include "app/Theme.h"
+#include "app/prefs/SettingsCatalog.h"
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -34,20 +37,36 @@ namespace {
     constexpr int kMaxRows = 9;
     constexpr int kSearchHeight = 46;
     constexpr int kPaletteWidth = 580;
+    constexpr int kHeaderHeight = 22;
+    constexpr int kHintHeight = 24;
 
     enum Roles {
         CategoryRole = Qt::UserRole + 1,
         ShortcutRole,
         EnabledRole,
+        CheckedRole,
+        HeaderRole,
     };
+
+    const QString kUsesKey = QStringLiteral("shell/useCounts");
+
+    QString groupName(PaletteEntry::Kind kind)
+    {
+        const char *const names[] = { QT_TRANSLATE_NOOP("wp::CommandPalette", "Commands"),
+            QT_TRANSLATE_NOOP("wp::CommandPalette", "Tools"), QT_TRANSLATE_NOOP("wp::CommandPalette", "Panels"),
+            QT_TRANSLATE_NOOP("wp::CommandPalette", "Pages"), QT_TRANSLATE_NOOP("wp::CommandPalette", "Settings"),
+            QT_TRANSLATE_NOOP("wp::CommandPalette", "Brushes"), QT_TRANSLATE_NOOP("wp::CommandPalette", "Layers"),
+            QT_TRANSLATE_NOOP("wp::CommandPalette", "Recent files") };
+        return QCoreApplication::translate("wp::CommandPalette", names[int(kind)]);
+    }
 
     class PaletteDelegate : public QStyledItemDelegate {
     public:
         using QStyledItemDelegate::QStyledItemDelegate;
 
-        QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
+        QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override
         {
-            return QSize(0, kRowHeight);
+            return QSize(0, index.data(HeaderRole).toBool() ? kHeaderHeight : kRowHeight);
         }
 
         void paint(QPainter *p, const QStyleOptionViewItem &option,
@@ -56,6 +75,17 @@ namespace {
             const ThemeColors &c = Theme::colors();
             p->save();
             p->setRenderHint(QPainter::Antialiasing);
+            if (index.data(HeaderRole).toBool()) {
+                QFont bold = option.font;
+                bold.setBold(true);
+                bold.setPointSizeF(bold.pointSizeF() * 0.85);
+                p->setFont(bold);
+                p->setPen(c.textDim);
+                p->drawText(option.rect.adjusted(16, 0, 0, -2), Qt::AlignLeft | Qt::AlignBottom,
+                    index.data(Qt::DisplayRole).toString());
+                p->restore();
+                return;
+            }
             const bool selected = option.state & QStyle::State_Selected;
             const bool enabled = index.data(EnabledRole).toBool();
             const QRect r = option.rect.adjusted(6, 1, -6, -1);
@@ -95,6 +125,18 @@ namespace {
                 p->setPen(selected ? c.accentText : c.textDim);
                 p->drawText(pill, Qt::AlignCenter, shortcut);
                 right -= w + 10;
+            }
+            // A switch for settings that can be turned right here.
+            const int checked = index.data(CheckedRole).toInt();
+            if (checked >= 0) {
+                const QRectF track(right - 30, r.center().y() - 8, 30, 16);
+                p->setPen(QPen(selected ? c.accentText : c.textDim, 1));
+                p->setBrush(checked ? QBrush(selected ? c.accentText : c.accent) : QBrush(Qt::NoBrush));
+                p->drawRoundedRect(track, 8, 8);
+                p->setPen(Qt::NoPen);
+                p->setBrush(checked ? (selected ? c.accent : c.accentText) : (selected ? c.accentText : c.textDim));
+                p->drawEllipse(QPointF(checked ? track.right() - 8 : track.left() + 8, track.center().y()), 5, 5);
+                right -= 40;
             }
             // Category, dim.
             const QString category = index.data(CategoryRole).toString();
@@ -159,6 +201,24 @@ double paletteFuzzyScore(const QString &query, const QString &text)
         ti = idx + 1;
     }
     return std::max(score, 0.5);
+}
+
+bool paletteFilter(const QString &query, PaletteEntry::Kind *kind, QString *rest)
+{
+    if (query.size() < 2 || query.at(1) != QLatin1Char(' '))
+        return false;
+    switch (query.at(0).toLower().toLatin1()) {
+    case 'c': *kind = PaletteEntry::Kind::Action; break;
+    case 't': *kind = PaletteEntry::Kind::Tool; break;
+    case 'p': *kind = PaletteEntry::Kind::Panel; break;
+    case 's': *kind = PaletteEntry::Kind::Setting; break;
+    case 'b': *kind = PaletteEntry::Kind::Brush; break;
+    case 'l': *kind = PaletteEntry::Kind::Layer; break;
+    case 'f': *kind = PaletteEntry::Kind::File; break;
+    default: return false;
+    }
+    *rest = query.mid(2);
+    return true;
 }
 
 QStringList pushRecentKey(const QStringList &recent, const QString &key, int maxCount)
@@ -227,6 +287,7 @@ QVector<PaletteMatch> rankPaletteEntries(const QVector<PaletteEntry> &entries,
         const int recentIndex = int(recentKeys.indexOf(e.key));
         if (recentIndex >= 0)
             total += std::max(5.0, 30.0 - 2.0 * recentIndex);
+        total += std::min(e.uses, 10) * 2.0;
         if (!e.enabled)
             total -= 15;
         out.push_back({ i, total });
@@ -256,7 +317,7 @@ CommandPalette::CommandPalette(QWidget *parent)
     v->setSpacing(0);
 
     m_edit->setObjectName(QStringLiteral("paletteEdit"));
-    m_edit->setPlaceholderText(tr("Type a command, tool, panel or page..."));
+    m_edit->setPlaceholderText(tr("Search commands, tools, settings, brushes, layers, files..."));
     m_edit->setFixedHeight(kSearchHeight);
     m_edit->setClearButtonEnabled(false);
     m_edit->installEventFilter(this);
@@ -277,6 +338,18 @@ CommandPalette::CommandPalette(QWidget *parent)
     m_list->viewport()->setAutoFillBackground(false);
     v->addWidget(m_list);
 
+    m_hint = new QLabel(tr("Narrow with a letter and a space:  c commands · t tools · p panels · "
+                           "s settings · b brushes · l layers · f files"),
+        this);
+    m_hint->setObjectName(QStringLiteral("paletteHint"));
+    m_hint->setProperty("dim", true);
+    m_hint->setAlignment(Qt::AlignCenter);
+    m_hint->setFixedHeight(kHintHeight);
+    QFont hintFont = m_hint->font();
+    hintFont.setPointSizeF(hintFont.pointSizeF() * 0.85);
+    m_hint->setFont(hintFont);
+    v->addWidget(m_hint);
+
     setFixedWidth(kPaletteWidth);
     connect(m_edit, &QLineEdit::textChanged, this, &CommandPalette::refresh);
     connect(m_list, &QListView::clicked, this, [this]() { activateCurrent(); });
@@ -286,6 +359,9 @@ void CommandPalette::setEntries(const QVector<PaletteEntry> &entries, const QStr
 {
     m_entries = entries;
     m_recent = recentKeys;
+    const QVariantMap uses = Preferences::instance()->value(kUsesKey).toMap();
+    for (PaletteEntry &e : m_entries)
+        e.uses = uses.value(e.key).toInt();
     refresh();
 }
 
@@ -303,34 +379,125 @@ QStringList CommandPalette::listedKeys() const
 {
     QStringList keys;
     for (const PaletteMatch &m : m_matches)
-        keys << m_entries.at(m.index).key;
+        if (m.index >= 0)
+            keys << m_entries.at(m.index).key;
     return keys;
 }
 
 void CommandPalette::refresh()
 {
-    m_matches = rankPaletteEntries(m_entries, m_edit->text(), m_recent);
+    QString query = m_edit->text();
+    PaletteEntry::Kind wanted = PaletteEntry::Kind::Action;
+    const bool filtered = paletteFilter(query, &wanted, &query);
+    const bool browsing = !filtered && query.trimmed().isEmpty();
+
+    // What takes part: the chosen kind (panels with pages), or everything; with
+    // nothing typed, brushes, layers and the like wait unless used lately.
+    QVector<PaletteEntry> pool;
+    QVector<int> from;
+    for (int i = 0; i < m_entries.size(); ++i) {
+        const PaletteEntry &e = m_entries.at(i);
+        if (filtered && e.kind != wanted
+            && !(wanted == PaletteEntry::Kind::Panel && e.kind == PaletteEntry::Kind::Page))
+            continue;
+        if (browsing && e.kind > PaletteEntry::Kind::Page && !m_recent.contains(e.key))
+            continue;
+        pool << e;
+        from << i;
+    }
+    QVector<PaletteMatch> ranked = rankPaletteEntries(pool, query, m_recent, 80);
+    for (PaletteMatch &m : ranked)
+        m.index = from.at(m.index);
+
+    // Grouped: the group of the best match first. With nothing typed, the
+    // recent ones and then the rest.
+    m_matches.clear();
+    QStringList titles;
+    if (browsing) {
+        const int recent = int(std::count_if(ranked.begin(), ranked.end(),
+            [this](const PaletteMatch &m) { return m_recent.contains(m_entries.at(m.index).key); }));
+        for (int i = 0; i < ranked.size(); ++i) {
+            if (recent > 0 && (i == 0 || i == recent)) {
+                m_matches << PaletteMatch();
+                titles << (i == 0 ? tr("Recent") : tr("All"));
+            }
+            m_matches << ranked.at(i);
+            titles << QString();
+        }
+    } else {
+        QVector<PaletteEntry::Kind> order;
+        for (const PaletteMatch &m : std::as_const(ranked))
+            if (!order.contains(m_entries.at(m.index).kind))
+                order << m_entries.at(m.index).kind;
+        for (PaletteEntry::Kind kind : std::as_const(order)) {
+            m_matches << PaletteMatch();
+            titles << groupName(kind);
+            // Without a filter letter every group gets its turn.
+            int room = filtered || order.size() == 1 ? int(ranked.size()) : 5;
+            for (const PaletteMatch &m : std::as_const(ranked))
+                if (m_entries.at(m.index).kind == kind && room-- > 0) {
+                    m_matches << m;
+                    titles << QString();
+                }
+        }
+    }
+
     m_model->clear();
-    for (const PaletteMatch &m : m_matches) {
-        const PaletteEntry &e = m_entries.at(m.index);
-        auto *item = new QStandardItem(e.title);
-        item->setData(e.category, CategoryRole);
-        item->setData(e.shortcut, ShortcutRole);
-        item->setData(e.enabled, EnabledRole);
-        if (!e.icon.isNull())
-            item->setData(e.icon, Qt::DecorationRole);
+    for (int row = 0; row < m_matches.size(); ++row) {
+        const int index = m_matches.at(row).index;
+        auto *item = new QStandardItem;
+        if (index < 0) {
+            item->setText(titles.at(row));
+            item->setData(true, HeaderRole);
+            item->setSelectable(false);
+        } else {
+            const PaletteEntry &e = m_entries.at(index);
+            item->setText(e.title);
+            item->setData(e.category, CategoryRole);
+            item->setData(e.shortcut, ShortcutRole);
+            item->setData(e.enabled, EnabledRole);
+            item->setData(e.checked, CheckedRole);
+            if (!e.icon.isNull())
+                item->setData(e.icon, Qt::DecorationRole);
+        }
         m_model->appendRow(item);
     }
-    const int rows = std::min<int>(m_matches.size(), kMaxRows);
-    m_list->setFixedHeight(std::max(rows, 1) * kRowHeight + 8);
-    if (m_model->rowCount() > 0)
-        m_list->setCurrentIndex(m_model->index(0, 0));
+    int height = 0;
+    for (int row = 0; row < m_matches.size() && height < kMaxRows * kRowHeight; ++row)
+        height += m_matches.at(row).index < 0 ? kHeaderHeight : kRowHeight;
+    m_list->setFixedHeight(std::clamp(height, kRowHeight, kMaxRows * kRowHeight) + 8);
+    for (int row = 0; row < m_matches.size(); ++row)
+        if (m_matches.at(row).index >= 0) {
+            m_list->setCurrentIndex(m_model->index(row, 0));
+            break;
+        }
+    m_list->scrollToTop();
+    setFixedHeight(kSearchHeight + m_list->height() + kHintHeight + 2);
     layout()->activate();
-    setFixedHeight(kSearchHeight + m_list->height() + 2);
     setMask(QRegion());
     QPainterPath path;
     path.addRoundedRect(QRectF(rect()), 9, 9);
     setMask(QRegion(path.toFillPolygon().toPolygon()));
+}
+
+int CommandPalette::entryAt(int row) const
+{
+    return row >= 0 && row < m_matches.size() ? m_matches.at(row).index : -1;
+}
+
+void CommandPalette::toggleSetting(int entry)
+{
+    PaletteEntry &e = m_entries[entry];
+    const QString id = e.key.section(QLatin1Char(':'), 1);
+    for (const Setting &s : settingsCatalog())
+        if (s.id == id && s.set) {
+            s.set(!s.get().toBool());
+            e.checked = s.get().toBool() ? 1 : 0;
+        }
+    for (int row = 0; row < m_matches.size(); ++row)
+        if (entryAt(row) == entry)
+            m_model->item(row)->setData(e.checked, CheckedRole);
+    update();
 }
 
 void CommandPalette::popup(QWidget *anchor)
@@ -352,20 +519,39 @@ void CommandPalette::popup(QWidget *anchor)
 void CommandPalette::moveSelection(int delta)
 {
     const int rows = m_model->rowCount();
-    if (rows == 0)
-        return;
     int row = m_list->currentIndex().isValid() ? m_list->currentIndex().row() : -1;
-    row = std::clamp(row + delta, 0, rows - 1);
+    const int step = delta > 0 ? 1 : -1;
+    for (int left = std::abs(delta); left > 0; --left) {
+        int next = row + step;
+        while (next >= 0 && next < rows && entryAt(next) < 0)
+            next += step;
+        if (next < 0 || next >= rows)
+            break;
+        row = next;
+    }
+    if (entryAt(row) < 0)
+        return;
     m_list->setCurrentIndex(m_model->index(row, 0));
     m_list->scrollTo(m_list->currentIndex());
+    // Keep the group title above the first row in view.
+    if (row == 1 && entryAt(0) < 0)
+        m_list->scrollToTop();
 }
 
 void CommandPalette::activateCurrent()
 {
     const QModelIndex idx = m_list->currentIndex();
-    if (!idx.isValid() || idx.row() >= m_matches.size())
+    const int at = idx.isValid() ? entryAt(idx.row()) : -1;
+    if (at < 0)
         return;
-    const PaletteEntry entry = m_entries.at(m_matches.at(idx.row()).index);
+    const PaletteEntry entry = m_entries.at(at);
+    QVariantMap uses = Preferences::instance()->value(kUsesKey).toMap();
+    uses.insert(entry.key, uses.value(entry.key).toInt() + 1);
+    Preferences::instance()->setValue(kUsesKey, uses);
+    if (entry.checked >= 0) {
+        toggleSetting(at); // Stays open: there may be more to switch
+        return;
+    }
     close();
     emit entryActivated(entry);
 }

@@ -6,15 +6,17 @@
 #include <QStringList>
 #include <QVector>
 
+class QLabel;
 class QLineEdit;
 class QListView;
 class QStandardItemModel;
 
 namespace wp {
 
-// One row of the command palette: a menu command, a tool, a panel or a page.
+// One row of the search: a command, a tool, a panel, a page, a setting, a
+// brush, a layer or a recent file.
 struct PaletteEntry {
-    enum class Kind { Action, Tool, Panel, Page };
+    enum class Kind { Action, Tool, Panel, Page, Setting, Brush, Layer, File };
 
     QString key; // Unique and stable: "action:file.save", "tool:brush", "panel:colour", "page:draw"
     QString title; // Without "&" mnemonics
@@ -23,7 +25,13 @@ struct PaletteEntry {
     Kind kind = Kind::Action;
     bool enabled = true;
     QIcon icon;
+    int checked = -1; // A setting that switches right in the list: 0 or 1
+    int uses = 0; // How often it was chosen; ranks it higher
 };
+
+// Splits a filter letter off the query: "b ink" is "ink" among brushes. Returns
+// false when the query has no such letter.
+bool paletteFilter(const QString &query, PaletteEntry::Kind *kind, QString *rest);
 
 // Fuzzy match of `query` (one word) in `text`, case-insensitive. Returns a
 // score (higher = better) or a negative number when the characters of the
@@ -74,11 +82,15 @@ private:
     void activateCurrent();
     void moveSelection(int delta);
 
+    void toggleSetting(int entry);
+    int entryAt(int row) const; // Into m_entries, or -1 for a group title
+
     QLineEdit *m_edit;
+    QLabel *m_hint;
     QListView *m_list;
     QStandardItemModel *m_model;
     QVector<PaletteEntry> m_entries;
-    QVector<PaletteMatch> m_matches;
+    QVector<PaletteMatch> m_matches; // One per row; index -1 is a group title
     QStringList m_recent;
 };
 

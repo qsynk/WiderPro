@@ -7,6 +7,7 @@ class QHBoxLayout;
 
 namespace wp {
 
+class BarCustomiser;
 class CanvasView;
 class Document;
 class Tool;
@@ -70,6 +71,9 @@ public:
     void addAction(QAction *action);
     void addGap();
     kit::IconButton *addButton(const QString &iconName, const QString &tip);
+    // Call when the last button is in: from then on the user can arrange them.
+    void finishSetup();
+    BarCustomiser *customiser() const { return m_customiser; }
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -91,6 +95,7 @@ private:
     kit::IconButton *m_undo, *m_redo;
     ThinSlider *m_size, *m_opacity;
     kit::IconButton *m_mirror;
+    BarCustomiser *m_customiser = nullptr;
 };
 
 } // namespace wp

@@ -2,10 +2,12 @@
 
 #include "app/Preferences.h"
 #include "app/Theme.h"
+#include "app/shell/BarCustomiser.h"
 #include "app/shell/RailWidgets.h"
 #include "core/Document.h"
 #include "tools/ToolManager.h"
 #include "widgets/kit/Kit.h"
+#include "widgets/kit/Tips.h"
 
 #include <QAction>
 #include <QHBoxLayout>
@@ -22,6 +24,16 @@ namespace wp {
 
 namespace {
     constexpr int kCardWidth = 270;
+
+    // Tools whose work is easier to see than to say.
+    QString tipPicture(const QString &toolId)
+    {
+        static const QHash<QString, QString> pictures { { "paint", "fill" }, { "magicwand", "wand" },
+            { "liquify", "liquify" }, { "contour-editor", "contour" }, { "cutter", "cutter" },
+            { "adjust-line-width", "width" }, { "smooth-editor", "smooth" }, { "close-gap", "close-gap" },
+            { "perspective", "perspective" } };
+        return pictures.value(toolId);
+    }
 }
 
 // ---- ToolOptionsView ---------------------------------------------------------------
@@ -238,6 +250,8 @@ const ToolSlot *ToolStrip::slotOf(const QString &toolId) const
 void ToolStrip::rebuild()
 {
     m_layout->addStretch(1);
+    m_customiser = new BarCustomiser(QStringLiteral("strip"), this, m_layout, m_tools);
+    QVector<std::pair<QString, kit::IconButton *>> made;
     for (const ToolSlot &s : std::as_const(m_slots)) {
         if (!m_tools->tool(m_shown.value(s.id)))
             continue;
@@ -267,6 +281,7 @@ void ToolStrip::rebuild()
             openOptions(id);
         });
         m_layout->addWidget(b, 0, Qt::AlignHCenter);
+        made.append({ id, b });
     }
     m_layout->addSpacing(kit::px(6));
     m_chips = new ColourChips(m_doc, this);
@@ -278,6 +293,9 @@ void ToolStrip::rebuild()
     connect(swap, &QToolButton::clicked, m_doc, &Document::swapColors);
     m_layout->addWidget(swap, 0, Qt::AlignHCenter);
     m_layout->addStretch(1);
+    for (const auto &[id, button] : made)
+        m_customiser->addItem(id, button);
+    m_customiser->load();
 }
 
 void ToolStrip::updateButton(const QString &slotId)
@@ -294,6 +312,8 @@ void ToolStrip::updateButton(const QString &slotId)
         tip += QLatin1Char('\n') + t->description();
     tip += QLatin1Char('\n') + tr("Click again for its options");
     b->setToolTip(tip);
+    kit::setTipPicture(b, tipPicture(t->id()));
+    b->setProperty("wpCommand", QStringLiteral("tool.") + t->id());
 }
 
 void ToolStrip::followTool(Tool *tool)

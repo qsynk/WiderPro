@@ -3,14 +3,13 @@
 #include <QDialog>
 #include <QKeySequence>
 
-class QComboBox;
 class QLineEdit;
-class QKeySequenceEdit;
 class QListWidget;
 class QStackedWidget;
-class QTableWidget;
 
 namespace wp {
+
+class ShortcutsPage;
 
 // Preferences: changes apply immediately; each page has "Reset Defaults".
 class PreferencesDialog : public QDialog {
@@ -22,6 +21,13 @@ public:
     explicit PreferencesDialog(QWidget *parent = nullptr);
     void showPage(Page page);
     Page currentPage() const;
+    // Searches all settings: hits are marked, pages without one are dimmed.
+    void search(const QString &query);
+    bool pageHasHits(Page page) const;
+    // Opens at the setting with this id and marks it.
+    void showSetting(const QString &id);
+    // Opens the shortcuts waiting for the new key of this command.
+    void recordShortcut(const QString &commandId);
 
     // Keyboard shortcut editing (also used by the tests).
     // Returns false (and changes nothing) when `seq` is used by another command and
@@ -37,25 +43,17 @@ private:
     QWidget *buildPage(Page page);
     void resetPage(Page page);
     void replacePage(Page page);
-    QWidget *buildGeneral();
-    QWidget *buildPen();
-    QWidget *buildSceneDefaults();
-    QWidget *buildOnion();
-    QWidget *buildExport();
+    QWidget *buildSettings(Page page);
     QWidget *buildShortcuts();
     QWidget *buildPerformance();
 
-    void fillShortcutTable();
-    void filterShortcuts(const QString &text);
-    QString selectedCommandId() const;
-    void assignFromEditor();
-    void refreshShortcutCell(const QString &id);
+    void applySearch(bool jump);
+
 
     QListWidget *m_list = nullptr;
     QStackedWidget *m_stack = nullptr;
-    QTableWidget *m_table = nullptr;
-    QKeySequenceEdit *m_keyEdit = nullptr;
-    bool m_loading = false;
+    QLineEdit *m_search = nullptr;
+    ShortcutsPage *m_shortcuts = nullptr;
 };
 
 } // namespace wp

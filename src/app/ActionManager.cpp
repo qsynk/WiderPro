@@ -4,6 +4,15 @@
 
 namespace wp {
 
+namespace {
+    QList<QKeySequence> readKeys(const QString &saved)
+    {
+        QList<QKeySequence> keys = QKeySequence::listFromString(saved, QKeySequence::PortableText);
+        keys.removeAll(QKeySequence());
+        return keys;
+    }
+} // namespace
+
 ActionManager *ActionManager::instance()
 {
     static ActionManager *mgr = new ActionManager();
@@ -27,7 +36,10 @@ QAction *ActionManager::add(const QString &id, const QString &text, const QKeySe
         m_order << id;
 
     const QVariant saved = Preferences::instance()->value(QStringLiteral("shortcuts/") + id);
-    a->setShortcut(saved.isValid() ? QKeySequence(saved.toString()) : shortcut);
+    if (saved.isValid())
+        a->setShortcuts(readKeys(saved.toString()));
+    else
+        a->setShortcut(shortcut);
     a->setShortcutContext(Qt::WindowShortcut);
     if (!a->shortcut().isEmpty())
         a->setToolTip(
@@ -54,14 +66,40 @@ QList<ActionManager::Info> ActionManager::all() const
 
 void ActionManager::setShortcut(const QString &id, const QKeySequence &shortcut)
 {
+    setShortcuts(id, shortcut.isEmpty() ? QList<QKeySequence>() : QList<QKeySequence> { shortcut });
+}
+
+QList<QKeySequence> ActionManager::shortcuts(const QString &id) const
+{
+    QAction *a = action(id);
+    QList<QKeySequence> keys = a ? a->shortcuts() : QList<QKeySequence>();
+    keys.removeAll(QKeySequence());
+    return keys;
+}
+
+QList<QKeySequence> ActionManager::defaultShortcuts(const QString &id) const
+{
+    const auto it = m_actions.constFind(id);
+    if (it == m_actions.cend() || it->defaultShortcut.isEmpty())
+        return {};
+    return { it->defaultShortcut };
+}
+
+void ActionManager::setShortcuts(const QString &id, const QList<QKeySequence> &keys)
+{
     auto it = m_actions.find(id);
     if (it == m_actions.end() || !it->action)
         return;
-    it->action->setShortcut(shortcut);
-    if (shortcut == it->defaultShortcut)
+    QList<QKeySequence> list;
+    for (const QKeySequence &k : keys)
+        if (!k.isEmpty() && !list.contains(k))
+            list << k;
+    it->action->setShortcuts(list);
+    if (list == defaultShortcuts(id))
         Preferences::instance()->settings().remove(QStringLiteral("shortcuts/") + id);
     else
-        Preferences::instance()->setValue(QStringLiteral("shortcuts/") + id, shortcut.toString());
+        Preferences::instance()->setValue(QStringLiteral("shortcuts/") + id,
+            QKeySequence::listToString(list, QKeySequence::PortableText));
     emit shortcutsChanged();
 }
 
@@ -86,7 +124,7 @@ QString ActionManager::conflict(const QKeySequence &shortcut, const QString &exc
     if (shortcut.isEmpty())
         return {};
     for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it)
-        if (it.key() != exceptId && it->action && it->action->shortcut() == shortcut)
+        if (it.key() != exceptId && it->action && it->action->shortcuts().contains(shortcut))
             return it.key();
     return {};
 }

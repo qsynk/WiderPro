@@ -553,8 +553,8 @@ private slots:
         QVERIFY(ps.conflicts.join(QLatin1Char(',')).contains(owner));
         // Still customisable afterwards.
         QVERIFY(PreferencesDialog::assignShortcut(
-            QStringLiteral("tool.brush"), QKeySequence(QStringLiteral("Ctrl+Alt+Shift+9")), false));
-        QCOMPARE(keyOf(QStringLiteral("tool.brush")), QKeySequence(QStringLiteral("Ctrl+Alt+Shift+9")));
+            QStringLiteral("tool.brush"), QKeySequence(QStringLiteral("Ctrl+Alt+Shift+F12")), false));
+        QCOMPARE(keyOf(QStringLiteral("tool.brush")), QKeySequence(QStringLiteral("Ctrl+Alt+Shift+F12")));
         // The WiderPro preset restores the defaults.
         const ShortcutPresetReport back = ShortcutPresets::apply(QStringLiteral("widerpro"), am);
         QVERIFY(back.ok);

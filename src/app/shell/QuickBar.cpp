@@ -1,11 +1,13 @@
 #include "app/shell/QuickBar.h"
 
 #include "app/Theme.h"
+#include "app/shell/BarCustomiser.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "tools/ToolManager.h"
 #include "widgets/kit/InlineEdit.h"
 #include "widgets/kit/Kit.h"
+#include "widgets/kit/Tips.h"
 
 #include <QAction>
 #include <QHBoxLayout>
@@ -183,6 +185,8 @@ QuickBar::QuickBar(Document *doc, ToolManager *tools, CanvasView *canvas, QWidge
 
     m_undo = addButton(QStringLiteral("actions/undo"), tr("Undo"));
     m_redo = addButton(QStringLiteral("actions/redo"), tr("Redo"));
+    m_undo->setProperty("wpCommand", QStringLiteral("edit.undo"));
+    m_redo->setProperty("wpCommand", QStringLiteral("edit.redo"));
     QUndoStack *stack = doc->undoStack();
     connect(m_undo, &QToolButton::clicked, stack, &QUndoStack::undo);
     connect(m_redo, &QToolButton::clicked, stack, &QUndoStack::redo);
@@ -205,6 +209,8 @@ QuickBar::QuickBar(Document *doc, ToolManager *tools, CanvasView *canvas, QWidge
     m_opacity = new ThinSlider(QStringLiteral("shell/opacity"), tr("Opacity"), this);
     m_opacity->setSuffix(QStringLiteral("%"));
     m_opacity->setRange(1, 100);
+    m_size->setObjectName(QStringLiteral("brushSize"));
+    m_opacity->setObjectName(QStringLiteral("brushOpacity"));
     m_layout->addWidget(m_size);
     m_layout->addWidget(m_opacity);
     connect(m_size, &ThinSlider::valueChanged, this, [this](double v) {
@@ -223,6 +229,7 @@ QuickBar::QuickBar(Document *doc, ToolManager *tools, CanvasView *canvas, QWidge
     connect(upright, &QToolButton::clicked, canvas, &CanvasView::resetRotation);
     m_mirror = addButton(QStringLiteral("actions/mirror"), tr("Mirror the View"));
     m_mirror->setCheckable(true);
+    kit::setTipPicture(m_mirror, QStringLiteral("mirror"));
     connect(m_mirror, &QToolButton::clicked, canvas, &CanvasView::setMirrored);
     auto viewState = [this, upright]() {
         upright->setEnabled(std::abs(m_canvas->rotation()) > 0.01);
@@ -240,6 +247,7 @@ QuickBar::QuickBar(Document *doc, ToolManager *tools, CanvasView *canvas, QWidge
 kit::IconButton *QuickBar::addButton(const QString &iconName, const QString &tip)
 {
     auto *b = new kit::IconButton(iconName, tip, this);
+    b->setObjectName(iconName);
     // Before the stretch at the end.
     const int last = m_layout->count();
     const bool ends = last > 1 && m_layout->itemAt(last - 1)->spacerItem();
@@ -251,13 +259,31 @@ void QuickBar::addAction(QAction *action)
 {
     auto *b = addButton(QString(), QString());
     b->setDefaultAction(action);
+    b->setObjectName(QStringLiteral("action:") + action->text().remove(QLatin1Char('&')));
+}
+
+void QuickBar::finishSetup()
+{
+    m_customiser = new BarCustomiser(QStringLiteral("quickBar"), this, m_layout, m_tools);
+    int separators = 0;
+    for (int i = 0; i < m_layout->count(); ++i) {
+        QWidget *w = m_layout->itemAt(i)->widget();
+        if (!w)
+            continue;
+        if (w->objectName() == QLatin1String("barSeparator"))
+            m_customiser->addItem(QStringLiteral("sep:%1").arg(++separators), w);
+        else
+            m_customiser->addItem(w->objectName(), w);
+    }
+    m_customiser->load();
 }
 
 QWidget *QuickBar::separator()
 {
     auto *line = new QFrame(this);
     line->setObjectName(QStringLiteral("barSeparator"));
-    line->setFixedSize(1, kit::px(18));
+    // A thin line with room beside it.
+    line->setFixedSize(11, kit::px(18));
     return line;
 }
 
@@ -266,9 +292,7 @@ void QuickBar::addGap()
     const int last = m_layout->count();
     const bool ends = last > 1 && m_layout->itemAt(last - 1)->spacerItem();
     int at = ends ? last - 1 : last;
-    m_layout->insertSpacing(at++, kit::px(5));
-    m_layout->insertWidget(at++, separator());
-    m_layout->insertSpacing(at, kit::px(5));
+    m_layout->insertWidget(at, separator());
 }
 
 void QuickBar::followTool(Tool *tool)

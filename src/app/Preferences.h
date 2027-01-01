@@ -10,6 +10,11 @@
 
 namespace wp {
 
+// What the program opens with ("startup/open").
+enum class AtStart { Screen, Blank, LastFile };
+AtStart atStart();
+void setAtStart(AtStart at);
+
 // Application-wide user preferences, stored with QSettings.
 class Preferences : public QObject {
     Q_OBJECT
@@ -72,6 +77,10 @@ public:
     QStringList recentFiles() const;
     void addRecentFile(const QString &path);
     void clearRecentFiles();
+    void removeRecentFile(const QString &path); // Also unpins it
+    // Pinned files stay in the list however old they are.
+    QStringList pinnedFiles() const;
+    void setPinned(const QString &path, bool on);
     QString libraryFolder() const;
     void setLibraryFolder(const QString &path);
     QString lastDirectory() const;

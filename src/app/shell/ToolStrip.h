@@ -12,6 +12,7 @@ class QVBoxLayout;
 namespace wp {
 
 class ColourChips;
+class BarCustomiser;
 class Document;
 class Tool;
 class ToolManager;
@@ -74,6 +75,8 @@ public:
     // Opens the options of the current tool, or closes them.
     void toggleOptions();
     bool optionsOpen() const;
+    // Hiding, moving and adding buttons.
+    BarCustomiser *customiser() const { return m_customiser; }
 
     QSize sizeHint() const override;
 
@@ -97,6 +100,7 @@ private:
     QHash<QString, kit::IconButton *> m_buttons;
     QVBoxLayout *m_layout;
     ColourChips *m_chips = nullptr;
+    BarCustomiser *m_customiser = nullptr;
     QPointer<kit::Card> m_card;
     QPointer<ToolOptionsView> m_view;
 };

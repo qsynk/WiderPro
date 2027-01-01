@@ -16,6 +16,19 @@ namespace {
 const QString kPressureKey = QStringLiteral("pen/pressureCurve");
 }
 
+AtStart atStart()
+{
+    Preferences *p = Preferences::instance();
+    // Older versions only stored whether the start screen was shown.
+    const int old = p->value("welcome/showOnStartup", true).toBool() ? 0 : 1;
+    return AtStart(std::clamp(p->value("startup/open", old).toInt(), 0, 2));
+}
+
+void setAtStart(AtStart at)
+{
+    Preferences::instance()->setValue("startup/open", int(at));
+}
+
 Preferences *Preferences::instance()
 {
     static Preferences *prefs = new Preferences();
@@ -247,9 +260,31 @@ void Preferences::addRecentFile(const QString &path)
     const QString abs = QFileInfo(path).absoluteFilePath();
     list.removeAll(abs);
     list.prepend(abs);
-    while (list.size() > 12)
+    while (list.size() > 30)
         list.removeLast();
     set("files/recent", list);
+}
+
+void Preferences::removeRecentFile(const QString &path)
+{
+    QStringList list = recentFiles();
+    list.removeAll(path);
+    set("files/recent", list);
+    setPinned(path, false);
+}
+
+QStringList Preferences::pinnedFiles() const
+{
+    return m_settings.value("files/pinned").toStringList();
+}
+
+void Preferences::setPinned(const QString &path, bool on)
+{
+    QStringList list = pinnedFiles();
+    list.removeAll(path);
+    if (on)
+        list.append(path);
+    set("files/pinned", list);
 }
 
 void Preferences::clearRecentFiles()

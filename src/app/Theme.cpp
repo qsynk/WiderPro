@@ -1,5 +1,8 @@
 #include "app/Theme.h"
 
+#include "app/Preferences.h"
+
+#include <algorithm>
 #include <memory>
 #include <QApplication>
 #include <QCoreApplication>
@@ -17,6 +20,12 @@ namespace {
 
     ThemeColors g_colors;
     QString g_current;
+
+    // The hue changes; how strong and how light the accent is stays the theme's.
+    QColor accentFor(const QColor &like, int hue)
+    {
+        return QColor::fromHsv(std::clamp(hue, 0, 359), like.hsvSaturation(), like.value());
+    }
 
     ThemeColors makeColors(const QString &theme)
     {
@@ -67,6 +76,10 @@ namespace {
             c.exposure = QColor("#2b4468");
             c.warning = QColor("#f59e0b");
         }
+        if (const int hue = Theme::accentHue(); hue >= 0) {
+            c.accent = accentFor(c.accent, hue);
+            c.accentText = qGray(c.accent.rgb()) > 140 ? QColor("#0e1a26") : QColor("#ffffff");
+        }
         // Semantic colours shared by every theme.
         c.breakdown = QColor("#5aa0ff");
         c.inbetween = QColor("#9aa0ab");
@@ -92,7 +105,7 @@ QToolButton::menu-indicator { image: none; width: 0px; }
 QToolButton#topChip { background: transparent; border: none; border-radius: 7px; padding: 3px 10px; color: %text; }
 QToolButton#topChip:hover { background: %panelAlt; }
 QLabel#toast { background: rgba(40,40,43,235); color: #f2f2f4; border-radius: 6px; padding: 6px 12px; }
-QFrame#barSeparator { background: %border; border: none; }
+QFrame#barSeparator { background: %border; border: none; margin: 0px 5px; }
 QMenuBar { background: transparent; color: %text; padding: 0px; spacing: 0px; }
 QMenuBar::item { padding: 5px 8px; margin: 0px 1px; border-radius: 6px; background: transparent; }
 QMenuBar::item:selected, QMenuBar::item:pressed { background: %panelAlt; }
@@ -291,10 +304,46 @@ void Theme::apply(const QString &theme)
     pal.setColor(QPalette::Disabled, QPalette::Text, c.textDim);
     pal.setColor(QPalette::Disabled, QPalette::ButtonText, c.textDim);
     pal.setColor(QPalette::Disabled, QPalette::WindowText, c.textDim);
+    static const QFont systemFont = qApp->font();
+    QFont font = systemFont;
+    if (fontSize() > 0)
+        font.setPointSize(fontSize());
+    qApp->setFont(font);
     qApp->setPalette(pal);
     qApp->setStyleSheet(styleSheet(c));
     clearIconCache();
     emit ThemeNotifier::instance() -> themeChanged();
+}
+
+int Theme::accentHue()
+{
+    return std::clamp(Preferences::instance()->value("appearance/accentHue", -1).toInt(), -1, 359);
+}
+
+void Theme::setAccentHue(int hue)
+{
+    Preferences::instance()->setValue("appearance/accentHue", std::clamp(hue, -1, 359));
+    apply(current());
+}
+
+QColor Theme::accentForHue(int hue)
+{
+    const QColor like(current() == QLatin1String("light") ? "#3f8fdc"
+            : current() == QLatin1String("midnight")      ? "#7c5cff"
+                                                          : "#66b3f6");
+    return accentFor(like, hue);
+}
+
+int Theme::fontSize()
+{
+    const int v = Preferences::instance()->value("appearance/fontSize", 0).toInt();
+    return v <= 0 ? 0 : std::clamp(v, 8, 20);
+}
+
+void Theme::setFontSize(int points)
+{
+    Preferences::instance()->setValue("appearance/fontSize", points <= 0 ? 0 : std::clamp(points, 8, 20));
+    apply(current());
 }
 
 ThemeNotifier *ThemeNotifier::instance()

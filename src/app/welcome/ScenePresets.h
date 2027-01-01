@@ -14,6 +14,7 @@ struct ScenePreset {
     int height = 1080;
     double fps = 24.0;
     double seconds = 6.0;
+    bool vector = false; // The first drawing layer holds lines, not pixels
 
     int frameCount() const;
     bool isCustom() const { return id == QLatin1String("custom"); }
@@ -22,5 +23,10 @@ struct ScenePreset {
 
 // The built-in presets in display order; the last one is "Custom...".
 QVector<ScenePreset> scenePresets();
+
+// The user's own presets, saved with the preferences. Their ids start "own.".
+QVector<ScenePreset> ownScenePresets();
+void addOwnScenePreset(const ScenePreset &preset); // Same name: replaced
+void removeOwnScenePreset(const QString &name);
 
 } // namespace wp

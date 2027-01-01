@@ -31,6 +31,10 @@ public:
     QList<Info> all() const;
 
     void setShortcut(const QString &id, const QKeySequence &shortcut); // Saves the override
+    // A command may have several keys; the first is the one that is shown.
+    QList<QKeySequence> shortcuts(const QString &id) const;
+    void setShortcuts(const QString &id, const QList<QKeySequence> &keys);
+    QList<QKeySequence> defaultShortcuts(const QString &id) const;
     void resetShortcut(const QString &id);
     void resetAll();
     // Id of another action already using `shortcut`, or empty.

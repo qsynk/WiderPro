@@ -3,12 +3,17 @@
 #include "app/Preferences.h"
 #include "app/dialogs/HelpDialog.h"
 #include "app/dialogs/SceneSettingsDialog.h"
+#include "app/Theme.h"
+#include "app/prefs/KeyboardView.h"
 #include "app/prefs/PreferencesDialog.h"
+#include "app/prefs/ShortcutsPage.h"
+#include "app/shell/ToolKeys.h"
 #include "app/pen/PressureCalibration.h"
 #include "core/Document.h"
 #include "tools/Tool.h"
 #include "tools/ToolRegistry.h"
 
+#include <QCheckBox>
 #include <QFile>
 #include <QImage>
 #include <QPainter>
@@ -154,6 +159,80 @@ private slots:
             QKeySequence(QStringLiteral("Ctrl+Alt+2")));
     }
 
+    void shortcutsRecordShareAndKeyboard()
+    {
+        ActionManager *am = ActionManager::instance();
+        am->resetAll();
+        am->add(QStringLiteral("tool.zz1"), QStringLiteral("Zed One"), QKeySequence(QStringLiteral("Ctrl+Alt+J")),
+            QStringLiteral("Test"));
+        am->add(QStringLiteral("tool.zz2"), QStringLiteral("Zed Two"), QKeySequence(), QStringLiteral("Test"));
+        ShortcutsPage page;
+        page.resize(700, 600);
+        page.show();
+        page.setFilter(QStringLiteral("zed"));
+        ShortcutList *list = page.list();
+        QCOMPARE(list->visibleIds().size(), 2);
+
+        // Press a key to record it: the command gets one more key.
+        list->record(QStringLiteral("tool.zz2"));
+        QTest::keyClick(list, Qt::Key_K, Qt::ControlModifier | Qt::AltModifier);
+        QCOMPARE(am->shortcuts(QStringLiteral("tool.zz2")).size(), 1);
+        list->record(QStringLiteral("tool.zz2"));
+        QTest::keyClick(list, Qt::Key_Escape);
+        QVERIFY(list->recording().isEmpty());
+
+        // A taken key asks first; tools may share it, or the new one takes over.
+        page.addKey(QStringLiteral("tool.zz2"), QKeySequence(QStringLiteral("Ctrl+Alt+J")));
+        QCOMPARE(page.pendingId(), QStringLiteral("tool.zz2"));
+        QCOMPARE(am->shortcuts(QStringLiteral("tool.zz2")).size(), 1);
+        page.share();
+        QCOMPARE(am->shortcuts(QStringLiteral("tool.zz2")).size(), 2);
+        QCOMPARE(am->shortcuts(QStringLiteral("tool.zz1")).size(), 1);
+        am->resetShortcut(QStringLiteral("tool.zz2"));
+        page.addKey(QStringLiteral("tool.zz2"), QKeySequence(QStringLiteral("Ctrl+Alt+J")));
+        page.takeOver();
+        QVERIFY(am->shortcuts(QStringLiteral("tool.zz1")).isEmpty());
+
+        // Both keys survive export and import.
+        am->setShortcuts(QStringLiteral("tool.zz1"),
+            { QKeySequence(QStringLiteral("F9")), QKeySequence(QStringLiteral("Ctrl+F9")) });
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("k.json"));
+        QVERIFY(PreferencesDialog::exportShortcuts(file));
+        am->resetAll();
+        QVERIFY(PreferencesDialog::importShortcuts(file) > 0);
+        QCOMPARE(am->shortcuts(QStringLiteral("tool.zz1")).size(), 2);
+
+        // The keyboard shows what is on a key with the held modifiers.
+        KeyboardView keys;
+        QVERIFY(keys.commandsOn(QStringLiteral("F9")).contains(QStringLiteral("tool.zz1")));
+        keys.setModifiers(Qt::ControlModifier);
+        QCOMPARE(keys.commandsOn(QStringLiteral("F9")), QStringList { QStringLiteral("tool.zz1") });
+        keys.setModifiers(Qt::ShiftModifier);
+        QVERIFY(keys.commandsOn(QStringLiteral("F9")).isEmpty());
+        am->resetAll();
+    }
+
+    void toolKeyAgainAndSharedKeys()
+    {
+        Preferences *p = Preferences::instance();
+        const auto all = [](const QString &) { return true; };
+        p->setValue("input/sameKey", 0);
+        QCOMPARE(toolAfterRepeat("brush", "eraser", all), QStringLiteral("brush"));
+        p->setValue("input/sameKey", 1);
+        QCOMPARE(toolAfterRepeat("brush", "eraser", all), QStringLiteral("eraser"));
+        p->setValue("input/sameKey", 0);
+        p->setValue("input/springMs", 600);
+        QCOMPARE(springHoldMs(), 600);
+        p->setValue("input/springMs", 350);
+
+        ActionManager *am = ActionManager::instance();
+        am->add(QStringLiteral("tool.yy1"), QStringLiteral("Y1"), QKeySequence(QStringLiteral("F10")), "Test");
+        am->add(QStringLiteral("tool.yy2"), QStringLiteral("Y2"), QKeySequence(QStringLiteral("F10")), "Test");
+        QCOMPARE(nextToolForKey(QKeySequence("F10"), "yy1"), QStringLiteral("yy2"));
+        QCOMPARE(nextToolForKey(QKeySequence("F10"), "yy2"), QStringLiteral("yy1"));
+    }
+
     void preferencesDialogBuilds()
     {
         PreferencesDialog dlg;
@@ -162,6 +241,39 @@ private slots:
             QCOMPARE(int(dlg.currentPage()), i);
         }
         dlg.show();
+    }
+
+    void settingsSearchMarksAndSwitches()
+    {
+        PreferencesDialog dlg;
+        dlg.show();
+        dlg.showPage(PreferencesDialog::General);
+        dlg.search(QStringLiteral("stabil"));
+        // Jumps to the page with hits and dims the others.
+        QCOMPARE(dlg.currentPage(), PreferencesDialog::PenTablet);
+        QVERIFY(dlg.pageHasHits(PreferencesDialog::PenTablet));
+        QVERIFY(!dlg.pageHasHits(PreferencesDialog::General));
+        QWidget *row = dlg.findChild<QWidget *>(QStringLiteral("setting:pen.stabilizerMode"));
+        QVERIFY(row && row->property("hit").toBool());
+        dlg.search(QString());
+        QVERIFY(dlg.pageHasHits(PreferencesDialog::General));
+        QVERIFY(!row->property("hit").toBool());
+
+        // A toggle takes effect at once; Reset Page puts it back.
+        dlg.showPage(PreferencesDialog::General);
+        QWidget *overwrite = dlg.findChild<QWidget *>(QStringLiteral("setting:general.overwrite"));
+        QVERIFY(overwrite);
+        auto *box = overwrite->findChild<QCheckBox *>();
+        QVERIFY(box);
+        const bool before = Preferences::instance()->overwriteCells();
+        box->setChecked(!before);
+        QCOMPARE(Preferences::instance()->overwriteCells(), !before);
+        box->setChecked(before);
+
+        // The text size of the interface changes while the window is open.
+        Theme::setFontSize(14);
+        QCOMPARE(qApp->font().pointSize(), 14);
+        Theme::setFontSize(0);
     }
 
     void sceneSettingsApplyUndo()

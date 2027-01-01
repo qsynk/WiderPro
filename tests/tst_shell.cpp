@@ -1,19 +1,31 @@
 // Universal shell: pages, command palette ranking, radial menu slots, cut
 // information, quick resize maths, scene presets and the brush options bar.
 
+#include "tools/ToolManager.h"
+#include "app/CommandRegistry.h"
+#include "app/ActionManager.h"
+#include "app/Preferences.h"
+#include <QFile>
+#include <QPushButton>
 #include "app/MainWindow.h"
 #include "app/shell/BarWidgets.h"
 #include "canvas/CanvasView.h"
 #include "io/ProjectIO.h"
 #include "app/shell/CanvasFrame.h"
 #include "app/shell/CanvasInteraction.h"
+#include "app/shell/BarCustomiser.h"
 #include "app/shell/CommandPalette.h"
+#include "app/shell/ToolSlots.h"
+#include "widgets/kit/Tips.h"
+#include "app/shell/PaletteSources.h"
 #include "app/shell/CutInfoDialog.h"
 #include "app/shell/PageManager.h"
 #include "app/shell/PanelHost.h"
 #include "app/shell/RadialMenu.h"
 #include "app/shell/RailWidgets.h"
 #include "app/welcome/ScenePresets.h"
+#include "app/Theme.h"
+#include "app/welcome/WelcomeDialog.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
 #include "tools/BrushTool.h"
@@ -356,7 +368,7 @@ private slots:
     void scenePresets_()
     {
         const auto presets = scenePresets();
-        QCOMPARE(presets.size(), 5);
+        QCOMPARE(presets.size(), 10);
         QCOMPARE(presets.at(0).id, QStringLiteral("tv"));
         QCOMPARE(presets.at(0).width, 1920);
         QCOMPARE(presets.at(0).height, 1080);
@@ -369,6 +381,163 @@ private slots:
         QVERIFY(presets.last().isCustom());
         for (const ScenePreset &p : presets)
             QVERIFY(!p.name.isEmpty());
+    }
+
+    void startScreenFieldsPresetsAndRecent()
+    {
+        WelcomeDialog dlg;
+        auto *width = dlg.findChild<QLineEdit *>(QStringLiteral("newWidth"));
+        auto *create = dlg.findChild<QPushButton *>(QStringLiteral("createScene"));
+        QVERIFY(width && create);
+        width->setText(QStringLiteral("960*2"));
+        ScenePreset p;
+        QVERIFY(dlg.currentSettings(&p));
+        QCOMPARE(p.width, 1920);
+        width->setText(QStringLiteral("wide"));
+        QVERIFY(!create->isEnabled());
+
+        // Own presets are saved and come back.
+        width->setText(QStringLiteral("640"));
+        dlg.saveAsPreset(QStringLiteral("Small test"));
+        QCOMPARE(ownScenePresets().size(), 1);
+        QCOMPARE(ownScenePresets().first().width, 640);
+        removeOwnScenePreset(QStringLiteral("Small test"));
+        QVERIFY(ownScenePresets().isEmpty());
+
+        // Recent files: search, sort by name, pin, remove.
+        QTemporaryDir dir;
+        Preferences *prefs = Preferences::instance();
+        prefs->clearRecentFiles();
+        QStringList files;
+        for (const char *name : { "banana.wpro", "apple.wpro", "cherry.wpro" }) {
+            QFile f(dir.filePath(QString::fromLatin1(name)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            prefs->addRecentFile(f.fileName());
+            files << QFileInfo(f.fileName()).absoluteFilePath();
+        }
+        dlg.setSortByName(true);
+        QCOMPARE(dlg.shownFiles(), QStringList({ files[1], files[0], files[2] }));
+        dlg.setPinned(files[2], true);
+        QCOMPARE(dlg.shownFiles().first(), files[2]);
+        dlg.setSearch(QStringLiteral("ban"));
+        QCOMPARE(dlg.shownFiles(), QStringList { files[0] });
+        dlg.setSearch(QString());
+        dlg.removeRecent(files[2]);
+        QCOMPARE(dlg.shownFiles().size(), 2);
+        QVERIFY(prefs->pinnedFiles().isEmpty());
+        dlg.setSortByName(false);
+        prefs->clearRecentFiles();
+    }
+
+    void searchFiltersGroupsAndSwitchesSettings()
+    {
+        PaletteEntry::Kind kind;
+        QString rest;
+        QVERIFY(paletteFilter(QStringLiteral("b ink"), &kind, &rest));
+        QVERIFY(kind == PaletteEntry::Kind::Brush);
+        QCOMPARE(rest, QStringLiteral("ink"));
+        QVERIFY(!paletteFilter(QStringLiteral("brush"), &kind, &rest));
+
+        QVector<PaletteEntry> entries;
+        addPaletteExtras(entries, nullptr);
+        entries << entry(QStringLiteral("action:x.save"), QStringLiteral("Save pen"), QStringLiteral("File"));
+        CommandPalette palette;
+        palette.setEntries(entries, {});
+        // Nothing typed: brushes and settings wait.
+        QCOMPARE(palette.listedKeys(), QStringList { QStringLiteral("action:x.save") });
+        palette.setQuery(QStringLiteral("b pen"));
+        QVERIFY(!palette.listedKeys().isEmpty());
+        for (const QString &key : palette.listedKeys())
+            QVERIFY(key.startsWith(QStringLiteral("brush:")));
+
+        // A toggle switches in the list, which stays open.
+        const bool before = Preferences::instance()->overwriteCells();
+        palette.setQuery(QStringLiteral("s overwrite"));
+        QCOMPARE(palette.listedKeys().first(), QStringLiteral("setting:general.overwrite"));
+        palette.show();
+        QTest::keyClick(palette.findChild<QLineEdit *>(), Qt::Key_Return);
+        QCOMPARE(Preferences::instance()->overwriteCells(), !before);
+        QVERIFY(palette.isVisible());
+        Preferences::instance()->setOverwriteCells(before);
+    }
+
+    void barsCanBeArranged()
+    {
+        QWidget bar;
+        auto *row = new QHBoxLayout(&bar);
+        BarCustomiser custom(QStringLiteral("testBar"), &bar, row, nullptr);
+        QHash<QString, QPushButton *> buttons;
+        for (const char *id : { "a", "b", "c" }) {
+            auto *b = new QPushButton(QString::fromLatin1(id), &bar);
+            row->addWidget(b);
+            buttons.insert(QString::fromLatin1(id), b);
+            custom.addItem(QString::fromLatin1(id), b);
+        }
+        custom.load();
+        bar.show();
+        custom.setHidden(QStringLiteral("b"), true);
+        QVERIFY(!buttons["b"]->isVisibleTo(&bar));
+        custom.move(QStringLiteral("c"), 0);
+        QCOMPARE(custom.shownIds(), QStringList({ "c", "a" }));
+
+        ActionManager::instance()->add(QStringLiteral("test.bar"), QStringLiteral("Bar Thing"), {}, "Test");
+        QVERIFY(custom.add(QStringLiteral("cmd:test.bar")));
+        QVERIFY(custom.add(QStringLiteral("brush:") + BrushLibrary::instance()->allPresets().first()->id));
+        QVERIFY(!custom.add(QStringLiteral("brush:gone")));
+        QCOMPARE(custom.shownIds().size(), 4);
+
+        // A click in "Customise" mode hides or shows.
+        custom.setEditing(true);
+        QVERIFY(buttons["b"]->isVisibleTo(&bar));
+        QTest::mouseClick(buttons["a"], Qt::LeftButton);
+        QVERIFY(!custom.shownIds().contains(QStringLiteral("a")));
+        custom.setEditing(false);
+
+        // What was arranged comes back.
+        QWidget again;
+        auto *row2 = new QHBoxLayout(&again);
+        BarCustomiser second(QStringLiteral("testBar"), &again, row2, nullptr);
+        for (const char *id : { "a", "b", "c" }) {
+            auto *b = new QPushButton(&again);
+            row2->addWidget(b);
+            second.addItem(QString::fromLatin1(id), b);
+        }
+        second.load();
+        QCOMPARE(second.shownIds(), custom.shownIds());
+        second.reset();
+        QCOMPARE(second.shownIds(), QStringList({ "a", "b", "c" }));
+    }
+
+    void toolSlotsKeepAndRecall()
+    {
+        QVERIFY(ActionManager::instance());
+        bool registered = false;
+        for (const CommandInfo &c : CommandRegistry::commands())
+            registered = registered || c.id == QLatin1String("tools.useSlot9");
+        QVERIFY(registered);
+        Document doc;
+        CanvasView canvas(&doc, nullptr);
+        ToolManager tools(&doc, &canvas);
+        tools.setCurrentTool(QStringLiteral("eraser"));
+        Preferences::instance()->settings().remove(QStringLiteral("toolSlots"));
+        QVERIFY(!recallToolSlot(2, doc, tools));
+        tools.currentTool()->setBrushSize(33);
+        storeToolSlot(2, doc, tools);
+        tools.currentTool()->setBrushSize(5);
+        tools.setCurrentTool(QStringLiteral("brush"));
+        QVERIFY(recallToolSlot(2, doc, tools));
+        QCOMPARE(tools.currentTool()->id(), QStringLiteral("eraser"));
+        QCOMPARE(tools.currentTool()->brushSize(), 33.0);
+    }
+
+    void tooltipPictures()
+    {
+        for (const char *name : { "fill", "wand", "liquify", "contour", "cutter", "width", "smooth",
+                 "close-gap", "perspective", "mirror" }) {
+            const QString tip = kit::tipWithPicture(QStringLiteral("Name"), QString::fromLatin1(name));
+            QVERIFY2(tip.contains(QStringLiteral("data:image/png")), name);
+        }
+        QCOMPARE(kit::tipWithPicture(QStringLiteral("Name"), QStringLiteral("none")), QStringLiteral("Name"));
     }
 
     // --- Brush options bar -----------------------------------------------------

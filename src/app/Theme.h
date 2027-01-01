@@ -39,6 +39,14 @@ public:
     static void apply(const QString &theme); // Palette + stylesheet on qApp
     static const ThemeColors &colors();
     static QString current();
+    // The accent colour can be turned to any hue (-1: the theme's own). Both
+    // are saved and take effect at once.
+    static int accentHue();
+    static void setAccentHue(int hue);
+    static QColor accentForHue(int hue); // In the strength of the current theme
+    // Point size of the interface text (0: the system's).
+    static int fontSize();
+    static void setFontSize(int points);
 };
 
 // Emits themeChanged() after Theme::apply(), so widgets can re-fetch icons
