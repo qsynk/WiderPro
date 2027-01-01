@@ -224,6 +224,8 @@ ReplayWindow::ReplayWindow(const QString &database, QWidget *parent)
     });
     connect(m_player, &Player::opened, this, &ReplayWindow::opened);
     connect(m_player, &Player::shot, this, &ReplayWindow::showShot);
+    // Only now: a small recording is read before this window is complete.
+    m_player->open();
 }
 
 void ReplayWindow::opened(const QVector<StepInfo> &steps)

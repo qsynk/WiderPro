@@ -10,6 +10,8 @@
 #include <QDateTime>
 #include <QtEndian>
 #include <QFile>
+#include <QThread>
+#include <QFileInfo>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
@@ -30,26 +32,56 @@ namespace {
     }
 }
 
+// A file that was just written can be held for a moment by a virus scanner, an
+// indexer or the connection that is closing. Waiting a little is then all that
+// is needed; a file that is no recording fails at once.
+bool Store::openFile(const QString &path)
+{
+    QElapsedTimer trying;
+    trying.start();
+    for (;;) {
+        QSqlError error;
+        if (m_db.open()) {
+            QSqlQuery q(m_db);
+            if (q.exec("PRAGMA trusted_schema=OFF") && (m_writing || q.exec("SELECT created FROM meta LIMIT 1")))
+                return true;
+            error = q.lastError();
+        } else {
+            error = m_db.lastError();
+        }
+        m_error = error.text();
+        m_db.close();
+        // Busy, cannot open, input/output, read-only, protocol
+        static const QList<int> passing { 5, 10, 14, 8, 15 };
+        if (!passing.contains(error.nativeErrorCode().toInt() & 0xff) || trying.elapsed() > 4000
+            || !QFileInfo::exists(path))
+            return false;
+        QThread::msleep(50);
+    }
+}
+
 Store::Store(const QString &path, bool create)
     : m_writing(create)
 {
-    if (!QSqlDatabase::isDriverAvailable("QSQLITE"))
+    if (!QSqlDatabase::isDriverAvailable("QSQLITE")) {
+        m_error = QStringLiteral("no SQLite driver");
         return;
+    }
     if (create) {
         QFile f(path);
-        if (!f.open(QIODevice::NewOnly | QIODevice::WriteOnly))
+        if (!f.open(QIODevice::NewOnly | QIODevice::WriteOnly)) {
+            m_error = f.errorString();
             return;
+        }
         f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     }
     m_db = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
     if (!create)
         m_db.setConnectOptions("QSQLITE_OPEN_READONLY");
     m_db.setDatabaseName(path);
-    if (!m_db.open())
+    if (!openFile(path))
         return;
     QSqlQuery q(m_db);
-    if (!q.exec("PRAGMA trusted_schema=OFF"))
-        return;
     if (create) {
         if (!q.exec("PRAGMA journal_mode=WAL") || !q.exec("PRAGMA synchronous=FULL")
             || !q.exec("CREATE TABLE meta(consent INTEGER,created TEXT)")
@@ -58,15 +90,19 @@ Store::Store(const QString &path, bool create)
             || !q.exec("CREATE TABLE steps(n INTEGER PRIMARY KEY,frame INTEGER,undo_idx INTEGER,ms "
                        "INTEGER,ai INTEGER,checkpoint INTEGER,action TEXT,delta BLOB,digest "
                        "BLOB,pen BLOB,phase TEXT,image BLOB)")
-            || !q.exec("CREATE INDEX checkpoints ON steps(n) WHERE checkpoint=1"))
+            || !q.exec("CREATE INDEX checkpoints ON steps(n) WHERE checkpoint=1")) {
+            m_error = q.lastError().text();
             return;
+        }
         m_timer.setInterval(1000);
         m_timer.setTimerType(Qt::PreciseTimer);
         connect(&m_timer, &QTimer::timeout, this, [this] { flush(); });
         m_timer.start();
     }
-    if (created().isEmpty() || !q.exec("SELECT coalesce(max(n),0) FROM steps") || !q.next())
+    if (created().isEmpty() || !q.exec("SELECT coalesce(max(n),0) FROM steps") || !q.next()) {
+        m_error = q.lastError().text();
         return;
+    }
     m_count = m_saved = q.value(0).toInt();
     m_good = true;
 }
@@ -76,6 +112,12 @@ Store::~Store()
     if (!m_db.isValid())
         return;
     flush();
+    if (m_writing && m_db.isOpen()) {
+        // A finished recording is one file, which can be copied and read
+        // without the two that go with it while it is written.
+        QSqlQuery q(m_db);
+        q.exec("PRAGMA journal_mode=DELETE");
+    }
     auto name = m_db.connectionName();
     m_db.close();
     m_db = { };
@@ -91,6 +133,8 @@ QString Store::created() const
 }
 bool Store::fail()
 {
+    if (m_error.isEmpty())
+        m_error = m_db.lastError().text();
     if (m_pending)
         m_db.rollback();
     m_pending = m_good = false;

@@ -1,5 +1,6 @@
 // Watching a recording and making a video of it, also without FFmpeg.
 #include "agent/Wpl.h"
+#include "agent/replay/Player.h"
 #include "agent/replay/Library.h"
 #include "agent/replay/RecordingsWindow.h"
 #include "agent/replay/ReplayVideo.h"
@@ -65,6 +66,33 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
         m_path = m_dir.filePath("s.db");
         record(m_path, m_doc);
+    }
+
+    // The reader used to begin before anyone listened to it: a window could
+    // stay empty for good.
+    void nothingIsReadBeforeItIsAskedFor()
+    {
+        Player player(m_path);
+        QTest::qSleep(300); // Long enough to read this recording
+        int steps = -1;
+        connect(&player, &Player::opened, this, [&](const QVector<StepInfo> &all) { steps = int(all.size()); });
+        QTest::qWait(50);
+        QCOMPARE(steps, -1);
+        player.open();
+        QTRY_VERIFY(steps > 400);
+    }
+
+    // Finished, it is one file: nothing is missing when only that is copied.
+    void oneFileHoldsEverything()
+    {
+        QVERIFY(!QFileInfo::exists(m_path + "-wal"));
+        QVERIFY(!QFileInfo::exists(m_path + "-shm"));
+        const QString copy = m_dir.filePath("copy.db");
+        QVERIFY(QFile::copy(m_path, copy));
+        Store before(m_path, false), after(copy, false);
+        QVERIFY2(after.good(), qPrintable(after.error()));
+        QVERIFY(after.count() > 400);
+        QCOMPARE(after.count(), before.count());
     }
 
     void playsAndSeeks()

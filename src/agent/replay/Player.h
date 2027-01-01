@@ -28,6 +28,7 @@ class Player : public QObject {
 public:
     explicit Player(const QString &database, QObject *parent = nullptr);
     ~Player() override;
+    void open(); // Begins to read. Connect to the signals before.
     // The picture of `step`, at most `size` pixels. Answered by shot().
     void show(int step, QSize size);
 

@@ -27,6 +27,7 @@ public:
     Store(const QString &path, bool create);
     ~Store() override;
     bool good() const { return m_good; }
+    QString error() const { return m_error; } // Why it is not
     // `picture` is the scene to draw for a stroke or checkpoint; null = none.
     bool append(const Step &step, const Scene *picture, const QString &phase);
     bool append(const Step &step, const Scene &scene, const QString &phase)
@@ -57,6 +58,8 @@ public:
 
 private:
     bool fail();
+    bool openFile(const QString &path);
+    QString m_error;
     QSqlDatabase m_db;
     QTimer m_timer;
     bool m_good = false, m_writing = false, m_pending = false;

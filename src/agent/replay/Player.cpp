@@ -238,6 +238,10 @@ Player::Player(const QString &database, QObject *parent)
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     m_thread.setObjectName("wpReplay");
     m_thread.start();
+}
+
+void Player::open()
+{
     QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->open(); }, Qt::QueuedConnection);
 }
 
