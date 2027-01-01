@@ -1,5 +1,13 @@
 #include "widgets/KeyUtil.h"
 #include "panels/timeline/TimelinePanel.h"
+#include "panels/timeline/CelClipboard.h"
+#include "panels/timeline/MultiFrame.h"
+#include "panels/timesheet/TimesheetOps.h"
+#include <memory>
+#include <QPushButton>
+#include "core/CelTiming.h"
+#include "core/Timesheet.h"
+#include "widgets/OptionsForm.h"
 
 #include "app/ActionManager.h"
 #include "panels/CelPreview.h"
@@ -117,6 +125,7 @@ TimelineView::TimelineView(Document *doc, PlaybackController *playback, QWidget 
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     m_rowHeight = std::clamp(Preferences::instance()->value("timeline/rowHeight", 36).toInt(), 22, 96);
+    loadOptions();
     m_thumbs = new CelThumbs(doc, this);
     connect(m_thumbs, &CelThumbs::ready, this, &TimelineView::updateRow);
     setMinimumHeight(rulerHeight() + 36 + kScrollBar);
@@ -137,11 +146,15 @@ TimelineView::TimelineView(Document *doc, PlaybackController *playback, QWidget 
     if (!m_doc)
         return;
     connect(m_doc, &Document::documentReset, this, [this]() {
+        if (m_card)
+            m_card->dismiss();
         cancelInteraction();
         rebuild();
     });
     connect(m_doc, &Document::layersChanged, this, &TimelineView::rebuild);
+    connect(m_doc, &Document::marksChanged, this, [this]() { update(0, 0, width(), rulerHeight()); });
     connect(m_doc, &Document::viewOptionsChanged, this, [this]() {
+        update();
         if (m_hideShyApplied != m_doc->viewOptions().hideShyLayers) {
             m_hideShyApplied = m_doc->viewOptions().hideShyLayers;
             rebuild();
@@ -166,7 +179,8 @@ TimelineView::TimelineView(Document *doc, PlaybackController *playback, QWidget 
         update();
     });
     connect(m_doc, &Document::currentFrameChanged, this, [this](int f) {
-        ensureFrameVisible(f);
+        if (m_follow || !(m_playback && m_playback->isPlaying()))
+            ensureFrameVisible(f);
         update();
     });
     connect(m_doc, &Document::currentLayerChanged, this, [this](Uid) { update(); });
@@ -524,7 +538,7 @@ void TimelineView::paintCel(
 
     // The drawing itself, when there is room to recognise it.
     double textLeft = block.left() + 3;
-    if (m_rowHeight >= 32 && block.width() >= 24) {
+    if (m_pictures && m_rowHeight >= 32 && block.width() >= 24) {
         const QSize size(int(block.height() * 4 / 3), int(block.height()));
         const QPixmap pm = m_thumbs->get(l, name, size);
         p.save();
@@ -556,9 +570,16 @@ void TimelineView::paintCel(
         const QRectF room(textLeft, block.top(), block.right() - textLeft - 2, block.height());
         kit::drawLabel(p, room, name, c.exposure.lightness() < 128 ? QColor(236, 238, 242) : QColor(30, 30, 32));
         const double lineFrom = textLeft + p.fontMetrics().horizontalAdvance(name) + 6;
-        if (to > from && lineFrom < block.right() - 6) {
+        const QRect length = celParts(rowOfLayer(l->uid), l, from, to).length;
+        const double lineTo = length.isEmpty() ? block.right() - 6 : length.left() - 3;
+        if (to > from && lineFrom < lineTo) {
             p.setPen(QPen(withAlpha(c.text, 70), 1));
-            p.drawLine(QPointF(lineFrom, block.center().y()), QPointF(block.right() - 6, block.center().y()));
+            p.drawLine(QPointF(lineFrom, block.center().y()), QPointF(lineTo, block.center().y()));
+        }
+        if (!length.isEmpty()) {
+            p.setPen(withAlpha(c.text, 150));
+            p.drawText(length.adjusted(0, 0, -3, 0), Qt::AlignRight | Qt::AlignVCenter,
+                QString::number(to - from + 1));
         }
     }
     p.setOpacity(1.0);
@@ -585,6 +606,25 @@ void TimelineView::paintCel(
             p.drawText(badge, Qt::AlignCenter, QStringLiteral("R"));
             p.restore();
         }
+    }
+    // Where the in-betweens are planned: dots on the held frames.
+    if (to > from && !l->charts.isEmpty()) {
+        p.setPen(QPen(c.window, 1));
+        p.setBrush(c.warning);
+        const double r = std::clamp(fw / 2.0 - 2, 2.0, 3.5);
+        for (int f : plannedFrames(l, from, to))
+            p.drawEllipse(QPointF(frameX(f) + fw / 2.0, block.bottom() - r - 2), r, r);
+    }
+    // A note of this cel: a folded corner.
+    if (l->cellNotes.contains(from)) {
+        QPainterPath corner;
+        corner.moveTo(block.topRight());
+        corner.lineTo(block.topRight() + QPointF(-8, 0));
+        corner.lineTo(block.topRight() + QPointF(0, 8));
+        p.save();
+        p.setClipPath(shape, Qt::IntersectClip);
+        p.fillPath(corner, c.warning);
+        p.restore();
     }
     p.setRenderHint(QPainter::Antialiasing, false);
 }
@@ -641,6 +681,7 @@ void TimelineView::paintGrid(QPainter &p) const
     // Selection
     const CellSelection &sel = m_doc->cellSelection();
     const int delta = m_drag == Drag::MoveCells ? m_dragDelta : 0;
+    const int rowDelta = m_drag == Drag::MoveCells ? m_dragRows : 0;
     if (!sel.isEmpty()) {
         for (Uid uid : sel.layers) {
             const int row = rowOfLayer(uid);
@@ -651,6 +692,18 @@ void TimelineView::paintGrid(QPainter &p) const
             p.fillRect(sr, withAlpha(c.accent, 55));
         }
     }
+
+    // Frames edited together
+    if (multiframe::isOn(*m_doc))
+        if (const CellSelection range = multiframe::cells(*m_doc); !range.isEmpty()) {
+            const int row = rowOfLayer(range.layers.first());
+            if (row >= r0 && row <= r1) {
+                const int y = gv.top() + row * m_rowHeight - m_vbar->value();
+                p.fillRect(QRect(frameX(range.from), y, (range.to - range.from + 1) * fw,
+                               m_rowHeight - 1),
+                    withAlpha(c.warning, 45));
+            }
+        }
 
     // Fill handle
     if (const QRect fh = fillHandleRect(); !fh.isEmpty() && m_drag != Drag::MoveCells) {
@@ -676,6 +729,14 @@ void TimelineView::paintGrid(QPainter &p) const
             p.setPen(QPen(c.accent, 2));
             p.drawLine(frameX(m_rippleEnd + 1), y, frameX(m_rippleEnd + 1), y + m_rowHeight - 1);
         }
+    }
+
+    if (m_drag == Drag::StartEdge) {
+        const int row = rowOfLayer(m_rippleLayer);
+        if (row >= r0 && row <= r1)
+            p.fillRect(QRect(frameX(m_newStart) - 1, gv.top() + row * m_rowHeight - m_vbar->value(), 2,
+                           m_rowHeight - 1),
+                c.accent);
     }
 
     // Exposure + keyframes
@@ -726,13 +787,14 @@ void TimelineView::paintGrid(QPainter &p) const
                 continue;
             const int y = gv.top() + row * m_rowHeight - m_vbar->value();
             p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(c.accent, delta ? 1 : 1.5, delta ? Qt::DotLine : Qt::SolidLine));
+            const bool moving = delta || rowDelta;
+            p.setPen(QPen(c.accent, moving ? 1 : 1.5, moving ? Qt::DotLine : Qt::SolidLine));
             p.drawRect(QRect(frameX(sel.from), y, (sel.to - sel.from + 1) * fw, m_rowHeight - 1));
-            if (delta) {
+            if (moving) {
                 p.setPen(QPen(c.accent, 2));
                 p.setBrush(withAlpha(c.accent, 50));
-                p.drawRect(QRect(frameX(sel.from + delta), y, (sel.to - sel.from + 1) * fw,
-                    m_rowHeight - 1));
+                p.drawRect(QRect(frameX(sel.from + delta), y + rowDelta * m_rowHeight,
+                    (sel.to - sel.from + 1) * fw, m_rowHeight - 1));
             }
         }
     }
@@ -770,12 +832,6 @@ void TimelineView::paintRuler(QPainter &p) const
     const int fw = m_frameWidth;
     const int f0 = std::max(0, m_hbar->value() / fw);
     const int f1 = std::min(scene.frameCount - 1, (m_hbar->value() + gv.width()) / fw);
-    // Play range
-    if (m_playback && m_playback->rangeStart() >= 0 && m_playback->rangeEnd() >= m_playback->rangeStart()) {
-        const int a = frameX(m_playback->rangeStart());
-        const int b = frameX(m_playback->rangeEnd() + 1);
-        p.fillRect(QRect(a, rulerHeight() - 6, b - a, 6), withAlpha(c.accent, 140));
-    }
     QFont f = font();
     f.setPixelSize(kit::px(10));
     p.setFont(f);
@@ -784,7 +840,7 @@ void TimelineView::paintRuler(QPainter &p) const
     int step = 1;
     for (int wanted : { 1, 2, 4, 6, 12, 24, 48, 120 }) {
         step = wanted;
-        if (wanted * fw >= kit::px(30))
+        if (wanted * fw >= kit::px(m_seconds ? 38 : 30))
             break;
     }
     const int half = rulerHeight() / 2;
@@ -802,7 +858,8 @@ void TimelineView::paintRuler(QPainter &p) const
             continue;
         p.setPen(fr == m_doc->currentFrame() ? c.text : c.textDim);
         const int x = frameX(fr);
-        p.drawText(QRect(x - 20, half - 2, fw + 40, half), Qt::AlignCenter, QString::number(fr + 1));
+        p.drawText(QRect(x - 30, half - 2, fw + 60, half), Qt::AlignCenter,
+            m_seconds ? secondsPlusFrames(fr, scene.fps) : QString::number(fr + 1));
     }
     // Scene end
     const int endX = frameX(scene.frameCount);
@@ -810,7 +867,8 @@ void TimelineView::paintRuler(QPainter &p) const
     p.fillRect(QRect(endX - 5, half, 10, 5), c.warning);
     // Playhead: the frame's number on the accent colour.
     const int cur = m_doc->currentFrame();
-    const QString number = QString::number(cur + 1);
+    const QString number
+        = m_seconds ? secondsPlusFrames(cur, scene.fps) : QString::number(cur + 1);
     const int w = std::max(fw, p.fontMetrics().horizontalAdvance(number) + 8);
     const QRectF tag(frameX(cur) + (fw - w) / 2.0, half - 1, w, half - 1);
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -819,6 +877,7 @@ void TimelineView::paintRuler(QPainter &p) const
     p.drawRoundedRect(tag, 4, 4);
     p.setPen(c.accentText);
     p.drawText(tag, Qt::AlignCenter, number);
+    paintMarks(p);
     p.restore();
 }
 
@@ -869,38 +928,64 @@ bool TimelineView::moveLayerTo(Uid layer, Uid target, DropPos pos)
 
 bool TimelineView::moveSelectedCells(int delta)
 {
+    return moveSelection(delta, 0, false);
+}
+
+bool TimelineView::moveSelection(int delta, int rows, bool copy)
+{
     if (!m_doc)
         return false;
     const CellSelection sel = m_doc->cellSelection();
-    if (sel.isEmpty() || delta == 0)
+    if (sel.isEmpty())
         return false;
-    const int n = m_doc->scene().frameCount;
     delta = std::max(delta, -sel.from);
-    delta = std::min(delta, n - 1 - sel.to);
-    if (delta == 0)
+    delta = std::min(delta, m_doc->scene().frameCount - 1 - sel.to);
+    // The topmost selected layer lands `rows` rows further.
+    int first = -1;
+    for (Uid uid : sel.layers)
+        if (const int row = rowOfLayer(uid); row >= 0 && (first < 0 || row < first))
+            first = row;
+    const Layer *top = layerAtRow(first + rows);
+    if (first < 0 || !top || (delta == 0 && rows == 0))
         return false;
-    m_doc->beginMacro(tr("Move Cells"));
-    for (Uid uid : sel.layers) {
-        Layer *l = m_doc->scene().findLayer(uid);
-        if (!l || !l->isDrawingLayer() || l->isEffectivelyLocked())
-            continue;
-        QVector<QString> exp = l->exposure;
-        if (sel.to >= exp.size() || sel.to + delta >= exp.size())
-            continue;
-        const QVector<QString> block = exp.mid(sel.from, sel.to - sel.from + 1);
-        for (int f = sel.from; f <= sel.to; ++f)
-            exp[f].clear();
-        for (int i = 0; i < block.size(); ++i)
-            exp[sel.from + delta + i] = block[i];
-        m_doc->setExposure(uid, exp, tr("Move Cells"));
-    }
-    m_doc->endMacro();
-    CellSelection moved = sel;
-    moved.from += delta;
-    moved.to += delta;
+    const int playhead = m_doc->currentFrame();
+    const CellSelection moved = cels::move(*m_doc, sel, sel.from + delta,
+        rows == 0 ? 0 : top->uid, copy);
+    if (moved.isEmpty())
+        return false;
     m_doc->setCellSelection(moved);
-    m_doc->setCurrentFrame(clampFrame(m_doc->currentFrame() + delta));
+    m_doc->setCurrentLayer(moved.layers.first());
+    m_doc->setCurrentFrame(clampFrame(playhead + delta));
     return true;
+}
+
+void TimelineView::copyCels()
+{
+    if (m_doc)
+        cels::setClipboard(cels::copy(*m_doc, m_doc->effectiveCellSelection()));
+}
+
+void TimelineView::cutCels()
+{
+    if (m_doc)
+        cels::cut(*m_doc, m_doc->effectiveCellSelection());
+}
+
+void TimelineView::pasteCels()
+{
+    if (m_doc)
+        cels::pasteClipboard(*m_doc);
+}
+
+void TimelineView::duplicateCels()
+{
+    if (!m_doc)
+        return;
+    const CellSelection done = cels::duplicate(*m_doc, m_doc->effectiveCellSelection());
+    if (!done.isEmpty()) {
+        m_doc->setCellSelection(done);
+        m_doc->setCurrentFrame(done.from);
+    }
 }
 
 bool TimelineView::moveKeyframe(Uid layer, int from, int to)
@@ -996,6 +1081,13 @@ void TimelineView::endEdit(bool commit)
             Layer *l = m_doc->scene().findLayer(m_editLayer);
             if (l && l->name != text)
                 m_doc->modifyLayer(m_editLayer, tr("Rename Layer"), [text](Layer &ly) { ly.name = text; });
+        } else if (mode == EditMode::FlagName) {
+            const int frame = m_editFlag;
+            m_doc->modifyFlags(tr("Rename Flag"), [frame, text](QVector<FrameFlag> &all) {
+                for (FrameFlag &f : all)
+                    if (f.frame == frame)
+                        f.name = text;
+            });
         } else if (mode == EditMode::DrawingName) {
             m_doc->renameDrawing(m_editLayer, m_editDrawing, text);
         }
@@ -1071,25 +1163,87 @@ QRect TimelineView::fillHandleRect() const
     return gv.contains(r.center()) ? r : QRect();
 }
 
-bool TimelineView::rippleEdgeAt(const QPoint &pos, Uid *layer, int *frame) const
+TimelineView::CelParts TimelineView::celParts(int row, const Layer *l, int from, int to) const
+{
+    CelParts parts;
+    const int y = rulerHeight() + row * m_rowHeight - m_vbar->value();
+    const int x0 = frameX(from), x1 = frameX(to + 1);
+    parts.block = QRect(x0 + 1, y + 1, x1 - x0 - 2, m_rowHeight - 4);
+    if (m_frameWidth < 10)
+        return parts;
+    QFont f = font();
+    f.setPixelSize(kit::px(10));
+    const QFontMetrics fm(f);
+    int left = parts.block.left() + 3;
+    if (m_pictures && m_rowHeight >= 32 && parts.block.width() >= 24)
+        left = parts.block.left() + parts.block.height() * 4 / 3 + 4;
+    const int numberWidth = fm.horizontalAdvance(l->drawingNameAt(from)) + 4;
+    if (left + numberWidth > parts.block.right())
+        return parts;
+    parts.number = QRect(left - 2, parts.block.top(), numberWidth, parts.block.height());
+    const int lengthWidth = fm.horizontalAdvance(QString::number(to - from + 1)) + 6;
+    if (to > from && parts.number.right() + 4 + lengthWidth <= parts.block.right())
+        parts.length = QRect(parts.block.right() - lengthWidth + 1, parts.block.top(), lengthWidth,
+            parts.block.height());
+    return parts;
+}
+
+QRect TimelineView::celNumberRect(int row, int frame) const
+{
+    const Layer *l = layerAtRow(row);
+    if (!l || !l->isDrawingLayer() || l->drawingNameAt(frame).isEmpty())
+        return {};
+    const int s = l->exposureStart(frame);
+    return celParts(row, l, s, s + l->exposureLength(frame) - 1).number;
+}
+
+QRect TimelineView::celLengthRect(int row, int frame) const
+{
+    const Layer *l = layerAtRow(row);
+    if (!l || !l->isDrawingLayer() || l->drawingNameAt(frame).isEmpty())
+        return {};
+    const int s = l->exposureStart(frame);
+    return celParts(row, l, s, s + l->exposureLength(frame) - 1).length;
+}
+
+// The edges of a cel are handles, and so are its number and its length when
+// they are written (G187).
+TimelineView::Handle TimelineView::handleAt(const QPoint &pos, Uid *layer, int *frame) const
 {
     int row = 0, f = 0;
     if (!cellAt(pos, &row, &f))
-        return false;
+        return Handle::None;
     const Layer *l = layerAtRow(row);
-    if (!l || !l->isDrawingLayer() || f >= l->exposure.size() || l->exposure[f].isEmpty())
-        return false;
-    const int end = l->exposureStart(f) + l->exposureLength(f) - 1;
-    if (end != f)
-        return false;
-    const int edge = frameX(end + 1);
-    if (pos.x() >= edge || edge - pos.x() > 3)
-        return false;
+    if (!l || !l->isDrawingLayer() || l->isEffectivelyLocked() || l->drawingNameAt(f).isEmpty())
+        return Handle::None;
+    const int start = l->exposureStart(f);
+    const int end = start + l->exposureLength(f) - 1;
+    const CelParts parts = celParts(row, l, start, end);
+    const int edge = std::clamp(m_frameWidth / 4, 3, 6);
+    Handle handle = Handle::None;
+    if (parts.length.contains(pos) || (f == end && frameX(end + 1) - pos.x() <= edge))
+        handle = Handle::End;
+    else if (parts.number.contains(pos) || (f == start && pos.x() - frameX(start) < edge))
+        handle = Handle::Start;
+    if (handle == Handle::None)
+        return handle;
     if (layer)
         *layer = l->uid;
     if (frame)
-        *frame = f;
-    return true;
+        *frame = handle == Handle::End ? end : start;
+    return handle;
+}
+
+void TimelineView::clickCell(int row, int frame)
+{
+    const Layer *l = layerAtRow(row);
+    if (!l)
+        return;
+    m_doc->setCurrentLayer(l->uid);
+    m_doc->setCurrentFrame(frame);
+    m_anchorRow = row;
+    m_anchorFrame = frame;
+    selectCells(row, frame, row, frame);
 }
 
 void TimelineView::mousePressEvent(QMouseEvent *e)
@@ -1105,14 +1259,14 @@ void TimelineView::mousePressEvent(QMouseEvent *e)
     m_pressPos = pos;
     m_dragDelta = 0;
 
-    if (std::abs(pos.x() - m_treeWidth) <= 3) {
+    if (std::abs(pos.x() - m_treeWidth) <= 3 && pos.y() >= rulerHeight()) {
         m_drag = Drag::ResizeTree;
         return;
     }
     if (pos.y() < rulerHeight()) {
-        if (pos.x() >= m_treeWidth) {
+        if (pos.x() >= m_treeWidth - 3 && !rulerPress(pos)) {
             m_drag = Drag::Scrub;
-            m_doc->setCurrentFrame(clampFrame(frameAtX(pos.x())));
+            m_doc->setCurrentFrame(scrubFrame(pos.x()));
         }
         return;
     }
@@ -1149,15 +1303,23 @@ void TimelineView::mousePressEvent(QMouseEvent *e)
     if (!l)
         return;
     m_pressFrame = frame;
+    m_dragRows = 0;
+    m_copyDrag = false;
+    const CellSelection &sel = m_doc->cellSelection();
+    const bool range = sel.to > sel.from || sel.layers.size() > 1;
     if (e->modifiers() == Qt::NoModifier || e->modifiers() == Qt::ControlModifier) {
         if (fillHandleRect().contains(pos)) {
             m_drag = Drag::FillHandle;
-            m_fillTo = m_doc->cellSelection().to;
+            m_fillTo = sel.to;
             return;
         }
-        if (rippleEdgeAt(pos, &m_rippleLayer, &m_rippleFrame)) {
-            m_drag = Drag::RippleEdge;
-            m_rippleEnd = m_rippleFrame;
+        // Inside a selected range the whole range is grabbed, not one cel.
+        const Handle handle = range && sel.contains(l->uid, frame)
+            ? Handle::None
+            : handleAt(pos, &m_rippleLayer, &m_rippleFrame);
+        if (handle != Handle::None) {
+            m_drag = handle == Handle::End ? Drag::RippleEdge : Drag::StartEdge;
+            m_rippleEnd = m_newStart = m_rippleFrame;
             return;
         }
     }
@@ -1168,7 +1330,6 @@ void TimelineView::mousePressEvent(QMouseEvent *e)
         update();
         return;
     }
-    const CellSelection &sel = m_doc->cellSelection();
     if (e->modifiers() & Qt::ShiftModifier) {
         int ar = m_anchorRow >= 0 ? m_anchorRow : rowOfLayer(m_doc->currentLayerUid());
         int af = m_anchorFrame >= 0 ? m_anchorFrame : m_doc->currentFrame();
@@ -1181,15 +1342,11 @@ void TimelineView::mousePressEvent(QMouseEvent *e)
         m_drag = Drag::Select;
         return;
     }
-    if (sel.contains(l->uid, frame) && (sel.to > sel.from || sel.layers.size() > 1)) {
+    if (sel.contains(l->uid, frame) && (range || (e->modifiers() & Qt::AltModifier))) {
         m_drag = Drag::MoveCells; // Becomes a plain click if it is not dragged
         return;
     }
-    m_doc->setCurrentLayer(l->uid);
-    m_doc->setCurrentFrame(frame);
-    m_anchorRow = row;
-    m_anchorFrame = frame;
-    selectCells(row, frame, row, frame);
+    clickCell(row, frame);
     m_drag = Drag::Select;
 }
 
@@ -1230,11 +1387,19 @@ void TimelineView::mouseMoveEvent(QMouseEvent *e)
             m_hoverRow = row;
             update(treeViewport());
         }
-        if (std::abs(pos.x() - m_treeWidth) <= 3)
+        if (std::abs(pos.x() - m_treeWidth) <= 3 && pos.y() >= rulerHeight())
             setCursor(Qt::SplitHCursor);
         else if (fillHandleRect().contains(pos))
             setCursor(Qt::CrossCursor);
-        else if (rippleEdgeAt(pos, nullptr, nullptr))
+        else if (multiframe::isOn(*m_doc) && pos.y() < rulerHeight() && pos.y() >= rulerHeight() / 2 - 2
+            && std::min(std::abs(pos.x() - multiHandleX(true)), std::abs(pos.x() - multiHandleX(false)))
+                <= 6)
+            setCursor(Qt::SizeHorCursor);
+        else if (pos.y() < rulerHeight() && pos.y() >= rulerHeight() - 9 && pos.x() > m_treeWidth - 3
+            && std::min(std::abs(pos.x() - rangeHandleX(true)), std::abs(pos.x() - rangeHandleX(false)))
+                <= 5)
+            setCursor(Qt::SizeHorCursor);
+        else if (handleAt(pos, nullptr, nullptr) != Handle::None)
             setCursor(Qt::SizeHorCursor);
         else
             setCursor(Qt::ArrowCursor);
@@ -1245,6 +1410,25 @@ void TimelineView::mouseMoveEvent(QMouseEvent *e)
         const int end = std::max(start, clampFrame(frameAtX(pos.x())));
         if (end != m_rippleEnd) {
             m_rippleEnd = end;
+            update();
+        }
+        break;
+    }
+    case Drag::StartEdge: {
+        const Layer *l = m_doc->scene().findLayer(m_rippleLayer);
+        if (!l || m_rippleFrame >= l->exposure.size() || (pos - m_pressPos).manhattanLength() < 3)
+            break;
+        const int end = m_rippleFrame + l->exposureLength(m_rippleFrame) - 1;
+        // The cel before keeps at least one frame, so no drawing drops out.
+        int low = 0;
+        if (m_rippleFrame > 0) {
+            const int before = l->exposureStart(m_rippleFrame - 1);
+            low = l->exposure[m_rippleFrame - 1].isEmpty() ? before : before + 1;
+        }
+        const int delta = frameAtX(pos.x()) - m_pressFrame;
+        const int start = std::clamp(m_rippleFrame + delta, low, end);
+        if (start != m_newStart) {
+            m_newStart = start;
             update();
         }
         break;
@@ -1264,8 +1448,15 @@ void TimelineView::mouseMoveEvent(QMouseEvent *e)
             endEdit(false);
         update();
         break;
+    case Drag::Flag:
+    case Drag::RangeStart:
+    case Drag::RangeEnd:
+    case Drag::MultiStart:
+    case Drag::MultiEnd:
+        rulerDrag(pos);
+        break;
     case Drag::Scrub:
-        m_doc->setCurrentFrame(clampFrame(frameAtX(pos.x())));
+        m_doc->setCurrentFrame(scrubFrame(pos.x()));
         break;
     case Drag::Select: {
         const QRect gv = gridViewport();
@@ -1286,7 +1477,7 @@ void TimelineView::mouseMoveEvent(QMouseEvent *e)
     }
     case Drag::MoveCells:
     case Drag::MoveKey: {
-        if ((pos - m_pressPos).manhattanLength() < 3 && m_dragDelta == 0)
+        if ((pos - m_pressPos).manhattanLength() < 3 && m_dragDelta == 0 && m_dragRows == 0)
             break;
         int d = frameAtX(pos.x()) - m_pressFrame;
         if (m_drag == Drag::MoveCells) {
@@ -1296,8 +1487,22 @@ void TimelineView::mouseMoveEvent(QMouseEvent *e)
         } else {
             d = clampFrame(m_keyFrom + d) - m_keyFrom;
         }
-        if (d != m_dragDelta) {
+        int rows = 0;
+        if (m_drag == Drag::MoveCells) {
+            const CellSelection &sel = m_doc->cellSelection();
+            m_copyDrag = e->modifiers() & Qt::AltModifier;
+            setCursor(m_copyDrag ? Qt::DragCopyCursor : Qt::ClosedHandCursor);
+            int first = rowCount(), last = -1;
+            for (Uid uid : sel.layers) {
+                first = std::min(first, rowOfLayer(uid));
+                last = std::max(last, rowOfLayer(uid));
+            }
+            rows = std::clamp(rowAtY(pos.y()) - rowAtY(m_pressPos.y()), -first,
+                std::max(-first, rowCount() - 1 - last));
+        }
+        if (d != m_dragDelta || rows != m_dragRows) {
             m_dragDelta = d;
+            m_dragRows = rows;
             update();
         }
         break;
@@ -1322,11 +1527,38 @@ void TimelineView::mouseReleaseEvent(QMouseEvent *e)
     m_drag = Drag::None;
     unsetCursor();
     switch (drag) {
+    case Drag::RangeStart:
+    case Drag::RangeEnd:
+        // A click on a handle without a drag still goes to that frame.
+        if ((e->position().toPoint() - m_pressPos).manhattanLength() < 3)
+            m_doc->setCurrentFrame(clampFrame(frameAtX(m_pressPos.x())));
+        break;
     case Drag::RippleEdge:
-        m_doc->rippleCel(m_rippleLayer, m_rippleFrame, m_rippleEnd,
-            bool(e->modifiers() & Qt::ControlModifier));
+    case Drag::StartEdge: {
+        const Layer *l = m_doc->scene().findLayer(m_rippleLayer);
+        const bool moved
+            = drag == Drag::RippleEdge ? m_rippleEnd != m_rippleFrame : m_newStart != m_rippleFrame;
+        if (!moved) {
+            // A click on a handle is a click on its cel.
+            int row = 0, frame = 0;
+            if (cellAt(m_pressPos, &row, &frame))
+                clickCell(row, frame);
+        } else if (drag == Drag::RippleEdge) {
+            m_doc->rippleCel(m_rippleLayer, m_rippleFrame, m_rippleEnd,
+                bool(e->modifiers() & Qt::ControlModifier));
+        } else if (l && m_rippleFrame < l->exposure.size()) {
+            QVector<QString> exposure = l->exposure;
+            const QString name = exposure[m_rippleFrame];
+            const QString before = m_rippleFrame > 0 ? exposure[m_rippleFrame - 1] : QString();
+            for (int f = m_newStart; f < m_rippleFrame; ++f)
+                exposure[f] = name;
+            for (int f = m_rippleFrame; f < m_newStart; ++f)
+                exposure[f] = before;
+            m_doc->setExposure(m_rippleLayer, exposure, tr("Move Cel Start"));
+        }
         update();
         break;
+    }
     case Drag::FillHandle: {
         const CellSelection sel = m_doc->cellSelection();
         if (!sel.isEmpty() && m_fillTo != sel.to) {
@@ -1350,20 +1582,16 @@ void TimelineView::mouseReleaseEvent(QMouseEvent *e)
         break;
     }
     case Drag::MoveCells: {
-        const int d = m_dragDelta;
-        m_dragDelta = 0;
-        if (d != 0) {
-            moveSelectedCells(d);
+        const int d = m_dragDelta, rows = m_dragRows;
+        const bool copy = e->modifiers() & Qt::AltModifier;
+        m_dragDelta = m_dragRows = 0;
+        if (d != 0 || rows != 0) {
+            moveSelection(d, rows, copy);
         } else {
             // Plain click inside the selection: select just that cell
             int row = 0, frame = 0;
-            if (cellAt(e->position().toPoint(), &row, &frame)) {
-                m_doc->setCurrentLayer(layerAtRow(row)->uid);
-                m_doc->setCurrentFrame(frame);
-                m_anchorRow = row;
-                m_anchorFrame = frame;
-                selectCells(row, frame, row, frame);
-            }
+            if (cellAt(e->position().toPoint(), &row, &frame))
+                clickCell(row, frame);
         }
         update();
         break;
@@ -1393,6 +1621,12 @@ void TimelineView::mouseDoubleClickEvent(QMouseEvent *e)
     if (!m_doc || e->button() != Qt::LeftButton)
         return;
     const QPoint pos = e->position().toPoint();
+    if (pos.y() < rulerHeight()) {
+        m_drag = Drag::None;
+        if (const int i = flagAt(pos); i >= 0)
+            beginRenameFlag(m_doc->scene().marks.flags[i].frame);
+        return;
+    }
     if (pos.x() < m_treeWidth && pos.y() >= rulerHeight()) {
         const int row = rowAtY(pos.y());
         Layer *l = layerAtRow(row);
@@ -1445,7 +1679,11 @@ bool TimelineView::event(QEvent *e)
         const auto *help = static_cast<QHelpEvent *>(e);
         int row, frame;
         if (cellAt(help->pos(), &row, &frame)) {
-            const auto text = celPreview(m_doc->scene(), layerAtRow(row), frame);
+            const Layer *l = layerAtRow(row);
+            QString text = celPreview(m_doc->scene(), l, frame);
+            const int first = l->isDrawingLayer() ? l->exposureStart(frame) : frame;
+            if (const QString note = l->cellNotes.value(first); !note.isEmpty())
+                text += QStringLiteral("<p>%1</p>").arg(note.toHtmlEscaped());
             QToolTip::showText(help->globalPos(), text, this);
             return true;
         }
@@ -1457,6 +1695,14 @@ bool TimelineView::event(QEvent *e)
     if (e->type() == QEvent::ShortcutOverride) {
         const auto *ke = static_cast<QKeyEvent *>(e);
         const int k = ke->key();
+        // Copy and paste mean cels while the timeline is being worked in.
+        if (ke->matches(QKeySequence::Copy) || ke->matches(QKeySequence::Cut)
+            || ke->matches(QKeySequence::Paste)
+            || (ke->modifiers() == Qt::ControlModifier && k == Qt::Key_D)
+            || (ke->modifiers() == Qt::ShiftModifier && k == Qt::Key_Delete)) {
+            e->accept();
+            return true;
+        }
         if (isPlainKey(ke)
             && (k == Qt::Key_Delete || k == Qt::Key_Left || k == Qt::Key_Right || k == Qt::Key_Up
             || k == Qt::Key_Down || k == Qt::Key_F2)) {
@@ -1471,6 +1717,19 @@ void TimelineView::keyPressEvent(QKeyEvent *e)
 {
     if (!m_doc)
         return QWidget::keyPressEvent(e);
+    // Before Cut, which some platforms also put on Shift+Delete.
+    if (e->modifiers() == Qt::ShiftModifier && e->key() == Qt::Key_Delete) {
+        cels::remove(*m_doc, m_doc->effectiveCellSelection());
+        return;
+    }
+    if (e->matches(QKeySequence::Copy))
+        return copyCels();
+    if (e->matches(QKeySequence::Cut))
+        return cutCels();
+    if (e->matches(QKeySequence::Paste))
+        return pasteCels();
+    if (e->modifiers() == Qt::ControlModifier && e->key() == Qt::Key_D)
+        return duplicateCels();
     switch (e->key()) {
     case Qt::Key_Left:
         m_doc->setCurrentFrame(m_doc->currentFrame() - 1);
@@ -1509,8 +1768,11 @@ void TimelineView::contextMenuEvent(QContextMenuEvent *e)
         return;
     endEdit(true);
     const QPoint pos = e->pos();
-    if (pos.y() < rulerHeight())
+    if (pos.y() < rulerHeight()) {
+        if (pos.x() >= m_treeWidth)
+            showRulerMenu(e->globalPos(), pos);
         return;
+    }
     if (pos.x() < m_treeWidth) {
         showTreeMenu(e->globalPos(), rowAtY(pos.y()));
         return;
@@ -1564,6 +1826,219 @@ void TimelineView::showTreeMenu(const QPoint &globalPos, int row)
     menu.exec(globalPos);
 }
 
+void TimelineView::showCard(QWidget *content, const QRect &anchorInWindow)
+{
+    if (m_card) {
+        m_card->dismiss();
+        m_card->deleteLater();
+    }
+    m_card = new kit::Card(window());
+    m_card->setContent(content);
+    m_card->openAt(anchorInWindow, Qt::TopEdge);
+}
+
+kit::Card *TimelineView::newCard(QWidget *content, int frame, int row)
+{
+    const QRect cell = cellRect(row, frame);
+    showCard(content, QRect(mapTo(window(), cell.topLeft()), cell.size()));
+    return m_card;
+}
+
+void TimelineView::openTiming()
+{
+    if (!m_doc)
+        return;
+    const CellSelection cells = m_doc->effectiveCellSelection();
+    if (cells.isEmpty())
+        return;
+    const Layer *l = m_doc->layer(cells.layers.first());
+    if (!l || !l->isDrawingLayer() || l->isEffectivelyLocked())
+        return;
+    struct Preview {
+        CellSelection cells;
+        cels::Timing op = cels::Timing::Set;
+        int value = 1;
+        quint64 applied = 0; // The document's edit count right after the preview
+    };
+    auto state = std::make_shared<Preview>();
+    state->cells = cells;
+    state->value = std::max(1, l->exposureLength(cells.from));
+    Document *doc = m_doc;
+    auto revert = [doc, state]() {
+        if (state->applied && doc->editSerial() == state->applied) {
+            doc->undoStack()->undo();
+            doc->setCellSelection(state->cells);
+        }
+        state->applied = 0;
+    };
+    auto apply = [doc, state, revert]() {
+        revert();
+        const int before = doc->undoStack()->index();
+        const CellSelection done = cels::retime(*doc, state->cells, state->op, state->value);
+        if (done.isEmpty())
+            return;
+        doc->setCellSelection(done);
+        if (doc->undoStack()->index() > before)
+            state->applied = doc->editSerial();
+    };
+    auto *form = new OptionsForm;
+    form->setMinimumWidth(kit::px(260));
+    auto *value = new SliderSpin(1, std::max(48, state->value), state->value, 0);
+    form->addButtonRow(tr("Exposure"),
+        { tr("Frames"), QStringLiteral("\u00d7"), QStringLiteral("\u00f7"), QStringLiteral("+"),
+            QStringLiteral("\u2212") },
+        0, [state, apply, value](int i) {
+            state->op = cels::Timing(i);
+            // Each kind of change starts where it does something small.
+            const int start = i == 0 ? state->value : i <= 2 ? 2 : 1;
+            {
+                const QSignalBlocker block(value);
+                value->setValue(start);
+            }
+            state->value = start;
+            apply();
+        });
+    connect(value, &SliderSpin::valueChanged, value, [state, apply](double v) {
+        state->value = int(v);
+        apply();
+    });
+    form->addFullWidthWidget(value);
+    auto *back = new QPushButton(tr("Put Back"));
+    back->setObjectName(QStringLiteral("timingPutBack"));
+    form->addFullWidthWidget(back);
+    kit::Card *card = newCard(form, cells.from, rowOfLayer(cells.layers.first()));
+    connect(back, &QPushButton::clicked, card, [revert, card]() {
+        revert();
+        card->dismiss();
+    });
+}
+
+QVector<int> TimelineView::plannedFrames(const Layer *layer, int from, int to)
+{
+    QVector<int> frames;
+    const QString name = layer->drawingNameAt(from);
+    for (const InbetweenChart &chart : layer->charts) {
+        if (chart.fromDrawing != name)
+            continue;
+        const int length = to - from + 1;
+        for (double t : chart.ticks) {
+            const int f = from + int(std::lround(t * length));
+            if (f > from && f <= to && !frames.contains(f))
+                frames << f;
+        }
+        break;
+    }
+    return frames;
+}
+
+void TimelineView::openPlan()
+{
+    if (!m_doc)
+        return;
+    const CellSelection cells = m_doc->effectiveCellSelection();
+    if (cells.isEmpty())
+        return;
+    const Uid uid = cells.layers.first();
+    const Layer *l = m_doc->layer(uid);
+    if (!l || !l->isDrawingLayer() || l->isEffectivelyLocked()
+        || l->drawingNameAt(cells.from).isEmpty())
+        return;
+    const int first = l->exposureStart(cells.from);
+    const int length = l->exposureLength(cells.from);
+    const QString name = l->drawingNameAt(first);
+    int count = 0;
+    for (const InbetweenChart &chart : l->charts)
+        if (chart.fromDrawing == name)
+            count = int(chart.ticks.size());
+
+    struct Plan {
+        int count = 0;
+        ChartSpacing spacing = ChartSpacing::Even;
+    };
+    auto state = std::make_shared<Plan>(Plan { count, ChartSpacing::Even });
+    Document *doc = m_doc;
+    const int serial = ++m_plans; // One undo step for one card
+    auto apply = [doc, uid, name, first, length, state, serial]() {
+        const Layer *l = doc->layer(uid);
+        if (!l)
+            return;
+        // The next drawing, where the movement arrives.
+        InbetweenChart chart;
+        chart.fromDrawing = name;
+        for (int f = first + length; f < l->exposure.size(); ++f)
+            if (!l->exposure[f].isEmpty() && l->exposure[f] != name) {
+                chart.toDrawing = l->exposure[f];
+                break;
+            }
+        chart.ticks = chartTicks(state->count, state->spacing);
+        doc->modifyLayer(uid, tr("Plan In-betweens"), [&chart](Layer &ly) {
+            ly.charts.removeIf(
+                [&chart](const InbetweenChart &c) { return c.fromDrawing == chart.fromDrawing; });
+            if (!chart.ticks.isEmpty())
+                ly.charts.push_back(chart);
+        }, QStringLiteral("plan%1").arg(serial));
+    };
+    auto *form = new OptionsForm;
+    form->setMinimumWidth(kit::px(260));
+    auto every = std::make_shared<QPointer<SliderSpin>>();
+    auto *number = form->addSlider(
+        tr("In-betweens"), 0, 12, count, 0, [state, apply, every, length](double v) {
+            state->count = int(v);
+            if (*every)
+                (*every)->setValue(std::max(1, length / (state->count + 1)));
+            apply();
+        });
+    // The same plan said the other way round: one drawing every so many frames.
+    *every = form->addSlider(tr("Or frames apart"), 1, 24, std::max(1, length / (count + 1)), 0,
+        [state, apply, number, length](double v) {
+            state->count = std::clamp((length - 1) / int(v), 0, 12);
+            number->setValue(state->count);
+            apply();
+        });
+    form->addButtonRow(tr("Spacing"), { tr("Even"), tr("Slow Out"), tr("Slow In") }, 0,
+        [state, apply](int i) {
+            state->spacing = ChartSpacing(i);
+            apply();
+        });
+    newCard(form, first, rowOfLayer(uid));
+}
+
+void TimelineView::openNote()
+{
+    if (!m_doc)
+        return;
+    const CellSelection cells = m_doc->effectiveCellSelection();
+    if (cells.isEmpty())
+        return;
+    const Uid uid = cells.layers.first();
+    const Layer *l = m_doc->layer(uid);
+    if (!l || !l->isDrawingLayer() || l->isEffectivelyLocked()
+        || l->drawingNameAt(cells.from).isEmpty())
+        return;
+    const int first = l->exposureStart(cells.from);
+    auto *edit = new QLineEdit(l->cellNotes.value(first));
+    edit->setPlaceholderText(tr("Note for this cel"));
+    edit->setMinimumWidth(kit::px(230));
+    kit::Card *card = newCard(edit, first, rowOfLayer(uid));
+    connect(edit, &QLineEdit::returnPressed, card, &kit::Card::dismiss);
+    Document *doc = m_doc;
+    const int serial = ++m_plans; // One undo step for one card
+    // Kept while it is typed, so that saving or closing never loses it.
+    connect(edit, &QLineEdit::textEdited, doc, [doc, uid, first, serial](const QString &typed) {
+        const Layer *l = doc->layer(uid);
+        const QString text = typed.trimmed();
+        if (!l || l->cellNotes.value(first) == text)
+            return;
+        doc->modifyLayer(uid, tr("Cel Note"), [first, text](Layer &ly) {
+            if (text.isEmpty())
+                ly.cellNotes.remove(first);
+            else
+                ly.cellNotes.insert(first, text);
+        }, QStringLiteral("note%1").arg(serial));
+    });
+    edit->setFocus();
+}
+
 void TimelineView::showCellMenu(const QPoint &globalPos, int row, int frame)
 {
     Layer *l = layerAtRow(row);
@@ -1577,7 +2052,21 @@ void TimelineView::showCellMenu(const QPoint &globalPos, int row, int frame)
         m_anchorFrame = frame;
         selectCells(row, frame, row, frame);
     }
+    const bool open = !l->isEffectivelyLocked();
+    const bool drawn = l->isDrawingLayer() && !l->drawingNameAt(frame).isEmpty();
     QMenu menu(this);
+    menu.addAction(icon(QStringLiteral("actions/cut")), tr("Cut"), this, [this]() { cutCels(); })
+        ->setEnabled(open);
+    menu.addAction(icon(QStringLiteral("actions/copy")), tr("Copy"), this, [this]() { copyCels(); });
+    menu.addAction(icon(QStringLiteral("actions/paste")), tr("Paste"), this, [this]() { pasteCels(); })
+        ->setEnabled(open && !cels::clipboard().isEmpty());
+    menu.addAction(icon(QStringLiteral("actions/duplicate")), tr("Duplicate Cels"), this,
+        [this]() { duplicateCels(); })
+        ->setEnabled(open);
+    menu.addAction(icon(QStringLiteral("actions/delete")), tr("Delete Cels"), this,
+        [doc]() { cels::remove(*doc, doc->effectiveCellSelection()); })
+        ->setEnabled(open);
+    menu.addSeparator();
     // Prefer the global (shortcut-bearing) actions; fall back to direct Document calls.
     auto cmd = [&](QMenu *m, const char *id, const QString &text, std::function<void()> fn) {
         if (QAction *a = ActionManager::instance()->action(QString::fromLatin1(id)))
@@ -1617,11 +2106,6 @@ void TimelineView::showCellMenu(const QPoint &globalPos, int row, int frame)
             doc->insertBlankCells(ly->uid, from, to - from + 1);
         });
     });
-    cmd(&menu, "timeline.removeCells", tr("Remove Cells"), [doc]() {
-        forSelectedDrawingLayers(doc, tr("Remove Cells"), [doc](Layer *ly, int from, int to) {
-            doc->removeCells(ly->uid, from, to - from + 1);
-        });
-    });
     QMenu *steps = menu.addMenu(tr("Set Exposure"));
     static const char *stepIds[] = { "timeline.on1s", "timeline.on2s", "timeline.on3s", "timeline.on4s" };
     for (int s = 1; s <= 4; ++s)
@@ -1636,6 +2120,26 @@ void TimelineView::showCellMenu(const QPoint &globalPos, int row, int frame)
             doc->createCycle(ly->uid, from, to, 2, false);
         });
     });
+    menu.addAction(tr("Exposure and Timing..."), this, [this]() { openTiming(); })
+        ->setEnabled(open);
+    cmd(&menu, "timeline.splitHold", tr("Split Hold at Playhead"),
+        [doc]() { timing::splitHolds(*doc, false); });
+    menu.addAction(tr("Blank After"), this,
+        [doc]() { cels::blankAfter(*doc, doc->effectiveCellSelection()); })
+        ->setEnabled(open);
+    QMenu *repeats = menu.addMenu(tr("Repeat After"));
+    repeats->setEnabled(open);
+    static const std::pair<const char *, cels::Repeat> repeatItems[] = {
+        { QT_TR_NOOP("Nothing"), cels::Repeat::None }, { QT_TR_NOOP("Loop"), cels::Repeat::Loop },
+        { QT_TR_NOOP("Ping-Pong"), cels::Repeat::PingPong },
+        { QT_TR_NOOP("Hold the Last Drawing"), cels::Repeat::Hold } };
+    for (const auto &item : repeatItems)
+        repeats->addAction(tr(item.first), this, [doc, mode = item.second]() {
+            cels::repeat(*doc, doc->effectiveCellSelection(), mode);
+        });
+    menu.addAction(tr("Plan In-betweens..."), this, [this]() { openPlan(); })
+        ->setEnabled(open && drawn);
+    menu.addAction(tr("Note..."), this, [this]() { openNote(); })->setEnabled(open && drawn);
     menu.addSeparator();
     QMenu *marks = menu.addMenu(tr("Mark Drawing"));
     struct MarkItem {
@@ -1724,15 +2228,16 @@ void TimelineView::showCellMenu(const QPoint &globalPos, int row, int frame)
                 fn(uid, f);
         doc->endMacro();
     };
-    menu.addAction(icon(QStringLiteral("actions/keyframe")), tr("Insert Keyframe"),
+    QMenu *keys = menu.addMenu(icon(QStringLiteral("actions/keyframe")), tr("Keyframes"));
+    keys->addAction(icon(QStringLiteral("actions/keyframe")), tr("Insert Keyframe"),
         [doc, forKeyLayers]() {
             forKeyLayers(tr("Insert Keyframe"), [doc](Uid u, int f) { doc->insertKeyframe(u, f); });
         });
-    menu.addAction(icon(QStringLiteral("actions/keyframe-remove")), tr("Delete Keyframe"),
+    keys->addAction(icon(QStringLiteral("actions/keyframe-remove")), tr("Delete Keyframe"),
         [doc, forKeyLayers]() {
             forKeyLayers(tr("Delete Keyframe"), [doc](Uid u, int f) { doc->removeKeyframes(u, f); });
         });
-    QMenu *interp = menu.addMenu(tr("Interpolation"));
+    QMenu *interp = keys->addMenu(tr("Interpolation"));
     struct InterpItem {
         const char *text;
         Interpolation i;

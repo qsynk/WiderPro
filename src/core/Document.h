@@ -130,6 +130,11 @@ public:
     void setDrawing(Uid layer, const Drawing &drawing, const QString &text);
     // New empty drawing exposed at `frame` (replacing only that cell).
     QString createDrawing(Uid layer, int frame, bool duplicateExposed = false);
+    // With ViewOptions::newDrawingOnHold, a held frame gets its own empty
+    // drawing, to the end of the hold. False when `frame` is not held.
+    bool startDrawingOnHold(Uid layer, int frame);
+    // The last frame of that hold, or -1 when nothing would be started.
+    int newDrawingHoldEnd(Uid layer, int frame) const;
     void renameDrawing(Uid layer, const QString &from, const QString &to);
     void deleteDrawing(Uid layer, const QString &name); // Also clears its cells
     void setDrawingMark(Uid layer, const QString &name, DrawingMark mark);
@@ -198,6 +203,11 @@ public:
         const QString &mergeKey = {});
     void modifyCamera(const QString &text, const std::function<void(LayerTransform &)> &fn,
         const QString &mergeKey = {});
+    // Ruler flags: an undoable step. The list is kept sorted by frame.
+    void modifyFlags(const QString &text, const std::function<void(QVector<FrameFlag> &)> &fn,
+        const QString &mergeKey = {});
+    // The frames that play; how one looks at the scene, so not an undo step.
+    void setPlayRange(int start, int end, bool followContent);
     void modifyGuides(const QString &text, const std::function<void(QVector<Guide> &)> &fn,
         const QString &mergeKey = {});
     void setSceneSettings(
@@ -244,6 +254,7 @@ signals:
     void cameraChanged();
     void guidesChanged();
     void sceneSettingsChanged();
+    void marksChanged(); // Ruler flags or the play range
     void documentReset();
     void filePathChanged(const QString &path);
     void modifiedChanged(bool modified);

@@ -1,6 +1,8 @@
 // Xsheet: the vertical exposure sheet.
 
 #include "panels/xsheet/XsheetPanel.h"
+#include "panels/timeline/CelClipboard.h"
+#include "panels/timeline/CelThumbs.h"
 
 #include "app/ActionManager.h"
 #include "panels/CelPreview.h"
@@ -19,10 +21,12 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QRegularExpression>
 #include <QScrollBar>
 
 #include <algorithm>
+#include <cmath>
 
 namespace wp {
 
@@ -55,6 +59,8 @@ XsheetPanel::XsheetPanel(const AppContext &ctx, QWidget *parent)
     , m_doc(ctx.doc)
 {
     viewport()->installEventFilter(this);
+    m_thumbs = new CelThumbs(m_doc, this);
+    connect(m_thumbs, &CelThumbs::ready, this, [this]() { viewport()->update(); });
     setFrameShape(QFrame::NoFrame);
     setFocusPolicy(Qt::StrongFocus);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -390,6 +396,12 @@ bool XsheetPanel::event(QEvent *e)
         const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
         const int k = ke->key();
         const bool plain = (mods & ~Qt::ShiftModifier) == Qt::NoModifier;
+        if (ke->matches(QKeySequence::Copy) || ke->matches(QKeySequence::Cut)
+            || ke->matches(QKeySequence::Paste)
+            || (mods == Qt::ControlModifier && k == Qt::Key_D)) {
+            e->accept();
+            return true;
+        }
         if (!isPlainKey(ke))
             return QAbstractScrollArea::event(e);
         if (k == Qt::Key_Delete || k == Qt::Key_Backspace || k == Qt::Key_Return
@@ -440,6 +452,23 @@ bool XsheetPanel::eventFilter(QObject *watched, QEvent *e)
 
 void XsheetPanel::keyPressEvent(QKeyEvent *e)
 {
+    const bool copy = e->matches(QKeySequence::Copy), cut = e->matches(QKeySequence::Cut);
+    if (copy || cut) {
+        const CellSelection cells = m_doc->effectiveCellSelection();
+        if (copy)
+            cels::setClipboard(cels::copy(*m_doc, cells));
+        else
+            cels::cut(*m_doc, cells);
+        return;
+    }
+    if (e->matches(QKeySequence::Paste)) {
+        cels::pasteClipboard(*m_doc);
+        return;
+    }
+    if (e->modifiers() == Qt::ControlModifier && e->key() == Qt::Key_D) {
+        cels::duplicate(*m_doc, m_doc->effectiveCellSelection());
+        return;
+    }
     const int k = e->key();
     const Qt::KeyboardModifiers mods = e->modifiers() & ~Qt::KeypadModifier;
     if (k == Qt::Key_Delete || k == Qt::Key_Backspace) {
@@ -589,10 +618,11 @@ void XsheetPanel::contextMenuEvent(QContextMenuEvent *e)
     if (h.column < 0 || h.row < 0)
         return;
     // nullptr entries are separators.
-    static const char *const ids[] = { "timeline.extendExposure", "timeline.increase",
+    static const char *const ids[] = { "timeline.cutCels", "timeline.copyCels",
+        "timeline.pasteCels", "timeline.duplicateCels", "timeline.deleteCels", nullptr,
+        "timeline.extendExposure", "timeline.increase",
         "timeline.decrease", nullptr, "timeline.on1s", "timeline.on2s", "timeline.on3s",
-        "timeline.on4s", nullptr, "timeline.insertCell", "timeline.removeCells",
-        "timeline.clearCells", "timeline.cycle", nullptr, "drawing.new", "drawing.duplicate",
+        "timeline.on4s", nullptr, "timeline.insertCell", "timeline.clearCells", "timeline.cycle", nullptr, "drawing.new", "drawing.duplicate",
         "drawing.markKey", "drawing.markBreakdown", "drawing.markInBetween",
         "drawing.markRetake", "drawing.clearRetake", nullptr, "timeline.cellReverse",
         "timeline.cellRandom", "timeline.cellAutoexpose", "timeline.cellRollUp",
@@ -645,64 +675,96 @@ void XsheetPanel::paintEvent(QPaintEvent *)
     QColor grid = c.border;
     grid.setAlpha(110);
 
-    // Row backgrounds and lines
+    // Seconds take turns in two shades, as on the timeline.
+    const int second = std::max(1, int(std::lround(m_doc->scene().fps)));
     for (int r = firstRow; r <= lastRow; ++r) {
         const int y = kHeaderHeight + r * kRowHeight - sy;
         const QRect rowRect(kFrameColumnWidth - sx, y,
             std::max(1, int(cols.size())) * kColumnWidth, kRowHeight);
+        p.fillRect(rowRect, (r / second) % 2 ? c.panel : c.panelAlt);
         if (r == curFrame) {
             QColor a = c.accent;
             a.setAlpha(40);
             p.fillRect(rowRect, a);
-        } else if (r % 4 == 0) {
-            p.fillRect(rowRect, c.panelAlt);
         }
-        p.setPen(r % 8 == 7 ? c.border : grid);
+        p.setPen((r + 1) % second == 0 ? c.border : c.window);
         p.drawLine(rowRect.left(), y + kRowHeight - 1, rowRect.right(), y + kRowHeight - 1);
     }
-    // Cells
+    // Cels: one rounded block each, with its picture, number and length.
+    const QColor ink = c.exposure.lightness() < 128 ? QColor(236, 238, 242) : QColor(30, 30, 32);
     for (int ci = firstCol; ci <= lastCol && ci >= 0; ++ci) {
         Layer *l = cols[ci];
         const int x = kFrameColumnWidth + ci * kColumnWidth - sx;
-        p.setPen(grid);
+        p.setPen(c.window);
         p.drawLine(x + kColumnWidth - 1, kHeaderHeight, x + kColumnWidth - 1, h);
-        for (int r = firstRow; r <= lastRow; ++r) {
-            const int y = kHeaderHeight + r * kRowHeight - sy;
-            const QRect cell(x, y, kColumnWidth - 1, kRowHeight - 1);
+        const int size = int(l->exposure.size());
+        for (int r = firstRow; r <= lastRow && r < size;) {
+            const QString name = l->exposure[r];
+            if (name.isEmpty()) {
+                ++r;
+                continue;
+            }
+            const int from = l->exposureStart(r);
+            const int to = from + l->exposureLength(r) - 1;
+            r = to + 1;
+            const QRectF block(x + 3, kHeaderHeight + from * kRowHeight - sy + 1,
+                kColumnWidth - 7, (to - from + 1) * kRowHeight - 3);
+            QPainterPath shape;
+            shape.addRoundedRect(block, 4, 4);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setOpacity(l->visible ? 1.0 : 0.5);
+            p.fillPath(shape, c.exposure);
+            const Drawing *d = l->findDrawing(name);
+            const QRectF first(block.left(), block.top(), block.width(), kRowHeight - 3);
+            const QSize picture(24, kRowHeight - 3);
+            const QPixmap pm = m_thumbs->get(l, name, picture);
+            const QRectF where(first.topLeft(), picture);
+            p.save();
+            p.setClipPath(shape, Qt::IntersectClip);
+            p.fillRect(where, QColor(250, 250, 249));
+            if (!pm.isNull())
+                p.drawPixmap(where, pm, QRectF(QPointF(0, 0), QSizeF(pm.size())));
+            // Key, breakdown and in-between as a coloured edge.
+            if (d && d->mark != DrawingMark::None)
+                p.fillRect(QRectF(block.right() - 3, block.top(), 3, block.height()),
+                    d->mark == DrawingMark::Key             ? c.accent
+                        : d->mark == DrawingMark::Breakdown ? c.keyframe
+                                                            : c.textDim);
+            p.restore();
+            p.setFont(bold);
+            p.setPen(ink);
+            p.drawText(first.adjusted(picture.width() + 5, 0, -12, 0),
+                Qt::AlignVCenter | Qt::AlignLeft,
+                p.fontMetrics().elidedText(name, Qt::ElideRight, int(first.width()) - 40));
+            p.setFont(f);
+            if (d && d->retake) {
+                p.setPen(QColor(210, 40, 60));
+                p.drawText(first.adjusted(0, 0, -4, 0), Qt::AlignVCenter | Qt::AlignRight,
+                    QStringLiteral("R"));
+            }
+            if (to > from) {
+                QColor faint = ink;
+                faint.setAlpha(120);
+                p.setPen(faint);
+                const QRectF last(block.left(), block.bottom() - kRowHeight + 3, block.width(),
+                    kRowHeight - 3);
+                p.drawText(last.adjusted(0, 0, -5, 0), Qt::AlignVCenter | Qt::AlignRight,
+                    QString::number(to - from + 1));
+                const double end = to - from > 1 ? last.top() : last.center().y();
+                p.drawLine(QPointF(block.center().x(), first.bottom() + 2),
+                    QPointF(block.center().x(), end - 1));
+            }
+            p.setOpacity(1.0);
+            p.setRenderHint(QPainter::Antialiasing, false);
+        }
+        for (int r = firstRow; r <= lastRow; ++r)
             if (sel.contains(l->uid, r)) {
                 QColor a = c.accent;
-                a.setAlpha(r == curFrame && l->uid == curLayer ? 120 : 80);
-                p.fillRect(cell, a);
+                a.setAlpha(r == curFrame && l->uid == curLayer ? 110 : 70);
+                p.fillRect(
+                    QRect(x, kHeaderHeight + r * kRowHeight - sy, kColumnWidth - 1, kRowHeight - 1),
+                    a);
             }
-            const QString name = r < l->exposure.size() ? l->exposure[r] : QString();
-            if (name.isEmpty())
-                continue;
-            const bool hold = r > 0 && l->exposure[r - 1] == name;
-            const bool dim = !l->visible;
-            if (hold) {
-                p.setPen(QPen(dim ? c.textDim : c.exposure, 1));
-                p.drawLine(x + kColumnWidth / 2, y, x + kColumnWidth / 2, y + kRowHeight - 1);
-            } else {
-                p.setFont(bold);
-                p.setPen(dim ? c.textDim : c.text);
-                p.drawText(cell.adjusted(8, 0, -16, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                    p.fontMetrics().elidedText(name, Qt::ElideRight, kColumnWidth - 26));
-                p.setFont(f);
-                if (const Drawing *d = l->findDrawing(name); d && d->mark != DrawingMark::None) {
-                    const QColor dot = d->mark == DrawingMark::Key ? c.accent
-                        : d->mark == DrawingMark::Breakdown        ? c.keyframe
-                                                                   : c.textDim;
-                    p.setPen(Qt::NoPen);
-                    p.setBrush(dot);
-                    p.drawEllipse(QPoint(x + kColumnWidth - 10, y + kRowHeight / 2), 3, 3);
-                }
-                if (const Drawing *d = l->findDrawing(name); d && d->retake) {
-                    p.setPen(QColor(210, 40, 60));
-                    p.drawText(QRect(x + kColumnWidth - 22, y, 10, kRowHeight), Qt::AlignCenter,
-                        QStringLiteral("R"));
-                }
-            }
-        }
     }
 
     // Fill handle and ripple edge feedback
@@ -738,9 +800,14 @@ void XsheetPanel::paintEvent(QPaintEvent *)
     for (int r = firstRow; r <= lastRow; ++r) {
         const int y = kHeaderHeight + r * kRowHeight - sy;
         const QRect cell(0, y, kFrameColumnWidth - 1, kRowHeight);
-        if (r == curFrame)
-            p.fillRect(cell, c.accent);
-        p.setFont(r % 8 == 0 ? bold : f);
+        if (r == curFrame) {
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(c.accent);
+            p.drawRoundedRect(QRectF(cell).adjusted(3, 2, -2, -2), 4, 4);
+            p.setRenderHint(QPainter::Antialiasing, false);
+        }
+        p.setFont(r % second == 0 ? bold : f);
         p.setPen(r == curFrame ? c.accentText : (r % 4 == 0 ? c.text : c.textDim));
         p.drawText(
             cell.adjusted(0, 0, -6, 0), Qt::AlignVCenter | Qt::AlignRight, QString::number(r + 1));

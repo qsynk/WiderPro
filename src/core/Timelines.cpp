@@ -27,6 +27,7 @@ namespace {
             copy->cameraShake = s.cameraShake;
             copy->guides = s.guides;
             copy->timesheet = s.timesheet;
+            copy->marks = s.marks;
             copy->colourModel = s.colourModel;
         }
         copy->setFrameCount(s.frameCount);

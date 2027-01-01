@@ -595,6 +595,20 @@ void CanvasView::verifyShown(const QImage &shown)
 
 void CanvasView::drawOnion(QPainter &p, const Scene &scene, int frame, const Layer *current) const
 {
+    const ViewOptions &view = m_doc->viewOptions();
+    if (view.multiFrame && current) {
+        // Every frame that is edited together shows, evenly and in its colours.
+        OnionSkinSettings range;
+        range.enabled = true;
+        range.byDrawings = false;
+        range.mode = OnionSkinSettings::Mode::Original;
+        range.previous = view.multiBefore;
+        range.next = view.multiAfter;
+        range.previousOpacities = QVector<double>(range.previous, 0.6);
+        range.nextOpacities = QVector<double>(range.next, 0.6);
+        Renderer::drawOnionSkins(p, scene, *current, frame, range);
+        return;
+    }
     const OnionSkinSettings &onion = m_doc->onionSkin();
     if (!onion.enabled)
         return;

@@ -2,8 +2,11 @@
 
 #include "app/ActionManager.h"
 #include "app/PlaybackController.h"
+#include "app/Preferences.h"
 #include "app/Theme.h"
 #include "core/Timesheet.h"
+#include "panels/timeline/CelClipboard.h"
+#include "panels/timeline/MultiFrame.h"
 #include "widgets/OptionsForm.h"
 #include "widgets/kit/Kit.h"
 
@@ -11,6 +14,7 @@
 #include <QMenu>
 #include <QPainter>
 #include <QSlider>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -52,7 +56,8 @@ TimelinePanel::TimelinePanel(const AppContext &ctx, QWidget *parent)
     root->setSpacing(0);
     m_view = new TimelineView(m_doc, m_playback, this);
     root->addWidget(m_view, 1);
-    root->addWidget(makeBar());
+    m_bar = makeBar();
+    root->addWidget(m_bar);
 
     if (m_playback) {
         connect(m_playback, &PlaybackController::playingChanged, this, &TimelinePanel::refreshPlaying);
@@ -64,8 +69,51 @@ TimelinePanel::TimelinePanel(const AppContext &ctx, QWidget *parent)
         connect(m_doc, &Document::sceneSettingsChanged, this, &TimelinePanel::refresh);
         connect(m_doc, &Document::viewOptionsChanged, this, &TimelinePanel::refresh);
     }
+    if (m_doc) {
+        connect(m_doc, &Document::cellSelectionChanged, this, &TimelinePanel::refreshCels);
+        connect(m_doc, &Document::documentReset, this, &TimelinePanel::refreshCels);
+        connect(m_doc, &Document::viewOptionsChanged, this, &TimelinePanel::refreshCels);
+        connect(m_doc, &Document::currentLayerChanged, this, &TimelinePanel::refreshCels);
+        connect(m_doc, &Document::layersChanged, this, &TimelinePanel::refreshCels);
+        connect(cels::clipboardNotifier(), &cels::ClipboardNotifier::changed, this,
+            &TimelinePanel::refreshCels);
+    }
     refresh();
+    refreshCels();
     refreshPlaying();
+
+    if (m_doc) {
+        auto fit = [this]() {
+            if (m_autoHeight)
+                QMetaObject::invokeMethod(this, &TimelinePanel::applyHeight, Qt::QueuedConnection);
+        };
+        connect(m_doc, &Document::layersChanged, this, fit);
+        connect(m_doc, &Document::documentReset, this, [this, fit]() {
+            m_view->pushDrawingOptions();
+            fit();
+        });
+    }
+    Preferences *prefs = Preferences::instance();
+    m_autoHeight = prefs->value("timeline/autoHeight", false).toBool();
+    m_maxRows = std::clamp(prefs->value("timeline/maxRows", 6).toInt(), 1, 30);
+    m_openHeight = std::clamp(prefs->value("timeline/openHeight", 0).toInt(), 0, 4000);
+    if (prefs->value("timeline/collapsed", false).toBool())
+        setCollapsed(true);
+    // Once the layout around the panel has its sizes.
+    QTimer::singleShot(0, this, &TimelinePanel::applyHeight);
+}
+
+void TimelinePanel::refreshCels()
+{
+    const CellSelection sel = m_doc ? m_doc->cellSelection() : CellSelection {};
+    const bool range = !sel.isEmpty() && (sel.to > sel.from || sel.layers.size() > 1);
+    const bool multi = m_doc && multiframe::isOn(*m_doc);
+    m_multiButtons->setVisible(multi);
+    // Dimmed on a locked layer or one without drawings.
+    m_multiButtons->setEnabled(multi && !multiframe::cells(*m_doc).isEmpty());
+    m_celButtons->setVisible(range && !multi);
+    m_drawingButtons->setVisible(!range && !multi);
+    m_paste->setEnabled(!cels::clipboard().isEmpty());
 }
 
 kit::IconButton *TimelinePanel::button(const char *command, const QString &iconName, const QString &tip)
@@ -148,13 +196,63 @@ QWidget *TimelinePanel::makeBar()
     h->addWidget(step(QStringLiteral("actions/last"), tr("Last Frame"), &PlaybackController::lastFrame));
     h->addSpacing(kit::px(12));
 
-    // Drawings.
-    h->addWidget(button("timeline.decrease", QStringLiteral("actions/remove"), tr("Hold One Frame Less")));
-    h->addWidget(button("timeline.increase", QStringLiteral("actions/add"), tr("Hold One Frame More")));
-    h->addWidget(button("drawing.new", QStringLiteral("actions/new"), tr("New Drawing")));
-    h->addWidget(button("drawing.duplicate", QStringLiteral("actions/duplicate"), tr("Duplicate Drawing")));
-    h->addWidget(button("drawing.markKey", QStringLiteral("shell/mark"), tr("Mark as Key Drawing")));
-    h->addWidget(button("timeline.clearCells", QStringLiteral("shell/clear-cel"), tr("Clear Frames")));
+    // Drawings; a selected range of cels brings its own buttons.
+    auto group = [this, bar, h]() {
+        auto *w = new QWidget(bar);
+        auto *l = new QHBoxLayout(w);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->setSpacing(h->spacing());
+        h->addWidget(w);
+        return w;
+    };
+    m_drawingButtons = group();
+    auto one = [this](const char *command, const char *iconName, const QString &tip) {
+        m_drawingButtons->layout()->addWidget(button(command, QLatin1String(iconName), tip));
+    };
+    one("timeline.decrease", "actions/remove", tr("Hold One Frame Less"));
+    one("timeline.increase", "actions/add", tr("Hold One Frame More"));
+    one("drawing.new", "actions/new", tr("New Drawing"));
+    one("drawing.duplicate", "actions/duplicate", tr("Duplicate Drawing"));
+    one("drawing.markKey", "shell/mark", tr("Mark as Key Drawing"));
+    one("timeline.clearCells", "shell/clear-cel", tr("Clear Frames"));
+
+    m_celButtons = group();
+    auto cel = [this](const char *iconName, const QString &tip, std::function<void()> run) {
+        auto *b = button(nullptr, QLatin1String(iconName), tip);
+        connect(b, &QToolButton::clicked, this, std::move(run));
+        m_celButtons->layout()->addWidget(b);
+        return b;
+    };
+    auto selected = [this]() { return m_doc->effectiveCellSelection(); };
+    cel("actions/copy", tr("Copy Cels  (Ctrl+C)"), [this]() { m_view->copyCels(); refreshCels(); });
+    cel("actions/cut", tr("Cut Cels  (Ctrl+X)"), [this]() { m_view->cutCels(); refreshCels(); });
+    m_paste = cel("actions/paste", tr("Paste Cels  (Ctrl+V)"), [this]() { m_view->pasteCels(); });
+    cel("actions/duplicate", tr("Duplicate: the same frames once more  (Ctrl+D)"),
+        [this]() { m_view->duplicateCels(); });
+    cel("actions/swap", tr("Reverse"), [this, selected]() { cels::reverse(*m_doc, selected()); });
+    cel("actions/cel-extend", tr("Extend: hold each drawing over the empty frames"),
+        [this, selected]() { cels::extend(*m_doc, selected()); });
+    cel("shell/clear-cel", tr("Clear: the frames become empty  (Del)"),
+        [this, selected]() { cels::clear(*m_doc, selected()); });
+    cel("actions/delete", tr("Delete: later cels move up  (Shift+Del)"),
+        [this, selected]() { cels::remove(*m_doc, selected()); });
+    m_multiButtons = group();
+    auto many = [this](const char *iconName, const QString &tip, std::function<void()> run) {
+        auto *b = button(nullptr, QLatin1String(iconName), tip);
+        connect(b, &QToolButton::clicked, this, std::move(run));
+        m_multiButtons->layout()->addWidget(b);
+    };
+    many("tools/transform", tr("Move, scale and turn all drawings in the range"),
+        [this]() { m_view->openMultiTransform(); });
+    many("actions/tint", tr("Recolour all drawings in the range with the current colour"),
+        [this]() { multiframe::recolour(*m_doc); });
+    many("shell/clear-cel", tr("Clear all drawings in the range"),
+        [this]() { multiframe::clear(*m_doc); });
+    m_multi = button(nullptr, QStringLiteral("actions/multi-frame"),
+        tr("Multi-frame: edit the drawings around the playhead together"));
+    m_multi->setCheckable(true);
+    connect(m_multi, &QToolButton::clicked, this, [this](bool on) { multiframe::setOn(*m_doc, on); });
+    h->addWidget(m_multi);
     h->addStretch(1);
 
     // Time.
@@ -177,6 +275,12 @@ QWidget *TimelinePanel::makeBar()
         m_zoom->setValue(w);
     });
     h->addWidget(m_zoom);
+    m_options = button(nullptr, QStringLiteral("actions/settings"), tr("Timeline Options"));
+    connect(m_options, &QToolButton::clicked, this, &TimelinePanel::openOptions);
+    h->addWidget(m_options);
+    m_collapse = button(nullptr, QStringLiteral("actions/expand"), tr("Fold down to the buttons"));
+    connect(m_collapse, &QToolButton::clicked, this, [this]() { setCollapsed(!m_collapsed); });
+    h->addWidget(m_collapse);
     return bar;
 }
 
@@ -253,6 +357,7 @@ void TimelinePanel::refresh()
         return;
     m_time->setText(timeText());
     m_autoKey->setChecked(m_doc->viewOptions().animateMode);
+    m_multi->setChecked(multiframe::isOn(*m_doc));
     if (m_playback)
         m_loop->setChecked(m_playback->loop());
 }

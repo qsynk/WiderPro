@@ -96,6 +96,7 @@ private:
     bool m_active = false;
     bool m_createdCell = false; // begin() created the drawing (not yet on the undo stack)
     int m_createdFrame = -1;
+    int m_heldTo = -1; // Last frame of the hold the new drawing takes over
     QVector<QString> m_exposureBefore;
     Uid m_layer = 0;
     QString m_name;

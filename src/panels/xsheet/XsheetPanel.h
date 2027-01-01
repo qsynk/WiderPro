@@ -11,6 +11,7 @@ class QLineEdit;
 namespace wp {
 
 class Document;
+class CelThumbs;
 class Layer;
 
 // Vertical exposure sheet: one column per drawing layer, one row per frame.
@@ -20,7 +21,7 @@ class XsheetPanel : public QAbstractScrollArea {
 public:
     XsheetPanel(const AppContext &ctx, QWidget *parent = nullptr);
 
-    static constexpr int kColumnWidth = 80;
+    static constexpr int kColumnWidth = 84;
     static constexpr int kRowHeight = 20;
     static constexpr int kHeaderHeight = 26;
     static constexpr int kFrameColumnWidth = 38;
@@ -77,6 +78,7 @@ private:
     bool editableCell(Layer *layer) const;
 
     Document *m_doc;
+    CelThumbs *m_thumbs = nullptr;
     QLineEdit *m_editor = nullptr;
     int m_anchorCol = -1;
     int m_anchorRow = -1;

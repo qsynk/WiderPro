@@ -1,7 +1,9 @@
 #pragma once
 
 #include "core/Document.h"
+#include "core/Scene.h"
 #include "panels/PanelRegistry.h"
+#include "widgets/kit/Kit.h"
 
 #include <QHash>
 #include <QPoint>
@@ -13,6 +15,7 @@
 class QLineEdit;
 class QScrollBar;
 class QSlider;
+class QSplitter;
 class QSpinBox;
 class QDoubleSpinBox;
 class QToolButton;
@@ -23,8 +26,15 @@ class CelThumbs;
 class PlaybackController;
 
 namespace kit {
-    class Card;
     class IconButton;
+}
+
+// Ruler flags without a timeline on screen (commands).
+namespace flags {
+    bool add(Document &doc, int frame);
+    void remove(Document &doc, int frame);
+    // The frame of the flag after (1) or before (-1) `frame`, or -1.
+    int next(const Scene &scene, int frame, int direction);
 }
 
 // The custom-painted layer tree + frame ruler + cell grid.
@@ -59,6 +69,49 @@ public:
     bool canDrop(Uid layer, Uid target, DropPos pos) const;
     bool moveLayerTo(Uid layer, Uid target, DropPos pos);
     bool moveSelectedCells(int delta);
+    // Moves (or copies) the selected cels by frames and by layers.
+    bool moveSelection(int delta, int rows, bool copy);
+    // Cel clipboard and editing on the selection (or the cel at the playhead).
+    void copyCels();
+    void cutCels();
+    void pasteCels();
+    void duplicateCels();
+    // The card that changes how long the selected cels are held, with preview.
+    void openTiming();
+    // The card for the note of the cel at the playhead.
+    void openNote();
+    // The card that plans the in-betweens after the cel at the playhead.
+    void openPlan();
+    // Frames of the cel [from, to] where its in-betweens are planned.
+    static QVector<int> plannedFrames(const Layer *layer, int from, int to);
+    kit::Card *card() const { return m_card; }
+    // --- Ruler ------------------------------------------------------------------
+    // --- Options ----------------------------------------------------------------
+    bool pictures() const { return m_pictures; }
+    void setPictures(bool on);
+    bool secondsRuler() const { return m_seconds; }
+    void setSecondsRuler(bool on);
+    bool followsPlayhead() const { return m_follow; }
+    void setFollowPlayhead(bool on);
+    bool scrubsByDrawing() const { return m_scrubDrawings; }
+    void setScrubByDrawing(bool on);
+    void pushDrawingOptions();
+    void addFlag(int frame, bool rename = false);
+    void beginRenameFlag(int frame);
+    void openFlagList();
+    QRect flagRect(int index) const;
+    // Where the handle of the first (or last) frame that plays is.
+    int rangeHandleX(bool start) const;
+    // The handles that choose the frames edited together.
+    int multiHandleX(bool start) const;
+    // Move, scale and turn all drawings of that range, with preview.
+    void openMultiTransform();
+    // The two handles of a cel: its number (start) and its length (end).
+    enum class Handle { None, Start, End };
+    Handle handleAt(const QPoint &pos, Uid *layer, int *frame) const;
+    // Where the number and the length are written; empty when they do not fit.
+    QRect celNumberRect(int row, int frame) const;
+    QRect celLengthRect(int row, int frame) const;
     bool moveKeyframe(Uid layer, int from, int to);
     void clearSelectedCells();
     void expandAll(bool expand);
@@ -86,8 +139,24 @@ protected:
 private:
     static constexpr int kScrollBar = 12;
 
-    enum class Drag { None, Scrub, Select, MoveCells, MoveKey, Layer, ResizeTree, RippleEdge, FillHandle };
-    enum class EditMode { None, LayerName, DrawingName };
+    enum class Drag {
+        None,
+        Scrub,
+        Select,
+        MoveCells,
+        MoveKey,
+        Layer,
+        ResizeTree,
+        RippleEdge,
+        StartEdge,
+        FillHandle,
+        Flag,
+        RangeStart,
+        RangeEnd,
+        MultiStart,
+        MultiEnd
+    };
+    enum class EditMode { None, LayerName, DrawingName, FlagName };
 
     struct RowRects {
         QRect tag, arrow, icon, thumb, name, eye, lock;
@@ -108,9 +177,26 @@ private:
     // Fill handle at the bottom right of the cell selection (G126); empty rect
     // when there is nothing to extend.
     QRect fillHandleRect() const;
-    // The hold whose right edge is at `pos` on a drawing layer: its layer and a
-    // frame inside it (G187); false when `pos` is not on an edge.
-    bool rippleEdgeAt(const QPoint &pos, Uid *layer, int *frame) const;
+    struct CelParts {
+        QRect block, number, length;
+    };
+    CelParts celParts(int row, const Layer *l, int from, int to) const;
+    void clickCell(int row, int frame);
+    void loadOptions();
+    int scrubFrame(int x) const;
+    int flagAt(const QPoint &pos) const;
+    std::pair<int, int> playSpan() const;
+    void paintMarks(QPainter &p) const;
+    bool rulerPress(const QPoint &pos);
+    void rulerDrag(const QPoint &pos);
+    void setRangeEdge(bool start, int frame);
+    void showRulerMenu(const QPoint &globalPos, const QPoint &pos);
+    void showCard(QWidget *content, const QRect &anchorInWindow);
+    kit::Card *newCard(QWidget *content, int frame, int row);
+    int m_plans = 0;
+    int m_dragFlag = 0; // Frame of the flag being dragged
+    int m_flagDrags = 0; // One undo step per drag
+    int m_editFlag = 0;
     void showCellMenu(const QPoint &globalPos, int row, int frame);
     void showTreeMenu(const QPoint &globalPos, int row);
     void startEdit(EditMode mode, const QRect &rect, const QString &text);
@@ -140,6 +226,8 @@ private:
     int m_treeWidth = 232;
     int m_rowHeight = 36;
     CelThumbs *m_thumbs;
+    bool m_pictures = true, m_seconds = false, m_follow = true, m_scrubDrawings = false;
+    QPointer<kit::Card> m_card;
     int m_hoverRow = -1;
 
     Drag m_drag = Drag::None;
@@ -148,6 +236,9 @@ private:
     int m_anchorFrame = -1;
     int m_pressFrame = 0;
     int m_dragDelta = 0;
+    int m_dragRows = 0;
+    bool m_copyDrag = false;
+    int m_newStart = 0; // First frame of the cel while its number is dragged
     Uid m_rippleLayer = 0;
     int m_rippleFrame = 0; // A frame inside the hold being resized
     int m_rippleEnd = 0; // Last frame of the hold while dragging
@@ -172,13 +263,41 @@ public:
     QString timeText() const;
     // Frame, length and speed in a card.
     void openTime();
+    void openOptions();
+    kit::Card *card() const { return m_card; }
+    bool isCollapsed() const { return m_collapsed; }
+    void setCollapsed(bool on);
+    void setAutoHeight(bool on, int maxRows);
+    // Height of the panel that shows the layers there are, up to the limit.
+    int fittingHeight() const;
 
 private:
     QWidget *makeBar();
     kit::IconButton *button(const char *command, const QString &iconName, const QString &tip);
     void refreshPlaying();
     void refresh();
+    void refreshCels();
+    QWidget *m_multiButtons = nullptr;
+    kit::IconButton *m_multi = nullptr;
+    void applyHeight();
+    // The row of the splitter that holds the panel, and that splitter.
+    QSplitter *splitAbove(QWidget **child);
+    // Another tab took the place of the folded panel: it needs its room back.
+    void giveRoomBack();
 
+protected:
+    void hideEvent(QHideEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+
+private:
+
+    QWidget *m_bar = nullptr;
+    kit::IconButton *m_collapse = nullptr, *m_options = nullptr;
+    bool m_collapsed = false, m_autoHeight = false, m_restoreHeight = false;
+    int m_maxRows = 6, m_openHeight = 0;
+
+    QWidget *m_drawingButtons = nullptr, *m_celButtons = nullptr;
+    kit::IconButton *m_paste = nullptr;
     QPointer<Document> m_doc;
     QPointer<PlaybackController> m_playback;
     TimelineView *m_view;

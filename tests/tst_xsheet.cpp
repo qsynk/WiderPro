@@ -195,6 +195,26 @@ private slots:
         doc.resetScene(std::make_unique<Scene>());
         QCOMPARE(panel.itemCount(), 0);
     }
+    void celsCanBeCopiedAndPastedOnTheSheet()
+    {
+        Document doc;
+        AppContext ctx;
+        ctx.doc = &doc;
+        XsheetPanel panel(ctx);
+        panel.resize(400, 400);
+        panel.show();
+        const Uid uid = doc.scene().drawingLayers().first()->uid;
+        doc.setCurrentLayer(uid);
+        doc.createDrawing(uid, 0);
+        doc.exposeDrawing(uid, 0, 2, QStringLiteral("1"));
+        doc.setCellSelection({ { uid }, 0, 2 });
+        QTest::keyClick(&panel, Qt::Key_C, Qt::ControlModifier);
+        doc.setCellSelection({ { uid }, 6, 6 });
+        QTest::keyClick(&panel, Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(doc.layer(uid)->drawingNameAt(8), QStringLiteral("1"));
+        if (!qEnvironmentVariableIsEmpty("WP_SHOT"))
+            panel.grab().save(qEnvironmentVariable("WP_SHOT"));
+    }
 };
 
 QTEST_MAIN(TestXsheet)

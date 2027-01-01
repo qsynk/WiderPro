@@ -40,6 +40,22 @@ struct ColourModel {
     bool isEmpty() const { return image.isNull(); }
 };
 
+// A named place on the ruler.
+struct FrameFlag {
+    int frame = 0;
+    QString name;
+    QColor colour;
+    bool operator==(const FrameFlag &) const = default;
+};
+
+// What the timeline's ruler carries: flags and the frames that play.
+struct TimelineMarks {
+    QVector<FrameFlag> flags; // Sorted by frame, one per frame
+    int playStart = -1; // -1 = the first frame
+    int playEnd = -1; // -1 = the last frame
+    bool followContent = false; // Playing ends with the last drawing
+};
+
 class Scene {
 public:
     Scene();
@@ -63,6 +79,9 @@ public:
     Timesheet timesheet;
     CutInfo cut;
     ColourModel colourModel;
+    TimelineMarks marks;
+    // The last frame that shows a drawing or a key; -1 when nothing does.
+    int contentEnd() const;
 
     // The active timeline is this scene. Inactive timelines own independent
     // trees and timing. Only the active scene holds the other timelines.

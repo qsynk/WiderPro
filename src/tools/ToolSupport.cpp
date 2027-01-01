@@ -114,7 +114,9 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
                 "wp::DrawingEdit", "The layer's transform is scaled to zero here.");
         return false;
     }
-    Drawing *d = l->drawingAt(frame);
+    // A held frame that is to get its own drawing counts as one without.
+    m_heldTo = createIfEmpty ? m_doc->newDrawingHoldEnd(l->uid, frame) : -1;
+    Drawing *d = m_heldTo < 0 ? l->drawingAt(frame) : nullptr;
     if (!d && createIfEmpty && m_extendOnDraw && frame > 0 && frame < l->exposure.size()
         && l->exposure[frame].isEmpty() && timing::extendOnDraw()) {
         int previous = frame - 1;
@@ -131,7 +133,7 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     }
     m_createdCell = false;
     if (!d) {
-        if (!createIfEmpty || !m_doc->viewOptions().autoCreateDrawing) {
+        if (!createIfEmpty || (m_heldTo < 0 && !m_doc->viewOptions().autoCreateDrawing)) {
             if (error)
                 *error = QCoreApplication::translate(
                     "wp::DrawingEdit", "There is no drawing in this cell.");
@@ -147,7 +149,8 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
         Drawing fresh;
         fresh.name = name;
         l->drawings[name] = fresh;
-        l->exposure[frame] = name;
+        for (int f = frame; f <= std::max(frame, m_heldTo); ++f)
+            l->exposure[f] = name;
         m_createdCell = true;
         m_createdFrame = frame;
         m_doc->notifyExposureChanged(l->uid);
@@ -418,9 +421,10 @@ void DrawingEdit::removeCreatedCell()
     if (!l)
         return;
     l->drawings.erase(m_name);
-    if (m_createdFrame >= 0 && m_createdFrame < l->exposure.size()
-        && l->exposure[m_createdFrame] == m_name)
-        l->exposure[m_createdFrame] = m_exposureBefore.value(m_createdFrame);
+    const int to = std::max(m_createdFrame, m_heldTo);
+    for (int f = std::max(0, m_createdFrame); f <= to && f < l->exposure.size(); ++f)
+        if (l->exposure[f] == m_name)
+            l->exposure[f] = m_exposureBefore.value(f);
     m_doc->notifyExposureChanged(m_layer);
 }
 
@@ -463,7 +467,11 @@ void DrawingEdit::commit(const QString &text)
             return;
         }
         m_doc->beginMacro(QCoreApplication::translate("wp::DrawingEdit", "Draw"));
-        const QString name = m_doc->createDrawing(m_layer, m_createdFrame);
+        QString name;
+        if (m_heldTo >= 0 && m_doc->startDrawingOnHold(m_layer, m_createdFrame))
+            name = layer()->exposure.value(m_createdFrame);
+        else
+            name = m_doc->createDrawing(m_layer, m_createdFrame);
         // Normally the same name as the temporary drawing; if not, the
         // stroke still goes into the drawing that was just created.
         if (Layer *l2 = layer()) {

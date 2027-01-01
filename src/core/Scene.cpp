@@ -184,6 +184,7 @@ std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame)
     c->timesheet = src.timesheet;
     c->cut = src.cut;
     c->colourModel = src.colourModel;
+    c->marks = src.marks;
     c->timelineName = src.timelineName;
     c->root = onlyFrame ? src.root->cloneForFrame(*onlyFrame) : src.root->clone(false);
     for (const auto &[name, other] : src.otherTimelines)
@@ -191,6 +192,23 @@ std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame)
     return c;
 }
 } // namespace
+
+int Scene::contentEnd() const
+{
+    int end = -1;
+    forEachLayer([this, &end](Layer *l) {
+        for (int f = std::min(int(l->exposure.size()), frameCount) - 1; f > end; --f)
+            if (!l->exposure[f].isEmpty()) {
+                end = f;
+                break;
+            }
+        const QList<int> keys = l->transform.keyFrames();
+        for (int k : keys)
+            if (k > end && k < frameCount)
+                end = k;
+    });
+    return end;
+}
 
 std::unique_ptr<Scene> Scene::snapshot() const
 {

@@ -1042,6 +1042,19 @@ QJsonObject sceneToJson(const Scene &scene)
             { "memo", c.memo }, { "slate", c.slateOnRenders } };
     }
     sceneObj["timelineName"] = scene.timelineName;
+    {
+        const TimelineMarks &m = scene.marks;
+        QJsonArray flags;
+        for (const FrameFlag &f : m.flags)
+            flags.append(QJsonObject { { "frame", f.frame }, { "name", f.name },
+                { "colour", f.colour.isValid() ? colorToString(f.colour) : QString() } });
+        if (!flags.isEmpty())
+            sceneObj["flags"] = flags;
+        if (m.playStart >= 0 || m.playEnd >= 0)
+            sceneObj["playRange"] = QJsonArray { m.playStart, m.playEnd };
+        if (m.followContent)
+            sceneObj["rangeFollowsContent"] = true;
+    }
     QJsonArray timelines;
     for (const auto &[name, other] : scene.otherTimelines)
         timelines.append(sceneToJson(*other).value("scene"));
@@ -1094,6 +1107,16 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     for (const QJsonValue &v : s.value("palettes").toArray())
         scene->palettes.palettes.push_back(paletteFromJson(v.toObject()));
     scene->camera = transformFromJson(s.value("camera").toObject());
+    for (const QJsonValue &v : s.value("flags").toArray()) {
+        const QJsonObject o = v.toObject();
+        scene->marks.flags.push_back({ std::clamp(o.value("frame").toInt(), 0, 99999),
+            o.value("name").toString(), colorFromString(o.value("colour").toString()) });
+    }
+    if (const QJsonArray r = s.value("playRange").toArray(); r.size() == 2) {
+        scene->marks.playStart = std::clamp(r[0].toInt(-1), -1, 99999);
+        scene->marks.playEnd = std::clamp(r[1].toInt(-1), -1, 99999);
+    }
+    scene->marks.followContent = s.value("rangeFollowsContent").toBool();
     {
         const QJsonObject sh = s.value("cameraShake").toObject();
         CameraShake &cs = scene->cameraShake;

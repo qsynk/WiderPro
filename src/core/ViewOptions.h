@@ -81,6 +81,12 @@ struct ViewOptions {
     // exposure fills in place); false: it is inserted and later cells move down.
     bool overwriteCells = true;
     bool autoCreateDrawing = true; // Drawing on an empty cell creates a drawing
+    int newDrawingLength = 1; // Frames a new drawing takes, as far as they are empty
+    bool newDrawingOnHold = false; // Drawing on a held frame starts a new drawing
+    // Edit the drawings around the playhead together (not saved).
+    bool multiFrame = false;
+    int multiBefore = 4;
+    int multiAfter = 4;
     bool showCurrentArtLayerOnly = false;
     bool hideShyLayers = false; // Timeline/Layers panel hide layers marked shy
     CheckView checkView = CheckView::None; // Paint check view (not saved)

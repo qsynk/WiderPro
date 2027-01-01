@@ -1,6 +1,8 @@
 #include "app/PlaybackController.h"
 
+#include "app/Preferences.h"
 #include "core/Document.h"
+#include "core/Scene.h"
 #include "core/FlipSequence.h"
 
 #include <algorithm>
@@ -12,6 +14,7 @@ PlaybackController::PlaybackController(Document *doc, QObject *parent)
     : QObject(parent)
     , m_doc(doc)
 {
+    m_returnToStart = Preferences::instance()->value("timeline/returnToStart", false).toBool();
     m_timer.setTimerType(Qt::PreciseTimer);
     connect(&m_timer, &QTimer::timeout, this, &PlaybackController::tick);
     m_lastFps = doc->scene().fps;
@@ -29,21 +32,25 @@ PlaybackController::PlaybackController(Document *doc, QObject *parent)
         m_timer.start(std::max(4, int(1000.0 / (fps * m_speed) / 2)));
     });
     connect(doc, &Document::documentReset, this, [this]() {
+        m_playedFrom = 0;
         stop();
-        m_rangeStart = m_rangeEnd = -1;
+        emit settingsChanged();
     });
+    connect(doc, &Document::marksChanged, this, &PlaybackController::settingsChanged);
 }
 
 int PlaybackController::first() const
 {
     const int last = m_doc->scene().frameCount - 1;
-    return m_rangeStart >= 0 ? std::clamp(m_rangeStart, 0, last) : 0;
+    const int start = rangeStart();
+    return start >= 0 ? std::clamp(start, 0, last) : 0;
 }
 
 int PlaybackController::last() const
 {
     const int lastFrame = m_doc->scene().frameCount - 1;
-    return m_rangeEnd >= 0 ? std::clamp(m_rangeEnd, first(), lastFrame) : lastFrame;
+    const int end = rangeEnd();
+    return end >= 0 ? std::clamp(end, first(), lastFrame) : lastFrame;
 }
 
 void PlaybackController::setLoop(bool loop)
@@ -52,11 +59,40 @@ void PlaybackController::setLoop(bool loop)
     emit settingsChanged();
 }
 
+int PlaybackController::rangeStart() const
+{
+    return m_doc->scene().marks.playStart;
+}
+
+int PlaybackController::rangeEnd() const
+{
+    const Scene &s = m_doc->scene();
+    return s.marks.followContent ? s.contentEnd() : s.marks.playEnd;
+}
+
+bool PlaybackController::rangeFollowsContent() const
+{
+    return m_doc->scene().marks.followContent;
+}
+
+void PlaybackController::setReturnToStart(bool on)
+{
+    m_returnToStart = on;
+    Preferences::instance()->setValue("timeline/returnToStart", on);
+    emit settingsChanged();
+}
+
 void PlaybackController::setRange(int start, int end)
 {
-    m_rangeStart = start;
-    m_rangeEnd = end;
-    emit settingsChanged();
+    // A range that was chosen by hand stops following the drawings.
+    m_doc->setPlayRange(start, end, false);
+}
+
+void PlaybackController::setRangeFollowsContent(bool on)
+{
+    // Switched off, the end stays where the drawings had put it.
+    const int end = on ? -1 : rangeEnd();
+    m_doc->setPlayRange(rangeStart(), end, on);
 }
 
 void PlaybackController::setSpeed(double speed)
@@ -94,7 +130,8 @@ void PlaybackController::play()
 {
     if (m_playing)
         return;
-    int start = m_doc->currentFrame();
+    m_playedFrom = m_doc->currentFrame();
+    int start = m_playedFrom;
     if (start >= last() || start < first())
         start = first();
     m_doc->setCurrentFrame(start);
@@ -113,6 +150,8 @@ void PlaybackController::stop()
     m_timer.stop();
     m_playing = false;
     emit layerFrameOverride(0, -1);
+    if (m_returnToStart)
+        m_doc->setCurrentFrame(m_playedFrom);
     emit playingChanged(false);
 }
 

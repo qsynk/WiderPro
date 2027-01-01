@@ -487,6 +487,7 @@ Drawing *Document::editableDrawing(QString *errorMessage)
             *errorMessage = tr("The current layer is not a drawing layer.");
         return nullptr;
     }
+    startDrawingOnHold(l->uid, m_frame);
     if (Drawing *d = l->drawingAt(m_frame))
         return d;
     if (!m_view.autoCreateDrawing) {
@@ -608,6 +609,31 @@ void Document::setDrawing(Uid layerUid, const Drawing &drawing, const QString &t
 
 static int lastUsedFrame(const QVector<QString> &exp);
 
+int Document::newDrawingHoldEnd(Uid layerUid, int frame) const
+{
+    const Layer *l = m_scene->findLayer(layerUid);
+    if (!m_view.newDrawingOnHold || !l || !l->isDrawingLayer() || l->isEffectivelyLocked()
+        || frame <= 0 || frame >= l->exposure.size() || l->exposure[frame].isEmpty()
+        || l->exposure[frame - 1] != l->exposure[frame])
+        return -1;
+    return l->exposureStart(frame) + l->exposureLength(frame) - 1;
+}
+
+bool Document::startDrawingOnHold(Uid layerUid, int frame)
+{
+    const int end = newDrawingHoldEnd(layerUid, frame);
+    if (end < 0)
+        return false;
+    const Layer *l = m_scene->findLayer(layerUid);
+    Drawing d;
+    d.name = l->nextDrawingName();
+    beginMacro(tr("New Drawing"));
+    setDrawing(layerUid, d, tr("New Drawing"));
+    exposeDrawing(layerUid, frame, end, d.name);
+    endMacro();
+    return true;
+}
+
 QString Document::createDrawing(Uid layerUid, int frame, bool duplicateExposed)
 {
     Layer *l = m_scene->findLayer(layerUid);
@@ -632,7 +658,12 @@ QString Document::createDrawing(Uid layerUid, int frame, bool duplicateExposed)
         setExposure(layerUid, exp, tr("Insert Cell"));
     }
     setDrawing(layerUid, d, tr("New Drawing"));
-    exposeDrawing(layerUid, frame, frame, name);
+    int to = frame;
+    const QVector<QString> &cells = l->exposure;
+    while (to + 1 < std::min(frame + m_view.newDrawingLength, int(cells.size()))
+        && cells[to + 1].isEmpty())
+        ++to;
+    exposeDrawing(layerUid, frame, to, name);
     endMacro();
     return name;
 }
@@ -1212,6 +1243,38 @@ void Document::modifyCamera(
     };
     m_undo.push(new SnapshotCommand<LayerTransform>(
         text, before, m_scene->camera, apply, CmdCamera, mergeKey));
+}
+
+void Document::modifyFlags(const QString &text,
+    const std::function<void(QVector<FrameFlag> &)> &fn, const QString &mergeKey)
+{
+    const QVector<FrameFlag> before = m_scene->marks.flags;
+    QVector<FrameFlag> after = before;
+    fn(after);
+    std::stable_sort(after.begin(), after.end(),
+        [](const FrameFlag &a, const FrameFlag &b) { return a.frame < b.frame; });
+    if (after == before)
+        return;
+    auto apply = [this](const QVector<FrameFlag> &state) {
+        m_scene->marks.flags = state;
+        ++m_revision;
+        emit marksChanged();
+    };
+    m_undo.push(new SnapshotCommand<QVector<FrameFlag>>(
+        text, before, after, apply, CmdFlags, mergeKey));
+}
+
+void Document::setPlayRange(int start, int end, bool followContent)
+{
+    TimelineMarks &m = m_scene->marks;
+    if (m.playStart == start && m.playEnd == end && m.followContent == followContent)
+        return;
+    m.playStart = start;
+    m.playEnd = end;
+    m.followContent = followContent;
+    // Not an undo step, but it is saved with the scene.
+    m_undo.resetClean();
+    emit marksChanged();
 }
 
 void Document::modifyGuides(
