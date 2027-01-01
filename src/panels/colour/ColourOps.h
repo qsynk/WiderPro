@@ -2,6 +2,7 @@
 
 #include "core/Document.h"
 
+#include <QHash>
 #include <QSet>
 #include <QString>
 
@@ -29,6 +30,24 @@ bool setSwatchProtected(Document *doc, Uid palette, ColorId id, bool on);
 bool moveSwatch(Document *doc, Uid palette, int from, int to);
 // Replaces type/colour/stops/angle of swatch `s.id` (keeps name and protection).
 bool setSwatchLook(Document *doc, Uid palette, const Swatch &s, const QString &mergeKey);
+
+// --- Order and use -----------------------------------------------------------
+// Where a colour is used in the drawings of the open timeline.
+struct Usage {
+    int objects = 0; // Strokes and fills
+    int drawings = 0;
+};
+QHash<ColorId, Usage> colourUsage(const Scene &scene);
+
+enum class SortBy { Hue, Lightness, Name, Use };
+// One undo step; false when the order is already like that.
+bool sortPalette(Document *doc, Uid palette, SortBy by);
+// Takes `ids` out of `from` and puts them in front of the colour now at `index`
+// of `to` (which may be the same palette). One undo step. The last palette
+// entry may leave a palette; the colours keep their ids, so drawings follow.
+bool moveColours(Document *doc, Uid from, const QVector<ColorId> &ids, Uid to, int index);
+bool movePaletteTo(Document *doc, Uid uid, int index);
+int deleteSwatches(Document *doc, Uid palette, const QVector<ColorId> &ids);
 
 // --- Tint -------------------------------------------------------------------
 struct TintParams {

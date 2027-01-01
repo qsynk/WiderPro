@@ -5,15 +5,14 @@
 #include "core/Document.h"
 #include "panels/colour/ColourOps.h"
 #include "widgets/colour/ColourWidgets.h"
+#include "widgets/kit/Kit.h"
+#include "widgets/kit/Panel.h"
 
 #include <QContextMenuEvent>
-#include <QHBoxLayout>
 #include <QHelpEvent>
-#include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPushButton>
 #include <QScrollArea>
 #include <QToolTip>
 #include <QVBoxLayout>
@@ -26,8 +25,8 @@ namespace wp {
 namespace {
 
     constexpr const char *kHistoryPrefKey = "colour/history";
-    constexpr int kTileSize = 24;
-    constexpr int kTileGap = 4;
+    int tileSize() { return kit::px(24); }
+    int tileGap() { return kit::px(4); }
 
 } // namespace
 
@@ -57,18 +56,18 @@ public:
     {
         const int cols = columnsForWidth(std::max(width(), 180));
         const int rows = std::max(1, (int(m_colors.size()) + cols - 1) / cols);
-        return QSize(cols * (kTileSize + kTileGap) + kTileGap,
-            rows * (kTileSize + kTileGap) + kTileGap);
+        return QSize(cols * (tileSize() + tileGap()) + tileGap(),
+            rows * (tileSize() + tileGap()) + tileGap());
     }
 
-    QSize minimumSizeHint() const override { return { 120, kTileSize + kTileGap * 2 }; }
+    QSize minimumSizeHint() const override { return { 120, tileSize() + tileGap() * 2 }; }
 
     bool hasHeightForWidth() const override { return true; }
     int heightForWidth(int w) const override
     {
         const int cols = columnsForWidth(w);
         const int rows = std::max(1, (int(m_colors.size()) + cols - 1) / cols);
-        return rows * (kTileSize + kTileGap) + kTileGap;
+        return rows * (tileSize() + tileGap()) + tileGap();
     }
 
 protected:
@@ -167,15 +166,15 @@ protected:
 private:
     int columnsForWidth(int w) const
     {
-        return std::max(1, (std::max(w, kTileSize) - kTileGap) / (kTileSize + kTileGap));
+        return std::max(1, (std::max(w, tileSize()) - tileGap()) / (tileSize() + tileGap()));
     }
 
     QRect tileRect(int index, int cols) const
     {
         const int row = index / cols;
         const int col = index % cols;
-        return QRect(kTileGap + col * (kTileSize + kTileGap),
-            kTileGap + row * (kTileSize + kTileGap), kTileSize, kTileSize);
+        return QRect(tileGap() + col * (tileSize() + tileGap()),
+            tileGap() + row * (tileSize() + tileGap()), tileSize(), tileSize());
     }
 
     int indexAt(const QPoint &pt) const
@@ -196,20 +195,14 @@ ColourHistoryPanel::ColourHistoryPanel(const AppContext &ctx, QWidget *parent)
     , m_ctx(ctx)
 {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 8, 8, 8);
-    root->setSpacing(6);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
 
-    auto *header = new QHBoxLayout;
-    header->setSpacing(4);
-    m_countLabel = new QLabel;
-    auto *addBtn = new QPushButton(tr("+ Current"));
-    addBtn->setToolTip(tr("Record the current swatch colour into history"));
-    m_clearBtn = new QPushButton(tr("Clear"));
-    m_clearBtn->setToolTip(tr("Clear colour history"));
-    header->addWidget(m_countLabel, 1);
-    header->addWidget(addBtn);
-    header->addWidget(m_clearBtn);
-    root->addLayout(header);
+    auto *bar = new kit::PanelBar(this);
+    m_clearBtn = bar->addRight(
+        QStringLiteral("actions/delete"), tr("Clear the colour history"), [this]() { clearHistory(); });
+    m_clearBtn->setObjectName(QStringLiteral("historyClear"));
+    root->addWidget(bar);
 
     auto *scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
@@ -218,9 +211,6 @@ ColourHistoryPanel::ColourHistoryPanel(const AppContext &ctx, QWidget *parent)
     m_grid = new ColourHistoryGrid(scroll);
     scroll->setWidget(m_grid);
     root->addWidget(scroll, 1);
-
-    connect(addBtn, &QPushButton::clicked, this, [this]() { recordCurrentDocumentColor(); });
-    connect(m_clearBtn, &QPushButton::clicked, this, [this]() { clearHistory(); });
 
     m_grid->onClicked = [this](int index) {
         if (index >= 0 && index < m_colors.size())
@@ -375,7 +365,6 @@ void ColourHistoryPanel::saveToPreferences() const
 
 void ColourHistoryPanel::updateHeader()
 {
-    m_countLabel->setText(tr("%n colour(s)", "", int(m_colors.size())));
     m_clearBtn->setEnabled(!m_colors.isEmpty());
 }
 

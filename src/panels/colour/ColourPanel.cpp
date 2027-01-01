@@ -1,31 +1,31 @@
 #include "panels/colour/ColourPanel.h"
 
+#include "app/Preferences.h"
 #include "app/Theme.h"
-#include "tools/ToolManager.h"
+#include "core/Layer.h"
+#include "panels/colour/ArtColours.h"
+#include "panels/colour/ReplaceColourCard.h"
+#include "panels/colour/SwatchCard.h"
 #include "widgets/OptionsForm.h"
-#include "widgets/colour/ColourEditor.h"
-#include "widgets/colour/SwatchView.h"
+#include "widgets/colour/ColourWidgets.h"
+#include "widgets/colour/PaletteView.h"
+#include "widgets/kit/Kit.h"
+#include "widgets/kit/Panel.h"
 
-#include <QCheckBox>
-#include <QComboBox>
-#include <QDialog>
-#include <QDialogButtonBox>
+#include <QApplication>
+#include <QClipboard>
+#include <QCursor>
 #include <QFileDialog>
-#include <QFormLayout>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QLabel>
-#include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
-#include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStatusBar>
-#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -34,17 +34,25 @@ namespace wp {
 
 namespace {
 
-QPixmap colourPixmap(const Swatch &s, int size)
-{
-    QPixmap pm(size, size);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(QColor(0, 0, 0, 90), 1));
-    p.setBrush(s.brush(QRectF(0, 0, size, size)));
-    p.drawRoundedRect(QRectF(0.5, 0.5, size - 1, size - 1), 3, 3);
-    return pm;
-}
+    // The colour that is drawn with, beside "Keep in palette".
+    class Chip : public QWidget {
+    public:
+        using QWidget::QWidget;
+        QColor colour;
+        QSize sizeHint() const override { return QSize(kit::px(20), kit::px(20)); }
+
+    protected:
+        void paintEvent(QPaintEvent *) override
+        {
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            if (colour.alpha() < 255)
+                paintChecker(&p, rect().adjusted(2, 2, -2, -2), 4);
+            p.setPen(QPen(Theme::colors().border, 1));
+            p.setBrush(colour);
+            p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), kit::px(5), kit::px(5));
+        }
+    };
 
 } // namespace
 
@@ -52,228 +60,85 @@ ColourPanel::ColourPanel(const AppContext &ctx, QWidget *parent)
     : QWidget(parent)
     , m_ctx(ctx)
 {
-    auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
+    auto *v = new QVBoxLayout(this);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
+
+    m_bar = new kit::PanelBar(this);
+    m_bar->add(QStringLiteral("actions/palette-new"), tr("New palette"), [this]() { newPalette(); })
+        ->setObjectName(QStringLiteral("newPalette"));
+    m_bar->add(QStringLiteral("actions/swatch-add"), tr("Add the current colour to the chosen palette"),
+             [this]() { addColour(m_palette); })
+        ->setObjectName(QStringLiteral("newColour"));
+    m_bar->addGap();
+    kit::IconButton *sort = m_bar->add(QStringLiteral("actions/sort"), tr("Sort the chosen palette"));
+    sort->setObjectName(QStringLiteral("sortColours"));
+    connect(sort, &QToolButton::clicked, this, [this, sort]() {
+        QMenu menu(this);
+        menu.addAction(tr("By Hue"), this, [this]() { sortBy(colourops::SortBy::Hue); });
+        menu.addAction(tr("By Lightness"), this, [this]() { sortBy(colourops::SortBy::Lightness); });
+        menu.addAction(tr("By Name"), this, [this]() { sortBy(colourops::SortBy::Name); });
+        menu.addAction(tr("Most Used First"), this, [this]() { sortBy(colourops::SortBy::Use); });
+        menu.exec(sort->mapToGlobal(QPoint(0, sort->height())));
+    });
+    m_viewButton = m_bar->add(QStringLiteral("actions/view-rows"), tr("Show as rows with names"),
+        [this]() { setRows(!m_view->rows()); });
+    m_viewButton->setObjectName(QStringLiteral("paletteRows"));
+    m_bar->addSearch(tr("Search colours"), [this](const QString &t) { m_view->setFilter(t); });
+    kit::IconButton *more = m_bar->addRight(QStringLiteral("actions/more"), tr("Palette menu"));
+    more->setObjectName(QStringLiteral("paletteMenu"));
+    connect(more, &QToolButton::clicked, this, [this, more]() {
+        showPaletteMenu(m_palette, more->mapToGlobal(QPoint(0, more->height())));
+    });
+    v->addWidget(m_bar);
+
+    m_keepRow = new QWidget(this);
+    m_keepRow->setObjectName(QStringLiteral("keepRow"));
+    auto *keep = new QHBoxLayout(m_keepRow);
+    keep->setContentsMargins(kit::px(8), kit::px(2), kit::px(8), kit::px(4));
+    keep->setSpacing(kit::px(6));
+    m_keepChip = new Chip(m_keepRow);
+    keep->addWidget(m_keepChip);
+    auto *keepButton = new QPushButton(tr("Keep in palette"), m_keepRow);
+    keepButton->setObjectName(QStringLiteral("keepColour"));
+    keepButton->setToolTip(tr("The colour you draw with is not in a palette. This adds it to the chosen one."));
+    connect(keepButton, &QPushButton::clicked, this, [this]() { keepCurrentColour(); });
+    keep->addWidget(keepButton, 1);
+    m_keepRow->hide();
+    v->addWidget(m_keepRow);
+
     m_scroll = new QScrollArea(this);
     m_scroll->setWidgetResizable(true);
     m_scroll->setFrameShape(QFrame::NoFrame);
     m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    outer->addWidget(m_scroll);
+    m_view = new PaletteView;
+    m_scroll->setWidget(m_view);
+    v->addWidget(m_scroll, 1);
 
-    auto *content = new QWidget;
-    auto *v = new QVBoxLayout(content);
-    v->setContentsMargins(10, 8, 10, 10);
-    v->setSpacing(6);
-    m_scroll->setWidget(content);
-
-    // --- Palettes ---------------------------------------------------------
-    auto *palButtons = new QWidget;
-    auto *pb = new QHBoxLayout(palButtons);
-    pb->setContentsMargins(0, 0, 0, 0);
-    pb->setSpacing(0);
-    auto *addBtn = makeButton(QStringLiteral("actions/add"), tr("+"), tr("New palette"));
-    connect(addBtn, &QToolButton::clicked, this, [this]() { newPalette(); });
-    pb->addWidget(addBtn);
-    m_upBtn = makeButton(QStringLiteral("actions/prev"), QStringLiteral("\u2191"),
-        tr("Raise priority (palettes at the top win when ids match)"));
-    connect(m_upBtn, &QToolButton::clicked, this, [this]() { movePalette(-1); });
-    pb->addWidget(m_upBtn);
-    m_downBtn = makeButton(QStringLiteral("actions/next"), QStringLiteral("\u2193"), tr("Lower priority"));
-    connect(m_downBtn, &QToolButton::clicked, this, [this]() { movePalette(1); });
-    pb->addWidget(m_downBtn);
-    auto *more = makeButton(QStringLiteral("actions/more"), QStringLiteral("..."), tr("Palette menu"));
-    more->setPopupMode(QToolButton::InstantPopup);
-    auto *menu = new QMenu(more);
-    menu->addAction(tr("New Palette"), this, [this]() { newPalette(); });
-    menu->addAction(tr("Clone Palette"), this, [this]() { clonePalette(); })
-        ->setToolTip(tr("Same colour ids: use for day/night variants"));
-    menu->addAction(tr("Duplicate Palette"), this, [this]() { duplicatePalette(); })
-        ->setToolTip(tr("Same colours with new ids"));
-    menu->addAction(tr("Rename Palette"), this, [this]() {
-        for (int i = 0; i < m_paletteList->count(); ++i)
-            if (m_paletteList->item(i)->data(Qt::UserRole).toULongLong() == m_palette)
-                m_paletteList->editItem(m_paletteList->item(i));
+    connect(m_view, &PaletteView::paletteChosen, this, &ColourPanel::setCurrentPalette);
+    connect(m_view, &PaletteView::colourClicked, this, [this](Uid, ColorId id) {
+        if (m_ctx.doc)
+            m_ctx.doc->setCurrentColor(id);
     });
-    menu->addAction(tr("Delete Palette"), this, [this]() { deletePalette(); });
-    menu->addSeparator();
-    menu->addAction(tr("Import Palette..."), this, [this]() { importPalette(); });
-    menu->addAction(tr("Export Palette..."), this, [this]() { exportPalette(); });
-    menu->addSeparator();
-    menu->addAction(tr("Tint..."), this, [this]() {
-        m_tintToggle->setChecked(true);
-        m_scroll->ensureWidgetVisible(m_tintBody);
+    connect(m_view, &PaletteView::colourActivated, this, &ColourPanel::openSwatchCard);
+    connect(m_view, &PaletteView::addRequested, this, [this](Uid uid) {
+        setCurrentPalette(uid);
+        addColour(uid);
     });
-    menu->addAction(tr("Recolour Drawings..."), this, [this]() { showRecolourDialog(); });
-    more->setMenu(menu);
-    connect(menu, &QMenu::aboutToShow, this, [menu]() {
-        for (QAction *a : menu->actions())
-            if (!a->toolTip().isEmpty())
-                a->setStatusTip(a->toolTip());
+    connect(m_view, &PaletteView::colourMenuRequested, this, &ColourPanel::showColourMenu);
+    connect(m_view, &PaletteView::paletteMenuRequested, this, &ColourPanel::showPaletteMenu);
+    connect(m_view, &PaletteView::paletteRenamed, this, [this](Uid uid, const QString &name) {
+        colourops::renamePalette(m_ctx.doc, uid, name);
     });
-    menu->setToolTipsVisible(true);
-
-    auto *clone = makeButton(QStringLiteral("actions/clone"), tr("C"),
-        tr("Clone palette: same colour ids, for day/night variants"));
-    connect(clone, &QToolButton::clicked, this, [this]() { clonePalette(); });
-    pb->insertWidget(1, clone);
-    m_delBtn = makeButton(QStringLiteral("actions/remove"), tr("-"), tr("Delete palette"));
-    connect(m_delBtn, &QToolButton::clicked, this, [this]() { deletePalette(); });
-    pb->insertWidget(2, m_delBtn);
-    pb->addStretch(1);
-    pb->addWidget(more);
-    v->addWidget(sectionHeader(tr("Palettes"), palButtons));
-
-    m_paletteList = new QListWidget;
-    m_paletteList->setEditTriggers(
-        QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
-    m_paletteList->setUniformItemSizes(true);
-    m_paletteList->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    m_paletteList->setToolTip(tr("Palettes in priority order: the top palette wins"));
-    connect(m_paletteList, &QListWidget::currentItemChanged, this,
-        [this](QListWidgetItem *cur, QListWidgetItem *) {
-            if (m_updating || !cur)
-                return;
-            setCurrentPalette(cur->data(Qt::UserRole).toULongLong());
+    connect(m_view, &PaletteView::coloursMoved, this,
+        [this](Uid from, const QVector<ColorId> &ids, Uid to, int index) {
+            if (colourops::moveColours(m_ctx.doc, from, ids, to, index))
+                setCurrentPalette(to);
         });
-    connect(m_paletteList, &QListWidget::itemChanged, this, [this](QListWidgetItem *it) {
-        if (m_updating)
-            return;
-        colourops::renamePalette(m_ctx.doc, it->data(Qt::UserRole).toULongLong(), it->text());
-        refreshPalettes();
-    });
-    v->addWidget(m_paletteList);
+    connect(m_view, &PaletteView::paletteMoved, this,
+        [this](Uid uid, int index) { colourops::movePaletteTo(m_ctx.doc, uid, index); });
+    connect(m_view, &PaletteView::removeRequested, this, &ColourPanel::deleteColours);
 
-    // --- Swatches ---------------------------------------------------------
-    auto *swButtons = new QWidget;
-    auto *sb = new QHBoxLayout(swButtons);
-    sb->setContentsMargins(0, 0, 0, 0);
-    sb->setSpacing(0);
-    m_gridBtn = makeButton(QStringLiteral("actions/swatch-add"), tr("Grid"), tr("Grid view"));
-    m_gridBtn->setIcon(QIcon());
-    m_gridBtn->setText(tr("Grid"));
-    m_gridBtn->setCheckable(true);
-    m_gridBtn->setChecked(true);
-    m_listBtn = makeButton(QStringLiteral("actions/more"), tr("List"), tr("List view"));
-    m_listBtn->setIcon(QIcon());
-    m_listBtn->setText(tr("List"));
-    m_listBtn->setCheckable(true);
-    connect(m_gridBtn, &QToolButton::clicked, this, [this]() { setListMode(false); });
-    connect(m_listBtn, &QToolButton::clicked, this, [this]() { setListMode(true); });
-    sb->addWidget(m_gridBtn);
-    sb->addWidget(m_listBtn);
-    auto *addSw = makeButton(QStringLiteral("actions/swatch-add"), tr("+"),
-        tr("Add a swatch from the editor colour"));
-    connect(addSw, &QToolButton::clicked, this, [this]() { addSwatchFromEditor(); });
-    sb->addWidget(addSw);
-    v->addWidget(sectionHeader(tr("Swatches"), swButtons));
-
-    m_swatches = new SwatchView;
-    v->addWidget(m_swatches);
-    connect(m_swatches, &SwatchView::swatchClicked, this, [this](ColorId id) {
-        if (m_ctx.doc)
-            m_ctx.doc->setCurrentColor(id);
-    });
-    connect(m_swatches, &SwatchView::swatchDoubleClicked, this, [this](ColorId id) {
-        if (m_ctx.doc)
-            m_ctx.doc->setCurrentColor(id);
-        m_scroll->ensureWidgetVisible(m_editor);
-        m_editor->setFocus();
-    });
-    connect(m_swatches, &SwatchView::contextMenuRequested, this, &ColourPanel::onSwatchContext);
-    connect(m_swatches, &SwatchView::moveRequested, this, [this](int from, int to) {
-        colourops::moveSwatch(m_ctx.doc, m_palette, from, to);
-    });
-    connect(m_swatches, &SwatchView::deleteRequested, this, [this](ColorId id) {
-        colourops::deleteSwatch(m_ctx.doc, m_palette, id);
-    });
-    connect(m_swatches, &SwatchView::selectionChanged, this, [this]() {
-        updateTintNote();
-        if (m_tintPreview && !m_tint.isNoop())
-            refreshSwatches();
-    });
-
-    // --- Editor -----------------------------------------------------------
-    v->addWidget(sectionHeader(tr("Colour")));
-    m_editor = new ColourEditor;
-    m_editor->setMinimumHeight(300);
-    v->addWidget(m_editor);
-    connect(m_editor, &ColourEditor::edited, this, &ColourPanel::onEditorEdited);
-    connect(m_editor, &ColourEditor::interactionFinished, this, [this]() { ++m_editSerial; });
-    connect(m_editor, &ColourEditor::eyedropperRequested, this, [this]() {
-        if (m_ctx.tools && m_ctx.tools->tool(QStringLiteral("dropper")))
-            m_ctx.tools->setCurrentTool(QStringLiteral("dropper"));
-    });
-
-    // --- Tint -------------------------------------------------------------
-    m_tintToggle = new QToolButton;
-    m_tintToggle->setText(tr("TINT"));
-    m_tintToggle->setCheckable(true);
-    m_tintToggle->setAutoRaise(true);
-    m_tintToggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_tintToggle->setArrowType(Qt::RightArrow);
-    m_tintToggle->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    {
-        QFont f = m_tintToggle->font();
-        f.setPointSizeF(f.pointSizeF() * 0.85);
-        f.setBold(true);
-        m_tintToggle->setFont(f);
-    }
-    v->addWidget(m_tintToggle);
-
-    auto *form = new OptionsForm;
-    form->layout()->setContentsMargins(0, 2, 0, 0);
-    m_tintBody = form;
-    m_tintBody->setVisible(false);
-    v->addWidget(m_tintBody);
-    form->addColor(tr("Colour"), m_tint.tint, [this](const QColor &c) {
-        colourops::TintParams p = m_tint;
-        p.tint = c;
-        setTintParams(p);
-    });
-    auto slider = [&](const QString &label, double min, double max, const QString &suffix,
-                      double colourops::TintParams::*member) {
-        SliderSpin *s = form->addSlider(
-            label, min, max, 0, 0,
-            [this, member](double val) {
-                colourops::TintParams p = m_tint;
-                p.*member = val;
-                m_tint = p;
-                updateTintNote();
-                if (m_tintPreview)
-                    refreshSwatches();
-            },
-            suffix);
-        m_tintSliders.push_back(s);
-    };
-    slider(tr("Amount"), 0, 100, QStringLiteral("%"), &colourops::TintParams::amount);
-    slider(tr("Hue"), -180, 180, QStringLiteral("°"), &colourops::TintParams::hueShift);
-    slider(tr("Saturation"), -100, 100, QStringLiteral("%"),
-        &colourops::TintParams::saturationShift);
-    slider(tr("Value"), -100, 100, QStringLiteral("%"), &colourops::TintParams::valueShift);
-    form->addCheck(tr("Preview"), true, [this](bool on) { setTintPreview(on); });
-    m_tintNote = form->addNote(QString());
-    auto *btnRow = new QWidget;
-    auto *bl = new QHBoxLayout(btnRow);
-    bl->setContentsMargins(0, 0, 0, 0);
-    auto *apply = new QPushButton(tr("Apply"));
-    auto *reset = new QPushButton(tr("Reset"));
-    bl->addWidget(apply, 1);
-    bl->addWidget(reset);
-    form->addFullWidthWidget(btnRow);
-    connect(apply, &QPushButton::clicked, this, [this]() { applyTint(); });
-    connect(reset, &QPushButton::clicked, this, [this]() {
-        colourops::TintParams p;
-        p.tint = m_tint.tint;
-        setTintParams(p);
-    });
-    connect(m_tintToggle, &QToolButton::toggled, this, [this](bool on) {
-        m_tintBody->setVisible(on);
-        m_tintToggle->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
-        refreshSwatches();
-    });
-    v->addStretch(1);
-
-    // --- Document signals ---------------------------------------------------
     if (m_ctx.doc) {
         connect(m_ctx.doc, &Document::paletteChanged, this, &ColourPanel::refresh);
         connect(m_ctx.doc, &Document::documentReset, this, [this]() {
@@ -282,46 +147,28 @@ ColourPanel::ColourPanel(const AppContext &ctx, QWidget *parent)
         });
         connect(m_ctx.doc, &Document::currentColorChanged, this, &ColourPanel::onCurrentColorChanged);
     }
+    setRows(Preferences::instance()->value(QStringLiteral("colour/paletteRows"), false).toBool());
     refresh();
 }
 
-QToolButton *ColourPanel::makeButton(
-    const QString &iconName, const QString &fallback, const QString &tip)
+ColourPanel::~ColourPanel()
 {
-    auto *b = new QToolButton(this);
-    b->setAutoRaise(true);
-    b->setIcon(icon(iconName));
-    if (b->icon().isNull()) {
-        b->setText(fallback);
-        b->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    }
-    b->setToolTip(tip);
-    return b;
-}
-
-QWidget *ColourPanel::sectionHeader(const QString &title, QWidget *trailing)
-{
-    auto *w = new QWidget(this);
-    auto *l = new QHBoxLayout(w);
-    l->setContentsMargins(0, 6, 0, 0);
-    l->setSpacing(4);
-    auto *label = new QLabel(title.toUpper(), w);
-    label->setProperty("dim", true);
-    QFont f = label->font();
-    f.setPointSizeF(f.pointSizeF() * 0.85);
-    f.setBold(true);
-    f.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
-    label->setFont(f);
-    l->addWidget(label);
-    l->addStretch(1);
-    if (trailing)
-        l->addWidget(trailing);
-    return w;
+    // The cards belong to the window but call back into this panel.
+    delete m_swatchCard;
+    delete m_tintCard;
 }
 
 const Palette *ColourPanel::palette() const
 {
     return m_ctx.doc ? m_ctx.doc->scene().palettes.findPalette(m_palette) : nullptr;
+}
+
+QColor ColourPanel::currentColour() const
+{
+    if (!m_ctx.doc)
+        return Qt::black;
+    const Swatch *s = m_ctx.doc->scene().palettes.resolve(m_ctx.doc->currentColor());
+    return s ? s->representativeColor() : QColor(Qt::black);
 }
 
 void ColourPanel::refresh()
@@ -331,79 +178,51 @@ void ColourPanel::refresh()
     const PaletteList &pl = m_ctx.doc->scene().palettes;
     if (!pl.findPalette(m_palette)) {
         // Prefer the palette that owns the current colour.
-        Palette *o = const_cast<PaletteList &>(pl).paletteOf(m_ctx.doc->currentColor());
-        m_palette = o ? o->uid : (pl.palettes.isEmpty() ? 0 : pl.palettes.first().uid);
+        m_palette = pl.palettes.isEmpty() ? 0 : pl.palettes.first().uid;
+        for (const Palette &p : pl.palettes)
+            if (p.indexOf(m_ctx.doc->currentColor()) >= 0) {
+                m_palette = p.uid;
+                break;
+            }
     }
-    refreshPalettes();
-    refreshSwatches();
-    loadEditor();
+    refreshView();
+    refreshKeepRow();
 }
 
-void ColourPanel::refreshPalettes()
+void ColourPanel::refreshView()
 {
-    const PaletteList &pl = m_ctx.doc->scene().palettes;
-    m_updating = true;
-    m_paletteList->clear();
-    for (const Palette &p : pl.palettes) {
-        auto *it = new QListWidgetItem(p.name);
-        it->setData(Qt::UserRole, qulonglong(p.uid));
-        it->setToolTip(tr("%1 colours").arg(p.swatches.size()));
-        it->setFlags(it->flags() | Qt::ItemIsEditable);
-        m_paletteList->addItem(it);
-        if (p.uid == m_palette)
-            m_paletteList->setCurrentItem(it);
-    }
-    const int rows = std::clamp(int(pl.palettes.size()), 1, 4);
-    m_paletteList->setFixedHeight(rows * 24 + 6);
-    m_updating = false;
-    const int idx = [&]() {
-        for (int i = 0; i < pl.palettes.size(); ++i)
-            if (pl.palettes[i].uid == m_palette)
-                return i;
-        return -1;
-    }();
-    m_upBtn->setEnabled(idx > 0);
-    m_downBtn->setEnabled(idx >= 0 && idx < pl.palettes.size() - 1);
-    m_delBtn->setEnabled(pl.palettes.size() > 1);
+    QVector<Palette> list = m_ctx.doc->scene().palettes.palettes;
+    // While the tint card is open the colours show what Apply would give.
+    if (m_tintCard && !m_tintCard->isHidden() && !m_tint.isNoop())
+        for (Palette &p : list)
+            if (p.uid == m_palette) {
+                const QSet<ColorId> &marked = m_view->selection();
+                for (Swatch &s : p.swatches)
+                    if (marked.size() < 2 || marked.contains(s.id))
+                        s = colourops::tintSwatch(s, m_tint);
+            }
+    m_view->setPalettes(list);
+    m_view->setChosenPalette(m_palette);
+    m_view->setCurrentColour(m_ctx.doc->currentColor());
 }
 
-void ColourPanel::refreshSwatches()
+void ColourPanel::refreshKeepRow()
 {
-    const Palette *p = palette();
-    QVector<Swatch> list = p ? p->swatches : QVector<Swatch>();
-    if (m_tintPreview && m_tintToggle && m_tintToggle->isChecked() && !m_tint.isNoop()) {
-        const QSet<ColorId> &sel = m_swatches->selection();
-        for (Swatch &s : list)
-            if (sel.size() < 2 || sel.contains(s.id))
-                s = colourops::tintSwatch(s, m_tint);
+    const ColorId id = m_ctx.doc ? m_ctx.doc->currentColor() : 0;
+    const bool free = isFreeColor(id) && !m_ctx.doc->scene().palettes.isEmpty();
+    if (free) {
+        static_cast<Chip *>(m_keepChip)->colour = currentColour();
+        m_keepChip->update();
     }
-    m_swatches->setSwatches(list);
-    m_swatches->setCurrent(m_ctx.doc->currentColor());
-    updateTintNote();
-}
-
-void ColourPanel::loadEditor()
-{
-    const Palette *p = palette();
-    const Swatch *s = p ? p->find(m_ctx.doc->currentColor()) : nullptr;
-    if (!s && p && !p->swatches.isEmpty() && m_ctx.doc->currentColor() == 0)
-        s = &p->swatches.first(); // Nothing selected yet: show the first swatch
-    m_editor->setEditingEnabled(s != nullptr);
-    if (s) {
-        m_updating = true;
-        m_editor->setSwatch(*s);
-        m_updating = false;
-    }
+    m_keepRow->setVisible(free);
 }
 
 void ColourPanel::setCurrentPalette(Uid uid)
 {
-    if (uid == m_palette || !m_ctx.doc->scene().palettes.findPalette(uid))
+    if (!m_ctx.doc || uid == m_palette || !m_ctx.doc->scene().palettes.findPalette(uid))
         return;
     m_palette = uid;
-    refreshPalettes();
-    refreshSwatches();
-    loadEditor();
+    m_view->setChosenPalette(uid);
 }
 
 void ColourPanel::onCurrentColorChanged(ColorId id)
@@ -411,85 +230,180 @@ void ColourPanel::onCurrentColorChanged(ColorId id)
     if (!m_ctx.doc)
         return;
     const Palette *p = palette();
-    if (!p || p->indexOf(id) < 0) {
-        const PaletteList &pl = m_ctx.doc->scene().palettes;
-        for (const Palette &q : pl.palettes)
+    if (!p || p->indexOf(id) < 0)
+        for (const Palette &q : m_ctx.doc->scene().palettes.palettes)
             if (q.indexOf(id) >= 0) {
-                m_palette = q.uid;
-                refreshPalettes();
+                setCurrentPalette(q.uid);
                 break;
             }
-    }
-    m_swatches->setCurrent(id);
-    refreshSwatches();
-    loadEditor();
+    m_view->setCurrentColour(id);
+    refreshKeepRow();
 }
 
-void ColourPanel::onEditorEdited(const Swatch &s, bool)
+void ColourPanel::setRows(bool rows)
 {
-    if (m_updating || !m_ctx.doc || s.id == 0)
-        return;
-    const QString key = QStringLiteral("colour-edit-%1-%2").arg(s.id).arg(m_editSerial);
-    colourops::setSwatchLook(m_ctx.doc, m_palette, s, key);
+    m_view->setRows(rows);
+    m_viewButton->setIconName(rows ? QStringLiteral("actions/view-tiles") : QStringLiteral("actions/view-rows"));
+    m_viewButton->setToolTip(rows ? tr("Show as tiles") : tr("Show as rows with names"));
+    Preferences::instance()->setValue(QStringLiteral("colour/paletteRows"), rows);
 }
 
-void ColourPanel::onSwatchContext(ColorId id, const QPoint &globalPos)
+void ColourPanel::message(const QString &text)
 {
-    const Palette *p = palette();
-    if (!p)
+    if (auto *w = qobject_cast<QMainWindow *>(m_ctx.window); w && w->statusBar())
+        w->statusBar()->showMessage(text, 4000);
+}
+
+QString ColourPanel::nothingDone(const QString &otherwise) const
+{
+    const Layer *l = m_ctx.doc->currentLayer();
+    return l && l->isEffectivelyLocked() ? tr("The layer is locked.") : otherwise;
+}
+
+kit::Card *ColourPanel::card(QPointer<kit::Card> &slot)
+{
+    if (slot && slot->parentWidget() != window())
+        delete slot; // The panel moved to another window
+    if (!slot)
+        slot = new kit::Card(this);
+    return slot;
+}
+
+SwatchCard *ColourPanel::swatchCard() const
+{
+    return m_swatchCard ? qobject_cast<SwatchCard *>(m_swatchCard->content()) : nullptr;
+}
+
+void ColourPanel::openSwatchCard(Uid uid, ColorId id)
+{
+    const Palette *p = m_ctx.doc ? m_ctx.doc->scene().palettes.findPalette(uid) : nullptr;
+    if (!p || !p->find(id))
         return;
-    QMenu menu(this);
-    const Swatch *s = id ? p->find(id) : nullptr;
-    if (!s) {
-        menu.addAction(tr("Add Swatch"), this, [this]() { addSwatchFromEditor(); });
-        menu.exec(globalPos);
+    setCurrentPalette(uid);
+    m_ctx.doc->setCurrentColor(id);
+    auto *content = new SwatchCard(m_ctx.doc, uid, id);
+    kit::Card *c = card(m_swatchCard);
+    c->setContent(content);
+    connect(content, &SwatchCard::gone, c, &kit::Card::dismiss, Qt::QueuedConnection);
+    connect(content, &SwatchCard::resized, c, &kit::Card::adjust);
+    connect(
+        content, &SwatchCard::replaceRequested, this,
+        [this, uid, c](ColorId from) {
+            c->dismiss();
+            replaceFrom(uid, from);
+        },
+        Qt::QueuedConnection);
+    const QRect r = m_view->swatchRect(uid, id);
+    const QRect anchor(m_view->mapTo(window(), r.topLeft()), r.size());
+    c->openAt(anchor, Qt::LeftEdge);
+}
+
+void ColourPanel::showColourMenu(Uid uid, ColorId id, const QPoint &global)
+{
+    const Palette *p = m_ctx.doc->scene().palettes.findPalette(uid);
+    const Swatch *s = p ? p->find(id) : nullptr;
+    if (!s)
         return;
-    }
-    const int index = p->indexOf(id);
-    const Uid pal = m_palette;
     Document *doc = m_ctx.doc;
-    menu.addAction(tr("Rename..."), this, [this, pal, id, name = s->name]() {
-        bool ok = false;
-        const QString n = QInputDialog::getText(
-            this, tr("Rename Colour"), tr("Name:"), QLineEdit::Normal, name, &ok);
-        if (ok)
-            colourops::renameSwatch(m_ctx.doc, pal, id, n);
-    });
-    menu.addAction(tr("Duplicate"), this, [doc, pal, id]() { colourops::duplicateSwatch(doc, pal, id); });
-    menu.addAction(s->isProtected ? tr("Unprotect") : tr("Protect"), this,
-        [doc, pal, id, on = !s->isProtected]() { colourops::setSwatchProtected(doc, pal, id, on); });
-    menu.addSeparator();
-    QAction *toStart = menu.addAction(
-        tr("Move to Start"), this, [doc, pal, index]() { colourops::moveSwatch(doc, pal, index, 0); });
-    toStart->setEnabled(index > 0);
+    const int index = p->indexOf(id);
     const int last = int(p->swatches.size()) - 1;
-    QAction *toEnd = menu.addAction(
-        tr("Move to End"), this, [doc, pal, index, last]() { colourops::moveSwatch(doc, pal, index, last); });
-    toEnd->setEnabled(index < last);
+    QVector<ColorId> marked(m_view->selection().begin(), m_view->selection().end());
+    if (!marked.contains(id))
+        marked = { id };
+    QMenu menu(this);
+    menu.addAction(tr("Edit..."), this, [this, uid, id]() { openSwatchCard(uid, id); });
+    menu.addAction(tr("Copy as Hex"), this, [color = s->color]() {
+        QApplication::clipboard()->setText(color.name(QColor::HexRgb).toUpper());
+    });
     menu.addSeparator();
-    menu.addAction(tr("Delete"), this, [doc, pal, id]() { colourops::deleteSwatch(doc, pal, id); });
-    menu.exec(globalPos);
+    menu.addAction(tr("Replace..."), this, [this, uid, id]() { replaceFrom(uid, id); });
+    menu.addAction(tr("Link Drawings to This Colour"), this, [this, id]() {
+        const int n = colourops::linkColours(m_ctx.doc, id);
+        message(n ? tr("Linked %1 lines and fills.").arg(n) : nothingDone(tr("No free colour here equals this one.")));
+    });
+    menu.addAction(tr("Unlink Drawings from This Colour"), this, [this, id]() {
+        const int n = colourops::unlinkColours(m_ctx.doc, id);
+        message(n ? tr("Unlinked %1 lines and fills.").arg(n) : nothingDone(tr("Nothing here is linked to this colour.")));
+    });
+    menu.addSeparator();
+    menu.addAction(tr("Duplicate"), this, [doc, uid, id]() { colourops::duplicateSwatch(doc, uid, id); });
+    menu.addAction(s->isProtected ? tr("Unprotect") : tr("Protect"), this,
+        [doc, uid, id, on = !s->isProtected]() { colourops::setSwatchProtected(doc, uid, id, on); });
+    menu.addAction(tr("Move to Start"), this, [doc, uid, index]() { colourops::moveSwatch(doc, uid, index, 0); })
+        ->setEnabled(index > 0);
+    menu.addAction(tr("Move to End"), this,
+            [doc, uid, index, last]() { colourops::moveSwatch(doc, uid, index, last); })
+        ->setEnabled(index < last);
+    menu.addSeparator();
+    menu.addAction(marked.size() > 1 ? tr("Delete %1 Colours").arg(marked.size()) : tr("Delete"), this,
+        [this, uid, marked]() { deleteColours(uid, marked); });
+    menu.exec(global);
+}
+
+void ColourPanel::fillPaletteMenu(QMenu *menu)
+{
+    const bool several = m_ctx.doc->scene().palettes.palettes.size() > 1;
+    const bool any = palette() != nullptr;
+    menu->addAction(tr("New Palette"), this, [this]() { newPalette(); });
+    menu->addAction(tr("Import..."), this, [this]() { importPalette(); });
+    menu->addSeparator();
+    menu->addAction(tr("Export..."), this, [this]() { exportPalette(); })->setEnabled(any);
+    menu->addAction(tr("Duplicate"), this, [this]() { duplicatePalette(); })->setEnabled(any);
+    QAction *clone = menu->addAction(tr("Clone for Day or Night"), this, [this]() { clonePalette(); });
+    clone->setToolTip(tr("A copy that stands for the same colours: move it up to repaint the art with it."));
+    clone->setEnabled(any);
+    menu->addAction(tr("Tint..."), this, [this]() { openTintCard(); })->setEnabled(any);
+    menu->addSeparator();
+    menu->addAction(tr("Replace Colour..."), this,
+        [this]() { replaceFrom(m_palette, m_ctx.doc->currentColor()); });
+    menu->addAction(tr("Link Layer to the Palette"), this, [this]() {
+        const int n = colourops::linkColours(m_ctx.doc);
+        message(n ? tr("Linked %1 lines and fills.").arg(n)
+                  : nothingDone(tr("No free colour here equals a palette colour.")));
+    });
+    menu->addAction(tr("Unlink Layer from the Palette"), this, [this]() {
+        const int n = colourops::unlinkColours(m_ctx.doc);
+        message(n ? tr("Unlinked %1 lines and fills.").arg(n)
+                  : nothingDone(tr("Nothing here is linked to a palette.")));
+    });
+    menu->addAction(tr("Collect Colours of This Layer"), this, [this]() { collect(false); });
+    menu->addAction(tr("Collect Colours of the Scene"), this, [this]() { collect(true); });
+    menu->addSeparator();
+    menu->addAction(tr("Delete Palette"), this, [this]() { deletePalette(); })->setEnabled(several);
+    menu->setToolTipsVisible(true);
+}
+
+void ColourPanel::showPaletteMenu(Uid uid, const QPoint &global)
+{
+    if (!m_ctx.doc)
+        return;
+    if (uid)
+        setCurrentPalette(uid);
+    QMenu menu(this);
+    fillPaletteMenu(&menu);
+    menu.exec(global);
 }
 
 // --- Palette actions ---------------------------------------------------------
 void ColourPanel::newPalette()
 {
     const Uid u = colourops::addPalette(m_ctx.doc, tr("New Palette"));
-    if (u)
+    if (u) {
         setCurrentPalette(u);
+        const QRect r = m_view->headerRect(u);
+        m_scroll->ensureVisible(0, r.bottom() + kit::px(40), 0, kit::px(8));
+    }
 }
 
 void ColourPanel::clonePalette()
 {
-    const Uid u = colourops::clonePalette(m_ctx.doc, m_palette);
-    if (u)
+    if (const Uid u = colourops::clonePalette(m_ctx.doc, m_palette))
         setCurrentPalette(u);
 }
 
 void ColourPanel::duplicatePalette()
 {
-    const Uid u = colourops::duplicatePalette(m_ctx.doc, m_palette);
-    if (u)
+    if (const Uid u = colourops::duplicatePalette(m_ctx.doc, m_palette))
         setCurrentPalette(u);
 }
 
@@ -503,7 +417,7 @@ void ColourPanel::deletePalette()
         if (pl.palettes[i].uid == m_palette)
             idx = i;
     const Uid next = pl.palettes[idx > 0 ? idx - 1 : 1].uid;
-    colourops::deletePalette(m_ctx.doc, m_palette);
+    colourops::removePalette(m_ctx.doc, m_palette);
     m_palette = next;
     refresh();
 }
@@ -544,52 +458,109 @@ void ColourPanel::exportPalette()
         QMessageBox::warning(this, tr("Export Palette"), err.isEmpty() ? tr("Export failed.") : err);
 }
 
-void ColourPanel::addSwatchFromEditor()
+void ColourPanel::addColour(Uid uid)
 {
-    const Palette *p = palette();
-    if (!p)
+    if (!m_ctx.doc || !m_ctx.doc->scene().palettes.findPalette(uid))
         return;
-    QColor c = m_editor->isEnabled() ? m_editor->color() : QColor(Qt::black);
-    const ColorId id = colourops::addSwatch(m_ctx.doc, m_palette, QString(), c);
-    if (id)
-        m_ctx.doc->setCurrentColor(id);
+    m_view->setFolded(uid, false);
+    const ColorId id = colourops::addSwatch(m_ctx.doc, uid, QString(), currentColour());
+    if (!id)
+        return;
+    m_ctx.doc->setCurrentColor(id);
+    setCurrentPalette(uid);
+    const QRect r = m_view->swatchRect(uid, id);
+    if (!r.isNull())
+        m_scroll->ensureVisible(0, r.center().y(), 0, r.height());
 }
 
-void ColourPanel::setListMode(bool list)
+bool ColourPanel::keepCurrentColour()
 {
-    m_swatches->setMode(list ? SwatchView::Mode::List : SwatchView::Mode::Grid);
-    m_gridBtn->setChecked(!list);
-    m_listBtn->setChecked(list);
+    if (!m_ctx.doc || !isFreeColor(m_ctx.doc->currentColor()) || !palette())
+        return false;
+    addColour(m_palette);
+    return true;
+}
+
+void ColourPanel::sortBy(colourops::SortBy by)
+{
+    colourops::sortPalette(m_ctx.doc, m_palette, by);
+}
+
+void ColourPanel::deleteColours(Uid uid, const QVector<ColorId> &ids)
+{
+    colourops::removeColours(m_ctx.doc, uid, ids);
+}
+
+void ColourPanel::replaceFrom(Uid uid, ColorId id)
+{
+    if (!m_ctx.doc || !m_ctx.doc->scene().palettes.resolve(id))
+        return;
+    QRect r = m_view->swatchRect(uid, id);
+    QWidget *host = m_view;
+    if (r.isNull()) {
+        host = m_bar;
+        r = m_bar->rect();
+    }
+    openReplaceColourCard(m_ctx.doc, window(), QRect(host->mapTo(window(), r.topLeft()), r.size()), id);
+}
+
+void ColourPanel::collect(bool scene)
+{
+    const Uid uid = colourops::collectIntoPalette(
+        m_ctx.doc, scene ? colourops::Scope::Scene : colourops::Scope::Layer);
+    if (uid)
+        setCurrentPalette(uid);
+    else
+        message(tr("No colours here that are not in a palette already."));
 }
 
 // --- Tint ---------------------------------------------------------------------
 void ColourPanel::setTintParams(const colourops::TintParams &p)
 {
     m_tint = p;
-    if (m_tintSliders.size() == 4) {
-        m_tintSliders[0]->setValue(p.amount);
-        m_tintSliders[1]->setValue(p.hueShift);
-        m_tintSliders[2]->setValue(p.saturationShift);
-        m_tintSliders[3]->setValue(p.valueShift);
-    }
-    refreshSwatches();
+    refreshView();
 }
 
-void ColourPanel::setTintPreview(bool on)
+void ColourPanel::openTintCard()
 {
-    m_tintPreview = on;
-    refreshSwatches();
-}
-
-void ColourPanel::updateTintNote()
-{
-    if (!m_tintNote)
+    if (!m_ctx.doc || !palette())
         return;
-    const int n = m_swatches->selection().size();
-    m_tintNote->setText(n >= 2 ? tr("Applies to %1 selected swatches.").arg(n)
-                               : tr("Applies to the whole palette. Ctrl/Shift-click swatches to "
-                                    "tint only some."));
-    m_tintNote->setProperty("dim", true);
+    kit::Card *c = card(m_tintCard);
+    m_tint = colourops::TintParams { m_tint.tint };
+    auto *form = new OptionsForm;
+    form->setFixedWidth(kit::px(232));
+    form->addColor(tr("Colour"), m_tint.tint, [this](const QColor &colour) {
+        m_tint.tint = colour;
+        refreshView();
+    });
+    auto slider = [&](const QString &label, double min, double max, const QString &suffix,
+                      double colourops::TintParams::*member) {
+        form->addSlider(
+            label, min, max, m_tint.*member, 0,
+            [this, member](double val) {
+                m_tint.*member = val;
+                refreshView();
+            },
+            suffix);
+    };
+    slider(tr("Amount"), 0, 100, QStringLiteral("%"), &colourops::TintParams::amount);
+    slider(tr("Hue"), -180, 180, QStringLiteral("\u00b0"), &colourops::TintParams::hueShift);
+    slider(tr("Saturation"), -100, 100, QStringLiteral("%"), &colourops::TintParams::saturationShift);
+    slider(tr("Value"), -100, 100, QStringLiteral("%"), &colourops::TintParams::valueShift);
+    form->addNote(m_view->selection().size() >= 2
+            ? tr("Changes the %1 marked colours.").arg(m_view->selection().size())
+            : tr("Changes the whole palette. Ctrl or Shift click colours first to change only those."));
+    auto *apply = new QPushButton(tr("Apply Tint"));
+    apply->setObjectName(QStringLiteral("applyTint"));
+    connect(apply, &QPushButton::clicked, this, [this]() {
+        applyTint();
+        if (m_tintCard)
+            m_tintCard->dismiss();
+    });
+    form->addFullWidthWidget(apply);
+    c->setContent(form);
+    connect(c, &kit::Card::closed, this, &ColourPanel::refresh, Qt::UniqueConnection);
+    c->openAt(m_bar, Qt::LeftEdge);
 }
 
 int ColourPanel::applyTint()
@@ -597,63 +568,13 @@ int ColourPanel::applyTint()
     if (m_tint.isNoop())
         return 0;
     QSet<ColorId> ids;
-    if (m_swatches->selection().size() >= 2)
-        ids = m_swatches->selection();
-    const int n = colourops::applyTint(m_ctx.doc, m_palette, ids, m_tint);
-    colourops::TintParams p;
-    p.tint = m_tint.tint;
-    setTintParams(p);
+    if (m_view->selection().size() >= 2)
+        ids = m_view->selection();
+    const colourops::TintParams used = m_tint;
+    m_tint = colourops::TintParams { used.tint };
+    const int n = colourops::applyTint(m_ctx.doc, m_palette, ids, used);
+    refresh();
     return n;
-}
-
-// --- Recolour -------------------------------------------------------------------
-void ColourPanel::showRecolourDialog()
-{
-    Document *doc = m_ctx.doc;
-    if (!doc)
-        return;
-    const PaletteList &pl = doc->scene().palettes;
-    const ColorId from = doc->currentColor();
-    const Swatch *fromSw = pl.resolve(from);
-    if (!fromSw) {
-        QMessageBox::information(this, tr("Recolour Drawings"), tr("Select the colour to replace first."));
-        return;
-    }
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Recolour Drawings"));
-    auto *form = new QFormLayout(&dlg);
-    auto *fromRow = new QWidget;
-    auto *fr = new QHBoxLayout(fromRow);
-    fr->setContentsMargins(0, 0, 0, 0);
-    auto *chip = new QLabel;
-    chip->setPixmap(colourPixmap(*fromSw, 20));
-    fr->addWidget(chip);
-    fr->addWidget(new QLabel(fromSw->name), 1);
-    form->addRow(tr("Replace"), fromRow);
-    auto *to = new QComboBox;
-    for (const Palette &p : pl.palettes)
-        for (const Swatch &s : p.swatches)
-            if (s.id != from)
-                to->addItem(QIcon(colourPixmap(s, 16)),
-                    pl.palettes.size() > 1 ? QStringLiteral("%1 / %2").arg(p.name, s.name) : s.name,
-                    qulonglong(s.id));
-    form->addRow(tr("With"), to);
-    auto *layerOnly = new QCheckBox(tr("Current layer only"));
-    form->addRow(QString(), layerOnly);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Recolour"));
-    buttons->button(QDialogButtonBox::Ok)->setEnabled(to->count() > 0);
-    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    form->addRow(buttons);
-    if (dlg.exec() != QDialog::Accepted || to->currentIndex() < 0)
-        return;
-    const int n = colourops::recolourDrawings(
-        doc, from, to->currentData().toULongLong(), layerOnly->isChecked());
-    const QString msg = n > 0 ? tr("Recoloured %n drawing(s).", nullptr, n)
-                              : tr("No drawings use that colour.");
-    if (m_ctx.window && m_ctx.window->statusBar())
-        m_ctx.window->statusBar()->showMessage(msg, 4000);
 }
 
 WP_REGISTER_PANEL({ "colour", QT_TRANSLATE_NOOP("wp::Panels", "Palettes"), Qt::RightDockWidgetArea,

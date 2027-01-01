@@ -1,11 +1,17 @@
 #include "core/Document.h"
+#include "panels/colour/ArtColours.h"
 #include "panels/colour/ColourOps.h"
+#include "panels/colour/ReplaceColourCard.h"
 #include "panels/colour/ColourPanel.h"
-#include "widgets/colour/ColourEditor.h"
+#include "panels/colour/SwatchCard.h"
+#include "widgets/colour/ColourWheel.h"
 #include "widgets/colour/ColourWidgets.h"
-#include "widgets/colour/SwatchView.h"
+#include "widgets/colour/PaletteView.h"
 
-#include <QListWidget>
+#include <QApplication>
+#include <QKeyEvent>
+#include <QSignalSpy>
+#include <QLineEdit>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -100,67 +106,206 @@ private slots:
         QVERIFY(doc.scene().palettes.findPalette(second));
     }
 
-    void editorMergesUndo()
+    void cardEditsAreOneStepPerDrag()
     {
         Document doc;
         AppContext ctx;
         ctx.doc = &doc;
         ColourPanel panel(ctx);
+        panel.resize(262, 700);
+        panel.show();
         const Palette &p = doc.scene().palettes.palettes.first();
         const ColorId id = p.swatches.at(5).id;
-        doc.setCurrentColor(id);
-        QCOMPARE(panel.editor()->swatch().id, id);
-        auto *picker = panel.editor()->findChild<HsvPicker *>();
-        QVERIFY(picker);
+        const QColor was = p.swatches.at(5).color;
+        panel.openSwatchCard(p.uid, id);
+        SwatchCard *card = panel.swatchCard();
+        QVERIFY(card);
+        QCOMPARE(card->colourId(), id);
+        QCOMPARE(doc.currentColor(), id);
         const int before = doc.undoStack()->count();
-        emit picker->hsvChanged(10, 0.5, 0.5);
-        emit picker->hsvChanged(20, 0.6, 0.6);
-        emit picker->hsvChanged(30, 0.7, 0.7);
-        emit picker->released();
+        card->setColour(QColor(10, 20, 30));
+        card->setColour(QColor(40, 50, 60));
+        card->setColour(QColor(70, 80, 90));
+        emit card->wheel()->released();
         QCOMPARE(doc.undoStack()->count(), before + 1);
-        const QColor expected = QColor::fromHsvF(30 / 360.0, 0.7, 0.7);
-        QCOMPARE(doc.scene().palettes.colorOf(id).rgb(), expected.rgb());
-        // A second drag is a separate step.
-        emit picker->hsvChanged(100, 0.2, 0.9);
-        emit picker->released();
+        QCOMPARE(doc.scene().palettes.colorOf(id), QColor(70, 80, 90));
+        card->setColour(QColor(1, 2, 3, 128));
+        emit card->wheel()->released();
         QCOMPARE(doc.undoStack()->count(), before + 2);
         doc.undoStack()->undo();
-        QCOMPARE(doc.scene().palettes.colorOf(id).rgb(), expected.rgb());
         doc.undoStack()->undo();
-        QCOMPARE(doc.scene().palettes.colorOf(id), p.swatches.at(5).color);
-
-        // Numeric entry through the editor API
-        panel.editor()->setColor(QColor(200, 100, 50, 128));
-        QCOMPARE(doc.scene().palettes.colorOf(id), QColor(200, 100, 50, 128));
+        QCOMPARE(doc.scene().palettes.colorOf(id), was);
+        card->setName(QStringLiteral("Hair"));
+        QCOMPARE(doc.scene().palettes.resolve(id)->name, QStringLiteral("Hair"));
+        card->setProtectedColour(true);
+        QVERIFY(doc.scene().palettes.isProtected(id));
+        card->remove();
+        QVERIFY(!doc.scene().palettes.resolve(id));
     }
 
-    void gradientStops()
+    void cardGradient()
     {
         Document doc;
         AppContext ctx;
         ctx.doc = &doc;
         ColourPanel panel(ctx);
-        const ColorId id = doc.scene().palettes.palettes.first().swatches.first().id;
-        doc.setCurrentColor(id);
-        panel.editor()->setType(Swatch::Type::LinearGradient);
-        const Swatch *s = doc.scene().palettes.resolve(id);
-        QCOMPARE(s->type, Swatch::Type::LinearGradient);
-        QCOMPARE(s->stops.size(), 2);
-        auto *bar = panel.editor()->gradientBar();
-        bar->addStopAt(0.5);
-        QCOMPARE(doc.scene().palettes.resolve(id)->stops.size(), 3);
-        bar->setSelected(1);
-        panel.editor()->setColor(QColor(255, 0, 0));
-        QCOMPARE(doc.scene().palettes.resolve(id)->stops[1].second, QColor(255, 0, 0));
-        QVERIFY(bar->removeSelected());
+        panel.resize(262, 700);
+        panel.show();
+        const Palette &p = doc.scene().palettes.palettes.first();
+        const ColorId id = p.swatches.first().id;
+        panel.openSwatchCard(p.uid, id);
+        SwatchCard *card = panel.swatchCard();
+        QVERIFY(card);
+        card->setType(Swatch::Type::LinearGradient);
+        QCOMPARE(doc.scene().palettes.resolve(id)->type, Swatch::Type::LinearGradient);
         QCOMPARE(doc.scene().palettes.resolve(id)->stops.size(), 2);
-        QVERIFY(!bar->removeSelected()); // At least two stops
-        panel.editor()->setAngle(45);
+        card->gradient()->addStopAt(0.5);
+        QCOMPARE(doc.scene().palettes.resolve(id)->stops.size(), 3);
+        card->gradient()->setSelected(1);
+        card->setColour(QColor(255, 0, 0));
+        QCOMPARE(doc.scene().palettes.resolve(id)->stops[1].second, QColor(255, 0, 0));
+        card->setAngle(45);
         QCOMPARE(doc.scene().palettes.resolve(id)->gradientAngle, 45.0);
-        panel.editor()->setType(Swatch::Type::RadialGradient);
-        QCOMPARE(doc.scene().palettes.resolve(id)->type, Swatch::Type::RadialGradient);
-        panel.editor()->setType(Swatch::Type::Solid);
+        card->setType(Swatch::Type::Solid);
         QCOMPARE(doc.scene().palettes.resolve(id)->type, Swatch::Type::Solid);
+    }
+
+    void cardSaysWhereAColourIsUsed()
+    {
+        Document doc;
+        Layer *l = doc.currentLayer();
+        const Palette &p = doc.scene().palettes.palettes.first();
+        const ColorId id = p.swatches.at(3).id;
+        Drawing d = l->drawings.at(doc.createDrawing(l->uid, 0));
+        d.layer(ArtLayer::Line).strokes.push_back(strokeWith(id));
+        d.layer(ArtLayer::Line).strokes.push_back(strokeWith(id));
+        doc.setDrawing(l->uid, d, QStringLiteral("test"));
+        SwatchCard card(&doc, p.uid, id);
+        QCOMPARE(card.useText(), QStringLiteral("Used by 2 lines and fills in 1 drawings."));
+    }
+
+    void clickDrawsWithTheColour()
+    {
+        Document doc;
+        AppContext ctx;
+        ctx.doc = &doc;
+        ColourPanel panel(ctx);
+        panel.resize(262, 700);
+        panel.show();
+        const Palette &p = doc.scene().palettes.palettes.first();
+        const ColorId id = p.swatches.at(7).id;
+        const QRect r = panel.view()->swatchRect(p.uid, id);
+        QVERIFY(!r.isEmpty());
+        QTest::mouseClick(panel.view(), Qt::LeftButton, {}, r.center());
+        QCOMPARE(doc.currentColor(), id);
+        // "+" keeps the colour in that palette.
+        const int n = p.swatches.size();
+        QTest::mouseClick(panel.view(), Qt::LeftButton, {}, panel.view()->plusRect(p.uid).center());
+        QCOMPARE(doc.scene().palettes.palettes.first().swatches.size(), n + 1);
+    }
+
+    void freeColourCanBeKept()
+    {
+        Document doc;
+        AppContext ctx;
+        ctx.doc = &doc;
+        ColourPanel panel(ctx);
+        doc.setCurrentColor(freeColor(QColor(12, 34, 56)));
+        const int n = doc.scene().palettes.palettes.first().swatches.size();
+        QVERIFY(panel.keepCurrentColour());
+        const Palette &p = doc.scene().palettes.palettes.first();
+        QCOMPARE(p.swatches.size(), n + 1);
+        QCOMPARE(p.swatches.last().color, QColor(12, 34, 56));
+        QCOMPARE(doc.currentColor(), p.swatches.last().id);
+        QVERIFY(!panel.keepCurrentColour()); // It is a palette colour now
+    }
+
+    void draggingMovesColoursBetweenPalettes()
+    {
+        Document doc;
+        AppContext ctx;
+        ctx.doc = &doc;
+        ColourPanel panel(ctx);
+        panel.resize(262, 900);
+        panel.show();
+        const Uid first = doc.scene().palettes.palettes.first().uid;
+        panel.newPalette();
+        const Uid second = panel.currentPalette();
+        const ColorId id = doc.scene().palettes.findPalette(first)->swatches.at(2).id;
+        PaletteView *view = panel.view();
+        const QPoint from = view->swatchRect(first, id).center();
+        const QPoint to = view->headerRect(second).center();
+        const int steps = doc.undoStack()->count();
+        QTest::mousePress(view, Qt::LeftButton, {}, from);
+        QMouseEvent move(QEvent::MouseMove, to, view->mapToGlobal(to), Qt::NoButton, Qt::LeftButton, {});
+        QApplication::sendEvent(view, &move);
+        QTest::mouseRelease(view, Qt::LeftButton, {}, to);
+        QVERIFY(!doc.scene().palettes.findPalette(first)->find(id));
+        QVERIFY(doc.scene().palettes.findPalette(second)->find(id));
+        QCOMPARE(doc.undoStack()->count(), steps + 1);
+        doc.undoStack()->undo();
+        QVERIFY(doc.scene().palettes.findPalette(first)->find(id));
+    }
+
+    void movingWithinAPalette()
+    {
+        Document doc;
+        const Palette orig = doc.scene().palettes.palettes.first();
+        const ColorId a = orig.swatches[0].id, b = orig.swatches[1].id, c = orig.swatches[2].id;
+        QVERIFY(moveColours(&doc, orig.uid, { a }, orig.uid, 3));
+        const Palette &p = doc.scene().palettes.palettes.first();
+        QCOMPARE(p.swatches[0].id, b);
+        QCOMPARE(p.swatches[1].id, c);
+        QCOMPARE(p.swatches[2].id, a);
+        QVERIFY(!moveColours(&doc, orig.uid, { a }, orig.uid, 3)); // Already there
+    }
+
+    void sorting()
+    {
+        Document doc;
+        const Uid pal = doc.scene().palettes.palettes.first().uid;
+        QVERIFY(sortPalette(&doc, pal, SortBy::Lightness));
+        const Palette *p = doc.scene().palettes.findPalette(pal);
+        for (int i = 1; i < p->swatches.size(); ++i)
+            QVERIFY(p->swatches[i - 1].color.lightness() <= p->swatches[i].color.lightness());
+        QVERIFY(!sortPalette(&doc, pal, SortBy::Lightness));
+        QVERIFY(sortPalette(&doc, pal, SortBy::Name));
+        p = doc.scene().palettes.findPalette(pal);
+        QVERIFY(p->swatches.first().name.localeAwareCompare(p->swatches.last().name) < 0);
+        Layer *l = doc.currentLayer();
+        const ColorId used = p->swatches.last().id;
+        Drawing d = l->drawings.at(doc.createDrawing(l->uid, 0));
+        d.layer(ArtLayer::Line).strokes.push_back(strokeWith(used));
+        doc.setDrawing(l->uid, d, QStringLiteral("test"));
+        QVERIFY(sortPalette(&doc, pal, SortBy::Use));
+        QCOMPARE(doc.scene().palettes.findPalette(pal)->swatches.first().id, used);
+    }
+
+    void searchRowsAndALargePalette()
+    {
+        Document doc;
+        const Uid pal = doc.scene().palettes.palettes.first().uid;
+        doc.modifyPalettes(QStringLiteral("many"), [&](PaletteList &l) {
+            for (int i = 0; i < 1000; ++i)
+                l.palettes.first().addSolid(QStringLiteral("Many %1").arg(i), QColor::fromHsv(i % 360, 200, 200));
+        });
+        AppContext ctx;
+        ctx.doc = &doc;
+        ColourPanel panel(ctx);
+        panel.resize(262, 700);
+        panel.show();
+        PaletteView *view = panel.view();
+        QCOMPARE(view->visibleCount(pal), 1020);
+        QVERIFY(view->height() > 1000);
+        QVERIFY(view->width() <= 262);
+        view->setFilter(QStringLiteral("skin"));
+        QCOMPARE(view->visibleCount(pal), 3);
+        view->setFilter(QString());
+        panel.setRows(true);
+        const ColorId id = doc.scene().palettes.palettes.first().swatches.at(500).id;
+        QVERIFY(view->swatchRect(pal, id).width() > 200);
+        panel.setRows(false);
+        QVERIFY(view->swatchRect(pal, id).width() < 40);
     }
 
     void tint()
@@ -242,25 +387,193 @@ private slots:
         QVERIFY(!importPalette(&doc, dir.filePath(QStringLiteral("missing.wppl")), &err));
     }
 
-    void optionalScreenshot()
+    void replaceInVectorAndPaintedArt()
     {
-        const QByteArray out = qgetenv("WP_COLOUR_SHOT");
-        if (out.isEmpty())
-            QSKIP("set WP_COLOUR_SHOT=<png> to render the panel");
+        Document doc;
+        Layer *l = doc.currentLayer();
+        const Palette &p = doc.scene().palettes.palettes.first();
+        const ColorId from = p.swatches.at(5).id, to = p.swatches.at(8).id;
+        const QColor red = p.swatches.at(5).color, green = p.swatches.at(8).color;
+        const QString name = doc.createDrawing(l->uid, 0);
+        Drawing d = l->drawings.at(name);
+        d.layer(ArtLayer::Line).strokes.push_back(strokeWith(from));
+        QImage img(10, 10, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        img.setPixelColor(1, 1, red);
+        QColor half = red;
+        half.setAlpha(128);
+        img.setPixelColor(2, 2, half);
+        img.setPixelColor(3, 3, Qt::blue);
+        d.layer(ArtLayer::Colour).bitmap.image = img;
+        doc.setDrawing(l->uid, d, QStringLiteral("test"));
+
+        ReplaceColourCard card(&doc, from);
+        card.setTo(to);
+        card.setScope(Scope::Drawing);
+        const Hits &found = card.countNow();
+        QCOMPARE(found.objects, 1);
+        QCOMPARE(found.pixels, qint64(2));
+        const int steps = doc.undoStack()->count();
+        QCOMPARE(card.apply().drawings, 1);
+        QCOMPARE(doc.undoStack()->count(), steps + 1);
+        const Drawing &after = l->drawings.at(name);
+        QCOMPARE(after.layer(ArtLayer::Line).strokes[0].color, to);
+        const QImage &out = after.layer(ArtLayer::Colour).bitmap.image;
+        QCOMPARE(out.pixelColor(1, 1).rgb(), green.rgb());
+        QCOMPARE(out.pixelColor(2, 2).alpha(), 128);
+        QCOMPARE(out.pixelColor(3, 3), QColor(Qt::blue));
+        QCOMPARE(card.countNow().pixels, qint64(0));
+        doc.undoStack()->undo();
+        QCOMPARE(l->drawings.at(name).layer(ArtLayer::Colour).bitmap.image.pixelColor(1, 1), red);
+    }
+
+    void linkUnlinkAndCollect()
+    {
+        Document doc;
+        Layer *l = doc.currentLayer();
+        const Palette &p = doc.scene().palettes.palettes.first();
+        const ColorId red = p.swatches.at(5).id;
+        const ColorId looksRed = freeColor(p.swatches.at(5).color);
+        const ColorId odd = freeColor(QColor(1, 120, 200));
+        const QString name = doc.createDrawing(l->uid, 0);
+        Drawing d = l->drawings.at(name);
+        d.layer(ArtLayer::Line).strokes.push_back(strokeWith(looksRed));
+        d.layer(ArtLayer::Line).strokes.push_back(strokeWith(odd));
+        QImage img(20, 20, QImage::Format_ARGB32_Premultiplied);
+        img.fill(QColor(90, 40, 10));
+        d.layer(ArtLayer::Colour).bitmap.image = img;
+        doc.setDrawing(l->uid, d, QStringLiteral("test"));
+        auto line = [&](int i) { return l->drawings.at(name).layer(ArtLayer::Line).strokes[i].color; };
+
+        QCOMPARE(linkColours(&doc), 1);
+        QCOMPARE(line(0), red);
+        QCOMPARE(unlinkColours(&doc), 1);
+        QCOMPARE(line(0), looksRed);
+
+        const QVector<QColor> found = collectColours(doc, Scope::Layer);
+        QCOMPARE(found, QVector<QColor>({ QColor(1, 120, 200), QColor(90, 40, 10) }));
+        const Uid made = collectIntoPalette(&doc, Scope::Layer);
+        QVERIFY(made);
+        QCOMPARE(doc.scene().palettes.findPalette(made)->swatches.size(), 2);
+        QVERIFY(collectColours(doc, Scope::Layer).isEmpty());
+    }
+
+    void deletingAUsedColourKeepsTheLook()
+    {
+        Document doc;
+        Layer *l = doc.currentLayer();
+        const Palette &p = doc.scene().palettes.palettes.first();
+        const Uid pal = p.uid;
+        const ColorId red = p.swatches.at(5).id;
+        const QColor look = p.swatches.at(5).color;
+        const QString name = doc.createDrawing(l->uid, 0);
+        Drawing d = l->drawings.at(name);
+        d.layer(ArtLayer::Line).strokes.push_back(strokeWith(red));
+        doc.setDrawing(l->uid, d, QStringLiteral("test"));
+        doc.setCurrentColor(red);
+        const int steps = doc.undoStack()->count();
+        QCOMPARE(removeColours(&doc, pal, { red }), 1);
+        const ColorId now = l->drawings.at(name).layer(ArtLayer::Line).strokes[0].color;
+        QVERIFY(isFreeColor(now));
+        QCOMPARE(doc.scene().palettes.colorOf(now), look);
+        QCOMPARE(doc.currentColor(), now);
+        QCOMPARE(doc.undoStack()->count(), steps + 1);
+        doc.undoStack()->undo();
+        QCOMPARE(l->drawings.at(name).layer(ArtLayer::Line).strokes[0].color, red);
+    }
+
+    void replaceCardFollowsTheDocument()
+    {
+        Document doc;
+        Layer *l = doc.currentLayer();
+        const Uid pal = doc.scene().palettes.palettes.first().uid;
+        const ColorId red = doc.scene().palettes.palettes.first().swatches.at(5).id;
+        const QString name = doc.createDrawing(l->uid, 0);
+        Drawing d = l->drawings.at(name);
+        d.layer(ArtLayer::Line).strokes.push_back(strokeWith(red));
+        doc.setDrawing(l->uid, d, QStringLiteral("test"));
+
+        ReplaceColourCard card(&doc, red);
+        const ColorId added = addSwatch(&doc, pal, QStringLiteral("Mine"), QColor(1, 2, 3));
+        card.setTo(added);
+        QCOMPARE(card.countNow().objects, 1);
+        QCOMPARE(card.countText(), QStringLiteral("1 line or fill in 1 drawing."));
+        // Undo takes the target away: the card must not offer it any more.
+        doc.undoStack()->undo();
+        QVERIFY(card.to() != added);
+        QVERIFY(doc.scene().palettes.resolve(card.to()));
+        QCOMPARE(card.from(), red);
+        // A lock changes the count at once.
+        doc.modifyLayer(l->uid, QStringLiteral("Lock"), [](Layer &ly) { ly.locked = true; });
+        QCOMPARE(card.countNow().objects, 0);
+    }
+
+    void collectingReadsLockedLayers()
+    {
+        Document doc;
+        Layer *l = doc.currentLayer();
+        const QString name = doc.createDrawing(l->uid, 0);
+        Drawing d = l->drawings.at(name);
+        d.layer(ArtLayer::Line).strokes.push_back(strokeWith(freeColor(QColor(1, 120, 200))));
+        doc.setDrawing(l->uid, d, QStringLiteral("test"));
+        l->locked = true;
+        QCOMPARE(collectColours(doc, Scope::Layer), QVector<QColor>({ QColor(1, 120, 200) }));
+    }
+
+    void deleteKeyTakesOnlyMarkedColours()
+    {
         Document doc;
         AppContext ctx;
         ctx.doc = &doc;
         ColourPanel panel(ctx);
-        panel.resize(280, 1250);
+        panel.resize(262, 700);
         panel.show();
-        QVERIFY(QTest::qWaitForWindowExposed(&panel));
-        doc.setCurrentColor(doc.scene().palettes.palettes.first().swatches.at(10).id);
-        panel.editor()->setType(Swatch::Type::LinearGradient);
-        panel.grab().save(QString::fromLocal8Bit(out));
-        panel.resize(520, 900);
-        panel.setListMode(true);
-        QTest::qWait(50);
-        panel.grab().save(QString::fromLocal8Bit(out) + QStringLiteral(".wide.png"));
+        const Palette &p = doc.scene().palettes.palettes.first();
+        const Uid uid = p.uid;
+        const QPoint at = panel.view()->swatchRect(uid, p.swatches.at(5).id).center();
+        auto claimsDelete = [&]() {
+            QKeyEvent e(QEvent::ShortcutOverride, Qt::Key_Delete, Qt::NoModifier);
+            e.ignore();
+            QApplication::sendEvent(panel.view(), &e);
+            return e.isAccepted();
+        };
+        QTest::mouseClick(panel.view(), Qt::LeftButton, {}, at);
+        QVERIFY(!claimsDelete()); // Only chosen to paint with
+        QTest::mouseClick(panel.view(), Qt::LeftButton, Qt::ControlModifier, at);
+        QTest::mouseClick(panel.view(), Qt::LeftButton, Qt::ControlModifier, at);
+        QVERIFY(claimsDelete());
+    }
+
+    void cardCountsPaintedArt()
+    {
+        Document doc;
+        Layer *l = doc.currentLayer();
+        const Palette &p = doc.scene().palettes.palettes.first();
+        const ColorId red = p.swatches.at(5).id;
+        const QString name = doc.createDrawing(l->uid, 0);
+        Drawing d = l->drawings.at(name);
+        QImage img(8, 8, QImage::Format_ARGB32_Premultiplied);
+        img.fill(p.swatches.at(5).color);
+        d.layer(ArtLayer::Colour).bitmap.image = img;
+        doc.setDrawing(l->uid, d, QStringLiteral("test"));
+        SwatchCard card(&doc, p.uid, red);
+        card.countUseNow();
+        QCOMPARE(card.useText(), QStringLiteral("Painted in 1 drawing."));
+    }
+
+    void undoingADeleteGivesTheColourInHandBack()
+    {
+        Document doc;
+        const Palette &p = doc.scene().palettes.palettes.first();
+        const Uid pal = p.uid;
+        const ColorId red = p.swatches.at(5).id;
+        doc.setCurrentColor(red);
+        removeColours(&doc, pal, { red });
+        QVERIFY(isFreeColor(doc.currentColor()));
+        doc.undoStack()->undo();
+        QCOMPARE(doc.currentColor(), red);
+        doc.undoStack()->redo();
+        QVERIFY(isFreeColor(doc.currentColor()));
     }
 
     void panelRobustness()
@@ -272,18 +585,15 @@ private slots:
         QVERIFY(panel.minimumSizeHint().width() < 250);
         panel.resize(240, 700);
         panel.show();
-        QVERIFY(panel.paletteList()->count() == 1);
+        QCOMPARE(panel.view()->palettes().size(), 1);
         panel.newPalette();
-        QCOMPARE(panel.paletteList()->count(), 2);
+        QCOMPARE(panel.view()->palettes().size(), 2);
         panel.clonePalette();
-        QCOMPARE(panel.paletteList()->count(), 3);
+        QCOMPARE(panel.view()->palettes().size(), 3);
         panel.movePalette(1);
         panel.deletePalette();
-        QCOMPARE(panel.paletteList()->count(), 2);
-        panel.addSwatchFromEditor();
-        panel.setListMode(true);
-        QCOMPARE(panel.swatchView()->mode(), SwatchView::Mode::List);
-        panel.setListMode(false);
+        QCOMPARE(panel.view()->palettes().size(), 2);
+        panel.addColour(panel.currentPalette());
         // Tint preview + apply
         TintParams t;
         t.tint = Qt::red;
@@ -292,11 +602,10 @@ private slots:
         QVERIFY(panel.applyTint() > 0);
         // Reset the document
         doc.resetScene(Scene::createDefault());
-        QCOMPARE(panel.paletteList()->count(), 1);
+        QCOMPARE(panel.view()->palettes().size(), 1);
         // Empty palette list must not crash
         doc.modifyPalettes(QStringLiteral("clear"), [](PaletteList &l) { l.palettes.clear(); });
-        QCOMPARE(panel.paletteList()->count(), 0);
-        QVERIFY(!panel.editor()->isEnabled());
+        QCOMPARE(panel.view()->palettes().size(), 0);
     }
 };
 

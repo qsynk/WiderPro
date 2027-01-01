@@ -6,16 +6,15 @@
 #include "io/import/ImageImport.h"
 #include "panels/PanelRegistry.h"
 #include "panels/colourmodel/ColourModelOps.h"
+#include "widgets/kit/Kit.h"
+#include "widgets/kit/Panel.h"
 
-#include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
-#include <QSpinBox>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -138,43 +137,42 @@ public:
         , m_doc(ctx.doc)
     {
         auto *v = new QVBoxLayout(this);
-        v->setContentsMargins(6, 6, 6, 6);
-        auto *row = new QHBoxLayout;
-        auto *load = new QPushButton(tr("Load..."), this);
-        auto *remove = new QPushButton(tr("Remove"), this);
-        auto *fit = new QPushButton(tr("Fit"), this);
-        row->addWidget(load);
-        row->addWidget(remove);
-        row->addWidget(fit);
-        row->addStretch(1);
-        v->addLayout(row);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->setSpacing(kit::px(4));
+        auto *bar = new kit::PanelBar(this);
+        bar->add(QStringLiteral("actions/open"), tr("Load a colour model sheet"), [this]() { loadImage(); });
+        m_remove = bar->add(QStringLiteral("actions/delete"), tr("Remove the sheet from the project"),
+            [this]() { m_doc->setColourModel(ColourModel()); });
+        m_fit = bar->addRight(QStringLiteral("actions/fit"), tr("Fit the sheet into the panel"),
+            [this]() { m_view->fit(); });
+        v->addWidget(bar);
         m_view = new ModelView(this);
         v->addWidget(m_view, 1);
         m_status = new QLabel(this);
         m_status->setProperty("dim", true);
+        m_status->setWordWrap(true);
+        m_status->setContentsMargins(kit::px(8), 0, kit::px(8), 0);
         v->addWidget(m_status);
-        auto *row2 = new QHBoxLayout;
-        m_method = new QComboBox(this);
-        m_method->addItem(tr("K-means"), int(colourmodel::Method::KMeans));
-        m_method->addItem(tr("Unique colours"), int(colourmodel::Method::UniqueColours));
-        m_count = new QSpinBox(this);
-        m_count->setRange(2, colourmodel::kMaxModelColours);
-        m_count->setValue(16);
-        auto *create = new QPushButton(tr("Create Palette from Model"), this);
-        row2->addWidget(m_method);
-        row2->addWidget(m_count);
-        row2->addWidget(create);
-        v->addLayout(row2);
 
-        connect(load, &QPushButton::clicked, this, &ColourModelPanel::loadImage);
-        connect(remove, &QPushButton::clicked, this,
-            [this]() { m_doc->setColourModel(ColourModel()); });
-        connect(fit, &QPushButton::clicked, m_view, &ModelView::fit);
+        m_make = new QWidget(this);
+        auto *make = new QVBoxLayout(m_make);
+        make->setContentsMargins(kit::px(8), 0, kit::px(8), kit::px(8));
+        make->setSpacing(kit::px(4));
+        m_method = new kit::Choice(tr("Colours"), m_make);
+        m_method->addItem(tr("Main colours"), int(colourmodel::Method::KMeans));
+        m_method->addItem(tr("Every colour"), int(colourmodel::Method::UniqueColours));
+        m_count = new kit::SliderBar(tr("At most"), 2, colourmodel::kMaxModelColours, 16, 0, m_make);
+        auto *create = new QPushButton(tr("Make a Palette from the Sheet"), m_make);
+        make->addWidget(m_method);
+        make->addWidget(m_count);
+        make->addWidget(create);
+        v->addWidget(m_make);
+
         connect(create, &QPushButton::clicked, this, [this]() {
             const Uid uid = colourmodel::createPaletteFromModel(*m_doc,
-                colourmodel::Method(m_method->currentData().toInt()), m_count->value(),
+                colourmodel::Method(m_method->currentData().toInt()), int(m_count->value()),
                 m_doc->scene().colourModel.name);
-            m_status->setText(uid ? tr("Palette created.") : tr("Load a colour model first."));
+            m_status->setText(uid ? tr("Palette made. It is in the Palettes panel.") : tr("Load a colour model first."));
         });
         connect(m_view, &ModelView::picked, this, [this](const QPointF &pos) {
             double dist = 0;
@@ -195,7 +193,11 @@ private:
     void refresh()
     {
         m_view->setImage(m_doc->scene().colourModel.image);
-        if (m_doc->scene().colourModel.isEmpty())
+        const bool loaded = !m_doc->scene().colourModel.isEmpty();
+        m_remove->setEnabled(loaded);
+        m_fit->setEnabled(loaded);
+        m_make->setVisible(loaded);
+        if (!loaded)
             m_status->setText({});
     }
     void loadImage()
@@ -219,8 +221,11 @@ private:
     Document *m_doc;
     ModelView *m_view = nullptr;
     QLabel *m_status = nullptr;
-    QComboBox *m_method = nullptr;
-    QSpinBox *m_count = nullptr;
+    kit::Choice *m_method = nullptr;
+    kit::SliderBar *m_count = nullptr;
+    kit::IconButton *m_remove = nullptr;
+    kit::IconButton *m_fit = nullptr;
+    QWidget *m_make = nullptr;
 };
 
 } // namespace

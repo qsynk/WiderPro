@@ -11,8 +11,6 @@
 #include <QVector>
 #include <QWidget>
 
-class QLabel;
-class QPushButton;
 
 namespace wp {
 
@@ -58,8 +56,7 @@ private:
     bool m_internalPick = false;
 
     QTimer m_settleTimer;
-    QLabel *m_countLabel = nullptr;
-    QPushButton *m_clearBtn = nullptr;
+    QWidget *m_clearBtn = nullptr;
     ColourHistoryGrid *m_grid = nullptr;
 };
 

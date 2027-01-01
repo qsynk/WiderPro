@@ -262,6 +262,151 @@ bool setSwatchLook(Document *doc, Uid palette, const Swatch &s, const QString &m
 }
 
 // ---------------------------------------------------------------------------
+QHash<ColorId, Usage> colourUsage(const Scene &scene)
+{
+    QHash<ColorId, Usage> out;
+    QSet<ColorId> here;
+    for (const Layer *layer : scene.drawingLayers()) {
+        for (const auto &entry : layer->drawings) {
+            const Drawing &d = entry.second;
+            here.clear();
+            auto count = [&](const ArtContent &art) {
+                for (const VectorStroke &s : art.strokes) {
+                    ++out[s.color].objects;
+                    here.insert(s.color);
+                }
+                for (const FillRegion &f : art.fills) {
+                    ++out[f.color].objects;
+                    here.insert(f.color);
+                }
+            };
+            for (const ArtContent &art : d.art)
+                count(art);
+            for (const auto &sub : d.subArt)
+                count(sub.second);
+            for (ColorId id : std::as_const(here))
+                ++out[id].drawings;
+        }
+    }
+    return out;
+}
+
+bool sortPalette(Document *doc, Uid palette, SortBy by)
+{
+    const Palette *p = doc->scene().palettes.findPalette(palette);
+    if (!p)
+        return false;
+    const QHash<ColorId, Usage> use
+        = by == SortBy::Use ? colourUsage(doc->scene()) : QHash<ColorId, Usage>();
+    QVector<Swatch> sorted = p->swatches;
+    std::stable_sort(sorted.begin(), sorted.end(), [&](const Swatch &a, const Swatch &b) {
+        switch (by) {
+        case SortBy::Hue: {
+            // Greys first, from dark to light, then around the wheel.
+            const bool greyA = a.color.hsvSaturation() < 20, greyB = b.color.hsvSaturation() < 20;
+            if (greyA != greyB)
+                return greyA;
+            if (!greyA && a.color.hsvHue() != b.color.hsvHue())
+                return a.color.hsvHue() < b.color.hsvHue();
+            return a.color.lightness() < b.color.lightness();
+        }
+        case SortBy::Lightness:
+            return a.color.lightness() < b.color.lightness();
+        case SortBy::Name:
+            return a.name.localeAwareCompare(b.name) < 0;
+        case SortBy::Use:
+            return use.value(a.id).objects > use.value(b.id).objects;
+        }
+        return false;
+    });
+    bool same = true;
+    for (int i = 0; i < sorted.size() && same; ++i)
+        same = sorted[i].id == p->swatches[i].id;
+    if (same)
+        return false;
+    doc->modifyPalettes(tr("Sort Colours"), [&](PaletteList &l) {
+        if (Palette *q = l.findPalette(palette))
+            q->swatches = sorted;
+    });
+    return true;
+}
+
+bool moveColours(Document *doc, Uid from, const QVector<ColorId> &ids, Uid to, int index)
+{
+    const Palette *source = doc->scene().palettes.findPalette(from);
+    const Palette *target = doc->scene().palettes.findPalette(to);
+    if (!source || !target)
+        return false;
+    QVector<Swatch> moved, rest;
+    for (const Swatch &s : source->swatches)
+        (ids.contains(s.id) ? moved : rest).push_back(s);
+    if (moved.isEmpty())
+        return false;
+    index = std::clamp(index, 0, int(target->swatches.size()));
+    if (from == to) {
+        // The place is counted before the colours are taken out.
+        for (int i = index - 1; i >= 0; --i)
+            if (ids.contains(source->swatches[i].id))
+                --index;
+    }
+    QVector<Swatch> result = from == to ? rest : target->swatches;
+    // A colour the target has already (a clone) is replaced, not doubled.
+    if (from != to)
+        for (int i = int(result.size()) - 1; i >= 0; --i)
+            if (ids.contains(result[i].id)) {
+                result.remove(i);
+                if (i < index)
+                    --index;
+            }
+    for (int i = 0; i < moved.size(); ++i)
+        result.insert(index + i, moved[i]);
+    if (from == to) {
+        bool same = true;
+        for (int i = 0; i < result.size() && same; ++i)
+            same = result[i].id == source->swatches[i].id;
+        if (same)
+            return false;
+    }
+    doc->modifyPalettes(tr("Move Colours"), [&](PaletteList &l) {
+        if (from != to)
+            if (Palette *q = l.findPalette(from))
+                q->swatches = rest;
+        if (Palette *q = l.findPalette(to))
+            q->swatches = result;
+    });
+    return true;
+}
+
+bool movePaletteTo(Document *doc, Uid uid, int index)
+{
+    const PaletteList &pl = doc->scene().palettes;
+    const int i = paletteIndex(pl, uid);
+    index = std::clamp(index, 0, int(pl.palettes.size()) - 1);
+    if (i < 0 || i == index)
+        return false;
+    doc->modifyPalettes(
+        tr("Change Palette Priority"), [&](PaletteList &l) { l.palettes.move(i, index); });
+    return true;
+}
+
+int deleteSwatches(Document *doc, Uid palette, const QVector<ColorId> &ids)
+{
+    const Palette *p = doc->scene().palettes.findPalette(palette);
+    if (!p)
+        return 0;
+    int n = 0;
+    for (ColorId id : ids)
+        n += p->indexOf(id) >= 0 ? 1 : 0;
+    if (!n)
+        return 0;
+    doc->modifyPalettes(n > 1 ? tr("Delete Colours") : tr("Delete Colour"), [&](PaletteList &l) {
+        if (Palette *q = l.findPalette(palette))
+            q->swatches.removeIf([&](const Swatch &s) { return ids.contains(s.id); });
+    });
+    return n;
+}
+
+// ---------------------------------------------------------------------------
 QColor tintColor(const QColor &c, const TintParams &p)
 {
     if (p.isNoop() || !c.isValid())

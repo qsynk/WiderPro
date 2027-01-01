@@ -17,6 +17,7 @@ class QLineEdit;
 namespace wp {
 
 class ColourSliders;
+class ShadesGrid;
 class RecentRow;
 
 namespace kit {
@@ -63,6 +64,7 @@ private:
     kit::IconButton *m_optionsBtn, *m_slidersBtn;
     QLineEdit *m_hex;
     RecentRow *m_recent;
+    ShadesGrid *m_shades = nullptr;
     ColourSliders *m_sliders;
     QWidget *m_harmonyStrip;
     QHBoxLayout *m_harmonyLayout;

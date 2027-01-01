@@ -6,6 +6,7 @@
 #include "core/Document.h"
 #include "panels/colour/ColourOps.h"
 #include "panels/colour/ColourSliders.h"
+#include "panels/colour/ShadesGrid.h"
 #include "tools/ToolManager.h"
 #include "widgets/OptionsForm.h"
 #include "widgets/kit/Kit.h"
@@ -216,6 +217,10 @@ ColourWheelPanel::ColourWheelPanel(const AppContext &ctx, QWidget *parent)
     m_sliders = new ColourSliders(this);
     v->addWidget(m_sliders);
 
+    m_shades = new ShadesGrid(this);
+    m_shades->setObjectName(QStringLiteral("colourShades"));
+    v->addWidget(m_shades);
+
     m_note = new QLabel(this);
     m_note->setProperty("dim", true);
     m_note->setWordWrap(true);
@@ -265,6 +270,10 @@ ColourWheelPanel::ColourWheelPanel(const AppContext &ctx, QWidget *parent)
     connect(m_sliders, &ColourSliders::colourChanged, this, [this](const QColor &c) { pick(c, false); });
     connect(m_sliders, &ColourSliders::released, this, [this]() { ++m_editSerial; });
     connect(m_sliders, &ColourSliders::modelChanged, this, [](int m) { setOption("sliderModel", m); });
+    connect(m_shades, &ShadesGrid::picked, this, [this](const QColor &c) {
+        pick(c, true);
+        ++m_editSerial;
+    });
     connect(m_recent, &RecentRow::picked, this, [this](const QColor &c) { pick(c, true); });
 
     if (m_ctx.doc) {
@@ -311,6 +320,7 @@ void ColourWheelPanel::loadOptions()
     const bool sliders = option("sliders", false).toBool();
     m_slidersBtn->setChecked(sliders);
     setSlidersVisible(sliders);
+    m_shades->setVisible(option("shades", false).toBool());
 }
 
 void ColourWheelPanel::setSlidersVisible(bool on)
@@ -363,6 +373,10 @@ void ColourWheelPanel::openOptions()
         setOption("gamutKeep", on);
         m_wheel->setConstrainToGamut(on);
     });
+    f->addCheck(tr("Shades under the wheel"), !m_shades->isHidden(), [this](bool on) {
+        setOption("shades", on);
+        m_shades->setVisible(on);
+    });
     f->addCheck(tr("Change the palette colour"), m_editsPalette, [this](bool on) { setEditsPalette(on); },
         tr("Off: the wheel only chooses what you draw with next.\n"
            "On: it changes the chosen palette colour, and all art drawn with it."));
@@ -403,6 +417,7 @@ void ColourWheelPanel::showColour(const QColor &color)
     if (m_wheel->color().rgba() != color.rgba())
         m_wheel->setColor(color);
     m_sliders->setColour(color);
+    m_shades->follow(color);
     if (!m_hex->hasFocus())
         m_hex->setText(text(color));
     m_updating = false;

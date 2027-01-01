@@ -4,6 +4,7 @@
 #include "panels/colour/ColourHistoryPanel.h"
 #include "panels/colour/ColourSliders.h"
 #include "panels/colour/ColourWheelPanel.h"
+#include "panels/colour/ShadesGrid.h"
 #include "widgets/colour/ColourWheel.h"
 
 #include <QImage>
@@ -190,6 +191,27 @@ private slots:
         doc.undoStack()->undo();
         QCOMPARE(doc.scene().palettes.palettes.first().swatches.size(), beforeSwatches);
         panel.setEditsPalette(false);
+    }
+
+    void shadesStayWhilePickingFromThem()
+    {
+        const QColor red(200, 40, 40);
+        QVERIFY(ShadesGrid::variant(red, 0, 4).lightness() > red.lightness());
+        QVERIFY(ShadesGrid::variant(red, 1, 4).value() < red.value());
+        QVERIFY(ShadesGrid::variant(red, 2, 6).hsvSaturation() == 0);
+        QCOMPARE(ShadesGrid::variant(red, 3, 3).rgb(), red.rgb());
+
+        ShadesGrid grid;
+        grid.resize(220, grid.sizeHint().height());
+        grid.follow(red);
+        QSignalSpy spy(&grid, &ShadesGrid::picked);
+        QTest::mouseClick(&grid, Qt::LeftButton, {}, grid.cellRect(1, 3).center());
+        QCOMPARE(spy.count(), 1);
+        const QColor darker = spy.first().first().value<QColor>();
+        grid.follow(darker);
+        QCOMPARE(grid.base().rgb(), red.rgb()); // Picking from the grid keeps it
+        grid.follow(QColor(0, 90, 200));
+        QCOMPARE(grid.base().rgb(), QColor(0, 90, 200).rgb());
     }
 
     void slidersKnowTheirModels()
