@@ -4,6 +4,7 @@
 #include "agent/Ids.h"
 #include "agent/Journal.h"
 #include "agent/Objects.h"
+#include "agent/Windows.h"
 #include "app/PlaybackController.h"
 #include "core/Document.h"
 #include "core/DrawingDelta.h"
@@ -171,7 +172,9 @@ QString McpSession::busyReason() const
 {
     const QString later = QStringLiteral(". Nothing was changed, send it again in a second or two");
     if (QApplication::activeModalWidget())
-        return QStringLiteral("busy: a dialog is open in WiderPro and waits for the user") + later;
+        return isForPersonOnly(QApplication::activeModalWidget())
+            ? QStringLiteral("busy: a dialog is open that only the user may answer") + later
+            : QStringLiteral("busy: a dialog is open in WiderPro. win shows it and answers it. Nothing was changed");
     if (QApplication::mouseButtons() != Qt::NoButton)
         return QStringLiteral("busy: the user is drawing or dragging") + later;
     if (m_ctx.playback && m_ctx.playback->isPlaying())
@@ -287,6 +290,11 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
 {
     Document &doc = *m_ctx.doc;
     const QString script = args.value("script").toString();
+    // An open dialog is operated, everything else waits for it.
+    if (const QString line = script.trimmed(); line == QLatin1String("win") || line.startsWith(QLatin1String("win "))) {
+        const Reply r = operateWindow(line.mid(3).trimmed());
+        return done(textResult(r.text, r.error));
+    }
     if (const QString why = busyReason(); !why.isEmpty())
         return done(textResult(why, true));
     if (m_seenProject != m_project->number) {
@@ -531,6 +539,12 @@ QJsonObject McpSession::call(const QString &name, const QJsonObject &args)
     return out;
 }
 
+const QByteArrayList &protocolVersions()
+{
+    static const QByteArrayList versions { "2025-11-25", "2025-06-18", "2025-03-26" };
+    return versions;
+}
+
 QByteArray McpSession::receive(const QByteArray &request)
 {
     QByteArray out;
@@ -569,13 +583,16 @@ void McpSession::handle(const QByteArray &request, bool wait, Answer answer)
         return answer({});
     if (method == QLatin1String("initialize")) {
         m_initialized = true;
+        // What the client asks for, if it is known here.
+        const QByteArray asked = params.value("protocolVersion").toString().toLatin1();
+        const QByteArray version = protocolVersions().contains(asked) ? asked : protocolVersions().first();
         const QString hello = QStringLiteral(
             "WiderPro draws and animates. Read wp_help once, then draw with wp_do and check with wp_see. "
             "Good pictures: curves (D paths, C lines) instead of polygons, a sketch layer first, varied "
             "shapes, brushes and ramps for shading (wp_help shading), clip layers for shadows. Open now: ")
             + text(get(QStringLiteral("scene")));
         return send("result",
-            { { "protocolVersion", "2025-11-25" },
+            { { "protocolVersion", QString::fromLatin1(version) },
                 { "capabilities", QJsonObject { { "tools", QJsonObject {} } } },
                 { "serverInfo", QJsonObject { { "name", "WiderPro" }, { "version", "0.2" } } },
                 { "instructions", hello } });

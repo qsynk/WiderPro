@@ -3,6 +3,7 @@
 
 #include "agent/Journal.h"
 #include "agent/Objects.h"
+#include "agent/Windows.h"
 #include "app/CommandRegistry.h"
 #include "app/MainWindow.h"
 #include "app/Preferences.h"
@@ -15,6 +16,7 @@
 
 #include <QJsonDocument>
 #include <QMessageBox>
+#include <QTimer>
 #include <QPointer>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -181,6 +183,17 @@ namespace {
     {
         if (!c.window)
             return bad("desktop required");
+        if (!Preferences::instance()->value("mcp/ask", false).toBool()) {
+            // After the answer is on its way: a command may open a dialog and
+            // not return before that is closed.
+            QTimer::singleShot(0, c.doc, [c, label, apply] {
+                AgentScope scope(c.doc);
+                if (auto *log = Journal::active(c.doc))
+                    log->note(label);
+                withOwnDialogs(apply);
+            });
+            return { "ok" };
+        }
         auto *box = new QMessageBox(QMessageBox::Question, QObject::tr("Local MCP"),
             QObject::tr("Allow this MCP request?\n%1").arg(label),
             QMessageBox::Yes | QMessageBox::No, c.window);
@@ -582,8 +595,9 @@ std::optional<Reply> control(AppContext c, const QString &script)
     int n = id.toInt(&valid);
     auto label = QObject::tr("MCP edit");
     if (op == "run" && a.size() == 2) {
-        if (id.startsWith("training."))
-            return bad("desktop only");
+        // Agreements and who has access are for the person at the computer.
+        if (id.startsWith("training.") || id == "window.mcp")
+            return bad("only the user may do this, in the window");
         for (const auto &cmd : CommandRegistry::commands()) {
             if (cmd.id != id)
                 continue;

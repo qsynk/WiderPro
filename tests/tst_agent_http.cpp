@@ -1,18 +1,20 @@
 #include "agent/HttpServer.h"
 #include "agent/Mcp.h"
+#include "agent/OAuth.h"
+#include "agent/Tunnel.h"
 #include "core/Document.h"
 #include "app/CommandRegistry.h"
 #include "app/Preferences.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QPushButton>
-#include <QSpinBox>
-#include <QTabWidget>
 #include <QTemporaryDir>
 
 #include <QJsonArray>
@@ -33,7 +35,7 @@ const QByteArray draw
 
 struct Response {
     int code = 0;
-    QByteArray body, session;
+    QByteArray body, session, head;
     QJsonObject json() const { return QJsonDocument::fromJson(body).object(); }
 };
 
@@ -41,11 +43,12 @@ struct Fixture {
     Document doc;
     agent::http::Status info;
     QByteArray auth, host;
-    void start(quint16 port = 0)
+    void start(quint16 port = 0, agent::http::Access access = agent::http::Access::Key)
     {
-        info = agent::http::start({ &doc }, port);
+        info = agent::http::start({ &doc }, port, access);
         host = "127.0.0.1:" + QByteArray::number(info.port);
-        auth = "Authorization: Bearer " + agent::http::bearerToken(&doc).toLatin1() + "\r\n";
+        const auto key = agent::http::bearerToken(&doc).toLatin1();
+        auth = key.isEmpty() ? QByteArray() : "Authorization: Bearer " + key + "\r\n";
     }
     QByteArray request(QByteArray body, QByteArray session = { }, QByteArray extra = { },
         QByteArray method = "POST") const
@@ -84,6 +87,7 @@ struct Fixture {
         Response result;
         result.code = lines.first().split(' ').value(1).toInt();
         result.body = raw.mid(end + 4);
+        result.head = raw.left(end + 2);
         int length = -1;
         for (auto line : lines) {
             if (line.startsWith("Mcp-Session-Id: "))
@@ -111,11 +115,8 @@ private slots:
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
     }
 
-    void desktopSettings()
+    void theWindowHasOneSwitch()
     {
-        QTcpServer occupied;
-        occupied.setProxy(QNetworkProxy::NoProxy);
-        QVERIFY(occupied.listen(QHostAddress::LocalHost, 0));
         Document doc;
         QMainWindow window;
         AppContext ctx { &doc };
@@ -128,61 +129,192 @@ private slots:
         };
         auto *dialog = open();
         QVERIFY(dialog);
-        auto *tabs = dialog->findChild<QTabWidget *>();
-        QVERIFY(tabs);
-        tabs->setCurrentIndex(1);
-        auto *toggle = dialog->findChild<QPushButton *>("httpToggle");
-        auto *port = dialog->findChild<QSpinBox *>("httpPort");
-        auto *url = dialog->findChild<QLineEdit *>("httpUrl");
-        auto *status = dialog->findChild<QLabel *>("httpStatus");
-        auto *copyUrl = dialog->findChild<QPushButton *>("httpCopyUrl");
-        auto *copyToken = dialog->findChild<QPushButton *>("httpCopyToken");
-        auto *copyJson = dialog->findChild<QPushButton *>("httpCopyJson");
-        QVERIFY(toggle && port && url && status && copyUrl && copyToken && copyJson);
-        QVERIFY(!agent::http::status(&doc).running);
-        QVERIFY(!copyUrl->isEnabled() && !copyToken->isEnabled() && !copyJson->isEnabled());
-        port->setValue(occupied.serverPort());
-        toggle->click();
+        auto *local = dialog->findChild<QCheckBox *>("mcpLocal");
+        auto *url = dialog->findChild<QLineEdit *>("mcpUrl");
+        auto *copy = dialog->findChild<QPushButton *>("mcpUrlCopy");
+        auto *program = dialog->findChild<QPushButton *>("mcpProgramCopy");
+        auto *files = dialog->findChild<QCheckBox *>("mcpFiles");
+        QVERIFY(local && url && copy && program && files);
+        QVERIFY(!local->isChecked() && !agent::http::status(&doc).running);
+        QVERIFY(!window.findChild<QWidget *>("mcpIndicator"));
+        local->click();
         const auto info = agent::http::status(&doc);
-        QVERIFY(info.running && info.usedFallback);
+        QVERIFY(info.running && !url->isHidden());
         QCOMPARE(url->text(), info.url);
-        QVERIFY(status->text().contains(QString::number(occupied.serverPort())));
-        QVERIFY(!port->isEnabled());
-        QCOMPARE(Preferences::instance()->value("mcp/httpPort").toInt(), int(occupied.serverPort()));
-        auto *clipboard = QApplication::clipboard();
-        copyUrl->click();
-        QCOMPARE(clipboard->text(), info.url);
-        copyToken->click();
-        const auto token = agent::http::bearerToken(&doc);
-        QVERIFY(!token.isEmpty() && clipboard->text() == token);
-        copyJson->click();
-        QVERIFY(QJsonDocument::fromJson(clipboard->text().toUtf8()).object()
-            == agent::http::clientConfiguration(&doc));
-        clipboard->clear();
+        QVERIFY(agent::http::bearerToken(&doc).isEmpty()); // No key needed
+        copy->click();
+        QCOMPARE(QApplication::clipboard()->text(), info.url);
+        QVERIFY(window.findChild<QWidget *>("mcpIndicator"));
+        QVERIFY(Preferences::instance()->value("mcp/on").toBool()); // Also next time
         dialog->close();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(agent::http::status(&doc).running);
         dialog = open();
-        QVERIFY(dialog);
-        QCOMPARE(dialog->findChild<QTabWidget *>()->currentIndex(), 1);
-        toggle = dialog->findChild<QPushButton *>("httpToggle");
-        port = dialog->findChild<QSpinBox *>("httpPort");
-        url = dialog->findChild<QLineEdit *>("httpUrl");
-        auto *stop = window.findChild<QPushButton *>("httpStop");
-        QVERIFY(stop && toggle && port && url);
-        stop->click();
-        toggle->click(); // Stale Stop click before the next UI refresh.
+        local = dialog->findChild<QCheckBox *>("mcpLocal");
+        QVERIFY(local->isChecked());
+        local->click();
         QVERIFY(!agent::http::status(&doc).running);
-        QVERIFY(url->text().isEmpty() && port->isEnabled());
-        port->setValue(0);
-        toggle->click();
-        QVERIFY(agent::http::status(&doc).running);
-        QVERIFY(token != agent::http::bearerToken(&doc));
-        // Another project does not end the access; writing to it unseen is refused.
-        doc.resetScene(std::make_unique<Scene>());
-        QVERIFY(agent::http::status(&doc).running);
-        agent::http::stop(&doc);
-        QTRY_VERIFY(url->text().isEmpty());
+        QVERIFY(!Preferences::instance()->value("mcp/on").toBool());
+    }
+
+    void openOnThisComputerButNotForWebPages()
+    {
+        Fixture f;
+        f.start(0, agent::http::Access::Open);
+        QVERIFY(f.auth.isEmpty());
+        QVERIFY(!agent::http::clientConfiguration(&f.doc)["mcpServers"].toObject()["widerpro"].toObject().contains("headers"));
+        const auto id = f.send(f.request(init)).session;
+        QVERIFY(!id.isEmpty());
+        QVERIFY(f.send(f.request(draw, id)).body.contains("ok 1 L"));
+        const auto port = QByteArray::number(f.info.port);
+        QCOMPARE(f.send(f.request(init).replace(f.host, "localhost:" + port)).code, 200);
+        // A page in the browser, and a name that somebody pointed at us.
+        QCOMPARE(f.send(f.request(draw, id, "Origin: https://example.org\r\n")).code, 403);
+        QCOMPARE(f.send(f.request(draw, id, "Origin: null\r\n")).code, 403);
+        QCOMPARE(f.send(f.request(draw, id).replace(f.host, "evil.example.org:" + port)).code, 403);
+        QCOMPARE(f.send(QByteArray(f.request(draw, id)).replace("application/json;", "text/plain;")).code, 415);
+        QCOMPARE(f.doc.undoStack()->count(), 1);
+    }
+
+    void severalCallsAtOnceAreAllAnswered()
+    {
+        Fixture f;
+        f.start(0, agent::http::Access::Open);
+        const auto id = f.send(f.request(init)).session;
+        QString script = "ly+ Many\n";
+        for (int i = 0; i < 3000; ++i)
+            script += QString("P %1 20 300 %2 700 500\n").arg(i % 900).arg(i % 800);
+        QJsonObject big { { "jsonrpc", "2.0" }, { "id", 5 }, { "method", "tools/call" },
+            { "params", QJsonObject { { "name", "wp_do" }, { "arguments", QJsonObject { { "script", script } } } } } };
+        QList<QTcpSocket *> sockets;
+        QObject keep;
+        for (int i = 0; i < 6; ++i) {
+            auto *s = new QTcpSocket(&keep);
+            s->setProxy(QNetworkProxy::NoProxy);
+            s->connectToHost(QHostAddress::LocalHost, f.info.port);
+            QVERIFY(s->waitForConnected(1000));
+            s->write(f.request(i ? draw : QJsonDocument(big).toJson(QJsonDocument::Compact), id));
+            sockets << s;
+        }
+        for (auto *s : std::as_const(sockets)) {
+            QTRY_COMPARE_WITH_TIMEOUT(s->state(), QAbstractSocket::UnconnectedState, 20000);
+            const auto raw = s->readAll();
+            QVERIFY2(raw.startsWith("HTTP/1.1 200") && raw.contains("ok "), raw.left(300));
+        }
+        QCOMPARE(f.doc.undoStack()->count(), 6);
+    }
+
+    void speaksOlderVersions()
+    {
+        Fixture f;
+        f.start(0, agent::http::Access::Open);
+        const auto r = f.send(f.request(QByteArray(init).replace("2025-11-25", "2025-06-18")));
+        QCOMPARE(r.json()["result"].toObject()["protocolVersion"].toString(), "2025-06-18");
+        QCOMPARE(f.send(f.request(draw, r.session, "MCP-Protocol-Version: 2025-06-18\r\n")).code, 200);
+        QCOMPARE(f.send(f.request(draw, r.session, "MCP-Protocol-Version: 1999-01-01\r\n")).code, 400);
+        const auto odd = f.send(f.request(QByteArray(init).replace("2025-11-25", "2099-01-01")));
+        QCOMPARE(odd.json()["result"].toObject()["protocolVersion"].toString(), "2025-11-25");
+    }
+
+    // ---- From the internet ----
+
+    void theOutsideNeedsASignIn()
+    {
+        Fixture f;
+        agent::OAuth auth;
+        auth.setBase("https://abc-def.trycloudflare.com");
+        f.info = agent::http::openPublic({ &f.doc }, &auth);
+        QVERIFY(f.info.running);
+        QVERIFY(!agent::http::status(&f.doc).running); // The other door stays shut
+        f.host = "abc-def.trycloudflare.com"; // As the tunnel passes it on
+        auto r = f.send(f.request(init));
+        QCOMPARE(r.code, 401);
+        QVERIFY(r.head.contains("WWW-Authenticate: Bearer resource_metadata=\"https://abc-def.trycloudflare.com/.well-known/oauth-protected-resource/mcp\""));
+        f.auth = "Authorization: Bearer wrong\r\n";
+        QCOMPARE(f.send(f.request(init)).code, 401);
+        f.auth.clear();
+        const auto get = [&](const QByteArray &path) {
+            return f.send("GET " + path + " HTTP/1.1\r\nHost: " + f.host + "\r\n\r\n");
+        };
+        const auto post = [&](const QByteArray &path, const QByteArray &type, const QByteArray &body) {
+            return f.send("POST " + path + " HTTP/1.1\r\nHost: " + f.host + "\r\nContent-Type: " + type
+                + "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+        };
+        QCOMPARE(get("/.well-known/oauth-protected-resource/mcp").json()["resource"].toString(), "https://abc-def.trycloudflare.com/mcp");
+        QCOMPARE(get("/mcp").code, 401);
+        QCOMPARE(get("/").code, 401);
+        const QByteArray back = "https://chat.example.org/back";
+        const auto client = post("/register", "application/json", "{\"client_name\":\"Chat\",\"redirect_uris\":[\"" + back + "\"]}")
+                                .json()["client_id"].toString().toLatin1();
+        QVERIFY(!client.isEmpty());
+        const QByteArray verifier = "0123456789012345678901234567890123456789012345";
+        const QByteArray challenge = QCryptographicHash::hash(verifier, QCryptographicHash::Sha256)
+                                         .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const QByteArray ask = "response_type=code&client_id=" + client + "&redirect_uri=" + back.toPercentEncoding()
+            + "&code_challenge=" + challenge + "&code_challenge_method=S256&state=s1";
+        r = get("/authorize?" + ask);
+        QCOMPARE(r.code, 200);
+        QVERIFY(r.head.contains("text/html") && r.head.contains("X-Frame-Options: DENY"));
+        r = post("/authorize", "application/x-www-form-urlencoded", ask + "&pin=" + auth.code().remove(' ').toLatin1());
+        QCOMPARE(r.code, 302);
+        const auto at = r.head.indexOf("code=") + 5;
+        const QByteArray code = r.head.mid(at, r.head.indexOf('&', at) - at);
+        r = post("/token", "application/x-www-form-urlencoded", "grant_type=authorization_code&code=" + code + "&client_id=" + client
+                + "&redirect_uri=" + back.toPercentEncoding() + "&code_verifier=" + verifier);
+        QCOMPARE(r.code, 200);
+        f.auth = "Authorization: Bearer " + r.json()["access_token"].toString().toLatin1() + "\r\n";
+        const auto id = f.send(f.request(init)).session;
+        QVERIFY(!id.isEmpty());
+        QVERIFY(f.send(f.request(draw, id)).body.contains("ok 1 L"));
+        // A tunnel may hand the body on in pieces.
+        auto wire = f.request(draw, id);
+        const auto split = wire.indexOf("\r\n\r\n") + 4;
+        QByteArray head = wire.left(split);
+        head.replace("Content-Length: " + QByteArray::number(draw.size()), "Transfer-Encoding: chunked");
+        QVERIFY(f.send(head + QByteArray::number(20, 16) + "\r\n" + draw.left(20) + "\r\n" + QByteArray::number(draw.size() - 20, 16) + "\r\n"
+                          + draw.mid(20) + "\r\n0\r\n\r\n").body.contains("ok 1 L"));
+        QCOMPARE(f.send(head + "zz\r\n").code, 400);
+        QCOMPARE(f.doc.undoStack()->count(), 2);
+        // Scripts use a key. Signing everybody out ends both.
+        f.auth = "Authorization: Bearer " + agent::http::publicKey().toLatin1() + "\r\n";
+        QCOMPARE(f.send(f.request(init)).code, 200);
+        f.auth = "Authorization: Bearer " + r.json()["access_token"].toString().toLatin1() + "\r\n";
+        auth.revokeAll();
+        QCOMPARE(f.send(f.request(init)).code, 401);
+        f.host = "127.0.0.1:" + QByteArray::number(f.info.port);
+        QCOMPARE(f.send(f.request(init)).code, 403);
+        agent::http::closePublic(&f.doc);
+        QVERIFY(!agent::http::publicStatus(&f.doc).running);
+    }
+
+    void tunnelReadsItsAddress()
+    {
+        QCOMPARE(agent::Tunnel::findAddress("2027-01-01T00:00:00Z INF |  https://big-red-fox-42.trycloudflare.com            |"),
+            "https://big-red-fox-42.trycloudflare.com");
+        QVERIFY(agent::Tunnel::findAddress("see https://developers.cloudflare.com/cloudflare-one/ and https://api.trycloudflare.com/tunnel").isEmpty());
+        QVERIFY(agent::Tunnel::findAddress("https://a-b.trycloudflare.com.example.org/").isEmpty());
+#ifndef Q_OS_WIN
+        const QString fake = settingsDir.filePath("fake-tunnel");
+        QFile file(fake);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("#!/bin/sh\necho \"$@\" > \"$0.args\"\necho \"INF https://one-two-three.trycloudflare.com\" >&2\nexec sleep 30\n");
+        file.close();
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        agent::Tunnel::setProgram(fake);
+        agent::Tunnel tunnel;
+        tunnel.start(4711);
+        QTRY_COMPARE(tunnel.state(), agent::Tunnel::State::On);
+        QCOMPARE(tunnel.url(), "https://one-two-three.trycloudflare.com");
+        QFile args(fake + ".args");
+        QVERIFY(args.open(QIODevice::ReadOnly));
+        QVERIFY(args.readAll().contains("--url http://127.0.0.1:4711"));
+        tunnel.stop();
+        QCOMPARE(tunnel.state(), agent::Tunnel::State::Off);
+        agent::Tunnel::setProgram("/nowhere/at/all");
+        tunnel.start(1);
+        QTRY_COMPARE(tunnel.state(), agent::Tunnel::State::Failed);
+        agent::Tunnel::setProgram({});
+#endif
     }
 
     void lifecycle()
@@ -298,7 +430,7 @@ private slots:
         QCOMPARE(f.send(QByteArray(valid).replace(f.auth, "")).code, 401);
         QCOMPARE(
             f.send(QByteArray(valid).replace(f.auth, "Authorization: Bearer wrong\r\n")).code, 401);
-        QCOMPARE(f.send(QByteArray(valid).replace(f.host, "localhost")).code, 403);
+        QCOMPARE(f.send(QByteArray(valid).replace(f.host, "example.org")).code, 403);
         QCOMPARE(f.send(QByteArray(valid).replace("Host: " + f.host + "\r\n", "")).code, 403);
         QCOMPARE(f.send(QByteArray(valid).replace("/mcp ", "/mcp?token=value ")).code, 404);
         QCOMPARE(f.send(f.request(draw, id, "Origin: null\r\n")).code, 403);
@@ -336,8 +468,7 @@ private slots:
         f.start(manual);
         QVERIFY(f.info.running && !f.info.usedFallback);
         QCOMPARE(f.info.port, manual);
-        QVERIFY(old != f.auth);
-        QCOMPARE(f.send(f.request(init).replace(f.auth, old)).code, 401);
+        QCOMPARE(old, f.auth); // Clients need not be set up again
         QCOMPARE(f.send(f.request(draw, id)).code, 404);
         QTcpSocket pending;
         pending.setProxy(QNetworkProxy::NoProxy);

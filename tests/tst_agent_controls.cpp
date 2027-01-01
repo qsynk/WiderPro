@@ -1,6 +1,7 @@
 #include "agent/Controls.h"
 #include "app/CommandRegistry.h"
 #include "canvas/CanvasView.h"
+#include "app/Preferences.h"
 #include "core/Document.h"
 #include "tools/ToolManager.h"
 
@@ -103,12 +104,21 @@ private slots:
         QMainWindow desktop;
         AppContext ctx { &doc, nullptr, nullptr, nullptr, &desktop };
         QVERIFY(control(ctx, "set pref.pen/pressureCurve [[0,0],[1,2]]")->error);
+        // Who wants to be asked is asked.
+        Preferences::instance()->setValue("mcp/ask", true);
         QVERIFY(control(ctx, "set pref.scene/fps 25")->text.contains("pending"));
         auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
         QVERIFY(box);
         box->reject();
         QVERIFY(!QApplication::activeModalWidget());
+        // Otherwise it happens at once, except what only the person may decide.
+        Preferences::instance()->setValue("mcp/ask", false);
+        QCOMPARE(control(ctx, "set pref.scene/fps 25")->text, QString("ok"));
+        QTRY_COMPARE(Preferences::instance()->defaultFps(), 25.0);
+        QVERIFY(!QApplication::activeModalWidget());
+        Preferences::instance()->setValue("scene/fps", 24);
         QVERIFY(control(ctx, "run training.manage")->error);
+        QVERIFY(control(ctx, "run window.mcp")->error);
     }
 
     void edits()

@@ -1,9 +1,9 @@
 #include "agent/HttpServer.h"
 
 #include "app/Preferences.h"
-#include "app/StatusTask.h"
 
 #include "agent/Mcp.h"
+#include "agent/OAuth.h"
 #include "core/Document.h"
 
 #include <QCryptographicHash>
@@ -13,15 +13,12 @@
 #include <QMainWindow>
 #include <QNetworkProxy>
 #include <QPointer>
-#include <QPushButton>
-#include <QStatusBar>
-#include <QRandomGenerator>
 #include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
 
-#include <array>
+#include <functional>
 #include <memory>
 
 namespace wp::agent::http {
@@ -32,18 +29,12 @@ namespace {
     constexpr int connectionLimit = 16;
     constexpr int headerTimeout = 2000; // ms, until the request has shown the token
     constexpr int bodyTimeout = 15000;
-    constexpr auto version = "2025-11-25";
-
-    QByteArray randomId()
-    {
-        std::array<quint32, 8> words;
-        QRandomGenerator::system()->generate(words.begin(), words.end());
-        return QByteArray(reinterpret_cast<const char *>(words.data()), sizeof(words))
-            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
-    }
+    constexpr int waitingLimit = 32;
+    constexpr int sessionLimit = 64;
 
     struct Request {
-        QByteArray method;
+        QByteArray method, path, query;
+        bool chunked = false;
         QHash<QByteArray, QByteArray> headers;
         int length = -1;
     };
@@ -69,8 +60,9 @@ namespace {
         if (first.size() != 3 || first[2] != "HTTP/1.1" || first[0].isEmpty())
             return false;
         r.method = first[0];
-        if (first[1] != "/mcp")
-            r.method.clear();
+        const auto mark = first[1].indexOf('?');
+        r.path = mark < 0 ? first[1] : first[1].left(mark);
+        r.query = mark < 0 ? QByteArray() : first[1].mid(mark + 1);
         for (const auto &line : lines) {
             const auto colon = line.indexOf(':');
             if (colon <= 0)
@@ -84,16 +76,48 @@ namespace {
                 return false;
             r.headers.insert(name, line.mid(colon + 1).trimmed());
         }
-        return !r.headers.contains("transfer-encoding") && !r.headers.contains("content-encoding");
+        // A tunnel may pass a body on in pieces; one of both, never both.
+        r.chunked = r.headers.value("transfer-encoding").toLower() == "chunked";
+        return (!r.headers.contains("transfer-encoding") || (r.chunked && !r.headers.contains("content-length")))
+            && !r.headers.contains("content-encoding");
+    }
+
+    // The body out of its pieces. 0: more has to come, -1: broken or too long,
+    // otherwise how many bytes it took.
+    qsizetype joinPieces(const QByteArray &raw, QByteArray *out)
+    {
+        qsizetype at = 0;
+        for (;;) {
+            const auto end = raw.indexOf("\r\n", at);
+            if (end < 0)
+                return raw.size() - at > 64 ? -1 : 0;
+            bool ok = false;
+            const int size = raw.mid(at, end - at).split(';').first().trimmed().toInt(&ok, 16);
+            if (!ok || size < 0 || out->size() + size > bodyLimit)
+                return -1;
+            at = end + 2;
+            if (raw.size() < at + size + 2)
+                return 0;
+            if (raw.mid(at + size, 2) != "\r\n")
+                return -1;
+            out->append(raw.mid(at, size));
+            at += size + 2;
+            if (!size)
+                return at;
+        }
     }
 
     void reply(
-        QTcpSocket *socket, QByteArray status, QByteArray body = { }, QByteArray session = { })
+        QTcpSocket *socket, QByteArray status, QByteArray body = { }, QByteArray session = { },
+        const QList<std::pair<QByteArray, QByteArray>> &more = { }, const QByteArray &type = "application/json")
     {
         QByteArray headers
             = "HTTP/1.1 " + status + "\r\nConnection: close\r\nCache-Control: no-store\r\n";
-        if (status.startsWith("401"))
+        if (status.startsWith("401") && more.isEmpty())
             headers += "WWW-Authenticate: Bearer\r\n";
+        for (const auto &[name, value] : more)
+            headers += name + ": " + value + "\r\n";
+        headers += "X-Content-Type-Options: nosniff\r\n";
         if (status.startsWith("503"))
             headers += "Retry-After: 1\r\n";
         if (status.startsWith("405"))
@@ -101,7 +125,7 @@ namespace {
         if (!session.isEmpty())
             headers += "Mcp-Session-Id: " + session + "\r\n";
         if (!body.isEmpty())
-            headers += "Content-Type: application/json\r\n";
+            headers += "Content-Type: " + type + "\r\n";
         if (!status.startsWith("204"))
             headers += "Content-Length: " + QByteArray::number(body.size()) + "\r\n";
         headers += "\r\n";
@@ -114,9 +138,11 @@ namespace {
 
     class Server final : public QTcpServer {
     public:
-        explicit Server(AppContext ctx)
+        Server(AppContext ctx, Access mode, OAuth *signIn = nullptr)
             : QTcpServer(ctx.doc)
+            , access(mode)
             , context(ctx)
+            , auth(signIn)
         {
             setProxy(QNetworkProxy::NoProxy);
             if (ctx.window)
@@ -128,19 +154,23 @@ namespace {
         {
             Status info;
             info.requestedPort = preferred;
-            if (!listen(QHostAddress::LocalHost, preferred)
-                && (!preferred || !listen(QHostAddress::LocalHost, 0))) {
+            bool listening = listen(QHostAddress::LocalHost, preferred);
+            // Stay near the usual port, so that it is found again.
+            for (int i = 1; !listening && preferred && preferred < 65000 && i < 8; ++i)
+                listening = listen(QHostAddress::LocalHost, quint16(preferred + i));
+            if (!listening && (!preferred || !listen(QHostAddress::LocalHost, 0))) {
                 info.error = errorString();
                 return info;
             }
-            // The user may want to keep the key, so that a client need not be set
-            // up again after each start.
             auto *prefs = Preferences::instance();
-            const bool keep = prefs->value("mcp/keepKey", false).toBool();
-            token = keep ? prefs->value("mcp/key").toByteArray() : QByteArray();
-            if (token.size() < 32)
-                token = randomId();
-            prefs->setValue("mcp/key", keep ? QVariant(token) : QVariant());
+            if (access == Access::Key) {
+                token = prefs->value("mcp/key").toByteArray();
+                if (token.size() < 32)
+                    token = randomSecret();
+                prefs->setValue("mcp/key", token);
+            } else if (access == Access::Public) {
+                token = publicKey().toLatin1();
+            }
             authHash = QCryptographicHash::hash(token, QCryptographicHash::Sha256);
             authority = "127.0.0.1:" + QByteArray::number(serverPort());
             info.port = serverPort();
@@ -148,13 +178,6 @@ namespace {
             info.url = QString::fromLatin1("http://" + authority + "/mcp");
             info.running = true;
             current = info;
-            if (context.window) {
-                indicator = new QPushButton(QObject::tr("MCP HTTP %1 · Stop").arg(info.port),
-                    context.window);
-                indicator->setObjectName("httpStop");
-                wp::showIndicator(context.window, indicator);
-                connect(indicator, &QPushButton::clicked, this, &Server::shutdown);
-            }
             return info;
         }
 
@@ -163,22 +186,27 @@ namespace {
             if (!current.running)
                 return;
             current = { };
-            if (indicator) {
-                indicator->hide();
-                indicator->deleteLater();
-            }
             close();
             token.clear();
             authHash.clear();
             clients.clear();
+            waiting.clear();
             const auto pending = sockets;
             for (auto *socket : pending)
                 socket->abort();
             deleteLater();
         }
 
+        void renewToken(const QByteArray &fresh)
+        {
+            token = fresh;
+            authHash = QCryptographicHash::hash(token, QCryptographicHash::Sha256);
+        }
+        int sessions() const { return int(clients.size()); }
+
         Status current;
         QByteArray token;
+        const Access access;
 
     private:
         void acceptSockets()
@@ -235,23 +263,54 @@ namespace {
         QByteArray validate(Request &r)
         {
             const auto &h = r.headers;
-            if (h.value("host") != authority
-                || (h.contains("origin") && h.value("origin") != "http://" + authority))
-                return "403 Forbidden";
-            auto auth = h.value("authorization");
-            if (auth.size() != 7 + token.size() || auth.left(7).toLower() != "bearer "
-                || QCryptographicHash::hash(auth.mid(7), QCryptographicHash::Sha256) != authHash)
-                return "401 Unauthorized";
-            if (r.method.isEmpty())
+            const QByteArray host = h.value("host").toLower(), port = ":" + QByteArray::number(current.port);
+            if (access == Access::Public) {
+                // Only under its own address, and from its own pages.
+                const QByteArray own = auth->base();
+                if (own.isEmpty() || "https://" + host != own)
+                    return "403 Forbidden";
+                if (r.chunked)
+                    r.length = 0; // See receive
+                if (OAuth::handles(r.path)) {
+                    if (h.contains("origin") && h.value("origin") != own && r.path == "/authorize")
+                        return "403 Forbidden";
+                    return length(r, false);
+                }
+            } else {
+                // Web pages must not reach it: their browser names their origin,
+                // and a name that was pointed here is not ours.
+                if (host != authority && host != "localhost" + port)
+                    return "403 Forbidden";
+                if (h.contains("origin") && h.value("origin") != "http://" + host)
+                    return "403 Forbidden";
+                if (r.chunked)
+                    return "400 Bad Request";
+            }
+            if (access != Access::Open) {
+                const auto given = h.value("authorization");
+                const bool bearer = given.left(7).toLower() == "bearer ";
+                const QByteArray key = given.mid(7);
+                if (!bearer
+                    || (QCryptographicHash::hash(key, QCryptographicHash::Sha256) != authHash
+                        && (!auth || auth->client(key).isEmpty())))
+                    return "401 Unauthorized";
+            }
+            if (r.path != "/mcp" || !r.query.isEmpty())
                 return "404 Not Found";
             if (r.method != "POST" && r.method != "DELETE")
                 return "405 Method Not Allowed";
-            if (h.contains("mcp-protocol-version") && h.value("mcp-protocol-version") != version)
+            if (h.contains("mcp-protocol-version") && !protocolVersions().contains(h.value("mcp-protocol-version")))
                 return "400 Bad Request";
+            return length(r, true);
+        }
+
+        QByteArray length(Request &r, bool mcp)
+        {
+            const auto &h = r.headers;
             if (h.contains("expect"))
                 return "417 Expectation Failed";
             const auto length = h.value("content-length");
-            if (length.isEmpty() && (r.method == "POST" || h.contains("content-length")))
+            if (length.isEmpty() && !r.chunked && (r.method == "POST" || h.contains("content-length")))
                 return "411 Length Required";
             r.length = 0;
             for (char ch : length) {
@@ -261,6 +320,8 @@ namespace {
                 if (r.length > bodyLimit)
                     return "413 Content Too Large";
             }
+            if (!mcp)
+                return { };
             if (r.method == "DELETE")
                 return r.length ? QByteArray("400 Bad Request") : QByteArray();
             if (h.value("content-type").split(';').first().trimmed().toLower()
@@ -292,42 +353,75 @@ namespace {
                 if (!parseHeaders(raw.left(end), r))
                     return reply(socket, "400 Bad Request");
                 auto error = validate(r);
+                if (error.startsWith("401") && auth)
+                    return reply(socket, error, { }, { }, { { "WWW-Authenticate", auth->challenge() } });
                 if (!error.isEmpty())
                     return reply(socket, error);
                 authorized.insert(socket);
                 deadline->start(bodyTimeout);
             }
-            if (socket->bytesAvailable() < r.length)
-                return;
-            if (socket->bytesAvailable() > r.length)
-                return reply(socket, "400 Bad Request");
-            // A native tool can open a nested event loop. Do not admit a second
-            // operation on this document while the first one is still executing.
-            if (busy)
-                return reply(socket, "503 Service Unavailable");
+            QByteArray payload;
+            if (r.chunked) {
+                const auto took = joinPieces(socket->peek(headerLimit + bodyLimit), &payload);
+                if (!took)
+                    return;
+                if (took < 0 || took != socket->bytesAvailable())
+                    return reply(socket, "400 Bad Request");
+                socket->read(took);
+            } else {
+                if (socket->bytesAvailable() < r.length)
+                    return;
+                if (socket->bytesAvailable() > r.length)
+                    return reply(socket, "400 Bad Request");
+                payload = socket->read(r.length);
+            }
             deadline->stop();
-            const auto payload = socket->read(r.length);
+            if (auth && OAuth::handles(r.path)) {
+                const auto out = auth->handle({ r.method, r.path, r.query, r.headers.value("content-type"), payload });
+                return reply(socket, out.status, out.body, { }, out.headers, out.type);
+            }
+            serve(socket, r, payload);
+        }
+
+        void serve(QTcpSocket *socket, const Request &r, const QByteArray &payload)
+        {
+            // One after the other: a tool can open a nested event loop, and
+            // the document takes one operation at a time. Clients that send
+            // several at once do not have to know about that.
+            if (busy) {
+                if (waiting.size() >= waitingLimit)
+                    return reply(socket, "503 Service Unavailable");
+                waiting.append([this, peer = QPointer<QTcpSocket>(socket), r, payload]() {
+                    if (peer && peer->state() == QAbstractSocket::ConnectedState)
+                        serve(peer, r, payload);
+                    else
+                        next();
+                });
+                return;
+            }
             const auto message = QJsonDocument::fromJson(payload).object();
             const auto id = r.headers.value("mcp-session-id");
-            if (r.method == "DELETE") {
-                if (id.isEmpty())
-                    return reply(socket, "400 Bad Request");
-                return reply(socket, clients.remove(id) ? "204 No Content" : "404 Not Found");
-            }
+            const auto refuse = [&](const char *status) {
+                reply(socket, status);
+                next();
+            };
+            if (r.method == "DELETE")
+                return refuse(id.isEmpty() ? "400 Bad Request" : clients.remove(id) ? "204 No Content" : "404 Not Found");
             if (message.value("jsonrpc") != "2.0" || message.value("method").toString().isEmpty())
-                return reply(socket, "400 Bad Request");
+                return refuse("400 Bad Request");
             const bool init = message.value("method") == "initialize";
-            if (init
-                && (!id.isEmpty()
-                    || (!message.value("id").isString() && !message.value("id").isDouble())))
-                return reply(socket, "400 Bad Request");
+            if (init && (!id.isEmpty() || (!message.value("id").isString() && !message.value("id").isDouble())))
+                return refuse("400 Bad Request");
             if (!init && id.isEmpty())
-                return reply(socket, "400 Bad Request");
-            // Authenticated sessions stay valid until DELETE or listener shutdown.
-            // Keep the session alive if a tool enters a nested event loop.
-            auto client = init ? std::make_shared<McpSession>(context) : clients.value(id);
+                return refuse("400 Bad Request");
+            // Sessions stay valid until DELETE or the end of the server. Keep
+            // this one alive if a tool enters a nested event loop.
+            const auto known = clients.find(id);
+            auto client = init ? std::make_shared<McpSession>(context) : known == clients.end() ? nullptr : known->session;
             if (!client)
-                return reply(socket, "404 Not Found");
+                return refuse("404 Not Found");
+            if (!init)
+                known->used = ++clock;
             QPointer<Server> alive(this);
             QPointer<QTcpSocket> peer(socket);
             busy = true;
@@ -337,12 +431,21 @@ namespace {
                 if (!alive)
                     return;
                 busy = false;
+                next();
                 if (!current.running || !peer || peer->state() != QAbstractSocket::ConnectedState)
                     return;
                 QByteArray newId;
                 if (init) {
-                    newId = randomId();
-                    clients.insert(newId, client);
+                    newId = randomSecret();
+                    // Clients that come back without a goodbye must not add up.
+                    while (clients.size() >= sessionLimit) {
+                        auto oldest = clients.begin();
+                        for (auto it = clients.begin(); it != clients.end(); ++it)
+                            if (it->used < oldest->used)
+                                oldest = it;
+                        clients.erase(oldest);
+                    }
+                    clients.insert(newId, { client, ++clock });
                 }
                 if (body.isEmpty())
                     return reply(peer, "202 Accepted");
@@ -352,38 +455,71 @@ namespace {
             });
         }
 
+        void next()
+        {
+            if (!waiting.isEmpty())
+                QTimer::singleShot(0, this, [this] {
+                    if (!busy && !waiting.isEmpty())
+                        waiting.takeFirst()();
+                });
+        }
+
+        struct Client {
+            std::shared_ptr<McpSession> session;
+            quint64 used = 0;
+        };
         AppContext context;
-        QPointer<QPushButton> indicator;
+        OAuth *auth = nullptr; // Public only
         QByteArray authHash, authority;
+        quint64 clock = 0;
+        QList<std::function<void()>> waiting;
         QList<QTcpSocket *> sockets; // Oldest first
         QSet<QTcpSocket *> authorized;
-        QHash<QByteArray, std::shared_ptr<McpSession>> clients;
+        QHash<QByteArray, Client> clients;
         bool busy = false;
     };
 
-    Server *active(Document *doc)
+    Server *active(Document *doc, bool open = false)
     {
         if (doc)
             for (auto *child : doc->children())
-                if (auto *server = dynamic_cast<Server *>(child); server && server->current.running)
+                if (auto *server = dynamic_cast<Server *>(child);
+                    server && server->current.running && (server->access == Access::Public) == open)
                     return server;
         return nullptr;
     }
+
+    Status about(Server *server)
+    {
+        if (!server)
+            return { };
+        Status s = server->current;
+        s.clients = server->sessions();
+        return s;
+    }
+
+    Status launch(const AppContext &ctx, quint16 port, Access access, OAuth *auth)
+    {
+        if (!ctx.doc) {
+            Status result;
+            result.error = QObject::tr("An open document is required.");
+            return result;
+        }
+        if (auto *old = active(ctx.doc, access == Access::Public))
+            old->shutdown();
+        auto *server = new Server(ctx, access, auth);
+        const auto info = server->open(port);
+        if (!info.running)
+            delete server;
+        return info;
+    }
+
+    constexpr auto kPublicKey = "mcp/publicKey";
 } // namespace
 
-Status start(const AppContext &ctx, quint16 preferredPort)
+Status start(const AppContext &ctx, quint16 preferredPort, Access access)
 {
-    if (!ctx.doc) {
-        Status result;
-        result.error = QObject::tr("An open document is required.");
-        return result;
-    }
-    stop(ctx.doc);
-    auto *server = new Server(ctx);
-    auto info = server->open(preferredPort);
-    if (!info.running)
-        delete server;
-    return info;
+    return launch(ctx, preferredPort, access == Access::Public ? Access::Key : access, nullptr);
 }
 
 void stop(Document *doc)
@@ -394,9 +530,39 @@ void stop(Document *doc)
 
 Status status(Document *doc)
 {
-    if (auto *server = active(doc))
-        return server->current;
-    return { };
+    return about(active(doc));
+}
+
+Status openPublic(const AppContext &ctx, OAuth *auth, quint16 preferredPort)
+{
+    return launch(ctx, preferredPort, Access::Public, auth);
+}
+
+void closePublic(Document *doc)
+{
+    if (auto *server = active(doc, true))
+        server->shutdown();
+}
+
+Status publicStatus(Document *doc)
+{
+    return about(active(doc, true));
+}
+
+QString publicKey()
+{
+    auto *prefs = Preferences::instance();
+    QByteArray key = prefs->value(kPublicKey).toByteArray();
+    if (key.size() < 32) {
+        key = randomSecret();
+        prefs->setValue(kPublicKey, key);
+    }
+    return QString::fromLatin1(key);
+}
+
+void renewPublicKey()
+{
+    Preferences::instance()->setValue(kPublicKey, randomSecret());
 }
 
 QString bearerToken(Document *doc)
@@ -408,11 +574,12 @@ QString bearerToken(Document *doc)
 
 QJsonObject clientConfiguration(Document *doc)
 {
-    auto info = status(doc);
+    const auto info = status(doc);
     if (!info.running)
         return { };
-    QJsonObject headers { { "Authorization", "Bearer " + bearerToken(doc) } };
-    QJsonObject config { { "type", "http" }, { "url", info.url }, { "headers", headers } };
+    QJsonObject config { { "type", "http" }, { "url", info.url } };
+    if (const QString key = bearerToken(doc); !key.isEmpty())
+        config["headers"] = QJsonObject { { "Authorization", "Bearer " + key } };
     return { { "mcpServers", QJsonObject { { "widerpro", config } } } };
 }
 } // namespace wp::agent::http

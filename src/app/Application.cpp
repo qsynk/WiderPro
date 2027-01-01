@@ -1,3 +1,5 @@
+#include "agent/Connections.h"
+#include "agent/LocalName.h"
 #include "app/Application.h"
 
 #include "app/MainWindow.h"
@@ -115,7 +117,9 @@ int runApplication(int argc, char *argv[])
         window.openFile(args.first());
     else if (!mcp)
         window.recoverUntitledAutosave();
-    if (mcp && !agent::listen(window.context(), parser.value("mcp")))
+    agent::Connections::of(window.context())->restore();
+    // Our helper starts us under the usual name, which may be in use already.
+    if (mcp && !agent::listen(window.context(), parser.value("mcp")) && parser.value("mcp") != agent::localName())
         return 2;
 
     return app.exec();

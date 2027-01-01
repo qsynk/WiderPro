@@ -268,6 +268,7 @@ namespace {
         {
             QDialog dlg(c.window);
             dlg.setWindowTitle(tr("Recording"));
+            dlg.setProperty("wpPersonOnly", true); // Nobody can agree for them
             QVBoxLayout layout(&dlg);
             const bool agreed = consented();
             QLabel info(tr("WiderPro can record how you draw: pen strokes with pressure, the tools "

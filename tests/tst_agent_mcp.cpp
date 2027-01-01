@@ -17,6 +17,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QLineEdit>
+#include <QProcess>
+#include <QSpinBox>
+#include <QTimer>
 #include <QtNetwork/QNetworkProxy>
 #include <QtNetwork/QTcpSocket>
 
@@ -28,47 +35,94 @@ using namespace wp;
 class TestMcp : public QObject {
     Q_OBJECT
 private slots:
-    void settings()
+    void helperFindsTheUsualConnection()
     {
         Document doc;
         QMainWindow window;
         AppContext ctx { &doc };
         ctx.window = &window;
-        for (const auto &cmd : CommandRegistry::commands()) {
-            if (cmd.id == "window.mcp")
-                cmd.run(ctx);
+        const QString name = "test-" + QString::number(QCoreApplication::applicationPid()) + "-abcdef";
+        QVERIFY(agent::listen(ctx, name));
+        QVERIFY(!agent::listen(ctx, name));
+        const QString helper = QCoreApplication::applicationDirPath() + "/widerpro-mcp";
+        // Two clients at the same time, each with a session of its own.
+        QProcess one, two;
+        for (QProcess *p : { &one, &two }) {
+            p->start(helper, { name });
+            QVERIFY(p->waitForStarted());
+            p->write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n");
         }
-        auto *dialog = window.findChild<QDialog *>("mcpSettings");
-        QVERIFY(dialog);
-        auto *toggle = dialog->findChild<QPushButton *>("mcpToggle");
-        auto *copy = dialog->findChild<QPushButton *>("mcpCopy");
-        auto *config = dialog->findChild<QPlainTextEdit *>("mcpConfig");
-        QVERIFY(toggle && copy && config);
-        QVERIFY(!copy->isEnabled());
-        toggle->click();
-        QVERIFY(copy->isEnabled());
-        copy->click();
-        const auto json = QApplication::clipboard()->text();
-        QCOMPARE(json, config->toPlainText());
-        const auto client = QJsonDocument::fromJson(json.toUtf8()).object()["mcpServers"]
-                                .toObject()["widerpro"].toObject();
-        QVERIFY(QFileInfo(client["command"].toString()).isExecutable());
-        const auto first = client["args"].toArray().last().toString();
-        QCOMPARE(first.size(), 32);
-        QVERIFY(!agent::listen(ctx, "otherServer"));
-        toggle->click();
-        QVERIFY(config->toPlainText().isEmpty());
-        QVERIFY(!copy->isEnabled());
-        toggle->click();
-        QVERIFY(copy->isEnabled());
-        QVERIFY(!config->toPlainText().contains(first));
-        // Another project does not end the access.
-        const auto second = config->toPlainText();
-        doc.resetScene(Scene::createDefault());
-        QTest::qWait(450);
-        QCOMPARE(config->toPlainText(), second);
-        toggle->click();
-        QVERIFY(config->toPlainText().isEmpty());
+        for (QProcess *p : { &one, &two }) {
+            QTRY_VERIFY_WITH_TIMEOUT(p->canReadLine(), 8000);
+            QVERIFY(p->readLine().contains("WiderPro"));
+        }
+        agent::stopListening(ctx, name);
+        for (QProcess *p : { &one, &two }) {
+            p->write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
+            QTRY_COMPARE_WITH_TIMEOUT(p->state(), QProcess::NotRunning, 8000); // A name of its own is not looked for again
+        }
+        QVERIFY(agent::listen(ctx, name));
+    }
+
+    void dialogsCanBeAnswered()
+    {
+        Document doc;
+        QMainWindow window;
+        window.show();
+        AppContext ctx { &doc };
+        ctx.window = &window;
+        agent::McpSession session(ctx);
+        const auto run = [&](const QString &line) {
+            return session.call("wp_do", { { "script", line } })["content"].toArray().first().toObject()["text"].toString();
+        };
+        QCOMPARE(run("win"), "no window is open");
+        QDialog d(&window);
+        d.setWindowTitle("Resize");
+        QFormLayout form(&d);
+        auto *name = new QLineEdit("a");
+        auto *size = new QSpinBox;
+        size->setRange(1, 50);
+        auto *keep = new QCheckBox("Keep &proportions");
+        auto *kind = new QComboBox;
+        kind->addItems({ "Soft", "Hard" });
+        auto *ok = new QPushButton("&Apply");
+        form.addRow("Name", name);
+        form.addRow("Size", size);
+        form.addRow("Kind", kind);
+        form.addRow(keep);
+        form.addRow(ok);
+        connect(ok, &QPushButton::clicked, &d, &QDialog::accept);
+        QString said, far, busy;
+        QTimer::singleShot(50, &d, [&]() {
+            said = run("win");
+            busy = run("ly+ A vec\nP 1 1 9 9");
+            run("win 1 Maple leaf");
+            far = run("win 2 90");
+            run("win 2 30");
+            run("win 3 Hard");
+            run("win 4 on");
+            run("win apply");
+        });
+        QCOMPARE(d.exec(), int(QDialog::Accepted));
+        QVERIFY2(said.contains("window \"Resize\"") && said.contains("1 Name = a") && said.contains("2 Size = 1 (1..50)")
+                && said.contains("3 Kind = Soft {Soft|Hard}") && said.contains("4 [ ] Keep proportions") && said.contains("5 button Apply"),
+            qPrintable(said));
+        QVERIFY(busy.startsWith("busy") && busy.contains("win"));
+        QVERIFY(far.contains("does not fit"));
+        QCOMPARE(name->text(), "Maple leaf");
+        QCOMPARE(size->value(), 30);
+        QCOMPARE(kind->currentText(), "Hard");
+        QVERIFY(keep->isChecked());
+
+        // Agreement and access are for the person.
+        QDialog own(&window);
+        own.setProperty("wpPersonOnly", true);
+        QTimer::singleShot(50, &own, [&]() {
+            said = run("win close");
+            own.reject();
+        });
+        own.exec();
+        QVERIFY(said.contains("for the user alone"));
     }
 
     void gestureReportsRefusal()

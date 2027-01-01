@@ -60,6 +60,11 @@ private:
     QTimer m_timer;
 };
 
+// The versions of the protocol that are spoken, the newest first.
+const QByteArrayList &protocolVersions();
+
+// Clients that start the helper program connect under this name.
 bool listen(const AppContext &ctx, const QString &endpoint);
+void stopListening(const AppContext &ctx, const QString &endpoint);
 
 } // namespace wp::agent

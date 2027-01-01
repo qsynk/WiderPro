@@ -121,6 +121,7 @@ QLabel { color: %text; background: transparent; }
 QScrollArea { background: transparent; border: none; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 QLabel[dim="true"] { color: %textDim; }
+QWidget[card="true"] { background: %panelAlt; border-radius: 12px; }
 QPushButton { background: %panelAlt; color: %text; border: 1px solid %border; border-radius: 6px; padding: 3px 14px; min-height: 18px; }
 QPushButton:hover { border-color: %accent; }
 QPushButton:pressed, QPushButton:checked { background: %accentSoft; border-color: %accent; }
