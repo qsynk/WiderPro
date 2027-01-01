@@ -43,6 +43,8 @@ fn track(sound: &Sound) -> Track<'_> {
             to: sound.frames(),
             fade_in: 0,
             fade_out: 0,
+            fade_in_offset: 0,
+            fade_out_offset: 0,
             gain: 1000,
             keys: &[],
         }],
@@ -112,4 +114,13 @@ fn hour() {
         mix(&tracks, i * 2048, &mut data).unwrap();
     }
     println!("2048 stereo frames {:?}", now.elapsed() / 1000);
+}
+
+#[test]
+fn unindexed_mp3() {
+    // Skip the ID3 tag and the first frame (the seek table) of our fixture.
+    let bytes = include_bytes!("data/tone.mp3");
+    let stream = &bytes[20 + 182..];
+    assert!(Sound::decode(stream.to_vec()).is_ok());
+    assert!(Sound::decode(stream[..stream.len() - 2].to_vec()).is_err());
 }

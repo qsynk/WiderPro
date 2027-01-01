@@ -8,10 +8,58 @@ use symphonia::default::{get_codecs, get_probe};
 
 const CUT: &str = "Incomplete sound file";
 
+// Layer III streams from recorders often have no Xing frame count. Check
+// each declared frame boundary, allowing metadata at either end.
+fn check_mp3(mut data: &[u8]) -> Result<(), &'static str> {
+    while !data.is_empty() {
+        if data.starts_with(b"TAG")
+            || data.starts_with(b"APETAGEX")
+            || data.starts_with(b"ID3")
+            || data[0] == 0
+        {
+            break;
+        }
+        if data.len() < 4 || data[0] != 0xff || data[1] & 0xe6 != 0xe2 {
+            return Err(CUT);
+        }
+        let version = (data[1] >> 3) & 3;
+        let rate_index = usize::from((data[2] >> 2) & 3);
+        let rate = [44100, 48000, 32000].get(rate_index).ok_or(CUT)?
+            / match version {
+                3 => 1,
+                2 => 2,
+                0 => 4,
+                _ => return Err(CUT),
+            };
+        let rates = if version == 3 {
+            [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+        } else {
+            [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+        };
+        let kbps = *rates.get(usize::from(data[2] >> 4)).ok_or(CUT)?;
+        if kbps == 0 {
+            break;
+        } // Free-format streams have no declared bitrate.
+        let scale = if version == 3 { 144000 } else { 72000 };
+        let size = kbps * scale / rate + usize::from((data[2] >> 1) & 1);
+        data = data.get(size..).ok_or(CUT)?;
+    }
+    Ok(())
+}
+
 // Several demuxers report both a clean end and a short read as UnexpectedEof.
 fn check_length(bytes: &[u8]) -> Result<(), &'static str> {
+    let mut bytes = bytes;
+    while bytes.starts_with(b"ID3") {
+        let header = bytes.get(..10).ok_or(CUT)?;
+        let size = header[6..10].iter().fold(0usize, |n, b| n * 128 + usize::from(*b & 127));
+        bytes = bytes.get(10 + size..).ok_or(CUT)?;
+    }
     if bytes.len() < 12 {
         return Err(CUT);
+    }
+    if bytes[0] == 0xff && bytes[1] & 0xe6 == 0xe2 {
+        check_mp3(bytes)?;
     }
     if bytes.starts_with(b"RIFF")
         && u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize + 8 > bytes.len()
@@ -143,6 +191,13 @@ fn decode(bytes: Vec<u8>) -> Result<Sound, String> {
     let exact = wav
         || (xing && track.codec_params.codec == symphonia::core::codecs::CODEC_TYPE_MP3)
         || track.codec_params.codec == CODEC_TYPE_FLAC;
+    let params = &track.codec_params;
+    if params.channels.is_some_and(|c| !(1..=2).contains(&c.count()))
+        || params.sample_rate.is_some_and(|rate| !(4000..=384000).contains(&rate))
+        || params.max_frames_per_packet.is_some_and(|n| n > 1_048_576)
+    {
+        return Err("Unsupported audio format or packet size".into());
+    }
     let mut decoder = get_codecs().make(&track.codec_params, &Default::default()).map_err(msg)?;
     let disk = |e: io::Error| e.to_string();
     let mut cache = Cache {
