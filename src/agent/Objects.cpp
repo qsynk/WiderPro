@@ -2,11 +2,14 @@
 
 #include "agent/Ids.h"
 #include "agent/Controls.h"
+#include "agent/LetterOps.h"
 #include "agent/PathText.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
 #include "core/EffectCatalog.h"
+#include "core/TextSource.h"
 #include "geom/StrokeGeometry.h"
+#include "lettering/Lettering.h"
 
 #include <QCoreApplication>
 
@@ -512,13 +515,18 @@ Reply editObjects(
     const QString whom = words.isEmpty() ? QString() : words.takeFirst();
     if (QString why = readIds(doc, whom, memory, &wanted); !why.isEmpty())
         return bad(why);
-    const QVector<Target> targets = locate(doc, wanted);
+    QVector<Target> targets = locate(doc, wanted);
     qsizetype found = 0;
-    for (const Target &t : targets) {
+    for (Target &t : targets) {
         found += t.ids.size();
         const Layer *l = doc.layer(t.layer);
         if (l->isEffectivelyLocked())
             return bad(QStringLiteral("layer %1 is locked").arg(ids::layer(doc, t.layer)));
+        // Any part of a balloon stands for all of it, except to paint one.
+        if (op != QLatin1String("paint") && op != QLatin1String("width") && op != QLatin1String("rep")) {
+            Drawing d = *l->findDrawing(t.drawing);
+            forEachArt(d, [&](ArtContent &a) { t.ids = lettering::whole(a, t.ids); });
+        }
     }
     // A range may have gaps, but a single number must be there.
     if (!found)
@@ -557,7 +565,7 @@ Reply editObjects(
             const QTransform m = local.inverted() * inGrid * local;
             for (FillRegion &f : a.fills)
                 if (t.ids.contains(f.uid))
-                    f.path = m.map(f.path);
+                    typeset::transform(f, m); // Text stays editable
             for (VectorStroke &s : a.strokes)
                 if (t.ids.contains(s.uid))
                     s = geom::transformedStroke(s, m);
@@ -650,10 +658,11 @@ Reply editObjects(
                 if (t.ids.contains(a.fills[i].uid)) {
                     FillRegion f = a.fills[i];
                     f.uid = newUid();
-                    f.path = m.map(f.path);
+                    typeset::transform(f, m);
                     copies << f.uid;
                     a.fills << f;
                 }
+            lettering::adopt(a, QSet<Uid>(copies.cbegin(), copies.cend()));
             for (qsizetype i = 0, n = a.strokes.size(); i < n; ++i)
                 if (t.ids.contains(a.strokes[i].uid)) {
                     VectorStroke s = geom::transformedStroke(a.strokes[i], m);
@@ -797,6 +806,11 @@ Reply listObjects(Document &doc, const QStringList &words, double grid)
         }
         for (qsizetype i = a.fills.size(); i-- > 0;) {
             const FillRegion &f = a.fills[i];
+            if (const QString words = describeText(doc, a, f.uid, toGrid, true); !words.isEmpty()) {
+                if (words != QLatin1String("-"))
+                    rows << words;
+                continue;
+            }
             rows << QStringLiteral("%1 fill %2pt %3 %4")
                         .arg(ids::of(doc, f.uid))
                         .arg(f.path.elementCount())
@@ -831,9 +845,14 @@ Reply showObject(Document &doc, const QString &id, double grid)
             return QStringLiteral("%1 %2 %3 F%4 %5\n").arg(ids::of(doc, uid), QLatin1String(kind), ids::layer(doc, t.layer)).arg(t.frame + 1).arg(paint);
         };
         for (const FillRegion &f : a.fills)
-            if (f.uid == uid)
-                out = head("fill", fillPaint(f, doc.scene().palettes)) + QStringLiteral("D ")
-                    + writePath(toGrid.map(f.path));
+            if (f.uid == uid) {
+                out = describeText(doc, a, uid, toGrid, false);
+                if (out.isEmpty())
+                    out = head("fill", fillPaint(f, doc.scene().palettes)) + QStringLiteral("D ")
+                        + writePath(toGrid.map(f.path));
+                else
+                    out += QStringLiteral(" %1 F%2").arg(ids::layer(doc, t.layer)).arg(t.frame + 1);
+            }
         for (const VectorStroke &s : a.strokes)
             if (s.uid == uid) {
                 out = head("line", QStringLiteral("w%1 %2").arg(QString::number(s.width, 'g', 3), colourText(doc.scene().palettes.colorOf(s.color))))

@@ -80,6 +80,7 @@ namespace agent {
             QVector<Cel> cels;
             QString operation;
             int length = 0; // `len`
+            QColor ink {}; // The `col` in force, for txt and bal
         };
 
         QString read(const QString &text);

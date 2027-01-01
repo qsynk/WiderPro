@@ -1,4 +1,5 @@
 #include "core/TextSource.h"
+#include "lettering/Lettering.h"
 #include "tools/select/SelectionSupport.h"
 
 #include "geom/StrokeGeometry.h"
@@ -262,6 +263,7 @@ QSet<Uid> appendItems(ArtContent &art, const ArtContent &items, const QTransform
         art.strokes.push_back(c);
         added.insert(c.uid);
     }
+    lettering::adopt(art, added);
     return added;
 }
 

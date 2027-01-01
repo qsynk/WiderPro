@@ -77,11 +77,7 @@ fn find(
     // Between pixels: the top of a parabola through the neighbours.
     let refine = |before: f32, after: f32| {
         let curve = before - 2.0 * score + after;
-        if curve < -1e-6 {
-            (0.5 * (before - after) / curve).clamp(-0.5, 0.5)
-        } else {
-            0.0
-        }
+        if curve < -1e-6 { (0.5 * (before - after) / curve).clamp(-0.5, 0.5) } else { 0.0 }
     };
     let dx = if x > 0 && x + 1 < nx { refine(scores[at - 1], scores[at + 1]) } else { 0.0 };
     let dy = if y > 0 && y + 1 < ny { refine(scores[at - nx], scores[at + nx]) } else { 0.0 };

@@ -5,6 +5,7 @@
 #include "agent/Journal.h"
 #include "agent/Objects.h"
 #include "agent/CameraOps.h"
+#include "agent/LetterOps.h"
 #include "agent/PageOps.h"
 #include "agent/PathText.h"
 #include "canvas/CanvasView.h"
@@ -783,6 +784,11 @@ QString Script::read(const QString &text)
             m_newLayer = -1;
             m_frame = 0;
             m_paged = true;
+        } else if (isLetterOperation(op)) {
+            // As written: spaces inside the quotes stay.
+            m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0,
+                m_style.ink };
+            m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
         } else if (isObjectOperation(op) || isScriptControl(op)) {
             m_steps << Step { m_line, {}, line, 0 };
             // It works on what is current then.
@@ -957,7 +963,8 @@ bool Script::step(int ms)
             Cel &where = s.cels.first();
             const bool page = isPageOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool camera = isCameraOperation(s.operation);
-            if (page || camera)
+            const bool letters = isLetterOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page || camera || letters)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -968,6 +975,8 @@ bool Script::step(int ms)
                 r = pageOperation(m_ctx, s.operation);
             else if (camera)
                 r = cameraOperation(m_ctx, s.operation, where.frame);
+            else if (letters)
+                r = letterOperation(m_ctx, s.operation, m_grid, s.ink, &m_made);
             else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
                 r = editObjects(m_ctx, s.operation, m_grid, *m_memory, &m_made);
             else
@@ -1217,7 +1226,7 @@ QString syntax()
         "Edit by id, tag or last: move IDS dx dy; turn IDS deg; size IDS %; paint IDS #c; width IDS px; rep ID "
         "MARK; z IDS top|bottom|up|down; cp IDS dx dy; rm IDS.\n"
         "Also: fx+ ID key=v, mask hide|show ... mask end, check (only test), live.\n"
-        "More: wp_help layers|brushes|shading|animation|files|desktop.");
+        "More: wp_help layers|brushes|shading|animation|lettering|files|desktop.");
 }
 
 QString syntaxMore(const QString &topic)
@@ -1254,6 +1263,16 @@ QString syntaxMore(const QString &topic)
                 "x|y|rot|sx|sy|opacity VALUE moves the layer, cam the camera. Camera: cam look X Y ZOOM% keys "
                 "this frame; cam follow ID|off close= dead= border=bg from= to=; cam preset push-in|pan-right|"
                 "handheld... from= to=; wp_get cam. Far layers: key FRAME z 1000.") },
+        { "lettering",
+            QStringLiteral(
+                "On vec layers. Speech balloon: bal X1 Y1 X2 Y2 \"TEXT\" [shape=oval|round|box|cloud|burst|wavy|"
+                "whisper|none tail=X,Y|none style=speech|thought|shout|whisper|narration|sfx size=px font=\"NAME\" "
+                "bold italic align= fit=balloon|text|off out=#c,px col=#c fill=#c line=#c lw=px]. The balloon grows "
+                "to its words unless fit says otherwise. Plain text, X Y its top left: txt X Y SIZE \"TEXT\" [font= "
+                "bold italic align=left|centre|right width=px out=#c,px vertical col=#c]. Coordinates are grid units, "
+                "sizes page pixels; \\n is a new line, \\\" a quote. The reply's ids name them: say ID \"NEW\" changes "
+                "the words and fits again; move turn size cp z rm act on the whole balloon; obj ID describes it; "
+                "wp_get texts [PAGE|all] lists every text, for translation.") },
         { "files",
             QStringLiteral(
                 "Written to the MCP folder that the user chose; replies name the file. render NAME.png [FRAME|A-B] "

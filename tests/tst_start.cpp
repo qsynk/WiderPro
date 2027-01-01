@@ -220,7 +220,7 @@ private slots:
         auto bar = [&w]() { return w.quickBar()->customiser()->shownIds(); };
         make(ProjectKind::Illustration);
         const QStringList drawing = strip();
-        QVERIFY(!drawing.contains("text"));
+        QVERIFY(drawing.contains("text") && drawing.contains("balloon")); // Drawings are lettered too
         make(ProjectKind::Slides);
         QVERIFY(strip().contains("text"));
         QVERIFY(strip().contains("shapes"));
@@ -229,7 +229,7 @@ private slots:
         // What the user adds for one kind stays there.
         w.toolStrip()->customiser()->setHidden("fill", false);
         make(ProjectKind::Animation);
-        QVERIFY(!strip().contains("text"));
+        QVERIFY(!strip().contains("text") && !strip().contains("balloon"));
         make(ProjectKind::Slides);
         QVERIFY(strip().contains("fill"));
         QVERIFY(!bar().contains("actions/mirror"));

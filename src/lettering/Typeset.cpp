@@ -1,0 +1,503 @@
+#include "lettering/Typeset.h"
+
+#include <QApplication>
+#include <QFontMetricsF>
+#include <QRegularExpression>
+#include <QSet>
+#include <QTextBoundaryFinder>
+#include <QTextLayout>
+#include <QTransform>
+#include <QVector>
+
+#include <algorithm>
+#include <cmath>
+
+namespace wp::lettering {
+
+namespace {
+
+    constexpr double kFine = 8.0; // Letters are shaped this much larger, then scaled down
+
+    // One grapheme occupies one vertical cell. A short number is typeset
+    // horizontally in that cell (tate-chu-yoko).
+    double verticalRun(QPainterPath &out, const QString &str, const QFont &font, bool combine)
+    {
+        const double em = font.pixelSize();
+        QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, str);
+        double y = 0;
+        for (qsizetype start = 0; start < str.size();) {
+            qsizetype end = finder.toNextBoundary();
+            if (end <= start)
+                break;
+            auto digit = [&](qsizetype i) {
+                return i >= 0 && i < str.size() && str[i] >= QLatin1Char('0')
+                    && str[i] <= QLatin1Char('9');
+            };
+            if (combine && end == start + 1 && !digit(start - 1) && digit(start) && digit(end)
+                && !digit(end + 1)) {
+                ++end;
+                finder.setPosition(end);
+            }
+            QPainterPath glyph;
+            glyph.addText(QPointF(), font, str.mid(start, end - start));
+            const auto bounds = glyph.boundingRect();
+            if (!bounds.isEmpty()) {
+                const double fit = std::min(1., em / std::max(bounds.width(), bounds.height()));
+                QTransform t;
+                t.translate(em / 2, y + em / 2);
+                t.scale(fit, fit);
+                t.translate(-bounds.center().x(), -bounds.center().y());
+                out.addPath(t.map(glyph));
+            }
+            y += em * (1 + font.letterSpacing() / std::max(1.0, em));
+            start = end;
+        }
+        return y;
+    }
+
+    // Columns from right to left, and readings above or beside their words
+    // (Aozora syntax: ｜漢字《かんじ》). Lines break only where the text does.
+    QPainterPath columns(const QString &text, const TextStyle &style, const QFont &f)
+    {
+        QPainterPath path;
+        path.setFillRule(Qt::WindingFill);
+        QFont small = f;
+        small.setPixelSize(std::max(1, f.pixelSize() / 2));
+        const QFontMetricsF fm(f);
+        const auto lines = text.split(QLatin1Char('\n'));
+        const bool vertical = style.vertical;
+        const double em = f.pixelSize();
+        static const QRegularExpression ruby(QStringLiteral("[｜|]([^｜|《》]+)《([^《》]+)》"));
+        const bool readings = style.ruby && ruby.match(text).hasMatch();
+        const double gap = (vertical ? em : fm.lineSpacing()) * style.leading + (readings ? em * .6 : 0);
+        QVector<QPair<QPainterPath, double>> runs;
+        double longest = 0;
+        for (const auto &line : lines) {
+            QPainterPath run;
+            double pos = 0;
+            auto append = [&](const QString &base, const QString &reading) {
+                if (base.isEmpty())
+                    return;
+                auto shape = [&](QPainterPath &out, const QString &str, const QFont &face) {
+                    if (str.isEmpty())
+                        return 0.;
+                    if (vertical)
+                        return verticalRun(out, str, face, style.combineDigits);
+                    const QFontMetricsF metrics(face);
+                    out.addText(QPointF(0, metrics.ascent()), face, str);
+                    return double(metrics.horizontalAdvance(str));
+                };
+                QPainterPath body, note;
+                const double length = shape(body, base, f);
+                const double extra = shape(note, reading, small);
+                const double span = std::max(length, extra);
+                const double a = pos + (span - length) / 2;
+                const double b = pos + (span - extra) / 2;
+                body.translate(vertical ? QPointF(0, a) : QPointF(a, readings ? em * .6 : 0));
+                note.translate(vertical ? QPointF(em, b) : QPointF(b, 0));
+                run.addPath(body);
+                run.addPath(note);
+                pos += span;
+            };
+            qsizetype last = 0;
+            if (readings) {
+                auto matches = ruby.globalMatch(line);
+                while (matches.hasNext()) {
+                    const auto match = matches.next();
+                    append(line.mid(last, match.capturedStart() - last), { });
+                    append(match.captured(1), match.captured(2));
+                    last = match.capturedEnd();
+                }
+            }
+            append(line.mid(last), { });
+            runs.append(qMakePair(run, pos));
+            longest = std::max(longest, pos);
+        }
+        for (int i = 0; i < runs.size(); ++i) {
+            const double align = (longest - runs[i].second) * style.align / 2.;
+            const QPointF origin
+                = vertical ? QPointF((runs.size() - 1 - i) * gap, align) : QPointF(align, i * gap);
+            path.addPath(runs[i].first.translated(origin));
+        }
+        return path;
+    }
+
+    bool isHangul(char32_t c)
+    {
+        return (c >= 0xAC00 && c <= 0xD7AF) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F);
+    }
+    bool isEastAsian(char32_t c)
+    {
+        return (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF)
+            || (c >= 0x20000 && c <= 0x3FFFF);
+    }
+
+    // The pieces a line can be broken between. Words stay whole (Korean ones
+    // too: they are written with spaces); Japanese and Chinese break between
+    // characters, but not before closing marks.
+    QStringList pieces(const QString &paragraph)
+    {
+        static const QString closing = QStringLiteral("、。，．！？）」』】〉》…・ぁぃぅぇぉっゃゅょァィゥェォッャュョー");
+        static const QString opening = QStringLiteral("（「『【〈《");
+        QStringList out;
+        QString piece;
+        char32_t before = 0;
+        const QList<uint> codes = paragraph.toUcs4();
+        for (const uint code : codes) {
+            const char32_t c = char32_t(code);
+            const QString ch = QString::fromUcs4(&c, 1);
+            bool cut = false;
+            if (!piece.isEmpty() && !(c == u' ')) {
+                if (before == u' ' || before == u'-' || before == u'—' || before == u'–')
+                    cut = true;
+                else if ((isEastAsian(c) || isEastAsian(before)) && !isHangul(c) && !isHangul(before)
+                    && !(c < 0x10000 && closing.contains(QChar(ushort(c))))
+                    && !(before < 0x10000 && opening.contains(QChar(ushort(before)))))
+                    cut = true;
+            }
+            if (cut) {
+                out << piece;
+                piece.clear();
+            }
+            piece += ch;
+            before = c;
+        }
+        out << piece;
+        return out;
+    }
+
+    QStringList graphemes(const QString &text)
+    {
+        QStringList out;
+        QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, text);
+        for (qsizetype start = 0, end; (end = finder.toNextBoundary()) > start; start = end)
+            out << text.mid(start, end - start);
+        return out;
+    }
+
+    // Horizontal lines, measured with the large font. All lengths are its.
+    struct Composer {
+        // A word (or one character of a script without spaces), measured once.
+        struct Piece {
+            QString text;
+            double full = 0, shown = 0; // With and without the spaces after it
+        };
+        QFont font;
+        QFontMetricsF fm;
+        double lineHeight, glyphHeight, track;
+        QVector<QVector<Piece>> paragraphs;
+
+        Composer(const QString &text, const TextStyle &style)
+            : font(fontFor(style, style.size * kFine))
+            , fm(font)
+            , lineHeight(std::max(1.0, fm.lineSpacing() * style.leading))
+            , glyphHeight(fm.ascent() + fm.descent())
+            , track(font.letterSpacing())
+        {
+            const auto lines = text.split(QLatin1Char('\n'));
+            for (const QString &line : lines) {
+                QVector<Piece> out;
+                const QStringList parts = pieces(line);
+                for (const QString &part : parts)
+                    out << measured(part);
+                paragraphs << out;
+            }
+        }
+
+        Piece measured(const QString &text) const
+        {
+            Piece p { text, fm.horizontalAdvance(text), 0 };
+            QString t = text;
+            while (t.endsWith(QLatin1Char(' ')))
+                t.chop(1);
+            p.shown = t.size() == text.size() ? p.full : fm.horizontalAdvance(t);
+            return p;
+        }
+
+        double width(const QString &line) const
+        {
+            QString t = line;
+            while (t.endsWith(QLatin1Char(' ')))
+                t.chop(1);
+            return t.isEmpty() ? 0 : fm.horizontalAdvance(t) - track;
+        }
+
+        // Fills lines of the given widths. False when more than `most` lines
+        // would be needed or a word is wider than its line.
+        template <class Width> bool fill(const Width &widthOf, int most, bool split, QStringList *out) const
+        {
+            out->clear();
+            for (const QVector<Piece> &paragraph : paragraphs) {
+                QString line;
+                double used = 0;
+                const auto fitsIn = [&](const Piece &p) {
+                    return used + p.shown - track <= widthOf(int(out->size()));
+                };
+                const auto take = [&](const Piece &p) {
+                    line += p.text;
+                    used += p.full;
+                };
+                const auto next = [&]() {
+                    *out << line;
+                    line.clear();
+                    used = 0;
+                    return out->size() < most;
+                };
+                for (const Piece &piece : paragraph) {
+                    if (fitsIn(piece)) {
+                        take(piece);
+                        continue;
+                    }
+                    if (!line.isEmpty() && !next())
+                        return false;
+                    if (fitsIn(piece)) {
+                        take(piece);
+                        continue;
+                    }
+                    if (!split)
+                        return false;
+                    const QStringList parts = graphemes(piece.text);
+                    for (const QString &part : parts) {
+                        const Piece one = measured(part);
+                        if (!line.isEmpty() && !fitsIn(one) && !next())
+                            return false;
+                        take(one);
+                    }
+                }
+                *out << line;
+                if (out->size() > most)
+                    return false;
+            }
+            return true;
+        }
+
+        // The top of line `i` of `n`, with the block centred on the origin.
+        double top(int i, int n) const { return -((n - 1) * lineHeight + glyphHeight) / 2 + i * lineHeight; }
+
+        double widthIn(const Region &r, bool ellipse, int i, int n) const
+        {
+            const double t = top(i, n);
+            const double far = std::max(std::abs(t), std::abs(t + glyphHeight));
+            if (far > r.b * kFine + 0.5)
+                return 0;
+            if (!ellipse)
+                return 2 * r.a * kFine;
+            const double y = std::min(1.0, far / (r.b * kFine));
+            return 2 * r.a * kFine * std::sqrt(1 - y * y);
+        }
+
+        // Wraps into the region; false when it cannot be done.
+        bool compose(const Region &given, const TextStyle &style, QStringList *out) const
+        {
+            Region r = given;
+            bool ellipse = r.ellipse;
+            if (ellipse && style.align != 1) {
+                // Lines with one straight edge: a rectangle within the oval.
+                r.a *= 0.74;
+                r.b *= 0.74;
+                ellipse = false;
+            }
+            if (style.italic) // Letters lean out on both sides
+                r.a = std::max(1.0, r.a - style.size * 0.12);
+            const int most = int(std::floor((2 * r.b * kFine - glyphHeight) / lineHeight)) + 1;
+            for (int n = std::max(1, int(paragraphs.size())); n <= std::min(most, 400); ++n) {
+                QStringList lines;
+                const auto widths = [&](int i) { return widthIn(r, ellipse, std::min(i, n - 1), n); };
+                if (!fill(widths, n, false, &lines))
+                    continue;
+                // Even lines: the narrowest setting that needs no more of them.
+                if (style.align == 1 && lines.size() > 1) {
+                    double lo = 0.4, hi = 1.0;
+                    const int count = int(lines.size());
+                    for (int k = 0; k < 7; ++k) {
+                        const double f = (lo + hi) / 2;
+                        QStringList tried;
+                        if (fill([&](int i) { return widths(i) * f; }, count, false, &tried)
+                            && tried.size() <= count) {
+                            hi = f;
+                            lines = tried;
+                        } else {
+                            lo = f;
+                        }
+                    }
+                }
+                // Fewer lines than the block was planned for move to the middle,
+                // where there is at least as much room.
+                *out = lines;
+                return true;
+            }
+            return false;
+        }
+    };
+
+    QString shownText(const QString &text, const TextStyle &style)
+    {
+        return style.upper ? text.toUpper() : text;
+    }
+
+    bool inside(const Region &r, const QRectF &box)
+    {
+        for (const QPointF &p : { box.topLeft(), box.topRight(), box.bottomLeft(), box.bottomRight() }) {
+            const double x = p.x() / std::max(1e-6, r.a), y = p.y() / std::max(1e-6, r.b);
+            if (r.ellipse ? x * x + y * y > 1.0 : std::max(std::abs(x), std::abs(y)) > 1.0)
+                return false;
+        }
+        return true;
+    }
+
+} // namespace
+
+QFont fontFor(const TextStyle &style, double pixelSize)
+{
+    const QString family = style.family.isEmpty() ? QApplication::font().family() : style.family;
+    QFont f(family);
+    f.setFamilies({ family, QStringLiteral("Noto Sans CJK KR"), QStringLiteral("Malgun Gothic"),
+        QStringLiteral("Apple SD Gothic Neo"), QStringLiteral("Noto Sans CJK JP"), QStringLiteral("Yu Gothic"),
+        QStringLiteral("Meiryo"), QStringLiteral("Hiragino Sans"), QStringLiteral("Noto Sans CJK SC"),
+        QStringLiteral("Microsoft YaHei") });
+    f.setPixelSize(std::max(1, int(std::lround(pixelSize))));
+    f.setBold(style.bold);
+    f.setItalic(style.italic);
+    f.setHintingPreference(QFont::PreferNoHinting);
+    if (style.tracking != 0)
+        f.setLetterSpacing(QFont::AbsoluteSpacing, f.pixelSize() * style.tracking / 100.0);
+    return f;
+}
+
+QString missingGlyphs(const QString &text, const TextStyle &style)
+{
+    const QFont font = fontFor(style, 64);
+    QString missing;
+    QSet<uint> seen;
+    const QList<uint> codes = shownText(text, style).toUcs4();
+    for (const uint code : codes) {
+        const char32_t c = char32_t(code);
+        // Line ends, spaces and marks that only steer others need no picture.
+        if (seen.contains(code) || QChar::isSpace(c) || QChar::category(c) == QChar::Other_Format
+            || (c >= 0xFE00 && c <= 0xFE0F))
+            continue;
+        seen.insert(code);
+        const QString one = QString::fromUcs4(&c, 1);
+        QTextLayout layout(one, font);
+        layout.beginLayout();
+        layout.createLine();
+        layout.endLayout();
+        const auto runs = layout.glyphRuns();
+        bool drawn = !runs.isEmpty();
+        for (const QGlyphRun &run : runs)
+            drawn = drawn && !run.glyphIndexes().contains(0);
+        if (drawn) {
+            QPainterPath path;
+            path.addText(QPointF(), font, one);
+            drawn = !path.isEmpty(); // Pictures of a colour font cannot become shapes
+        }
+        if (!drawn)
+            missing += one;
+    }
+    return missing;
+}
+
+bool fits(const QString &text, const TextStyle &style, const Region &region)
+{
+    const QString shown = shownText(text, style);
+    if (shown.trimmed().isEmpty())
+        return true;
+    if (style.vertical || style.ruby) {
+        const QPainterPath path = columns(shown, style, fontFor(style, style.size * kFine));
+        const QRectF box = QTransform::fromScale(1 / kFine, 1 / kFine).mapRect(path.boundingRect());
+        return inside(region, box.translated(-box.center()));
+    }
+    QStringList lines;
+    return Composer(shown, style).compose(region, style, &lines);
+}
+
+Typeset setType(const QString &text, const TextStyle &style, const Region *region, double wrapWidth)
+{
+    Typeset out;
+    out.letters.setFillRule(Qt::WindingFill);
+    const QString shown = shownText(text, style);
+    out.missing = missingGlyphs(text, style);
+    const QTransform down = QTransform::fromScale(1 / kFine, 1 / kFine);
+    if (style.vertical || style.ruby) {
+        const QPainterPath path = down.map(columns(shown, style, fontFor(style, style.size * kFine)));
+        out.letters = path;
+        out.lines = shown.split(QLatin1Char('\n'));
+        if (region) {
+            out.letters = path.translated(-path.boundingRect().center());
+            out.overflow = !path.isEmpty() && !inside(*region, out.letters.boundingRect());
+        }
+        return out;
+    }
+    const Composer c(shown, style);
+    const double limit = wrapWidth * kFine;
+    if (region) {
+        if (!c.compose(*region, style, &out.lines)) {
+            out.overflow = !shown.trimmed().isEmpty();
+            const double wide = std::max(2 * region->a * kFine, c.fm.horizontalAdvance(QLatin1Char('W')));
+            c.fill([wide](int) { return wide; }, 100000, true, &out.lines);
+        }
+    } else if (wrapWidth > 0) {
+        c.fill([limit](int) { return limit; }, 100000, true, &out.lines);
+    } else {
+        out.lines = shown.split(QLatin1Char('\n'));
+    }
+    const int n = int(out.lines.size());
+    double longest = 0;
+    for (const QString &line : std::as_const(out.lines))
+        longest = std::max(longest, c.width(line));
+    const double reference = region || limit <= 0 ? longest : std::max(limit, longest);
+    QPainterPath path;
+    path.setFillRule(Qt::WindingFill);
+    for (int i = 0; i < n; ++i) {
+        QString line = out.lines[i];
+        while (line.endsWith(QLatin1Char(' ')))
+            line.chop(1);
+        if (line.isEmpty())
+            continue;
+        const double left = (region ? -longest / 2 : 0) + (reference - c.width(line)) * style.align / 2.0;
+        const double top = region ? c.top(i, n) : i * c.lineHeight;
+        path.addText(QPointF(left, top + c.fm.ascent()), c.font, line);
+    }
+    out.letters = down.map(path);
+    return out;
+}
+
+void writeStyle(const TextStyle &style, QJsonObject &o)
+{
+    // The first of these are the ones the text tool has always written.
+    o["family"] = style.family;
+    o["size"] = style.size;
+    o["bold"] = style.bold;
+    o["italic"] = style.italic;
+    o["align"] = style.align;
+    o["spacing"] = style.leading;
+    o["vertical"] = style.vertical;
+    o["ruby"] = style.ruby;
+    o["combineDigits"] = style.combineDigits;
+    if (style.tracking != 0)
+        o["tracking"] = style.tracking;
+    if (style.upper)
+        o["upper"] = true;
+    if (style.edge > 0)
+        o["edge"] = style.edge;
+}
+
+TextStyle readStyle(const QJsonObject &o)
+{
+    TextStyle s;
+    s.family = o.value("family").toString();
+    s.size = std::clamp(o.value("size").toDouble(48), 4., 2000.);
+    s.bold = o.value("bold").toBool();
+    s.italic = o.value("italic").toBool();
+    s.align = std::clamp(o.value("align").toInt(), 0, 2);
+    s.leading = std::clamp(o.value("spacing").toDouble(1.), .5, 3.);
+    s.vertical = o.value("vertical").toBool();
+    s.ruby = o.value("ruby").toBool();
+    s.combineDigits = o.value("combineDigits").toBool(true);
+    s.tracking = std::clamp(o.value("tracking").toDouble(), -20., 100.);
+    s.upper = o.value("upper").toBool();
+    s.edge = std::clamp(o.value("edge").toDouble(), 0., 200.);
+    return s;
+}
+
+} // namespace wp::lettering

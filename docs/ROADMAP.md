@@ -61,6 +61,25 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
 - **Audit**: an external audit and our review were verified with tests and
   fixed across tools, file parsers, timesheet, effects and UI.
 
+## Delivered: projects of every kind (January 2027)
+
+- **Start screen and kinds of project**: illustration, animation, webtoon,
+  slides, or everything at once. Each has its own tools and panels; only
+  animations have a timeline. Recent work with pictures, lost work first.
+- **Webtoon**: one endless strip that is drawn and scrolled without seams,
+  parts panel, strip export. **Slides**: notes, presenting, export.
+  Pages of both go into an animation as layers that stay editable.
+- **Camera tool**: held on the canvas, follows a layer or what one clicks
+  (tracked by itself), moves as presets, depth, several cameras in a cut.
+- **Brush studio**: brushes made on a sheet of their own, 21 new ones, import of
+  seven more kinds of brush files. **Balloons** and editable text.
+- **Pen**: a sample costs 0.05 to 0.4 ms at 4K (before: 5 to 9 ms); calibration,
+  curve for each tablet, touch gestures.
+- **Recording**: one click, ends complete, replay, video and dataset export.
+- **Connected apps**: a fixed address without a key on this computer, a public
+  one through a tunnel with sign-in, everything without questions.
+- **Saving** in the background, only what changed; loading four times faster.
+
 ## Next (in order)
 
 0. Clip Studio parity and studio workflow (205 in scope, see the phase below):
@@ -80,7 +99,8 @@ Legend: ✅ in Phase 1 · 🔶 partly in Phase 1 · ⏭ later phase
    Native graphics and hardware encoders need device validation. See
    [performance plan](PERF-PLAN.md) step 6.
 4. Rigging: deformers, IK, constraints (Chapter 6); vector morphing.
-5. 3D staging and models with Blender's core; storyboard.
+5. In work: a 3D engine of our own in Rust (models, import, modelling, ink lines)
+   in layers of every kind of project; symbols and storyboard.
 
 ## Phase: Clip Studio parity and studio workflow (205 in scope)
 
@@ -100,9 +120,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 97 | 2 | 13 | 82 |
-| Low | 61 | 20 | 29 | 12 |
-| All | 205 | 22 | 46 | 137 |
+| Medium | 97 | 2 | 12 | 83 |
+| Low | 61 | 19 | 29 | 13 |
+| All | 205 | 21 | 45 | 139 |
 
 ### High priority (47)
 
@@ -244,7 +264,7 @@ G199 remains deferred pending lesson content.
 | G167 | Colour harmony modes and gamut masks on the wheel | Procreate, Krita | ✅ | The dock offers seven harmony modes, Add Set and rotatable gamut masks. The inline editor also edits gradient stops. |
 | G168 | Fill options: stop at darkest pixels, fill all similar colours, set the threshold by dragging | Krita 5.2, Procreate | 🔶 | Bitmap fill has a tolerance slider and contiguous fill; no stop-at-darkest or fill-similar option. |
 | G169 | Brush rendering modes (glaze to heavy blending) and secondary-colour dynamics | Procreate | 🔶 | Flow, opacity, mixing and hue jitter exist; no glaze or heavy-blend modes. |
-| G170 | Touch gestures: two-finger undo, three-finger redo and similar | Procreate | 🔶 | Native pinch, rotate and smart zoom exist; no two- or three-finger commands. |
+| G170 | Touch gestures: two-finger undo, three-finger redo and similar | Procreate | ✅ | Two fingers undo, three redo, three to the side copy and paste, a hold picks the colour, two move, zoom and turn with snapping. Each can be switched off in the touch settings. Tried with synthetic events only. |
 | G171 | Canvas-only full-screen toggle | Procreate | ✅ | Canvas-Only Mode (Shift+Tab) and Canvas-Only Full Screen (F11) restore previous panel and window visibility on exit. |
 | G172 | Content-aware fill | Photoshop | ✅ | Drawing → Bitmap Filters → Content-Aware Fill matches surrounding texture on the active bitmap. Supports feathered selections, layer transforms, cancellation and undo. Up to 16 MP of source and 1 MP selected. |
 | G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Bounded frame caching reuses unchanged holds and supports frame dropping. Cache progress, real-time status, prefetch and reduced-resolution previews remain open. |
@@ -269,7 +289,7 @@ G199 remains deferred pending lesson content.
 | G10 | Delete empty or hidden layers in one go | CSP | ⬜ | Start from the layer delete command and the exposure and drawings data. |
 | G17 | Snap to objects and control points, Align/Distribute | CSP | 🔶 | Grid snap, stroke-end snap and guide toggle exist; no object snapping, Align or Distribute. |
 | G18 | Magnetic lasso and Selection Launcher | CSP | ⬜ | Start from the lasso path and add edge attraction against pixel gradients. |
-| G25 | Spraying controls (particle size, density, deviation, direction) | CSP | 🔶 | Spray preset exists with scatter, spacing and angle jitter; no separate spray controls. |
+| G25 | Spraying controls (particle size, density, deviation, direction) | CSP | ✅ | Brush studio: shapes by chance or order, count, scatter along and across the stroke, chance of size, strength, angle and colour, each of them also by pen pressure. |
 | G26 | Watercolour edge | CSP | 🔶 | Watercolour presets with wet mottle texture exist; no edge-darkening effect. |
 | G27 | Decoration ribbon and pattern brushes | CSP | 🔶 | Image-tip decoration presets and imported ABR images exist; no continuous ribbon mode. |
 | G28 | Copy stamp (clone) blender | CSP | ⬜ | Start from the canvas colour sampling used by brush mixing. |
@@ -285,9 +305,9 @@ G199 remains deferred pending lesson content.
 | G53 | Ruler linked to a layer | CSP | 🔶 | Rulers are document-level; no layer binding field exists. |
 | G59 | Sharpen and unsharp mask | CSP | ✅ | Drawing → Bitmap Filters → Sharpen and Unsharp Mask preserve alpha and respect feathered selections, layer transforms and held cels. |
 | G60 | Noise, mosaic, crystallize, pencil drawing, retro film | CSP | 🔶 | Film grain, paper texture, posterise and noise exist; no mosaic or pencil effect. |
-| G63 | Frame borders and balloons | CSP | ⬜ | Start from the rectangle and ellipse shape geometry. |
+| G63 | Frame borders and balloons | CSP | 🔶 | Balloon tool (`src/lettering`): eight shapes with tails, text that stays text and fits itself, styles, linked balloons, a script list with export for translation. Panels (frame borders) are open. |
 | G64 | Screentones and tone layers | CSP | ⬜ | Start from the generator types and the pattern-fill path. |
-| G65 | Multi-page story, Page Manager, webtoon, EPUB and print export | CSP | 🔶 | Exposure-sheet PDF, PSD and XDTS export exist; no multi-page, webtoon or EPUB. |
+| G65 | Multi-page story, Page Manager, webtoon, EPUB and print export | CSP | 🔶 | Pages in every project: a webtoon is one endless strip, slides can be presented; pages panel, strip export as pictures or PDF, slides as PDF, pictures or video. EPUB is open. |
 | G66 | Speed and focus line tools as editable strokes | CSP | 🔶 | Speed lines exist as a procedural generator, not editable strokes; no focus lines. |
 | G70 | Animated WebP and APNG export | CSP | ✅ | Export streams lossless RGBA WebP or APNG with per-frame timing, transparency, looping and cancellation. Distribution builds link libwebp statically. See [animated images](ANIMATED-IMAGES.md). |
 | G71 | Exposure sheet as CSV | CSP | ✅ | Timeline → Export Timesheet as CSV writes UTF-8 rows for exposure timing, marks, retakes, dialogue and notes. See [exposure sheet fields](TIMESHEET-CSV.md). |
@@ -297,7 +317,7 @@ G199 remains deferred pending lesson content.
 | G78 | Information palette with work time | CSP | ⬜ | Start from the panel registration pattern and a persisted per-document timer. |
 | G79 | Item Bank and Sub View image list | CSP | 🔶 | Thumbnail browser exists for layer templates only; no image bank or Sub View. |
 | G80 | Companion mode (phone as remote) | CSP | ⬜ | Start from the document signals as the state source to mirror. |
-| G81 | Material asset store and sharing | CSP | 🔶 | Layer-template library exists; no material or image asset store or sharing. |
+| G81 | Material asset store and sharing | CSP | 🔶 | Library of layer templates, and brushes shared as files (`.wpbrushset`); no material store. |
 | G85 | WebP and BMP export | CSP | ✅ | File → Export Current Frame as Image writes lossless WebP with optional transparency or opaque BMP on the scene background. Both support cancellation before committing the output. |
 | G86 | PDF and ibisPaint import | CSP | ⬜ | Start from raster import into layers, with the timesheet PDF writer as reference. |
 | G87 | Export presets and watermark | CSP | ✅ | Save, load and delete named export presets. Flattened exports support a text watermark with five positions, three colours and adjustable opacity. Layered PSD and cel outputs keep their original artwork. |
@@ -313,7 +333,7 @@ G199 remains deferred pending lesson content.
 | G158 | TVPaint JSON export | OpenToonz | 🔶 | Generic XDTS JSON writer exists; no TVPaint-specific output. |
 | G173 | Real wet-paint physics (flow, drying, drips) and paper height | Rebelle 7 | 🔶 | Paper grain texture masks brush strokes; no wet flow, drying or paper height. |
 | G174 | Extra brush engines (sketch, grid, filter brush), dynamic brush, multibrush | Krita | ⬜ | Start from the tip-based brush preset and dab generation code. |
-| G175 | Grain modes and metallic brush materials | Procreate | 🔶 | Grain has strength, scale and invert; no grain modes or metal materials. |
+| G175 | Grain modes and metallic brush materials | Procreate | 🔶 | Grain has modes, contrast, and moves with the stroke or stays on the paper; no metal materials. |
 | G176 | Colour to alpha (any colour becomes transparent) | Krita, SAI | ⬜ | Start from the layer effect list and the effects pass. |
 | G177 | Transform mask (editable transform on a bitmap layer) | Krita | 🔶 | Layers have keyframed transforms; no transform mask keeping editable pixels. |
 | G178 | Text on a path or in a shape, OpenType features | Krita 5.2 | 🔶 | Plain multi-line text with alignment and spacing; no text-on-path or OpenType. |

@@ -6,6 +6,7 @@
 #include "agent/Journal.h"
 #include "agent/Objects.h"
 #include "agent/Windows.h"
+#include "agent/LetterOps.h"
 #include "agent/PageOps.h"
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
@@ -56,7 +57,7 @@ namespace {
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
                 "scene (default), pages, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
-                "tool, cam, caps, mem.",
+                "tool, cam, caps, mem, texts [PAGE|all].",
                 { { "what", text } }),
             tool("wp_see",
                 "Picture of a frame. size 64..2048, count and step for more frames, region \"x y w h\" of 1000 "
@@ -66,7 +67,7 @@ namespace {
                     { "region", text }, { "layer", text }, { "grid", number }, { "ref", text },
                     { "strip", QJsonObject { { "type", "boolean" } } } }),
             tool("wp_help",
-                "The language. Topics: layers brushes shading animation files desktop settings tools cmds "
+                "The language. Topics: layers brushes shading animation lettering files desktop settings tools cmds "
                 "panels brush fx gen.",
                 { { "topic", text } }),
             tool("wp_log", "Scripts already sent, after a step or containing a text.",
@@ -542,6 +543,10 @@ QJsonObject McpSession::get(const QString &what)
         return textResult(describeCamera(doc).text);
     if (op == QLatin1String("pages")) {
         const Reply r = listPages(doc, words.value(0).remove(QLatin1Char('@')).toInt());
+        return textResult(r.text, r.error);
+    }
+    if (op == QLatin1String("texts")) {
+        const Reply r = listTexts(doc, words);
         return textResult(r.text, r.error);
     }
     if (op == QLatin1String("poses") || op == QLatin1String("layers")) {

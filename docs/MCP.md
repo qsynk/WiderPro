@@ -147,6 +147,10 @@ ly+ Sketch vec
 D M200 300C400 200 600 200 800 300
 ```
 
+Speech balloons and text stay editable: `bal X1 Y1 X2 Y2 "TEXT"` and
+`txt X Y SIZE "TEXT"` on vec layers, `say ID "NEW TEXT"`, `wp_get texts all`.
+Their options are in `wp_help` topic `lettering`.
+
 ## Files
 
 `render NAME.png [FRAME|A-B] [x2|3840x2160] [alpha] [layer=ID]` writes pictures at full

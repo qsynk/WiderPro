@@ -200,6 +200,7 @@ QVector<ToolSlot> ToolStrip::defaultSlots()
         { "lines", { "contour-editor", "adjust-line-width", "smooth-editor", "cutter", "redraw" } },
         { "ruler", { "guide", "ruler-pen" } },
         { "text", { "text", "annotate" } },
+        { "balloon", { "balloon" } },
         { "view", { "hand", "zoom", "rotate-view", "scrub" } },
     };
 }

@@ -3,22 +3,21 @@
 #include "app/Theme.h"
 #include "canvas/CanvasView.h"
 #include "core/TextSource.h"
+#include "lettering/Lettering.h"
 #include "tools/ToolRegistry.h"
 #include "tools/ToolSupport.h"
 #include "tools/inkpaint/PaintOps.h"
+#include "tools/lettering/LetterOptions.h"
+#include "tools/lettering/TextBox.h"
 #include "tools/select/SelectionSupport.h"
 #include "widgets/OptionsForm.h"
 
 #include <QAbstractTextDocumentLayout>
-#include <QApplication>
 #include <QCheckBox>
-#include <QFontComboBox>
-#include <QFontMetricsF>
 #include <QKeyEvent>
+#include <QLineF>
 #include <QPainter>
 #include <QPlainTextEdit>
-#include <QRegularExpression>
-#include <QTextBoundaryFinder>
 #include <QTextDocument>
 #include <QTextOption>
 
@@ -29,19 +28,47 @@ namespace wp {
 
 WP_REGISTER_TOOL(TextTool)
 
+TextTool::TextTool()
+{
+    connect(&m_live, &LiveEdit::abandoned, this, [this]() {
+        m_drag = Drag::None;
+        if (m_box) {
+            m_box->hide();
+            m_box->deleteLater();
+            m_box = nullptr;
+        }
+        requestRepaint();
+    });
+}
+
 TextTool::~TextTool()
 {
     if (m_editor)
         delete m_editor.data();
+    delete m_box.data();
+}
+
+lettering::TextStyle TextTool::Settings::style() const
+{
+    lettering::TextStyle s;
+    s.family = family;
+    s.size = size;
+    s.bold = bold;
+    s.italic = italic;
+    s.align = align;
+    s.leading = lineSpacing;
+    s.tracking = tracking;
+    s.upper = upper;
+    s.vertical = vertical;
+    s.ruby = ruby;
+    s.combineDigits = combineDigits;
+    s.edge = edge;
+    return s;
 }
 
 QFont TextTool::font(double pixelSize) const
 {
-    QFont f = m_settings.family.isEmpty() ? QApplication::font() : QFont(m_settings.family);
-    f.setPixelSize(std::max(1, int(std::lround(pixelSize))));
-    f.setBold(m_settings.bold);
-    f.setItalic(m_settings.italic);
-    return f;
+    return lettering::fontFor(m_settings.style(), pixelSize);
 }
 
 namespace {
@@ -65,143 +92,80 @@ namespace {
 
     QJsonObject sourceFor(const Settings &s, const QString &text, const QTransform &placement)
     {
-        QJsonObject obj { { "text", text }, { "family", s.family }, { "size", s.size },
-            { "bold", s.bold }, { "italic", s.italic }, { "align", s.align },
-            { "spacing", s.lineSpacing }, { "vertical", s.vertical }, { "ruby", s.ruby },
-            { "combineDigits", s.combineDigits } };
+        QJsonObject obj { { "text", text } };
+        lettering::writeStyle(s.style(), obj);
         typeset::setPlacement(obj, placement);
         return obj;
     }
 
     Settings readSettings(const QJsonObject &obj)
     {
+        const lettering::TextStyle from = lettering::readStyle(obj);
         Settings s;
-        s.family = obj.value("family").toString();
-        s.size = std::clamp(obj.value("size").toDouble(48), 6., 400.);
-        s.bold = obj.value("bold").toBool();
-        s.italic = obj.value("italic").toBool();
-        s.align = std::clamp(obj.value("align").toInt(), 0, 2);
-        s.lineSpacing = std::clamp(obj.value("spacing").toDouble(1.), .5, 3.);
-        s.vertical = obj.value("vertical").toBool();
-        s.ruby = obj.value("ruby").toBool();
-        s.combineDigits = obj.value("combineDigits").toBool(true);
+        s.family = from.family;
+        s.size = from.size;
+        s.bold = from.bold;
+        s.italic = from.italic;
+        s.align = from.align;
+        s.lineSpacing = from.leading;
+        s.vertical = from.vertical;
+        s.ruby = from.ruby;
+        s.combineDigits = from.combineDigits;
+        s.tracking = from.tracking;
+        s.upper = from.upper;
+        s.edge = from.edge;
         return s;
-    }
-
-    // One grapheme occupies one vertical cell. A short number is typeset
-    // horizontally in that cell (tate-chu-yoko).
-    double verticalRun(QPainterPath &out, const QString &str, const QFont &font, bool combine)
-    {
-        const double em = font.pixelSize();
-        QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, str);
-        double y = 0;
-        for (qsizetype start = 0; start < str.size();) {
-            qsizetype end = finder.toNextBoundary();
-            if (end <= start)
-                break;
-            auto digit = [&](qsizetype i) {
-                return i >= 0 && i < str.size() && str[i] >= QLatin1Char('0')
-                    && str[i] <= QLatin1Char('9');
-            };
-            if (combine && end == start + 1 && !digit(start - 1) && digit(start) && digit(end)
-                && !digit(end + 1)) {
-                ++end;
-                finder.setPosition(end);
-            }
-            QPainterPath glyph;
-            glyph.addText(QPointF(), font, str.mid(start, end - start));
-            const auto bounds = glyph.boundingRect();
-            if (!bounds.isEmpty()) {
-                const double fit = std::min(1., em / std::max(bounds.width(), bounds.height()));
-                QTransform t;
-                t.translate(em / 2, y + em / 2);
-                t.scale(fit, fit);
-                t.translate(-bounds.center().x(), -bounds.center().y());
-                out.addPath(t.map(glyph));
-            }
-            y += em;
-            start = end;
-        }
-        return y;
     }
 }
 
 QPainterPath TextTool::layoutText(const QString &text) const
 {
-    QPainterPath path;
-    path.setFillRule(Qt::WindingFill);
-    const double k = 8.;
-    const QFont f = font(m_settings.size * k);
-    QFont small = f;
-    small.setPixelSize(f.pixelSize() / 2);
-    const QFontMetricsF fm(f);
-    const auto lines = text.split(QLatin1Char('\n'));
-    const bool vertical = m_settings.vertical;
-    const double em = f.pixelSize();
-    // Aozora-style ruby syntax: ｜漢字《かんじ》. Malformed and disabled
-    // markup is retained literally.
-    static const QRegularExpression ruby(QStringLiteral("[｜|]([^｜|《》]+)《([^《》]+)》"));
-    const bool readings = m_settings.ruby && ruby.match(text).hasMatch();
-    const double gap
-        = (vertical ? em : fm.lineSpacing()) * m_settings.lineSpacing + (readings ? em * .6 : 0);
-    QVector<QPair<QPainterPath, double>> runs;
-    double longest = 0;
-    for (const auto &line : lines) {
-        QPainterPath run;
-        double pos = 0;
-        auto append = [&](const QString &base, const QString &reading) {
-            if (base.isEmpty())
-                return;
-            auto shape = [&](QPainterPath &out, const QString &str, const QFont &face) {
-                if (str.isEmpty())
-                    return 0.;
-                if (vertical)
-                    return verticalRun(out, str, face, m_settings.combineDigits);
-                const QFontMetricsF metrics(face);
-                out.addText(QPointF(0, metrics.ascent()), face, str);
-                return double(metrics.horizontalAdvance(str));
-            };
-            QPainterPath body, note;
-            const double length = shape(body, base, f);
-            const double extra = shape(note, reading, small);
-            const double span = std::max(length, extra);
-            const double a = pos + (span - length) / 2;
-            const double b = pos + (span - extra) / 2;
-            body.translate(vertical ? QPointF(0, a) : QPointF(a, readings ? em * .6 : 0));
-            note.translate(vertical ? QPointF(em, b) : QPointF(b, 0));
-            run.addPath(body);
-            run.addPath(note);
-            pos += span;
-        };
-        qsizetype last = 0;
-        if (readings) {
-            auto matches = ruby.globalMatch(line);
-            while (matches.hasNext()) {
-                const auto match = matches.next();
-                append(line.mid(last, match.capturedStart() - last), { });
-                append(match.captured(1), match.captured(2));
-                last = match.capturedEnd();
-            }
-        }
-        append(line.mid(last), { });
-        runs.append(qMakePair(run, pos));
-        longest = std::max(longest, pos);
+    return lettering::setType(text, m_settings.style()).letters;
+}
+
+// Letters with an outline are two shapes that belong together: a balloon
+// without a body.
+QVector<FillRegion> TextTool::regions(
+    const QString &text, const QTransform &placement, ColorId colour, bool editable) const
+{
+    const auto layout = layoutText(text);
+    if (layout.isEmpty())
+        return {};
+    if (m_settings.edge <= 0) {
+        FillRegion fill;
+        fill.uid = newUid();
+        fill.path = placement.map(layout);
+        fill.color = colour;
+        if (editable)
+            fill.textSource = sourceFor(m_settings, text, placement);
+        return { fill };
     }
-    for (int i = 0; i < runs.size(); ++i) {
-        const double align = (longest - runs[i].second) * m_settings.align / 2.;
-        const QPointF origin
-            = vertical ? QPointF((runs.size() - 1 - i) * gap, align) : QPointF(align, i * gap);
-        path.addPath(runs[i].first.translated(origin));
-    }
-    return QTransform::fromScale(1. / k, 1. / k).map(path);
+    const QRectF box = layout.boundingRect();
+    lettering::Balloon b;
+    b.id = lettering::newId();
+    b.shape = lettering::Shape::None;
+    b.fit = lettering::Fit::Off;
+    b.padding = 0;
+    b.text = text;
+    b.style = m_settings.style();
+    b.ink = colour;
+    b.edgeInk = freeColor(m_settings.edgeColour);
+    const double room = m_settings.size + 2 * m_settings.edge;
+    b.size = { box.width() + 2 * room, box.height() + 2 * room };
+    ArtContent art;
+    lettering::put(art, b, QTransform::fromTranslate(box.center().x(), box.center().y()) * placement);
+    if (!editable)
+        for (FillRegion &f : art.fills)
+            f.textSource = {};
+    return art.fills;
 }
 
 bool TextTool::commitText(const QString &text, const QPointF &stagePos)
 {
-    return writeText(text, stagePos, 0);
+    return writeText(text, stagePos);
 }
 
-bool TextTool::writeText(const QString &text, const QPointF &stagePos, Uid target)
+bool TextTool::writeText(const QString &text, const QPointF &stagePos)
 {
     auto *doc = document();
     if (!doc || text.trimmed().isEmpty())
@@ -211,18 +175,15 @@ bool TextTool::writeText(const QString &text, const QPointF &stagePos, Uid targe
         showMessage(error);
         return false;
     }
-    const auto layout = layoutText(text);
-    if (layout.isEmpty()) {
+    if (layoutText(text).isEmpty()) {
         showMessage(tr("The text has no visible shape."));
         return false;
     }
+    if (const QString missing = lettering::missingGlyphs(text, m_settings.style()); !missing.isEmpty())
+        showMessage(tr("The font has no letters for %1").arg(missing.left(20)), 5000);
     const auto origin = QTransform::fromTranslate(stagePos.x(), stagePos.y());
     const auto *cur = doc->currentLayer();
     const bool editable = m_settings.editable && !doc->editingMask() && !doc->hasSelection();
-    if (target && (!editable || sel::currentArtMode(doc) != ArtMode::Vector)) {
-        showMessage(tr("Clear the selection and use editable text to revise this object."));
-        return false;
-    }
     // Create a fully populated vector layer in one undo step over bitmap artwork.
     if (editable && sel::currentArtMode(doc) == ArtMode::Bitmap && !doc->currentSubLayer()) {
         auto *parent = cur->parent;
@@ -237,12 +198,7 @@ bool TextTool::writeText(const QString &text, const QPointF &stagePos, Uid targe
         layer->artMode[int(doc->currentArtLayer())] = ArtMode::Vector;
         Drawing d;
         d.name = QStringLiteral("1");
-        FillRegion letters;
-        letters.uid = newUid();
-        letters.path = placement.map(layout);
-        letters.color = doc->currentColor();
-        letters.textSource = sourceFor(m_settings, text, placement);
-        d.layer(doc->currentArtLayer()).fills.append(letters);
+        d.layer(doc->currentArtLayer()).fills = regions(text, placement, doc->currentColor(), true);
         layer->drawings[d.name] = d;
         layer->resizeExposure(doc->scene().frameCount);
         layer->exposure[doc->currentFrame()] = d.name;
@@ -251,36 +207,21 @@ bool TextTool::writeText(const QString &text, const QPointF &stagePos, Uid targe
             != nullptr;
     }
     DrawingEdit edit(doc);
-    if (!edit.begin(&error, !target)) {
+    if (!edit.begin(&error)) {
         showMessage(error);
         return false;
     }
     const auto placement = origin * edit.stageToLocal();
-    if (target) {
-        auto &fills = edit.art().fills;
-        const auto it = std::find_if(
-            fills.begin(), fills.end(), [=](const auto &f) { return f.uid == target; });
-        if (it == fills.end() || it->textSource.isEmpty()) {
-            edit.cancel();
-            return false;
-        }
-        const auto old = typeset::placement(it->textSource);
-        it->path = old.map(layout);
-        it->textSource = sourceFor(m_settings, text, old);
-    } else if (edit.artMode() == ArtMode::Bitmap) {
-        paintops::paintPathIntoBitmap(edit.art(), placement.map(layout),
-            doc->scene().palettes.colorOf(doc->currentColor()), edit.maskInvertsPaint());
+    if (edit.artMode() == ArtMode::Bitmap) {
+        const auto parts = regions(text, placement, doc->currentColor(), false);
+        for (const FillRegion &part : parts)
+            paintops::paintPathIntoBitmap(edit.art(), part.path,
+                doc->scene().palettes.colorOf(part.color), edit.maskInvertsPaint());
     } else {
-        FillRegion fill;
-        fill.uid = newUid();
-        fill.path = placement.map(layout);
-        fill.color = doc->currentColor();
-        if (editable)
-            fill.textSource = sourceFor(m_settings, text, placement);
-        edit.art().fills.push_back(fill);
+        edit.art().fills += regions(text, placement, doc->currentColor(), editable);
     }
     edit.touch();
-    edit.commit(target ? tr("Edit Text") : tr("Text"));
+    edit.commit(tr("Text"));
     return true;
 }
 
@@ -288,18 +229,24 @@ void TextTool::activate()
 {
     if (!document())
         return;
-    connect(document(), &Document::currentArtLayerChanged, this, &TextTool::cancel);
-    connect(document(), &Document::currentSubLayerChanged, this, [this]() {
+    const auto over = [this]() {
+        finishEditing(true);
+        cancel();
+    };
+    connect(document(), &Document::currentArtLayerChanged, this, over);
+    connect(document(), &Document::currentSubLayerChanged, this, [this, over]() {
         // Changing layer also leaves the sub-layer: that keeps the text for its own layer.
-        if (m_editor && document()->currentLayerUid() == m_target.layer)
-            cancel();
+        if (document()->currentLayerUid() == (m_box ? m_live.place().layer : m_target.layer))
+            over();
     });
-    connect(document(), &Document::editingMaskChanged, this, &TextTool::cancel);
+    connect(document(), &Document::currentFrameChanged, this, [this]() { finishEditing(true); });
+    connect(document(), &Document::editingMaskChanged, this, over);
     connect(document(), &Document::documentReset, this, &TextTool::cancel);
 }
 
 void TextTool::deactivate()
 {
+    finishEditing(true);
     if (document())
         document()->disconnect(this);
     commitEditor();
@@ -309,6 +256,24 @@ void TextTool::press(const ToolEvent &e)
 {
     if (e.button != Qt::LeftButton)
         return;
+    m_drag = Drag::None;
+    m_dragged = false;
+    m_pressStage = e.stagePos;
+    m_pressView = e.viewPos;
+    m_offsetAtPress = m_offset;
+    if (m_box) {
+        if (onWidthHandle(e.viewPos)) {
+            m_drag = Drag::Width;
+            return;
+        }
+        const double room = m_settings.size * 0.25;
+        if (editedBox().adjusted(-room, -room, room, room).contains(e.stagePos)) {
+            m_drag = Drag::Text;
+            return;
+        }
+        finishEditing(true);
+        return;
+    }
     if (m_editor) {
         // Clicking elsewhere commits the text being typed.
         commitEditor();
@@ -319,28 +284,213 @@ void TextTool::press(const ToolEvent &e)
         showMessage(why);
         return;
     }
-    m_editFill = 0;
+    if (!e.modifiers.testFlag(Qt::AltModifier) && editExisting(e))
+        return;
+    openEditor(e.viewPos, e.stagePos);
+}
+
+bool TextTool::editExisting(const ToolEvent &e)
+{
     auto *doc = document();
-    if (doc && canvas() && doc->currentDrawing() && !doc->editingMask() && !doc->hasSelection()
-        && !e.modifiers.testFlag(Qt::AltModifier) && sel::currentArtMode(doc) == ArtMode::Vector) {
-        const auto &fills = sel::currentArt(doc, *doc->currentDrawing()).fills;
-        const auto toStage = sel::currentLocalToStage(doc);
-        const auto point = toStage.inverted().map(e.stagePos);
-        for (auto it = fills.crbegin(); it != fills.crend(); ++it) {
-            if (it->textSource.isEmpty() || !it->path.boundingRect().contains(point))
-                continue;
-            m_editFill = it->uid;
-            m_settings = readSettings(it->textSource);
-            const auto text = it->textSource.value("text").toString();
-            const auto anchor = toStage.map(typeset::placement(it->textSource).map(QPointF()));
-            openEditor(canvas()->mapToView(anchor), anchor);
-            m_editor->setPlainText(text);
-            m_editor->selectAll();
-            emit optionsChanged();
-            return;
+    if (!doc || !canvas() || !doc->currentDrawing() || doc->editingMask() || doc->hasSelection()
+        || sel::currentArtMode(doc) != ArtMode::Vector)
+        return false;
+    const ArtContent &art = sel::currentArt(doc, *doc->currentDrawing());
+    const auto toStage = sel::currentLocalToStage(doc);
+    const auto point = toStage.inverted().map(e.stagePos);
+    QString item = lettering::hit(art, point);
+    const FillRegion *found = nullptr;
+    for (auto it = art.fills.crbegin(); item.isEmpty() && it != art.fills.crend(); ++it) {
+        if (!lettering::balloonId(*it).isEmpty() || !it->textSource.contains("text"))
+            continue;
+        // A little room around the letters: a pen does not hit their edges.
+        const double room = it->textSource.value("size").toDouble() * 0.25;
+        if (it->path.boundingRect().adjusted(-room, -room, room, room).contains(point)) {
+            item = QLatin1Char('t') + QString::number(it->uid, 36);
+            found = &*it;
         }
     }
-    openEditor(e.viewPos, e.stagePos);
+    if (item.isEmpty())
+        return false;
+    QString words;
+    if (found) {
+        m_settings = readSettings(found->textSource);
+        m_width = found->textSource.value("width").toDouble();
+        words = found->textSource.value("text").toString();
+    } else {
+        const auto b = lettering::balloonOf(art, item);
+        if (!b)
+            return false;
+        QJsonObject source;
+        lettering::writeStyle(b->style, source);
+        m_settings = readSettings(source);
+        if (b->edgeInk)
+            m_settings.edgeColour = doc->scene().palettes.colorOf(b->edgeInk);
+        m_width = 0;
+        words = b->text;
+    }
+    if (!m_live.begin(doc, { doc->currentLayerUid(), doc->currentDrawing()->name, doc->currentArtLayer(),
+            doc->currentSubLayer() }))
+        return false;
+    m_item = item;
+    m_offset = m_offsetAtPress = {};
+    m_drag = Drag::Text;
+    m_box = new TextBox(canvas());
+    m_box->setPlainText(words);
+    m_box->selectAll();
+    const QRectF box = editedBox();
+    m_box->place(QRectF(canvas()->mapToView(box.topLeft()), canvas()->mapToView(box.bottomRight())).normalized());
+    connect(m_box, &TextBox::done, this, &TextTool::finishEditing);
+    connect(m_box, &QPlainTextEdit::textChanged, this, &TextTool::apply);
+    m_box->show();
+    m_box->setFocus();
+    emit optionsChanged();
+    requestRepaint();
+    return true;
+}
+
+void TextTool::apply()
+{
+    if (!m_box || !m_live.isActive())
+        return;
+    const QString words = m_box->toPlainText().left(4000);
+    const QPointF offset = m_offset;
+    m_live.change([&](ArtContent &art) {
+        const QTransform by = QTransform::fromTranslate(offset.x(), offset.y());
+        QTransform placement;
+        if (auto b = lettering::balloonOf(art, m_item, &placement)) {
+            b->text = words;
+            b->style = m_settings.style();
+            if (m_settings.edge > 0)
+                b->edgeInk = freeColor(m_settings.edgeColour);
+            lettering::put(art, *b, placement * by);
+            return;
+        }
+        for (qsizetype i = 0; i < art.fills.size(); ++i) {
+            FillRegion &f = art.fills[i];
+            if (QLatin1Char('t') + QString::number(f.uid, 36) != m_item)
+                continue;
+            const QTransform at = typeset::placement(f.textSource) * by;
+            if (m_settings.edge > 0) {
+                // It gets an outline: from now on it is two shapes.
+                const auto parts = regions(words, at, f.color, true);
+                if (parts.isEmpty())
+                    return;
+                art.fills.removeAt(i);
+                for (qsizetype k = 0; k < parts.size(); ++k)
+                    art.fills.insert(i + k, parts[k]);
+                m_item = lettering::balloonId(parts.last());
+                return;
+            }
+            const auto set = lettering::setType(words, m_settings.style(), nullptr, m_width);
+            const QTransform placed = (m_width > 0 ? typeset::placement(f.textSource)
+                                                   : lettering::anchored(f.textSource, m_settings.style(), set))
+                * by;
+            f.path = placed.map(set.letters);
+            f.textSource = sourceFor(m_settings, words, placed);
+            if (m_width > 0)
+                f.textSource["width"] = m_width;
+            return;
+        }
+    });
+    requestRepaint();
+}
+
+void TextTool::finishEditing(bool keep)
+{
+    if (!m_box)
+        return;
+    TextBox *box = m_box;
+    m_box = nullptr;
+    const QString words = box->toPlainText();
+    box->hide();
+    box->deleteLater();
+    m_drag = Drag::None;
+    if (keep) {
+        if (const QString missing = lettering::missingGlyphs(words, m_settings.style()); !missing.isEmpty())
+            showMessage(tr("The font has no letters for %1").arg(missing.left(20)), 5000);
+        m_live.commit(tr("Edit Text"));
+    } else {
+        m_live.cancel();
+    }
+    emit optionsChanged();
+    if (canvas())
+        canvas()->setFocus();
+    requestRepaint();
+}
+
+QRectF TextTool::editedBox() const
+{
+    const ArtContent *art = document() && m_live.isActive() ? LiveEdit::artOf(*document(), m_live.place()) : nullptr;
+    const Layer *layer = art ? document()->layer(m_live.place().layer) : nullptr;
+    if (!layer)
+        return {};
+    const auto all = lettering::words(*art);
+    for (const auto &w : all)
+        if (w.id == m_item)
+            return layer->worldTransform(document()->currentFrame()).mapRect(w.box);
+    return {};
+}
+
+QPointF TextTool::widthHandle() const
+{
+    const QRectF box = editedBox();
+    const ArtContent *art = box.isNull() ? nullptr : LiveEdit::artOf(*document(), m_live.place());
+    if (!art)
+        return {};
+    const Layer *layer = document()->layer(m_live.place().layer);
+    for (const FillRegion &f : art->fills)
+        if (QLatin1Char('t') + QString::number(f.uid, 36) == m_item) {
+            const QTransform at = typeset::placement(f.textSource)
+                * layer->worldTransform(document()->currentFrame());
+            if (m_width > 0)
+                return at.map(QPointF(m_width, m_settings.size * 0.6));
+        }
+    return QPointF(box.right(), box.center().y());
+}
+
+bool TextTool::onWidthHandle(const QPointF &viewPos) const
+{
+    // Balloons have their own handles, and columns wrap only where asked.
+    if (!m_box || !canvas() || !m_item.startsWith(QLatin1Char('t')) || m_settings.vertical || m_settings.ruby
+        || editedBox().isNull())
+        return false;
+    return QLineF(canvas()->mapToView(widthHandle()), viewPos).length() <= 14;
+}
+
+void TextTool::move(const ToolEvent &e)
+{
+    if (m_drag == Drag::None || !m_box || !canvas())
+        return;
+    if (!m_dragged && QLineF(m_pressView, e.viewPos).length() < 5)
+        return;
+    m_dragged = true;
+    const Layer *layer = document()->layer(m_live.place().layer);
+    bool ok = false;
+    const QTransform back = layer ? layer->worldTransform(document()->currentFrame()).inverted(&ok) : QTransform();
+    if (!ok)
+        return;
+    if (m_drag == Drag::Text) {
+        m_offset = m_offsetAtPress + back.map(e.stagePos) - back.map(m_pressStage);
+    } else if (const ArtContent *art = LiveEdit::artOf(*document(), m_live.place())) {
+        for (const FillRegion &f : art->fills)
+            if (QLatin1Char('t') + QString::number(f.uid, 36) == m_item) {
+                bool flat = false;
+                const QTransform local = typeset::placement(f.textSource).inverted(&flat);
+                if (flat)
+                    m_width = std::max(m_settings.size, local.map(back.map(e.stagePos)).x());
+            }
+    }
+    apply();
+}
+
+void TextTool::release(const ToolEvent &)
+{
+    const Drag drag = m_drag;
+    m_drag = Drag::None;
+    // A moved text is done; one that was only clicked stays open for typing.
+    if (drag == Drag::Text && m_dragged)
+        finishEditing(true);
 }
 
 void TextTool::openEditor(const QPointF &, const QPointF &stagePos)
@@ -377,6 +527,7 @@ void TextTool::openEditor(const QPointF &, const QPointF &stagePos)
 
 void TextTool::styleEditor()
 {
+    apply(); // Text that is there shows the change itself
     if (!m_editor)
         return;
     const double vs = canvas() ? canvas()->viewScale() : 1.0;
@@ -411,14 +562,12 @@ void TextTool::commitEditor()
     if (!m_editor)
         return;
     const QString text = m_editor->toPlainText();
-    const auto fill = m_editFill;
     const auto at = m_target;
     closeEditor();
-    writeAtTarget(text, m_anchorStage, fill, at);
+    writeAtTarget(text, m_anchorStage, at);
 }
 
-bool TextTool::writeAtTarget(
-    const QString &text, const QPointF &stagePos, Uid fill, const Target &at)
+bool TextTool::writeAtTarget(const QString &text, const QPointF &stagePos, const Target &at)
 {
     auto *doc = document();
     if (!doc || text.trimmed().isEmpty())
@@ -444,11 +593,11 @@ bool TextTool::writeAtTarget(
         && (frameBefore == frame
             || (!at.drawing.isEmpty() && l->drawingNameAt(frameBefore) == at.drawing));
     if (sameCel)
-        return writeText(text, stagePos, fill);
+        return writeText(text, stagePos);
     doc->setCurrentLayer(at.layer);
     doc->setCurrentSubLayer(at.subLayer);
     doc->setCurrentFrame(frame);
-    const bool written = writeText(text, stagePos, fill);
+    const bool written = writeText(text, stagePos);
     doc->setCurrentLayer(layerBefore);
     doc->setCurrentSubLayer(subBefore);
     doc->setCurrentFrame(frameBefore);
@@ -461,8 +610,6 @@ void TextTool::closeEditor()
         return;
     QPlainTextEdit *ed = m_editor.data();
     m_editor = nullptr;
-    m_editFill = 0;
-    emit optionsChanged();
     ed->removeEventFilter(this);
     ed->hide();
     ed->deleteLater();
@@ -472,13 +619,15 @@ void TextTool::closeEditor()
 
 void TextTool::cancel()
 {
+    m_drag = Drag::None;
     closeEditor();
+    finishEditing(false);
 }
 
 bool TextTool::keyPress(QKeyEvent *e)
 {
-    if (m_editor && e->key() == Qt::Key_Escape) {
-        closeEditor();
+    if ((m_editor || m_box) && e->key() == Qt::Key_Escape) {
+        cancel();
         return true;
     }
     return false;
@@ -510,20 +659,30 @@ bool TextTool::eventFilter(QObject *watched, QEvent *event)
 
 void TextTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
+    if (m_box) {
+        const QRectF box = editedBox();
+        if (box.isNull())
+            return;
+        const ThemeColors &t = Theme::colors();
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(t.accent, 1, Qt::DashLine));
+        p.drawRect(QRectF(view.mapToView(box.topLeft()), view.mapToView(box.bottomRight())).normalized());
+        if (m_item.startsWith(QLatin1Char('t')) && !m_settings.vertical && !m_settings.ruby) {
+            p.setPen(QPen(t.accent, 1.5));
+            p.setBrush(Qt::white);
+            p.drawEllipse(view.mapToView(widthHandle()), 6, 6);
+        }
+        p.restore();
+        return;
+    }
     if (!m_editor)
         return;
     // Keep IME composition horizontal and show the actual typesetting on canvas.
     if (m_settings.vertical || m_settings.ruby) {
         p.save();
         const auto path = layoutText(m_editor->toPlainText());
-        auto placement = QTransform::fromTranslate(m_anchorStage.x(), m_anchorStage.y());
-        if (m_editFill && document()->currentDrawing()) {
-            const auto &art = sel::currentArt(document(), *document()->currentDrawing());
-            for (const auto &fill : art.fills)
-                if (fill.uid == m_editFill)
-                    placement = typeset::placement(fill.textSource)
-                        * sel::currentLocalToStage(document());
-        }
+        const auto placement = QTransform::fromTranslate(m_anchorStage.x(), m_anchorStage.y());
         p.fillPath((placement * view.stageToView()).map(path), Theme::colors().accent);
         p.restore();
     }
@@ -542,7 +701,7 @@ QWidget *TextTool::createOptionsWidget(QWidget *parent)
     f->addSection(tr("Text"));
     f->addCheck(tr("Keep editable"), m_settings.editable, [this](bool on) {
          m_settings.editable = on;
-     })->setEnabled(!m_editFill);
+     })->setEnabled(!m_box);
     f->addCheck(tr("Vertical (right to left)"), m_settings.vertical, [this](bool on) {
         m_settings.vertical = on;
         styleEditor();
@@ -558,43 +717,26 @@ QWidget *TextTool::createOptionsWidget(QWidget *parent)
     f->addNote(tr("Ruby example: ｜東京《とうきょう》. Alt-click to start overlapping text. "
                   "Masks, selections and bitmap sub-layers use baked text."));
     f->addSection(tr("Font"));
-    auto *combo = new QFontComboBox;
-    if (!m_settings.family.isEmpty())
-        combo->setCurrentFont(QFont(m_settings.family));
-    else
-        m_settings.family = combo->currentFont().family();
-    connect(combo, &QFontComboBox::currentFontChanged, this, [this](const QFont &fnt) {
-        m_settings.family = fnt.family();
+    // The rows edit a style that lives as long as they do.
+    auto style = std::make_shared<lettering::TextStyle>(m_settings.style());
+    addLetterRows(*f, *style, [this, style](bool) {
+        m_settings.family = style->family;
+        m_settings.size = style->size;
+        m_settings.bold = style->bold;
+        m_settings.italic = style->italic;
+        m_settings.align = style->align;
+        m_settings.upper = style->upper;
+        m_settings.lineSpacing = style->leading;
+        m_settings.tracking = style->tracking;
+        m_settings.edge = style->edge;
         styleEditor();
     });
-    f->addWidget(tr("Family"), combo);
-    f->addSlider(
-        tr("Size"), 6, 400, m_settings.size, 0,
-        [this](double v) {
-            m_settings.size = v;
-            styleEditor();
-        },
-        tr(" px"));
-    f->addCheck(tr("Bold"), m_settings.bold, [this](bool v) {
-        m_settings.bold = v;
+    if (m_settings.family.isEmpty())
+        m_settings.family = style->family;
+    f->addColor(tr("Letter outline colour"), m_settings.edgeColour, [this](const QColor &c) {
+        m_settings.edgeColour = c;
         styleEditor();
     });
-    f->addCheck(tr("Italic"), m_settings.italic, [this](bool v) {
-        m_settings.italic = v;
-        styleEditor();
-    });
-    f->addButtonRow(
-        tr("Align"), { tr("Left"), tr("Centre"), tr("Right") }, m_settings.align, [this](int i) {
-            m_settings.align = i;
-            styleEditor();
-        });
-    f->addSlider(
-        tr("Line spacing"), 50, 300, m_settings.lineSpacing * 100, 0,
-        [this](double v) {
-            m_settings.lineSpacing = v / 100.0;
-            requestRepaint();
-        },
-        tr(" %"));
     f->addStretch();
     return f;
 }
@@ -611,6 +753,10 @@ void TextTool::saveSettings(QSettings &s) const
     s.setValue("italic", m_settings.italic);
     s.setValue("align", m_settings.align);
     s.setValue("lineSpacing", m_settings.lineSpacing);
+    s.setValue("tracking", m_settings.tracking);
+    s.setValue("upper", m_settings.upper);
+    s.setValue("edge", m_settings.edge);
+    s.setValue("edgeColour", m_settings.edgeColour.name(QColor::HexArgb));
 }
 
 void TextTool::loadSettings(QSettings &s)
@@ -626,6 +772,11 @@ void TextTool::loadSettings(QSettings &s)
     m_settings.align = std::clamp(s.value("align", m_settings.align).toInt(), 0, 2);
     m_settings.lineSpacing
         = std::clamp(s.value("lineSpacing", m_settings.lineSpacing).toDouble(), 0.5, 3.0);
+    m_settings.tracking = std::clamp(s.value("tracking", 0).toDouble(), -20.0, 100.0);
+    m_settings.upper = s.value("upper", false).toBool();
+    m_settings.edge = std::clamp(s.value("edge", 0).toDouble(), 0.0, 40.0);
+    if (const QColor c(s.value("edgeColour").toString()); c.isValid())
+        m_settings.edgeColour = c;
 }
 
 } // namespace wp

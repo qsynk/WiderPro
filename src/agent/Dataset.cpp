@@ -150,6 +150,8 @@ namespace {
                 child(fill, "textSource", [this](QJsonObject &source) {
                     field(source, "text");
                     field(source, "ruby");
+                    // A balloon's description has its words too.
+                    child(source, "desc", [this](QJsonObject &desc) { field(desc, "text"); });
                 });
             });
         }
