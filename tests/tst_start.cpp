@@ -463,8 +463,15 @@ private slots:
         w.show();
         w.showStart(false);
         RecentList *list = w.startScreen()->recentList();
-        QTRY_VERIFY(!list->loading());
-        QCOMPARE(list->shownFiles().size(), 2);
+        // Also when it is read several times at once.
+        for (int i = 0; i < 20; ++i) {
+            RecentList other;
+            for (int n = 0; n < 4; ++n)
+                other.reload();
+            list->reload();
+            QTRY_VERIFY(!list->loading());
+            QCOMPARE(list->shownFiles().size(), 2);
+        }
         QVERIFY(list->isRecovery(list->shownFiles().first()));
         emit list->recoverRequested(list->shownFiles().first());
         QVERIFY(!w.isStartShown());

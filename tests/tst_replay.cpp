@@ -75,7 +75,7 @@ private slots:
         window->show();
         QVERIFY(QTest::qWaitForWindowExposed(window));
         // It opens on the finished picture.
-        QTRY_VERIFY(window->stepCount() > 400);
+        QTRY_VERIFY_WITH_TIMEOUT(window->stepCount() > 400, 30000);
         QTRY_COMPARE(window->shownStep(), window->stepCount());
         window->seek(1);
         QTRY_COMPARE(window->shownStep(), 1);

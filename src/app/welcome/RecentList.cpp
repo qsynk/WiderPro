@@ -19,6 +19,7 @@
 #include <QKeyEvent>
 #include <QLocale>
 #include <QLockFile>
+#include <QMutex>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -377,6 +378,10 @@ void RecentList::reload()
         const QDir dir(folder);
         const auto autosaves = dir.entryInfoList(
             { QStringLiteral("Untitled*.%1.autosave").arg(io::kProjectExtension) }, QDir::Files, QDir::Time);
+        // One reader at a time: two would take each other's lock for that of
+        // another running copy, and leave out the work that was lost.
+        static QMutex looking;
+        const QMutexLocker oneReader(&looking);
         for (const QFileInfo &info : autosaves) {
             QLockFile lock(info.filePath() + QStringLiteral(".lock"));
             lock.setStaleLockTime(0);
