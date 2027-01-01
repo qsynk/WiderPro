@@ -79,6 +79,9 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
     m_batch.reset();
     m_undo.clear();
     m_scene = std::move(scene);
+    if (m_scene->kind != ProjectKind::Animation && m_scene->otherTimelines.empty()
+        && m_scene->timelineName == QLatin1String("Timeline 1"))
+        m_scene->timelineName = pageWord(m_scene->kind).arg(1);
     setFilePath(path);
     m_undo.setClean();
     resetEditingState();

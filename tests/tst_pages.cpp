@@ -204,6 +204,39 @@ private slots:
         QCOMPARE(at(220, 24 + 600 + 150), QColor(Qt::blue));
     }
 
+    void noHairLineBetweenParts()
+    {
+        Document doc;
+        startWebtoon(doc);
+        for (int i = 0; i < 3; ++i) {
+            if (i)
+                doc.addPage(i - 1);
+            // Art that covers the white paper up to its edges.
+            box(doc, { -200, -300, 400, 600 }, QColor("#305070"));
+        }
+        doc.goToPage(1);
+        CanvasView view(&doc);
+        ToolManager tools(&doc, &view);
+        view.setToolManager(&tools);
+        view.resize(600, 900);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        view.resetView();
+        for (const double zoom : { 1.0, 0.77, 0.5, 0.31 })
+            for (const double shift : { 0.0, 0.3, 0.63 }) {
+                view.setZoom(zoom);
+                view.scrollBy(view.mapToView(pages::strip(doc.scene())[1].rect.center()).y() - 450 + shift, false);
+                const QImage img = settled(view);
+                const auto strip = pages::strip(doc.scene());
+                for (const double edge : { strip[1].rect.top(), strip[1].rect.bottom() }) {
+                    const int y = int(view.mapToView({ 0, edge }).y());
+                    for (int at = std::max(2, y - 3); at < std::min(img.height() - 2, y + 4); ++at)
+                        QVERIFY2(std::abs(img.pixelColor(300, at).red() - 0x30) < 12,
+                            qPrintable(QString("zoom %1 shift %2 row %3 of %4: %5").arg(zoom).arg(shift).arg(at).arg(y).arg(img.pixelColor(300, at).name())));
+                }
+            }
+    }
+
     void wheelScrollsToTheEndAndAddsAPart()
     {
         Document doc;

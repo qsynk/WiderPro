@@ -148,11 +148,17 @@ bool Document::goToPage(int index)
     return true;
 }
 
+QString Document::pageWord(ProjectKind kind)
+{
+    return kind == ProjectKind::Slides   ? tr("Slide %1")
+        : kind == ProjectKind::Webtoon   ? tr("Part %1")
+        : kind == ProjectKind::Animation ? tr("Timeline %1")
+                                         : tr("Page %1");
+}
+
 QString Document::freePageName() const
 {
-    const QString word = m_scene->kind == ProjectKind::Slides ? tr("Slide %1")
-        : m_scene->kind == ProjectKind::Webtoon               ? tr("Part %1")
-                                                               : tr("Page %1");
+    const QString word = pageWord(m_scene->kind);
     const QStringList all = pages();
     int n = int(all.size()) + 1;
     while (all.contains(word.arg(n)))

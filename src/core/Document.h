@@ -303,6 +303,7 @@ private:
     void activateTimeline(const QString &name);
     void setPageOrder(const QStringList &order, const QString &text);
     QString freePageName() const;
+    static QString pageWord(ProjectKind kind); // "Slide %1"
     void resetEditingState();
     void ensureValidCurrentLayer();
     QVector<Uid> m_layerSelection;

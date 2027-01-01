@@ -24,10 +24,11 @@ namespace {
     double level(double scale, const Scene &scene)
     {
         const double most = std::sqrt(kMostPixels / std::max(1.0, double(scene.width) * scene.height));
-        double out = 1.0 / 32;
-        while (out < scale * 0.99 && out < 4)
-            out *= std::sqrt(2.0);
-        return std::min(out, most);
+        int half = -10; // Steps of a half power of two, exact at whole ones
+        const auto at = [&half]() { return std::ldexp(half % 2 ? std::sqrt(0.5) : 1.0, (half + (half > 0 ? 1 : 0)) / 2); };
+        while (at() < scale * 0.99 && half < 4)
+            ++half;
+        return std::min(at(), most);
     }
 
     // What a page shows at its first frame, with lines that run over its edge.
@@ -118,8 +119,9 @@ void PagePictures::next()
         Picture out;
         out.scale = scale;
         out.rect = extent(*scene);
-        const QSize size(std::max(1, int(std::ceil(out.rect.width() * scale))),
-            std::max(1, int(std::ceil(out.rect.height() * scale))));
+        const QSize size(std::max(1, int(std::ceil(out.rect.width() * scale - 0.01))),
+            std::max(1, int(std::ceil(out.rect.height() * scale - 0.01))));
+        out.rect.setSize(QSizeF(size) / scale); // Pixel for pixel, never squeezed
         out.image = QImage(size, QImage::Format_ARGB32_Premultiplied);
         if (out.image.isNull())
             return out;
@@ -170,8 +172,21 @@ void PagePictures::paint(QPainter &p, const QRectF &view, double scale, bool wit
         it->used = ++m_clock;
         p.save();
         p.setTransform(place.toStage, true);
-        if (!it->image.isNull())
-            p.drawImage(it->rect, it->image);
+        if (!it->image.isNull()) {
+            // Whole pixels, and one more at the edges of the paper: the page
+            // that follows begins somewhere within a pixel.
+            const QTransform t = p.transform();
+            if (t.type() <= QTransform::TxScale && t.m11() > 0) {
+                const QRectF r = t.mapRect(it->rect);
+                const QPointF from(std::floor(r.left() + 0.01), std::floor(r.top() + 0.01));
+                const QPointF to(std::ceil(r.right() - 0.01), std::ceil(r.bottom() - 0.01));
+                p.setTransform({});
+                p.drawImage(QRectF(from, to), it->image);
+                p.setTransform(t);
+            } else {
+                p.drawImage(it->rect, it->image);
+            }
+        }
         if (!it->seen.isNull())
             p.drawImage(it->seenRect, it->seen);
         p.restore();

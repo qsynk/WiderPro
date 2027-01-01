@@ -125,9 +125,15 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
         // Quick at first, then gently to rest.
         const double step = std::abs(m_scrollRest) < 1 ? m_scrollRest : m_scrollRest * 0.22;
         m_scrollRest -= step;
-        if (qFuzzyIsNull(m_scrollRest))
-            m_scrollTimer.stop();
         scrollBy(step, false);
+        if (qFuzzyIsNull(m_scrollRest)) {
+            m_scrollTimer.stop();
+            // Comes to rest on whole pixels, where the art is sharpest.
+            if (!m_places.isEmpty() && m_rotation == 0) {
+                const double dpr = devicePixelRatioF(), y = mapToView(m_places.first().rect.topLeft()).y() * dpr;
+                panBy({ 0, (std::round(y) - y) / dpr });
+            }
+        }
     });
     placePages();
     m_refineTimer.setSingleShot(true);
@@ -505,6 +511,18 @@ void CanvasView::paintPaper(QPainter &p, const Scene &scene, int frame) const
         p.save();
         m_pages->paint(p, viewToStage().mapRect(QRectF(rect())), m_zoom * devicePixelRatioF());
         p.restore();
+        if (m_rotation == 0 && m_doc->viewOptions().checkView == CheckView::None) {
+            // Only whole pixels of paper, or it would shine through as a hair
+            // line where one page follows the other.
+            const QTransform t = p.transform();
+            const QRectF r = t.mapRect(scene.cameraMatrixAt(frame).mapRect(scene.cameraRect()));
+            p.setTransform({});
+            p.fillRect(QRectF(QPointF(std::round(r.left()), std::ceil(r.top() - 0.01)),
+                           QPointF(std::round(r.right()), std::floor(r.bottom() + 0.01))),
+                scene.backgroundColor);
+            p.setTransform(t);
+            return;
+        }
     }
     Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
         m_doc->viewOptions().checkView, scene.backgroundColor);
