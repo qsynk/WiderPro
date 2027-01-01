@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas/LayerRunCache.h"
+#include "core/Pages.h"
 #include "core/FlipSequence.h"
 #include "render/Renderer.h"
 #include "tools/Tool.h"
@@ -21,6 +22,8 @@
 #include <utility>
 
 namespace wp {
+
+class PagePictures;
 
 class Document;
 class Layer;
@@ -54,6 +57,12 @@ public:
     void panBy(const QPointF &viewDelta);
     void fitStageRect(const QRectF &stageRect); // Zoom/pan so the rect fills the view
     void frameCurrentDrawing();
+    // A webtoon's pages lie below each other: the wheel scrolls the strip, and
+    // the page under the pen becomes the edited one.
+    bool isScrolled() const;
+    void scrollBy(double viewPixels, bool smooth = true); // Down the strip
+    void showPage(int index); // Edits this page and brings it into view
+    PagePictures *pagePictures() const { return m_pages; }
 
     QTransform stageToView() const;
     QTransform viewToStage() const;
@@ -152,6 +161,14 @@ private:
     // along at once, and render properly once the view rests.
     void viewMoved();
     void fitCamera();
+    void paintPaper(QPainter &p, const Scene &scene, int frame) const;
+    void pageSwitched(); // Keeps what is on screen in its place
+    void placePages();
+    // Before a tool gets a press: goes to the page there. True when the press
+    // was for the strip itself (its button for a new page).
+    bool enterPage(const QPointF &viewPos);
+    QRectF newPageButton() const; // In the view; empty when there is none
+    void paintNewPageButton(QPainter &p) const;
     void paintCameraFrame(QPainter &p);
     void paintSelection(QPainter &p);
     void paintGrid(QPainter &p);
@@ -164,6 +181,10 @@ private:
 
     Document *m_doc;
     QPointer<ToolManager> m_tools;
+    PagePictures *m_pages;
+    QVector<pages::Place> m_places; // Where the pages lay before a switch
+    double m_scrollRest = 0; // Still to scroll
+    QTimer m_scrollTimer;
 
     double m_zoom = 0.5;
     double m_rotation = 0.0;

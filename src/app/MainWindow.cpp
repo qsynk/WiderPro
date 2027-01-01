@@ -143,7 +143,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_doc, &Document::filePathChanged, this, &MainWindow::updateTitle);
     connect(m_doc, &Document::documentReset, this, &MainWindow::updateTitle);
     // A running autosave belongs to the scene that was just closed.
-    connect(m_doc, &Document::documentReset, this, [this] { finishAutosave(true); });
+    connect(m_doc, &Document::projectReplaced, this, [this] { finishAutosave(true); });
     connect(m_doc, &Document::sceneSettingsChanged, this, &MainWindow::updateTitle);
     // The undo stack is cleared on every new/opened scene: apply the preferred limit then.
     connect(m_doc, &Document::documentReset, this, [this]() {

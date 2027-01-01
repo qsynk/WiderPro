@@ -48,10 +48,16 @@ void Document::activateTimeline(const QString &name)
     next->otherTimelines = std::move(others);
     others.clear();
     next->name = m_scene->name;
+    next->kind = m_scene->kind;
+    next->pageOrder = std::exchange(m_scene->pageOrder, {});
     const auto previous = m_scene->timelineName;
     next->otherTimelines.emplace(previous, std::move(m_scene));
     m_scene = std::move(next);
+    const ColorId colour = m_color;
     resetEditingState();
+    // Pages share their colours: what is in hand stays in hand.
+    if (isFreeColor(colour) || m_scene->palettes.resolve(colour))
+        m_color = colour;
     emit timesheetChanged();
     emit cameraChanged();
     emit guidesChanged();

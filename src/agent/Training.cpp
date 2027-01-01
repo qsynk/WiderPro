@@ -232,7 +232,7 @@ namespace {
             , c(ctx)
         {
             setObjectName("wpTraining");
-            connect(c.doc, &Document::documentReset, this, [this] { stop(false); });
+            connect(c.doc, &Document::projectReplaced, this, [this] { stop(false); });
             connect(&health, &QTimer::timeout, this, [this] {
                 if (auto *j = journal(); j && !j->good()) {
                     stop(false);

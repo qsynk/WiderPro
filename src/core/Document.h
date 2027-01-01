@@ -225,6 +225,20 @@ public:
     bool switchTimeline(const QString &name);
     bool renameTimeline(const QString &name);
     bool removeTimeline(const QString &name); // Inactive timeline only
+    // --- Pages: the timelines in reading order (core/Pages.h) --------------------
+    QStringList pages() const;
+    int currentPage() const;
+    // Leafing through pages is one undo step.
+    bool goToPage(int index);
+    // A new page after that one (-1: in front), and goes there.
+    bool addPage(int after, bool duplicate = false);
+    bool removePage(int index); // Not the last one
+    bool movePage(int from, int to);
+    bool renamePage(int index, const QString &name);
+    // Of the edited page: more or less paper at its lower edge.
+    bool setPageHeight(int height);
+    void setPageNotes(const QString &notes);
+    void setProjectKind(ProjectKind kind);
     // The colour model sheet of the project (undoable; an empty image removes it).
     void setColourModel(const ColourModel &model);
 
@@ -261,7 +275,10 @@ signals:
     void guidesChanged();
     void sceneSettingsChanged();
     void marksChanged(); // Ruler flags or the play range
-    void documentReset();
+    void documentReset(); // Another scene is edited: another project or another page
+    void projectReplaced(); // Only another project
+    void projectKindChanged();
+    void pagesChanged(); // Order, names or notes, or another page is edited
     void filePathChanged(const QString &path);
     void modifiedChanged(bool modified);
 
@@ -284,6 +301,8 @@ signals:
 private:
     void bump();
     void activateTimeline(const QString &name);
+    void setPageOrder(const QStringList &order, const QString &text);
+    QString freePageName() const;
     void resetEditingState();
     void ensureValidCurrentLayer();
     QVector<Uid> m_layerSelection;

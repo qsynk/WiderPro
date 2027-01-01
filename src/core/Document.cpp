@@ -82,6 +82,9 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
     setFilePath(path);
     m_undo.setClean();
     resetEditingState();
+    emit projectReplaced();
+    emit projectKindChanged();
+    emit pagesChanged();
 }
 
 bool Document::soloShows(const Layer *layer) const

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Pages.h"
 #include "core/Animation.h"
 #include "core/Guide.h"
 #include "core/Layer.h"
@@ -101,6 +102,11 @@ public:
     // trees and timing. Only the active scene holds the other timelines.
     QString timelineName = QStringLiteral("Timeline 1");
     std::map<QString, std::unique_ptr<Scene>> otherTimelines;
+    // Pages (core/Pages.h). The active scene knows the kind of project and the
+    // reading order (timeline names); an empty order means by name.
+    ProjectKind kind = ProjectKind::Animation;
+    QStringList pageOrder;
+    QString pageNotes; // What is said or explained on this page
 
     // Camera transform at `frame` including camera shake (camera-local -> stage).
     QTransform cameraMatrixAt(double frame) const;
@@ -135,6 +141,8 @@ public:
     std::unique_ptr<Scene> snapshot() const;
     // The same, holding only the drawings shown at `frame`.
     std::unique_ptr<Scene> snapshotForFrame(int frame) const;
+    // And without the other timelines.
+    std::unique_ptr<Scene> snapshotOfPage(int frame) const;
 };
 
 } // namespace wp

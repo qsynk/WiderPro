@@ -1075,6 +1075,12 @@ QJsonObject sceneToJson(const Scene &scene)
         if (m.followContent)
             sceneObj["rangeFollowsContent"] = true;
     }
+    if (scene.kind != ProjectKind::Animation)
+        sceneObj["kind"] = projectKindId(scene.kind);
+    if (!scene.pageOrder.isEmpty())
+        sceneObj["pageOrder"] = QJsonArray::fromStringList(scene.pageOrder);
+    if (!scene.pageNotes.isEmpty())
+        sceneObj["pageNotes"] = scene.pageNotes;
     QJsonArray timelines;
     for (const auto &[name, other] : scene.otherTimelines)
         timelines.append(sceneToJson(*other).value("scene"));
@@ -1117,6 +1123,10 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
             return nullptr;
         scene->otherTimelines.emplace(name, std::move(other));
     }
+    scene->kind = projectKindFromId(s.value("kind").toString());
+    for (const auto &v : s.value("pageOrder").toArray())
+        scene->pageOrder << v.toString();
+    scene->pageNotes = s.value("pageNotes").toString();
     scene->name = s.value("name").toString(scene->name);
     scene->width = std::clamp(s.value("width").toInt(1920), 16, 16384);
     scene->height = std::clamp(s.value("height").toInt(1080), 16, 16384);

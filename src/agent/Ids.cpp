@@ -44,7 +44,7 @@ namespace {
             : QObject(doc)
             , m_doc(doc)
         {
-            connect(doc, &Document::documentReset, this, [this]() {
+            connect(doc, &Document::projectReplaced, this, [this]() {
                 m_numbers.clear();
                 m_uids.clear();
             });

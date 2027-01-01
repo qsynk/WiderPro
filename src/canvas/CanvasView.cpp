@@ -3,6 +3,7 @@
 #include "canvas/CanvasView.h"
 #include "render/gpu/Presentation.h"
 #include "canvas/CameraPath.h"
+#include "canvas/PagePictures.h"
 #include "tools/CelNavigation.h"
 #include "core/EffectParams.h"
 
@@ -102,10 +103,33 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     connect(doc, &Document::onionSkinChanged, this, dirty);
     connect(doc, &Document::documentReset, this, [this]() {
         cancelGesture();
+        pageSwitched();
         m_runCache.clear();
-        resetView();
         invalidate(); // New content: no moved preview of the old document
     });
+    connect(doc, &Document::projectReplaced, this, [this]() {
+        placePages();
+        resetView();
+    });
+    connect(doc, &Document::pagesChanged, this, [this]() {
+        placePages();
+        invalidate();
+    });
+    connect(doc, &Document::sceneSettingsChanged, this, &CanvasView::placePages);
+    connect(doc, &Document::cameraChanged, this, &CanvasView::placePages);
+    m_pages = new PagePictures(doc, this);
+    connect(m_pages, &PagePictures::changed, this, [this]() { m_viewMoved ? update() : invalidate(); });
+    m_scrollTimer.setTimerType(Qt::PreciseTimer);
+    m_scrollTimer.setInterval(8);
+    connect(&m_scrollTimer, &QTimer::timeout, this, [this]() {
+        // Quick at first, then gently to rest.
+        const double step = std::abs(m_scrollRest) < 1 ? m_scrollRest : m_scrollRest * 0.22;
+        m_scrollRest -= step;
+        if (qFuzzyIsNull(m_scrollRest))
+            m_scrollTimer.stop();
+        scrollBy(step, false);
+    });
+    placePages();
     m_refineTimer.setSingleShot(true);
     m_refineTimer.setInterval(150);
     connect(&m_refineTimer, &QTimer::timeout, this, [this]() {
@@ -312,6 +336,18 @@ void CanvasView::resetView()
 void CanvasView::fitCamera()
 {
     const Scene &s = m_doc->scene();
+    if (isScrolled() && width() > 50) {
+        // As wide as it is read, from its upper edge.
+        const QRectF page = s.cameraMatrixAt(0).mapRect(s.cameraRect());
+        m_rotation = 0;
+        m_zoom = std::clamp(std::min(1.0, (width() - 28.0) / page.width()), kMinZoom, kMaxZoom);
+        m_pan = {};
+        m_pan = QPointF(width() / 2.0, 24) - mapToView({ page.center().x(), page.top() });
+        m_fitted = false;
+        viewMoved();
+        emit viewChanged();
+        return;
+    }
     fitStageRect(s.cameraMatrixAt(m_doc->currentFrame()).mapRect(s.cameraRect()));
     m_fitted = true;
 }
@@ -339,6 +375,139 @@ void CanvasView::frameCurrentDrawing()
         return;
     }
     fitStageRect(l->worldTransform(m_doc->currentFrame()).mapRect(d->bounds()));
+}
+
+// ---------------------------------------------------------------------------
+// A strip of pages
+
+bool CanvasView::isScrolled() const
+{
+    return m_doc->scene().kind == ProjectKind::Webtoon;
+}
+
+void CanvasView::placePages()
+{
+    m_places = isScrolled() ? pages::strip(m_doc->scene()) : QVector<pages::Place>();
+    for (pages::Place &p : m_places)
+        p.scene = nullptr; // Only the places are kept
+}
+
+void CanvasView::pageSwitched()
+{
+    const QString name = m_doc->scene().timelineName;
+    const auto now = std::find_if(m_places.cbegin(), m_places.cend(), [&](const auto &p) { return p.name == name; });
+    const auto before = std::find_if(m_places.cbegin(), m_places.cend(), [](const auto &p) { return p.current; });
+    if (!isScrolled() || now == m_places.cend() || before == m_places.cend()) {
+        placePages();
+        resetView();
+        return;
+    }
+    if (now->current)
+        return;
+    // The page that was left keeps its looks until its own picture is there.
+    if (!m_current.isNull() && m_rotation == 0 && !m_mirror && !m_viewMoved) {
+        const qreal dpr = devicePixelRatioF();
+        const QRectF paper = before->rect & viewToStage().mapRect(QRectF(rect()));
+        const QRect part = stageToView().mapRect(paper).toAlignedRect() & rect();
+        if (!part.isEmpty()) {
+            QImage seen(part.size() * dpr, QImage::Format_ARGB32_Premultiplied);
+            seen.setDevicePixelRatio(dpr);
+            QPainter p(&seen);
+            for (const QImage *plane : { &m_below, &m_current, &m_above })
+                if (!plane->isNull())
+                    p.drawImage(-part.topLeft(), *plane);
+            p.end();
+            seen.setDevicePixelRatio(1);
+            m_pages->standIn(before->name, seen, viewToStage().mapRect(QRectF(part)) & before->rect);
+        }
+    }
+    m_pan += stageToView().map(now->toStage.map(QPointF())) - stageToView().map(QPointF());
+    placePages();
+    viewMoved();
+    emit viewChanged();
+}
+
+void CanvasView::showPage(int index)
+{
+    if (!m_doc->goToPage(index) || !isScrolled())
+        return;
+    const Scene &s = m_doc->scene();
+    const QRectF page = s.cameraMatrixAt(0).mapRect(s.cameraRect());
+    scrollBy(mapToView(page.topLeft()).y() - 24);
+}
+
+void CanvasView::scrollBy(double pixels, bool smooth)
+{
+    if (smooth) {
+        m_scrollRest += pixels;
+        if (!m_scrollTimer.isActive())
+            m_scrollTimer.start();
+        return;
+    }
+    if (m_places.isEmpty())
+        return;
+    // Up to where a little of the strip is still to be seen.
+    const double top = mapToView(m_places.first().rect.topLeft()).y(),
+                 bottom = mapToView(m_places.last().rect.bottomLeft()).y();
+    pixels = std::clamp(pixels, std::min(0.0, top - height() * 0.5), std::max(0.0, bottom - height() * 0.5));
+    if (qFuzzyIsNull(pixels)) {
+        m_scrollRest = 0;
+        return;
+    }
+    panBy({ 0, -pixels });
+}
+
+QRectF CanvasView::newPageButton() const
+{
+    if (m_places.isEmpty() || m_rotation != 0)
+        return {};
+    const QRectF last = stageToView().mapRect(m_places.last().rect);
+    const double w = std::min(220.0, std::max(120.0, last.width() * 0.5));
+    return QRectF(last.center().x() - w / 2, last.bottom() + 16, w, 40);
+}
+
+void CanvasView::paintNewPageButton(QPainter &p) const
+{
+    const QRectF r = newPageButton();
+    if (r.isEmpty() || !r.intersects(QRectF(rect())))
+        return;
+    const auto &c = Theme::colors();
+    const bool over = m_hovering && r.contains(m_hoverView);
+    p.save();
+    p.setPen(QPen(over ? c.accent : c.textDim, 1.4, Qt::DashLine));
+    p.setBrush(over ? QBrush(c.base) : QBrush(Qt::NoBrush));
+    p.drawRoundedRect(r, 10, 10);
+    p.setPen(over ? c.text : c.textDim);
+    p.drawText(r, Qt::AlignCenter, tr("+  New part"));
+    p.restore();
+}
+
+bool CanvasView::enterPage(const QPointF &viewPos)
+{
+    if (!isScrolled())
+        return false;
+    if (newPageButton().contains(viewPos)) {
+        m_doc->addPage(int(m_doc->pages().size()) - 1);
+        return true;
+    }
+    const QPointF at = mapToStage(viewPos);
+    for (qsizetype i = 0; i < m_places.size(); ++i)
+        if (!m_places[i].current && at.y() >= m_places[i].rect.top() && at.y() < m_places[i].rect.bottom()) {
+            m_doc->goToPage(int(i));
+            break;
+        }
+    return false;
+}
+
+void CanvasView::paintPaper(QPainter &p, const Scene &scene, int frame) const
+{
+    if (m_pages->isStrip()) {
+        p.save();
+        m_pages->paint(p, viewToStage().mapRect(QRectF(rect())), m_zoom * devicePixelRatioF());
+        p.restore();
+    }
+    Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
+        m_doc->viewOptions().checkView, scene.backgroundColor);
 }
 
 // ---------------------------------------------------------------------------
@@ -549,8 +718,7 @@ QImage CanvasView::renderDirect() const
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
     p.setTransform(stageToView());
-    Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
-        m_doc->viewOptions().checkView, scene.backgroundColor);
+    paintPaper(p, scene, frame);
     Renderer::Options opt = renderOptions();
     opt.filter = soloFilter();
     Renderer::drawLayer(p, scene, *scene.root, frame, opt);
@@ -666,9 +834,7 @@ QImage CanvasView::renderPreview() const
     {
         QPainter p(&img);
         prepare(p);
-        Renderer::paintCheckBackground(p,
-            scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
-            m_doc->viewOptions().checkView, scene.backgroundColor);
+        paintPaper(p, scene, frame);
     }
     if (!Renderer::canRenderInBands(scene, opt)
         || !Renderer::renderInBands(img, scene, frame, paint, opt.filter)) {
@@ -713,10 +879,7 @@ void CanvasView::renderScene()
         p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
         p.setTransform(stageToView());
     };
-    auto drawBackground = [&](QPainter &p) {
-        const QPolygonF camPoly = scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect()));
-        Renderer::paintCheckBackground(p, camPoly, view.checkView, scene.backgroundColor);
-    };
+    auto drawBackground = [&](QPainter &p) { paintPaper(p, scene, frame); };
 
     // Renders layers into `img`, across all cores when the layers allow it.
     const QTransform stageXf = stageToView();
@@ -878,6 +1041,8 @@ void CanvasView::renderScene()
 
 void CanvasView::paintCameraFrame(QPainter &p)
 {
+    if (isScrolled())
+        return; // The strip is the page: nothing outside of it to shade
     const Scene &scene = m_doc->scene();
     const auto *take = performing(tool());
     const int frame = take ? take->performanceFrame() : m_doc->currentFrame();
@@ -1062,7 +1227,9 @@ void CanvasView::paintEvent(QPaintEvent *)
     auto *surface = dynamic_cast<gpu::Presentation *>(parentWidget());
     const auto clear = Theme::colors().pasteboard;
     QPoint offset;
-    const bool presented = surface && !sharedPainter() && isVisible()
+    // While a strip scrolls, pictures of the pages fill what comes into view.
+    const bool strip = preview && m_pages->isStrip();
+    const bool presented = surface && !strip && !sharedPainter() && isVisible()
         && backingStore() && redirected(&offset) == backingStore()->paintDevice()
         && surface->present(planes, transform, clear, preview);
     QPainter p(this);
@@ -1070,7 +1237,11 @@ void CanvasView::paintEvent(QPaintEvent *)
         if (preview) {
             p.fillRect(rect(), clear);
             p.save();
-            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            if (strip) {
+                p.setTransform(stageToView());
+                m_pages->paint(p, viewToStage().mapRect(QRectF(rect())), m_zoom * devicePixelRatioF(), true);
+            }
+            p.setRenderHint(QPainter::SmoothPixmapTransform, !strip);
             p.setTransform(transform);
         }
         for (const auto &plane : std::as_const(planes))
@@ -1083,6 +1254,7 @@ void CanvasView::paintEvent(QPaintEvent *)
         paintFlip(p);
     paintCameraFrame(p);
     paintGrid(p);
+    paintNewPageButton(p);
 
     const Scene &scene = m_doc->scene();
     if (m_doc->viewOptions().showGuides && !scene.guides.isEmpty())
@@ -1379,6 +1551,8 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     }
     if (startNavigation(pos, event->button(), event->modifiers()))
         return;
+    if (event->button() == Qt::LeftButton && enterPage(pos))
+        return;
     if (Tool *t = tool()) {
         m_toolPressed = true;
         wp::agent::Journal::dispatch(t, &Tool::press, stamped(makeEvent(pos, event->button(), event->buttons(), event->modifiers()), event));
@@ -1487,6 +1661,9 @@ void CanvasView::tabletEvent(QTabletEvent *event)
         setHover(pos);
         if (startNavigation(pos, event->button(), event->modifiers()))
             return;
+        if (event->button() == Qt::LeftButton && enterPage(pos))
+            return;
+        e.stagePos = mapToStage(pos); // It may be another page now
         if (Tool *t = tool()) {
             m_toolPressed = true;
             wp::agent::Journal::dispatch(t, &Tool::press, e);
@@ -1538,6 +1715,15 @@ void CanvasView::wheelEvent(QWheelEvent *event)
 {
     const QPoint pixel = event->pixelDelta();
     const QPoint angle = event->angleDelta();
+    if (isScrolled() && pixel.isNull() && !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) {
+        // Read down the strip like a page in a browser; Shift goes sideways.
+        if (event->modifiers() & Qt::ShiftModifier)
+            panBy({ (angle.y() + angle.x()) * 0.8, 0 });
+        else
+            scrollBy(-angle.y() * 1.2);
+        event->accept();
+        return;
+    }
     const bool zoomGesture = (event->modifiers() & Qt::ControlModifier) || pixel.isNull();
     if (zoomGesture) {
         const double steps = angle.y() / 120.0;

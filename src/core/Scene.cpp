@@ -168,7 +168,7 @@ QString Scene::uniqueLayerName(const QString &base) const
 }
 
 namespace {
-std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame)
+std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame, bool others = true)
 {
     auto c = std::make_unique<Scene>();
     c->name = src.name;
@@ -188,6 +188,11 @@ std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame)
     c->marks = src.marks;
     c->timelineName = src.timelineName;
     c->root = onlyFrame ? src.root->cloneForFrame(*onlyFrame) : src.root->clone(false);
+    c->kind = src.kind;
+    c->pageNotes = src.pageNotes;
+    if (!others)
+        return c;
+    c->pageOrder = src.pageOrder;
     for (const auto &[name, other] : src.otherTimelines)
         c->otherTimelines.emplace(name, copyScene(*other, onlyFrame));
     return c;
@@ -219,6 +224,11 @@ std::unique_ptr<Scene> Scene::snapshot() const
 std::unique_ptr<Scene> Scene::snapshotForFrame(int frame) const
 {
     return copyScene(*this, &frame);
+}
+
+std::unique_ptr<Scene> Scene::snapshotOfPage(int frame) const
+{
+    return copyScene(*this, &frame, false);
 }
 
 std::unique_ptr<Scene> Scene::createDefault()

@@ -153,7 +153,7 @@ Journal::Journal(AppContext c, Sink sink, Executor run)
         journals.remove(d);
         m_good = false;
     });
-    connect(d, &Document::documentReset, this, [this] { m_good = false; });
+    connect(d, &Document::projectReplaced, this, [this] { m_good = false; });
     checkpoint("start");
     connect(d->undoStack(), &QUndoStack::indexChanged, this, [this](int index) {
         if (!m_inTool)

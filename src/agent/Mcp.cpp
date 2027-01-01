@@ -127,7 +127,7 @@ private:
         : QObject(doc)
     {
         renew();
-        connect(doc, &Document::documentReset, this, &Project::renew);
+        connect(doc, &Document::projectReplaced, this, &Project::renew);
     }
 
     void renew()
@@ -147,7 +147,7 @@ McpSession::McpSession(AppContext context)
         return;
     m_project = Project::of(m_ctx.doc);
     m_seenProject = m_project->number;
-    connect(m_ctx.doc, &Document::documentReset, this, [this]() {
+    connect(m_ctx.doc, &Document::projectReplaced, this, [this]() {
         if (m_job)
             m_job->cancel(QStringLiteral("another project was opened"));
         m_memory.tags.clear();
