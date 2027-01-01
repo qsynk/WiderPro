@@ -209,6 +209,7 @@ bool TimelineView::rulerPress(const QPoint &pos)
         const int frame = m_doc->scene().marks.flags[i].frame;
         m_doc->setCurrentFrame(frame);
         m_dragFlag = frame;
+        m_flagGrab = pos.x() - flagRect(i).left();
         ++m_flagDrags;
         m_drag = Drag::Flag;
         return true;
@@ -241,8 +242,10 @@ void TimelineView::setRangeEdge(bool start, int frame)
 
 void TimelineView::rulerDrag(const QPoint &pos)
 {
-    const int frame = clampFrame(frameAtX(pos.x()));
+    int frame = clampFrame(frameAtX(pos.x()));
     if (m_drag == Drag::Flag) {
+        // A flag is wider than its frame: it follows its own left edge.
+        frame = clampFrame(frameAtX(pos.x() - m_flagGrab + m_frameWidth / 2));
         if (frame == m_dragFlag || flagIndex(m_doc->scene(), frame) >= 0)
             return;
         const int from = m_dragFlag;

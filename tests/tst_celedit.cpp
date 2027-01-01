@@ -230,7 +230,8 @@ private slots:
         flags::add(fx.doc, 9);
         QCOMPARE(flags::next(fx.doc.scene(), 2, 1), 9);
         QCOMPARE(flags::next(fx.doc.scene(), 9, -1), 2);
-        const QPoint flag = fx.view->flagRect(0).center();
+        // Taken at its right end, which may lie over the next frame.
+        const QPoint flag(fx.view->flagRect(0).right() - 1, fx.view->flagRect(0).center().y());
         fx.drag(flag, flag + QPoint(3 * 24, 0));
         QCOMPARE(fx.doc.scene().marks.flags.first().frame, 5);
         QCOMPARE(fx.doc.currentFrame(), 5);

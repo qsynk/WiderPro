@@ -8,6 +8,7 @@
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPushButton>
 #include <QPainter>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -167,6 +168,9 @@ void OptionsForm::addWidget(const QString &label, QWidget *widget)
 void OptionsForm::addFullWidthWidget(QWidget *widget)
 {
     widget->setParent(this);
+    // The panel decides the width, not the margins that a style gives a button.
+    if (qobject_cast<QPushButton *>(widget))
+        widget->setMinimumWidth(kit::px(60));
     addRow(widget);
 }
 

@@ -196,6 +196,7 @@ private:
     int m_plans = 0;
     int m_dragFlag = 0; // Frame of the flag being dragged
     int m_flagDrags = 0; // One undo step per drag
+    int m_flagGrab = 0; // Where on the flag it was taken
     int m_editFlag = 0;
     void showCellMenu(const QPoint &globalPos, int row, int frame);
     void showTreeMenu(const QPoint &globalPos, int row);
