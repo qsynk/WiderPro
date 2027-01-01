@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/pen/StrokePredictor.h"
 #include "canvas/LayerRunCache.h"
 #include "core/Pages.h"
 #include "core/FlipSequence.h"
@@ -21,12 +22,11 @@
 #include <memory>
 #include <utility>
 
-class QTouchEvent;
-
 namespace wp {
 
 class PagePictures;
 class StripControls;
+class TouchGestures;
 
 class Document;
 class Layer;
@@ -69,6 +69,14 @@ public:
     // The first and last page of the strip that are seen; -1 without a strip.
     std::pair<int, int> pagesInView() const;
     StripControls *stripControls() const { return m_strip.get(); }
+    ToolManager *toolManager() const;
+    // For fingers (gestures/TouchGestures): the stroke in the making goes; a
+    // move of the view ends; pressure of the finger drawing (-1: none); and the
+    // colour under a point becomes the drawing colour.
+    void cancelStroke();
+    void endNavigation();
+    void setFingerPressure(double raw) { m_fingerPressure = raw; }
+    void pickColourAt(const QPointF &viewPos);
 
     QTransform stageToView() const;
     QTransform viewToStage() const;
@@ -155,6 +163,20 @@ private:
     void renderScene();
     bool canSplitAround(const Layer *layer) const;
     void onSceneChanged();
+    // Repaints only what a sample changed: the tool's overlay, the brush
+    // circle at the pointer and (through onSceneChanged) the painted pixels.
+    void repaintOverlay();
+    QRectF cursorArea() const;
+    void repaintPointer();
+    bool partialPossible() const;
+    // Drawing ahead: from the end of the drawn line to the pen and beyond.
+    void followPen(const QPointF &viewPos, qint64 timeMs);
+    void stopGuessing();
+    // A press with a side button or the eraser end: true when it is done with
+    // here, false when the tool under the pen takes the press.
+    bool penButtonPress(const QTabletEvent &event, const QPointF &pos, Qt::MouseButton &button);
+    void restoreTool(); // After a stroke with a borrowed eraser or dropper
+    QPolygonF leadLine(double *width = nullptr, QColor *colour = nullptr) const;
     Renderer::Options renderOptions() const;
     std::function<bool(const Layer &)> soloShows() const;
     std::function<bool(const Layer &)> soloFilter() const;
@@ -190,11 +212,8 @@ private:
     PagePictures *m_pages;
     QVector<pages::Place> m_places; // Where the pages lay before a switch
     std::unique_ptr<StripControls> m_strip;
-    // Fingers on a strip: one draws, two scroll and zoom.
-    bool stripTouch(QTouchEvent *event);
-    QPointF m_touchAt; // Between the two fingers
-    double m_touchSpan = 0;
-    int m_fingers = 0;
+    TouchGestures *m_touch = nullptr;
+    double m_fingerPressure = -1;
     bool m_overStrip = false;
     double m_scrollRest = 0; // Still to scroll
     QTimer m_scrollTimer;
@@ -234,6 +253,15 @@ private:
     LayerRunCache m_runCache; // Runs of layers that are the same on every frame
     bool m_dirty = true; // Re-render all three
     bool m_dirtyCurrent = false; // Re-render the current layer only
+    QRect m_dirtyRect; // ... and only there (view pixels); empty: all of it
+    bool m_renderedAll = false; // The last renderScene() redrew everything
+    QString m_borrowedFrom; // The tool chosen before such a stroke
+    bool m_penSwallow = false; // The rest of this press has nothing to do
+    StrokePredictor m_predictor;
+    QPointF m_penAt; // The newest sample of the running stroke
+    bool m_leading = false; // A stroke is running that may be drawn ahead
+    QTimer m_restTimer; // No samples: the pen rests, and the guess goes
+    QRect m_overlayRect; // Where overlay and brush circle were last asked for
     bool m_split = false; // Last render used the split caches
     Uid m_splitLayer = 0; // Current layer when the caches were made
 

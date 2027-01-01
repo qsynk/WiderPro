@@ -179,12 +179,13 @@ private slots:
         QVERIFY(s.doc.currentDrawing()); // One finger draws
         const auto top = [&] { return s.view->mapToView(pages::strip(s.doc.scene())[0].rect.topLeft()).y(); };
         const double before = top();
+        const int steps = s.doc.undoStack()->index();
         QTest::touchEvent(w, screen.get()).press(0, { 200, 600 }, w);
         QTest::touchEvent(w, screen.get()).move(0, { 200, 600 }, w).press(1, { 400, 600 }, w);
         QTest::touchEvent(w, screen.get()).move(0, { 200, 300 }, w).move(1, { 400, 300 }, w);
         QTest::touchEvent(w, screen.get()).release(0, { 200, 300 }, w).release(1, { 400, 300 }, w);
         QVERIFY(std::abs(top() - (before - 300)) < 2);
-        QVERIFY(!s.doc.currentDrawing()); // Nothing was drawn on the part under the fingers
+        QCOMPARE(s.doc.undoStack()->index(), steps); // Nothing was drawn under the fingers
         const double zoom = s.view->zoom();
         QTest::touchEvent(w, screen.get()).press(0, { 250, 400 }, w);
         QTest::touchEvent(w, screen.get()).move(0, { 250, 400 }, w).press(1, { 350, 400 }, w);

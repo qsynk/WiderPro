@@ -5,11 +5,13 @@
 #include "canvas/CameraPath.h"
 #include "canvas/PagePictures.h"
 #include "canvas/StripControls.h"
+#include "canvas/gestures/TouchGestures.h"
 #include "tools/CelNavigation.h"
 #include "core/EffectParams.h"
 
 #include "app/CelReferences.h"
 #include "app/Preferences.h"
+#include "app/pen/PenButtons.h"
 #include "app/pen/PenEventMapping.h"
 #include "app/Theme.h"
 #include "core/Document.h"
@@ -29,6 +31,7 @@
 #include <QNativeGestureEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPolygonF>
 #include <QTabletEvent>
 #include <QtMath>
 
@@ -36,11 +39,22 @@
 #include <atomic>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <tuple>
 
 namespace wp {
 
 namespace {
+    // Logical pixels after which the screen's pixels line up again (1.5: 2),
+    // so that a part can be redrawn exactly; 0 for an odd scale.
+    int wholePixelStep(double dpr)
+    {
+        for (int k = 1; k <= 20; ++k)
+            if (std::abs(k * dpr - std::round(k * dpr)) < 1e-6)
+                return k;
+        return 0;
+    }
+
     constexpr double kMinZoom = 0.02;
     constexpr double kMaxZoom = 64.0;
 } // namespace
@@ -54,7 +68,8 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     setTabletTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
-    setAttribute(Qt::WA_AcceptTouchEvents, false);
+    setAttribute(Qt::WA_AcceptTouchEvents, true);
+    m_touch = new TouchGestures(this);
     setMinimumSize(200, 150);
 
     m_flipTimer.setTimerType(Qt::PreciseTimer);
@@ -138,6 +153,12 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
             }
         }
     });
+    m_restTimer.setSingleShot(true);
+    m_restTimer.setInterval(40);
+    connect(&m_restTimer, &QTimer::timeout, this, [this]() {
+        m_predictor.clear();
+        repaintOverlay();
+    });
     placePages();
     m_refineTimer.setSingleShot(true);
     m_refineTimer.setInterval(150);
@@ -156,12 +177,10 @@ void CanvasView::setToolManager(ToolManager *tools)
         updateCursor();
         update();
         if (t)
-            connect(t, &Tool::overlayChanged, this, qOverload<>(&CanvasView::update),
-                Qt::UniqueConnection);
+            connect(t, &Tool::overlayChanged, this, &CanvasView::repaintOverlay, Qt::UniqueConnection);
     });
     for (Tool *t : tools->tools())
-        connect(
-            t, &Tool::overlayChanged, this, qOverload<>(&CanvasView::update), Qt::UniqueConnection);
+        connect(t, &Tool::overlayChanged, this, &CanvasView::repaintOverlay, Qt::UniqueConnection);
     updateCursor();
 }
 
@@ -399,7 +418,6 @@ void CanvasView::placePages()
     m_places = isScrolled() ? pages::strip(m_doc->scene()) : QVector<pages::Place>();
     for (pages::Place &p : m_places)
         p.scene = nullptr; // Only the places are kept
-    setAttribute(Qt::WA_AcceptTouchEvents, isScrolled());
 }
 
 std::pair<int, int> CanvasView::pagesInView() const
@@ -556,16 +574,136 @@ void CanvasView::paintPaper(QPainter &p, const Scene &scene, int frame) const
 // ---------------------------------------------------------------------------
 // Painting
 
+static const TransformTool *performing(Tool *tool)
+{
+    const auto *transform = qobject_cast<TransformTool *>(tool);
+    return transform && transform->performancePreview() ? transform : nullptr;
+}
+
+static const Scene *toolPreview(Tool *tool)
+{
+    if (const auto *take = performing(tool))
+        return take->performancePreview();
+    const auto *shape = qobject_cast<DragShapeTool *>(tool);
+    return shape ? shape->liquidPreview() : nullptr;
+}
+
 void CanvasView::onSceneChanged()
 {
     clearFrameCache(); // Content changed: every cached frame is outdated
     // A change limited to the current layer only needs that layer redrawn.
     const Uid scope = m_doc->changeScope();
-    if (scope && scope == m_doc->currentLayerUid() && m_split && m_splitLayer == scope && !m_dirty)
+    if (scope && scope == m_doc->currentLayerUid() && m_split && m_splitLayer == scope && !m_dirty) {
+        const QRectF area = m_doc->changeArea();
+        if (!area.isEmpty() && partialPossible() && (!m_dirtyCurrent || !m_dirtyRect.isEmpty())) {
+            // With room for the soft edge that scaling gives the pixels.
+            const int soft = 2 + int(std::ceil(m_zoom));
+            QRect part = stageToView().mapRect(area).toAlignedRect().adjusted(-soft, -soft, soft, soft);
+            if (const int step = wholePixelStep(devicePixelRatioF()); step > 1) {
+                const auto down = [step](int v) { return int(std::floor(double(v) / step)) * step; };
+                const auto up = [step](int v) { return int(std::ceil(double(v) / step)) * step; };
+                part = QRect(QPoint(down(part.left()), down(part.top())),
+                    QPoint(up(part.right() + 1) - 1, up(part.bottom() + 1) - 1));
+            }
+            part &= rect();
+            m_dirtyCurrent = true;
+            m_dirtyRect |= part;
+            if (!part.isEmpty())
+                update(part);
+            return;
+        }
         m_dirtyCurrent = true;
-    else
+    } else {
         m_dirty = true;
+    }
+    m_dirtyRect = QRect();
     update();
+}
+
+// Only a plain layer can be redrawn in one place: effects, masks and the like
+// make their picture from all of it, and further than the change.
+bool CanvasView::partialPossible() const
+{
+    const Layer *l = m_doc->currentLayer();
+    return l && !m_viewMoved && wholePixelStep(devicePixelRatioF()) > 0 && !l->monochrome && !l->hasActiveMask()
+        && std::none_of(l->effects.begin(), l->effects.end(), [](const LayerEffect &e) { return e.enabled; });
+}
+
+QRectF CanvasView::cursorArea() const
+{
+    const Tool *t = tool();
+    const double size = t ? t->brushCursorSize() : 0;
+    if (!m_hovering || size <= 0)
+        return {};
+    const double r = std::max(1.5, size * m_zoom / 2.0) + 2;
+    return QRectF(m_hoverView.x() - r, m_hoverView.y() - r, 2 * r, 2 * r);
+}
+
+void CanvasView::repaintOverlay()
+{
+    const Tool *t = tool();
+    std::optional<QRectF> area;
+    if (t && !m_flip.active && !m_overrideLayer && !toolPreview(tool()))
+        area = t->overlayArea(*this);
+    if (!area) {
+        m_overlayRect = rect();
+        update();
+        return;
+    }
+    double width = 0;
+    if (const QPolygonF lead = leadLine(&width); !lead.isEmpty())
+        *area = area->united(lead.boundingRect().adjusted(-width, -width, width, width));
+    const QRect now = area->united(cursorArea()).toAlignedRect().adjusted(-2, -2, 2, 2) & rect();
+    // What was there goes, what is there now comes.
+    const QRect both = now | m_overlayRect;
+    m_overlayRect = now;
+    if (!both.isEmpty())
+        update(both);
+}
+
+void CanvasView::followPen(const QPointF &viewPos, qint64 timeMs)
+{
+    if (!m_leading)
+        return;
+    m_penAt = viewPos;
+    m_predictor.add(viewPos, timeMs);
+    m_restTimer.start();
+}
+
+void CanvasView::stopGuessing()
+{
+    m_leading = false;
+    m_predictor.clear();
+    m_restTimer.stop();
+}
+
+QPolygonF CanvasView::leadLine(double *width, QColor *colour) const
+{
+    if (!m_leading || !m_toolPressed || m_predictor.aheadMs() <= 0 || !tool())
+        return {};
+    const auto lead = tool()->strokeLead();
+    if (!lead)
+        return {};
+    QPolygonF line { stageToView().map(lead->tip), m_penAt };
+    line += m_predictor.guess();
+    // Far behind (a smoothed line in a fast turn): a straight piece would lie.
+    if (QLineF(line[0], line[1]).length() > 4 * StrokePredictor::kReach)
+        return {};
+    if (width)
+        *width = std::max(1.0, lead->width * m_zoom);
+    if (colour)
+        *colour = lead->colour;
+    return line;
+}
+
+// After the pen or mouse moved without anything else changing.
+void CanvasView::repaintPointer()
+{
+    // A strip lights up what the pointer is over.
+    if (isScrolled() && (m_strip->isOver(m_hoverView) || newPageButton().adjusted(-40, -40, 40, 40).contains(m_hoverView)))
+        update();
+    else
+        repaintOverlay();
 }
 
 bool CanvasView::canSplitAround(const Layer *layer) const
@@ -702,20 +840,6 @@ void CanvasView::setFrameOverride(Uid layer, int frame)
     if (wasActive && m_overrideLayer == 0)
         invalidate();
     update();
-}
-
-static const TransformTool *performing(Tool *tool)
-{
-    const auto *transform = qobject_cast<TransformTool *>(tool);
-    return transform && transform->performancePreview() ? transform : nullptr;
-}
-
-static const Scene *toolPreview(Tool *tool)
-{
-    if (const auto *take = performing(tool))
-        return take->performancePreview();
-    const auto *shape = qobject_cast<DragShapeTool *>(tool);
-    return shape ? shape->liquidPreview() : nullptr;
 }
 
 // The layers that are soloed, in the scene being drawn.
@@ -912,6 +1036,8 @@ void CanvasView::renderScene()
     const int frame = m_doc->currentFrame();
     const ViewOptions &view = m_doc->viewOptions();
     Layer *current = m_doc->currentLayer();
+    const QRect part = std::exchange(m_dirtyRect, QRect());
+    m_renderedAll = true;
 
     const Renderer::Options base = renderOptions();
     const std::function<bool(const Layer &)> soloFilter = this->soloFilter();
@@ -962,10 +1088,24 @@ void CanvasView::renderScene()
         && current->blend == BlendMode::Normal && !current->clipToBelow && !current->isClipBase()
         && current->isEffectivelyVisible() && !m_doc->onionSkin().allLayers
         && !treeReadsOtherLayers(*scene.root)) {
-        ensure(m_current);
-        m_current.fill(Qt::transparent);
+        // Only where the pen painted, if the rest is still there.
+        const bool partial = !part.isEmpty() && m_current.size() == px && m_current.devicePixelRatio() == dpr;
+        if (!partial) {
+            ensure(m_current);
+            m_current.fill(Qt::transparent);
+        }
         QPainter p;
         begin(m_current, p);
+        if (partial) {
+            m_renderedAll = false;
+            p.save();
+            p.resetTransform();
+            p.setClipRect(part);
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.fillRect(part, Qt::transparent);
+            p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+            p.setTransform(stageToView());
+        }
         Renderer::Options opt = base;
         opt.filter = soloFilter;
         const bool behind = m_doc->onionSkin().behind;
@@ -974,6 +1114,8 @@ void CanvasView::renderScene()
         Renderer::drawLayer(p, scene, *current, frame, opt);
         if (!behind)
             drawOnion(p, scene, frame, current);
+        if (partial)
+            p.restore();
         p.end();
         m_dirtyCurrent = false;
         return;
@@ -1190,7 +1332,7 @@ namespace {
     }
 }
 
-void CanvasView::paintEvent(QPaintEvent *)
+void CanvasView::paintEvent(QPaintEvent *event)
 {
     // Tool and blend previews draw a private scene, outside every cache.
     const bool scenePreview = toolPreview(tool()) || m_blendPreview;
@@ -1230,6 +1372,10 @@ void CanvasView::paintEvent(QPaintEvent *)
         && (m_dirty || m_dirtyCurrent || m_viewMoved || m_current.isNull())) {
         const bool newFrame = m_frameChanged;
         renderScene();
+        // Everything was redrawn although only a part was asked for (a cel got
+        // pinned, say): show the rest too.
+        if (m_renderedAll && !event->region().contains(rect()))
+            update();
         if (newFrame && !overridden)
             storeFrame(m_doc->currentFrame());
     }
@@ -1316,10 +1462,22 @@ void CanvasView::paintEvent(QPaintEvent *)
         p.save();
         t->paintOverlay(p, *this);
         p.restore();
+        double width = 0;
+        QColor colour;
+        if (const QPolygonF lead = leadLine(&width, &colour); !lead.isEmpty()) {
+            m_overlayRect |= lead.boundingRect().adjusted(-width, -width, width, width).toAlignedRect();
+            p.save();
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(colour, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPolyline(lead);
+            p.restore();
+        }
         const double size = t->brushCursorSize();
         if (m_hovering && size > 0 && m_nav == Nav::None) {
             const double r = std::max(1.5, size * m_zoom / 2.0);
             const double squash = std::clamp(t->brushCursorRoundness(), 0.05, 1.0);
+            // Remembered, so that it is taken away again when the pointer moves.
+            m_overlayRect |= cursorArea().toAlignedRect();
             p.save();
             p.translate(m_hoverView);
             p.rotate(-t->brushCursorAngle());
@@ -1534,6 +1692,10 @@ ToolEvent CanvasView::makeEvent(const QPointF &viewPos, Qt::MouseButton button,
     e.buttons = buttons;
     e.modifiers = mods;
     e.timestampMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_fingerPressure >= 0) {
+        e.rawPressure = float(m_fingerPressure);
+        e.pressure = float(Preferences::instance()->mapPressure(m_fingerPressure));
+    }
     return e;
 }
 
@@ -1600,6 +1762,7 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         return;
     if (Tool *t = tool()) {
         m_toolPressed = true;
+        m_leading = false; // A mouse has nothing to lead
         wp::agent::Journal::dispatch(t, &Tool::press, stamped(makeEvent(pos, event->button(), event->buttons(), event->modifiers()), event));
     }
 }
@@ -1658,7 +1821,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
         else
             t->hover(e);
     }
-    update();
+    repaintPointer();
 }
 
 void CanvasView::mouseReleaseEvent(QMouseEvent *event)
@@ -1682,6 +1845,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
     }
     if (m_toolPressed) {
         m_toolPressed = false;
+        update();
         if (Tool *t = tool())
             wp::agent::Journal::dispatch(t, &Tool::release, stamped(makeEvent(event->position(), event->button(), event->buttons(),
                                    event->modifiers()),
@@ -1697,9 +1861,66 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
             event));
 }
 
+bool CanvasView::penButtonPress(const QTabletEvent &event, const QPointF &pos, Qt::MouseButton &button)
+{
+    using penbuttons::Action;
+    using penbuttons::Part;
+    std::optional<Part> part;
+    if (event.button() == Qt::RightButton || (event.buttons() & Qt::RightButton))
+        part = Part::Lower;
+    else if (event.button() == Qt::MiddleButton || (event.buttons() & Qt::MiddleButton))
+        part = Part::Upper;
+    else if (event.pointerType() == QPointingDevice::PointerType::Eraser)
+        part = Part::EraserEnd;
+    if (!part)
+        return false;
+    const auto borrow = [this](const QString &id) {
+        if (m_tools && tool() && tool()->id() != id && m_tools->tool(id)) {
+            m_borrowedFrom = tool()->id();
+            m_tools->setCurrentTool(id);
+        }
+        return false; // The stroke goes to the borrowed tool
+    };
+    switch (penbuttons::action(*part)) {
+    case Action::RightClick:
+        button = Qt::RightButton;
+        return false;
+    case Action::Eraser:
+        button = Qt::LeftButton;
+        return borrow(QStringLiteral("eraser"));
+    case Action::PickColour:
+        button = Qt::LeftButton;
+        return borrow(QStringLiteral("dropper"));
+    case Action::Pan:
+        startNavigation(pos, Qt::MiddleButton, {});
+        return true;
+    case Action::Undo:
+        m_doc->undoStack()->undo();
+        break;
+    case Action::Nothing:
+        break;
+    }
+    m_penSwallow = true;
+    return true;
+}
+
+void CanvasView::restoreTool()
+{
+    if (m_borrowedFrom.isEmpty())
+        return;
+    const QString id = std::exchange(m_borrowedFrom, QString());
+    if (m_tools)
+        m_tools->setCurrentTool(id);
+}
+
 void CanvasView::tabletEvent(QTabletEvent *event)
 {
-    const QPointF pos = event->position();
+    Preferences *prefs = Preferences::instance();
+    m_touch->penSeen(); // The hand that rests beside it is not a finger
+    if (const QPointingDevice *device = event->pointingDevice())
+        prefs->setPenDevice(device->name());
+    // Where the tip is on a screen tablet that is not quite exact.
+    const QPointF pos = event->position() + prefs->penOffset();
     if (m_flip.active) {
         // A pen drag scrubs the flip like the mouse does.
         event->accept();
@@ -1724,18 +1945,26 @@ void CanvasView::tabletEvent(QTabletEvent *event)
         setFocus(Qt::MouseFocusReason);
         m_tabletDown = true;
         setHover(pos);
-        if (startNavigation(pos, event->button(), event->modifiers()))
+        m_penSwallow = false;
+        if (penButtonPress(*event, pos, e.button))
             return;
-        if (event->button() == Qt::LeftButton && enterPage(pos))
+        if (startNavigation(pos, e.button, event->modifiers()))
+            return;
+        if (e.button == Qt::LeftButton && enterPage(pos))
             return;
         e.stagePos = mapToStage(pos); // It may be another page now
         if (Tool *t = tool()) {
             m_toolPressed = true;
+            m_leading = true;
+            m_predictor.begin(Preferences::instance()->value(QStringLiteral("pen/predictMs"), 8).toInt());
+            followPen(pos, e.timestampMs);
             wp::agent::Journal::dispatch(t, &Tool::press, e);
         }
         return;
     case QEvent::TabletMove:
         event->accept();
+        if (m_penSwallow)
+            return;
         if (m_strip->isDragging()) {
             setHover(pos);
             m_strip->move(pos);
@@ -1752,16 +1981,22 @@ void CanvasView::tabletEvent(QTabletEvent *event)
         }
         setHover(pos);
         if (Tool *t = tool()) {
-            if (m_toolPressed)
+            if (m_toolPressed) {
+                followPen(pos, e.timestampMs);
                 wp::agent::Journal::dispatch(t, &Tool::move, e);
-            else
+            } else {
                 t->hover(e);
+            }
         }
-        update();
+        repaintPointer();
         return;
     case QEvent::TabletRelease:
         event->accept();
         m_tabletDown = false;
+        stopGuessing();
+        update(); // The stroke is over: all of it once
+        if (std::exchange(m_penSwallow, false))
+            return;
         if (m_strip->isDragging()) {
             m_strip->release();
             return;
@@ -1775,9 +2010,13 @@ void CanvasView::tabletEvent(QTabletEvent *event)
         }
         if (m_toolPressed) {
             m_toolPressed = false;
-            if (Tool *t = tool())
+            if (Tool *t = tool()) {
+                if (!m_borrowedFrom.isEmpty())
+                    e.button = Qt::LeftButton; // As the press was
                 wp::agent::Journal::dispatch(t, &Tool::release, e);
+            }
         }
+        restoreTool();
         return;
     default:
         break;
@@ -1824,54 +2063,41 @@ void CanvasView::wheelEvent(QWheelEvent *event)
     event->accept();
 }
 
-bool CanvasView::stripTouch(QTouchEvent *event)
+ToolManager *CanvasView::toolManager() const
 {
-    const auto &points = event->points();
-    const bool end = event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel;
-    const auto mouse = [this, event](QEvent::Type type, const QPointF &at) {
-        const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
-        QMouseEvent e(type, at, mapToGlobal(at), button,
-            type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, event->modifiers());
-        QCoreApplication::sendEvent(this, &e);
-    };
-    if (event->type() == QEvent::TouchBegin)
-        m_fingers = 0;
-    if (points.size() >= 2) {
-        const QPointF a = points[0].position(), b = points[1].position();
-        const QPointF middle = (a + b) / 2;
-        const double span = std::max(1.0, QLineF(a, b).length());
-        if (m_fingers < 2) {
-            cancelGesture(); // The first finger did not mean to draw
-            m_strip->cancel();
-            m_fingers = 2;
-        } else if (!end) {
-            setZoomAt(m_zoom * span / m_touchSpan, middle);
-            panBy({ middle.x() - m_touchAt.x(), 0 });
-            scrollBy(m_touchAt.y() - middle.y(), false);
-        }
-        m_touchAt = middle;
-        m_touchSpan = span;
-    } else if (points.size() == 1 && m_fingers < 2) {
-        const QPointF at = points[0].position();
-        if (m_fingers == 0) {
-            m_fingers = 1;
-            mouse(QEvent::MouseButtonPress, at);
-        } else {
-            mouse(end ? QEvent::MouseButtonRelease : QEvent::MouseMove, at);
-        }
-    }
-    if (end)
-        m_fingers = 0;
-    event->accept();
-    return true;
+    return m_tools;
+}
+
+void CanvasView::cancelStroke()
+{
+    cancelGesture();
+    m_strip->cancel();
+}
+
+void CanvasView::endNavigation()
+{
+    if (m_viewMoved)
+        invalidate(); // The gesture is over: render properly now
+}
+
+void CanvasView::pickColourAt(const QPointF &viewPos)
+{
+    if (!m_tools || !m_tools->tool(QStringLiteral("dropper")) || !tool())
+        return;
+    const QString before = tool()->id();
+    m_tools->setCurrentTool(QStringLiteral("dropper"));
+    const ToolEvent e = makeEvent(viewPos, Qt::LeftButton, Qt::LeftButton, {});
+    tool()->press(e);
+    tool()->release(e);
+    m_tools->setCurrentTool(before);
+    update();
 }
 
 bool CanvasView::event(QEvent *event)
 {
-    if ((event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate
-            || event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel)
-        && isScrolled())
-        return stripTouch(static_cast<QTouchEvent *>(event));
+    if (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate
+        || event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel)
+        return m_touch->handle(static_cast<QTouchEvent *>(event));
     if (event->type() == QEvent::NativeGesture) {
         auto *g = static_cast<QNativeGestureEvent *>(event);
         if (g->gestureType() == Qt::ZoomNativeGesture) {
@@ -2034,6 +2260,9 @@ void CanvasView::cancelGesture()
         t->cancel();
     }
     m_nav = Nav::None;
+    stopGuessing();
+    update();
+    restoreTool();
 }
 
 void CanvasView::updateCursor()

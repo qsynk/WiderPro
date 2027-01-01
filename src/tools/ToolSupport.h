@@ -69,7 +69,19 @@ public:
     double stageScale() const;
 
     // Notifies the canvas that the drawing changed during the edit (repaint).
-    void touch();
+    // `area`, in the drawing's units, is all that changed since the last time;
+    // without it the whole drawing is redrawn.
+    void touch(const QRectF &area = {});
+    // A tool that says so tells every place it paints into art().bitmap, with
+    // touch(area) or wrote(). Pen down and up then cost as much as the stroke,
+    // not as the picture.
+    void trackWrites() { m_tracking = true; }
+    void wrote(const QRectF &area) { m_written = m_written.united(area); }
+    // art().bitmap as it was when the edit began, and back to it.
+    const BitmapCanvas &beforeBitmap() const;
+    void restoreBitmap();
+    // Readies the copy that pen down would otherwise make: call while hovering.
+    static void prepare(Document *doc);
     void commit(const QString &text);
     void cancel();
     // Ends the edit without touching the drawing or the undo stack (the scene
@@ -94,6 +106,12 @@ private:
     std::optional<LayerMask> m_maskBefore;
     Document *m_doc = nullptr;
     bool m_active = false;
+    bool shadowedMatches() const; // The canvas still has the size it had
+    void keepShadow(const QRect &pixels); // After the edit: the copy follows
+    bool m_tracking = false;
+    bool m_shadowed = false; // m_before holds a copy of the bitmap, not a share
+    QRectF m_written;
+    BitmapCanvas m_padded; // The padded bitmap of a wrap-around layer at the start
     bool m_createdCell = false; // begin() created the drawing (not yet on the undo stack)
     int m_createdFrame = -1;
     int m_heldTo = -1; // Last frame of the hold the new drawing takes over

@@ -7,6 +7,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QRectF>
 #include <QUndoStack>
 
 #include <functional>
@@ -55,6 +56,9 @@ public:
     // While sceneChanged() is being emitted: the layer the change is limited
     // to (drawing edit or one layer's properties), or 0 for a wider change.
     Uid changeScope() const { return m_changeScope; }
+    // Also while sceneChanged() is being emitted: the part of the stage the
+    // change is limited to (a stroke being painted), or empty for anywhere.
+    QRectF changeArea() const { return m_changeArea; }
     // Change generations, for caches: every change stamps the layer it was
     // scoped to (or the whole scene) with a new number from a process-wide
     // counter that never repeats, also across documents. A cache built when
@@ -133,8 +137,11 @@ public:
     bool canEditCurrentLayer(QString *why = nullptr) const;
     // Records a drawing change made in place. `before` is the drawing before
     // the edit (nullopt if it didn't exist). The current content is "after".
+    // `changed` (drawing units) and `stageArea` say where a painted edit
+    // changed the pixels, so that only that is compared and repainted.
     void commitDrawing(
-        Uid layer, const QString &name, const std::optional<Drawing> &before, const QString &text);
+        Uid layer, const QString &name, const std::optional<Drawing> &before, const QString &text, const QRectF &changed = {},
+        const QRectF &stageArea = {});
     // Replaces a drawing's content as one undoable step.
     void setDrawing(Uid layer, const Drawing &drawing, const QString &text);
     // New empty drawing exposed at `frame` (replacing only that cell).
@@ -265,7 +272,7 @@ public:
     void endMacro() { m_undo.endMacro(); }
 
     // --- Used by undo commands --------------------------------------------------
-    void notifyDrawingChanged(Uid layer, const QString &name);
+    void notifyDrawingChanged(Uid layer, const QString &name, const QRectF &area = {});
     void notifyExposureChanged(Uid layer);
     void notifyLayerChanged(Uid layer);
     void notifyLayersChanged();
@@ -342,6 +349,7 @@ private:
     std::optional<Batch> m_batch;
     quint64 m_editSerial = 0;
     Uid m_changeScope = 0;
+    QRectF m_changeArea;
     quint64 m_sceneGeneration = 0;
     QHash<Uid, quint64> m_layerGenerations;
 

@@ -432,11 +432,13 @@ Layer *Document::layer(Uid uid) const
 // ---------------------------------------------------------------------------
 // Notifications (also used by undo commands)
 
-void Document::notifyDrawingChanged(Uid layer, const QString &name)
+void Document::notifyDrawingChanged(Uid layer, const QString &name, const QRectF &area)
 {
     m_changeScope = layer;
+    m_changeArea = area;
     bump();
     m_changeScope = 0;
+    m_changeArea = {};
     emit drawingChanged(layer, name);
 }
 
@@ -587,7 +589,8 @@ private:
 } // namespace
 
 void Document::commitDrawing(
-    Uid layerUid, const QString &name, const std::optional<Drawing> &before, const QString &text)
+    Uid layerUid, const QString &name, const std::optional<Drawing> &before, const QString &text,
+    const QRectF &changed, const QRectF &stageArea)
 {
     Layer *l = m_scene->findLayer(layerUid);
     if (!l)
@@ -600,22 +603,23 @@ void Document::commitDrawing(
     if (const Drawing *d = l->findDrawing(name))
         after = *d;
 
-    const auto apply = [this, layerUid, name, first = true](
+    const auto apply = [this, layerUid, name, stageArea, first = true](
                            const DrawingDelta &delta, bool redo) mutable {
         Layer *layer = m_scene->findLayer(layerUid);
         if (!layer)
             return;
         // push() redoes at once, and the scene already holds that result.
-        if (!std::exchange(first, false)) {
+        const bool push = std::exchange(first, false);
+        if (!push) {
             const Drawing *current = layer->findDrawing(name);
             if (auto state = redo ? delta.after(current) : delta.before(current))
                 layer->drawings[name] = std::move(*state);
             else
                 layer->drawings.erase(name);
         }
-        notifyDrawingChanged(layerUid, name);
+        notifyDrawingChanged(layerUid, name, push ? stageArea : QRectF());
     };
-    m_undo.push(new DrawingCommand(text, DrawingDelta(before, std::move(after)), apply));
+    m_undo.push(new DrawingCommand(text, DrawingDelta(before, std::move(after), changed), apply));
 }
 
 DrawingBatch::DrawingBatch(Document &doc, Uid layer, const QString &name, const QString &text)

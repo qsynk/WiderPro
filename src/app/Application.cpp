@@ -1,6 +1,8 @@
 #include "agent/Connections.h"
 #include "agent/LocalName.h"
 #include "app/Application.h"
+#include "app/pen/HandSide.h"
+#include "app/pen/TabletDriver.h"
 
 #include "app/MainWindow.h"
 #include "agent/Mcp.h"
@@ -78,11 +80,11 @@ int runApplication(int argc, char *argv[])
 
 #ifdef Q_OS_WIN
     {
-        // Pen input: Windows Ink by default; Wintab when chosen in Preferences
-        // (must be decided before QApplication is created).
+        // Pen input: Windows Ink or Wintab, by itself or as chosen in
+        // Preferences (must be decided before QApplication is created).
         QSettings s(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("qsynk"),
             QStringLiteral("WiderPro"));
-        if (s.value("pen/useWintab", false).toBool()
+        if (tabletdriver::useWintab(s)
             && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
             qputenv("QT_QPA_PLATFORM", "windows:nowmpointer");
     }
@@ -90,9 +92,14 @@ int runApplication(int argc, char *argv[])
 
     QApplication app(argc, argv);
     app.installEventFilter(new TextInputShortcutGuard(&app));
+    app.installEventFilter(new HandSide(&app));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/widerpro.png")));
     // Tablet events drive the canvas; don't turn them into mouse events too early.
     QApplication::setAttribute(Qt::AA_SynthesizeMouseForUnhandledTabletEvents, true);
+    // Every sample of a pen, mouse or finger is a point of the line: Qt must not
+    // merge the ones that arrive while a picture is being painted.
+    QApplication::setAttribute(Qt::AA_CompressHighFrequencyEvents, false);
+    QApplication::setAttribute(Qt::AA_CompressTabletEvents, false);
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("WiderPro 2D animation"));

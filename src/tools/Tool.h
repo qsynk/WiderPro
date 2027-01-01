@@ -2,11 +2,15 @@
 
 #include "core/Types.h"
 
+#include <QColor>
 #include <QCursor>
 #include <QKeySequence>
 #include <QObject>
 #include <QPointF>
+#include <QRectF>
 #include <QSettings>
+
+#include <optional>
 
 class QKeyEvent;
 class QPainter;
@@ -33,6 +37,13 @@ struct ToolEvent {
     Qt::MouseButtons buttons = Qt::LeftButton;
     Qt::KeyboardModifiers modifiers;
     qint64 timestampMs = 0;
+};
+
+// The end of the line being drawn, for the canvas to lead on to the pen.
+struct StrokeLead {
+    QPointF tip; // Stage: where the drawn line ends now
+    double width = 1; // Stage units
+    QColor colour;
 };
 
 // Edit menu commands forwarded to the active tool while the canvas has focus.
@@ -113,6 +124,13 @@ public:
     virtual void cancel() { } // Esc, tool switch or frame change mid-gesture
     // Painter is in canvas widget coordinates; use CanvasView::stageToView().
     virtual void paintOverlay(QPainter &, const CanvasView &) { }
+    // Where, in canvas coordinates, paintOverlay() may have changed since the
+    // last repaint (empty: nowhere). nullopt: anywhere, so everything is
+    // painted again. Tools that draw say it, to keep up with the pen.
+    virtual std::optional<QRectF> overlayArea(const CanvasView &) const { return std::nullopt; }
+    // While a stroke is drawn: where its line ends, when the canvas may draw
+    // on from there to the pen and a little ahead of it. nullopt: it may not.
+    virtual std::optional<StrokeLead> strokeLead() const { return std::nullopt; }
     // Tool Properties panel content (owned by the caller). Null = no options.
     virtual QWidget *createOptionsWidget(QWidget *) { return nullptr; }
     // Compact single-row options shown in the tool options bar above the

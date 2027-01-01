@@ -6,6 +6,7 @@
 #include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointingDevice>
 #include <QTabletEvent>
 
 #include <algorithm>
@@ -85,6 +86,15 @@ void PressureTestArea::tabletEvent(QTabletEvent *e)
 {
     e->accept();
     const double pressure = std::clamp(e->pressure(), 0.0, 1.0);
+    if (e->timestamp() > m_lastMs) {
+        const double now = QLineF(m_lastAt, e->position()).length() * 1000.0 / double(e->timestamp() - m_lastMs);
+        m_speed = e->timestamp() - m_lastMs < 100 ? 0.7 * m_speed + 0.3 * now : 0;
+        m_lastAt = e->position();
+        m_lastMs = e->timestamp();
+    }
+    emit reading({ pressure, e->xTilt(), e->yTilt(), e->rotation(), m_speed, e->buttons(),
+        e->pointerType() == QPointingDevice::PointerType::Eraser,
+        e->pointingDevice() ? e->pointingDevice()->name() : QString() });
     switch (e->type()) {
     case QEvent::TabletPress:
         // An accepted tablet event never becomes a mouse event, so the

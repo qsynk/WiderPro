@@ -1087,7 +1087,7 @@ void IconButton::paintEvent(QPaintEvent *)
 
 void IconButton::mousePressEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton && m_more && isEnabled())
+    if (event->button() == Qt::LeftButton && (m_more || m_holdable) && isEnabled())
         m_holdTimer = startTimer(350);
     QToolButton::mousePressEvent(event);
 }

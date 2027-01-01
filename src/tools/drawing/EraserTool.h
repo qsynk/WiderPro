@@ -61,10 +61,16 @@ public:
     EraserTool();
     ~EraserTool() override;
 
+    void hover(const ToolEvent &) override { DrawingEdit::prepare(document()); }
     void press(const ToolEvent &e) override;
     void move(const ToolEvent &e) override;
     void release(const ToolEvent &e) override;
     void cancel() override;
+    std::optional<QRectF> overlayArea(const CanvasView &) const override
+    {
+        // Only the lasso and the path across layers are drawn over the canvas.
+        return m_lasso.isEmpty() && m_layerStroke.isEmpty() ? std::optional<QRectF>(QRectF()) : std::nullopt;
+    }
     void paintOverlay(QPainter &p, const CanvasView &view) override;
     QWidget *createOptionsWidget(QWidget *parent) override;
     QWidget *createOptionsBar(QWidget *parent) override;
@@ -133,6 +139,8 @@ private:
     bool m_changed = false;
     bool m_active = false;
     bool m_dirty = false; // Changes not yet announced to the canvas
+    QRectF m_area; // Where the pixel eraser changed them (drawing units)
+    bool m_wholeArea = false; // Something else changed them too
     QElapsedTimer m_touchTimer;
 };
 

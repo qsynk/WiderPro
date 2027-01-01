@@ -1,5 +1,9 @@
 #include "core/Drawing.h"
 
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include <vector>
 #include <QLineF>
 #include <QLinearGradient>
 #include <QPainter>
@@ -84,22 +88,43 @@ bool BitmapCanvas::ensureCovers(const QRectF &area)
         return !image.isNull();
     const int w = int(wd), h = int(hd);
 
-    QImage grown(w, h, QImage::Format_ARGB32_Premultiplied);
-    if (grown.isNull())
+    // Memory that comes zeroed (clear pixels): the parts nothing is ever
+    // painted on are not even touched.
+    auto *pixels = static_cast<uchar *>(std::calloc(size_t(w) * size_t(h), 4));
+    if (!pixels)
         return !image.isNull();
-    grown.fill(Qt::transparent);
-    const QPointF offset = (origin - QPointF(left, top)) / scale;
-    const QPoint at(int(std::lround(offset.x())), int(std::lround(offset.y())));
-    if (!image.isNull() && image.format() == grown.format()
-        && grown.rect().contains(QRect(at, image.size()))) {
-        // Row by row: a 4K picture is moved several times faster than painted,
-        // and this happens in the middle of a stroke.
-        for (int y = 0; y < image.height(); ++y)
-            std::memcpy(grown.scanLine(at.y() + y) + size_t(at.x()) * 4, image.constScanLine(y),
-                size_t(image.width()) * 4);
-    } else if (!image.isNull()) {
-        QPainter p(&grown);
-        p.drawImage(at, image);
+    QImage grown(pixels, w, h, qsizetype(w) * 4, QImage::Format_ARGB32_Premultiplied,
+        [](void *memory) { std::free(memory); }, pixels);
+    if (grown.isNull()) {
+        std::free(pixels);
+        return !image.isNull();
+    }
+    if (!image.isNull()) {
+        const QPointF offset = (origin - QPointF(left, top)) / scale;
+        const QPoint at(int(std::round(offset.x())), int(std::round(offset.y())));
+        const QRect part = QRect(at, image.size()) & grown.rect();
+        if (image.format() == grown.format()) {
+            const auto rows = [&](int from, int to) {
+                for (int y = from; y < to; ++y)
+                    std::memcpy(pixels + size_t(y) * size_t(w) * 4 + size_t(part.x()) * 4,
+                        image.constScanLine(y - at.y()) + size_t(part.x() - at.x()) * 4,
+                        size_t(part.width()) * 4);
+            };
+            // A large picture grows under the pen: every core takes a share.
+            const int shares = qint64(part.width()) * part.height() > (1 << 21)
+                ? std::clamp(int(std::thread::hardware_concurrency()), 1, 4)
+                : 1;
+            std::vector<std::thread> others;
+            for (int i = 1; i < shares; ++i)
+                others.emplace_back(rows, part.top() + part.height() * i / shares,
+                    part.top() + part.height() * (i + 1) / shares);
+            rows(part.top(), part.top() + part.height() / shares);
+            for (std::thread &t : others)
+                t.join();
+        } else {
+            QPainter p(&grown);
+            p.drawImage(at, image);
+        }
     }
     image = grown;
     origin = QPointF(left, top);

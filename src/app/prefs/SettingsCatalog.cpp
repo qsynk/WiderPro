@@ -2,8 +2,11 @@
 
 #include "app/Preferences.h"
 #include "app/Theme.h"
+#include "app/pen/HandSide.h"
+#include "app/pen/PenButtons.h"
 #include "app/pen/PenPressureDialog.h"
 #include "app/pen/PressureCalibration.h"
+#include "app/pen/TabletDriver.h"
 #include "app/prefs/PreferencesDialog.h"
 #include "widgets/ResponseCurveEditor.h"
 #include "widgets/kit/Kit.h"
@@ -388,11 +391,74 @@ QVector<Setting> settingsCatalog()
         []() { return prefs()->stabilizerAmount(); },
         [](double a) { prefs()->setStabilizer(prefs()->stabilizerMode(), a); }, {},
         WP_T("stabilizer smoothing"));
+    section = WP_T("Response");
+    choice("pen.predict", WP_T("Draw ahead of the pen"), { WP_T("Off"), WP_T("8 ms"), WP_T("12 ms"), WP_T("16 ms") }, 1,
+        []() {
+            const int ms = prefs()->value("pen/predictMs", 8).toInt();
+            return ms <= 0 ? 0 : std::clamp((ms - 4) / 4, 1, 3);
+        },
+        [](int i) { prefs()->setValue("pen/predictMs", i <= 0 ? 0 : 4 + 4 * i); },
+        WP_T("A guess of where the line is going, shown until the pen gets there. It is never drawn into the picture."),
+        WP_T("latency lag prediction delay"));
+    section = WP_T("Pen buttons");
+    const auto button = [&choice](const char *id, const QString &label, penbuttons::Part part, const QString &hint) {
+        const auto all = penbuttons::choices(part);
+        choice(id, label, penbuttons::choiceNames(part),
+            int(all.indexOf(part == penbuttons::Part::Lower ? penbuttons::Action::RightClick
+                        : part == penbuttons::Part::Upper   ? penbuttons::Action::Pan
+                                                            : penbuttons::Action::Eraser)),
+            [part]() { return int(penbuttons::choices(part).indexOf(penbuttons::action(part))); },
+            [part](int i) { penbuttons::setAction(part, penbuttons::choices(part).value(i)); }, hint,
+            WP_T("barrel button stylus eraser right click pan undo"));
+    };
+    button("pen.lowerButton", WP_T("Lower side button"), penbuttons::Part::Lower,
+        WP_T("Right click, held still, opens the ring of tools."));
+    button("pen.upperButton", WP_T("Upper side button"), penbuttons::Part::Upper, {});
+    button("pen.eraserEnd", WP_T("Eraser end"), penbuttons::Part::EraserEnd, {});
+    section = WP_T("Touch");
+    choice("touch.oneFinger", WP_T("One finger"), { WP_T("Draws"), WP_T("Moves the page") }, 0,
+        []() { return prefs()->value("touch/oneFinger").toString() == QLatin1String("move") ? 1 : 0; },
+        [](int i) { prefs()->setValue("touch/oneFinger", i == 1 ? "move" : "draw"); }, {},
+        WP_T("finger gesture screen"));
+    const auto touch = [&toggle](const char *id, const char *key, bool standard, const QString &label,
+                           const QString &hint = {}) {
+        toggle(id, label, standard, [key, standard]() { return prefs()->value(key, standard).toBool(); },
+            [key](bool on) { prefs()->setValue(key, on); }, hint, WP_T("finger gesture touch screen"));
+    };
+    touch("touch.navigate", "touch/navigate", true, WP_T("Two fingers move, zoom and turn the page"));
+    touch("touch.tapUndo", "touch/tapUndo", true, WP_T("Tap with two fingers to undo"));
+    touch("touch.tapRedo", "touch/tapRedo", true, WP_T("Tap with three fingers to redo"));
+    touch("touch.hold", "touch/hold", true, WP_T("Hold a finger still to pick the colour"));
+    touch("touch.swipe", "touch/swipe", true, WP_T("Swipe three fingers to copy (down) or paste (up)"));
+    touch("touch.palm", "touch/palm", true, WP_T("Ignore touch while the pen is near"));
+    touch("touch.pressure", "touch/pressure", false, WP_T("A flatter finger presses harder"),
+        WP_T("For screens that report how much of the finger touches."));
+    choice("pen.hand", WP_T("Writing hand"), { WP_T("Right"), WP_T("Left") }, 0,
+        []() { return HandSide::leftHanded() ? 1 : 0; }, [](int i) { HandSide::setLeftHanded(i == 1); },
+        WP_T("Menus opened with the pen or a finger show on the other side, clear of the hand."),
+        WP_T("left handed menus"));
+    section = WP_T("Screen tablet");
+    slider("pen.offsetX", WP_T("Pen offset, sideways"), -20, 20, 1, WP_T(" px"), 0,
+        []() { return prefs()->penOffset().x(); },
+        [](double v) { prefs()->setPenOffset({ v, prefs()->penOffset().y() }); },
+        WP_T("If the line does not appear right under the tip."), WP_T("cursor calibrate display tablet"));
+    slider("pen.offsetY", WP_T("Pen offset, up and down"), -20, 20, 1, WP_T(" px"), 0,
+        []() { return prefs()->penOffset().y(); },
+        [](double v) { prefs()->setPenOffset({ prefs()->penOffset().x(), v }); }, {},
+        WP_T("cursor calibrate display tablet"));
 #ifdef Q_OS_WIN
     section = WP_T("Tablet input");
-    choice("pen.wintab", WP_T("Tablet input"), { WP_T("Windows Ink"), WP_T("Wintab") }, 0,
-        []() { return prefs()->useWintab() ? 1 : 0; }, [](int i) { prefs()->setUseWintab(i == 1); },
-        WP_T("Takes effect after a restart. Use Wintab if there is no pressure."));
+    choice("pen.wintab", WP_T("Tablet input"), { WP_T("Automatic"), WP_T("Windows Ink"), WP_T("Wintab") }, 0,
+        []() {
+            const QString now = tabletdriver::chosen(prefs()->settings());
+            return now == QLatin1String("ink") ? 1 : now == QLatin1String("wintab") ? 2 : 0;
+        },
+        [](int i) {
+            prefs()->setUseWintab(i == 2);
+            prefs()->setValue("pen/driver", i == 1 ? "ink" : i == 2 ? "wintab" : "auto");
+        },
+        WP_T("Windows Ink is built into Windows. Wintab is the tablet maker's driver: use it if there is no "
+             "pressure. Automatic takes Wintab when Windows sees no pen. Takes effect after a restart."));
 #endif
 
     // ---- Scene defaults

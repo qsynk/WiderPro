@@ -132,7 +132,13 @@ namespace {
         Planes() { setFlag(ItemHasContents); }
         Stats metrics;
         QString api;
-        QList<QImage> images;
+        // What was staged, by key and size only: holding the images themselves
+        // would make the canvas copy a whole plane before it paints into it.
+        struct Staged {
+            qint64 key;
+            QSize size;
+        };
+        QList<Staged> images;
         struct Slice {
             QImage pixels;
             QRect source;
@@ -163,12 +169,12 @@ namespace {
                         const QRect padded = rect.adjusted(-1, -1, 1, 1).intersected(img.rect());
                         const auto index = next.size();
                         QImage pixels;
-                        if (images.size() == 3 && images[i].size() == img.size()
+                        if (images.size() == 3 && images[i].size == img.size()
                             && index < slices.size()) {
                             const auto &old = slices.at(index).pixels;
                             bool equal
                                 = old.size() == padded.size() && old.devicePixelRatio() == dpr;
-                            if (images[i].cacheKey() != img.cacheKey()) {
+                            if (images[i].key != img.cacheKey()) {
                                 for (int row = 0; equal && row < padded.height(); ++row)
                                     equal = std::memcmp(old.constScanLine(row),
                                                 img.constScanLine(padded.top() + row)
@@ -189,7 +195,9 @@ namespace {
                     }
             }
             slices = std::move(next);
-            images = planes;
+            images.clear();
+            for (const auto &img : planes)
+                images.append({ img.cacheKey(), img.size() });
             return true;
         }
         QTransform transform;
@@ -309,7 +317,7 @@ namespace {
                 && item->linear == linear && view->quickWindow()->color() == clear
                 && planes.size() == item->images.size()
                 && std::equal(planes.begin(), planes.end(), item->images.cbegin(),
-                    [](const auto &a, const auto &b) { return a.cacheKey() == b.cacheKey(); }))
+                    [](const auto &a, const auto &b) { return a.cacheKey() == b.key; }))
                 return true;
             if (!item->stage(planes, size)) {
                 item->metrics.active = "CPU";

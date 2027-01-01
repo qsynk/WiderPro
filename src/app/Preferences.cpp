@@ -70,7 +70,7 @@ void Preferences::set(const QString &key, const QVariant &value)
     if (m_settings.value(key) == value)
         return;
     m_settings.setValue(key, value);
-    if (key == kPressureKey || key.startsWith(QLatin1String("pen/pressureC")))
+    if (key.startsWith(QLatin1String("pen")))
         m_pressureCached = false;
     emit changed(key);
 }
@@ -127,7 +127,9 @@ void Preferences::cachePressure() const
 {
     if (m_pressureCached)
         return;
-    const QByteArray json = m_settings.value(kPressureKey).toString().toUtf8();
+    const QByteArray json = m_settings.value(curveKey()).toString().toUtf8();
+    m_threshold = std::clamp(m_settings.value("pen/threshold", 0.0).toDouble(), 0.0, 0.5);
+    m_offset = m_settings.value("pen/offset").toPointF();
     m_pressure = ResponseCurve::fromJson(QJsonDocument::fromJson(json).array());
     m_pressureCached = true;
 }
@@ -140,8 +142,72 @@ ResponseCurve Preferences::pressureCurve() const
 
 void Preferences::setPressureCurve(const ResponseCurve &curve)
 {
-    set(kPressureKey,
+    set(curveKey(),
         QString::fromUtf8(QJsonDocument(curve.toJson()).toJson(QJsonDocument::Compact)));
+}
+
+namespace {
+    QString deviceCurveKey(QString device)
+    {
+        device.replace(QLatin1Char('/'), QLatin1Char(' ')).replace(QLatin1Char('\\'), QLatin1Char(' '));
+        return QStringLiteral("penDevices/") + device;
+    }
+} // namespace
+
+QString Preferences::curveKey() const
+{
+    return hasDeviceCurve() ? deviceCurveKey(m_penDevice) : kPressureKey;
+}
+
+void Preferences::setPenDevice(const QString &name)
+{
+    if (name == m_penDevice)
+        return;
+    m_penDevice = name;
+    m_pressureCached = false;
+}
+
+bool Preferences::hasDeviceCurve() const
+{
+    return !m_penDevice.isEmpty() && m_settings.contains(deviceCurveKey(m_penDevice));
+}
+
+void Preferences::setDeviceCurveEnabled(bool on)
+{
+    if (m_penDevice.isEmpty() || on == hasDeviceCurve())
+        return;
+    if (on)
+        m_settings.setValue(deviceCurveKey(m_penDevice), m_settings.value(kPressureKey).toString().isEmpty()
+                ? QString::fromUtf8(QJsonDocument(ResponseCurve::linear().toJson()).toJson(QJsonDocument::Compact))
+                : m_settings.value(kPressureKey).toString());
+    else
+        m_settings.remove(deviceCurveKey(m_penDevice));
+    m_pressureCached = false;
+    emit changed(kPressureKey);
+}
+
+double Preferences::pressureThreshold() const
+{
+    cachePressure();
+    return m_threshold;
+}
+
+void Preferences::setPressureThreshold(double threshold)
+{
+    set("pen/threshold", std::clamp(threshold, 0.0, 0.5));
+    m_pressureCached = false;
+}
+
+QPointF Preferences::penOffset() const
+{
+    cachePressure();
+    return m_offset;
+}
+
+void Preferences::setPenOffset(const QPointF &offset)
+{
+    set("pen/offset", offset);
+    m_pressureCached = false;
 }
 
 double Preferences::mapPressure(double raw) const
@@ -149,7 +215,8 @@ double Preferences::mapPressure(double raw) const
     if (!std::isfinite(raw))
         raw = 0.0;
     cachePressure();
-    return std::clamp(m_pressure.map(std::clamp(raw, 0.0, 1.0)), 0.0, 1.0);
+    raw = std::clamp((raw - m_threshold) / (1.0 - m_threshold), 0.0, 1.0);
+    return std::clamp(m_pressure.map(raw), 0.0, 1.0);
 }
 
 bool Preferences::useWintab() const

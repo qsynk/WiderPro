@@ -61,10 +61,13 @@ public:
 
     void activate() override;
     void deactivate() override;
+    void hover(const ToolEvent &e) override;
     void press(const ToolEvent &e) override;
     void move(const ToolEvent &e) override;
     void release(const ToolEvent &e) override;
     void cancel() override;
+    std::optional<StrokeLead> strokeLead() const override;
+    std::optional<QRectF> overlayArea(const CanvasView &view) const override;
     void paintOverlay(QPainter &p, const CanvasView &view) override;
     QWidget *createOptionsWidget(QWidget *parent) override;
     QWidget *createOptionsBar(QWidget *parent) override;
@@ -107,7 +110,6 @@ private:
     DrawingEdit m_edit;
     Stabilizer m_stabilizer;
     HoldShape m_hold;
-    BitmapCanvas m_before; // Bitmap art as it was before the stroke
     std::unique_ptr<RasterBrushStroke> m_raster;
     BrushPreset m_strokePreset; // Preset frozen for the running stroke
     QColor m_paintColor;

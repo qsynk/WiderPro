@@ -38,6 +38,18 @@ public:
     // Converts the old Bezier keys to the curve key (idempotent; the
     // constructor calls it). Returns true when something was migrated.
     bool migrateLegacyPressure();
+    // The pen in use (its device name): it may have a pressure curve of its own.
+    void setPenDevice(const QString &name);
+    QString penDevice() const { return m_penDevice; }
+    bool hasDeviceCurve() const;
+    void setDeviceCurveEnabled(bool on);
+    // Lighter than this (raw, 0..0.5) counts as no pressure: against blobs
+    // where the pen lands.
+    double pressureThreshold() const;
+    void setPressureThreshold(double threshold);
+    // View pixels added to the pen's position (screen tablets).
+    QPointF penOffset() const;
+    void setPenOffset(const QPointF &offset);
     bool useWintab() const; // Windows only; takes effect after restart
     void setUseWintab(bool on);
     int stabilizerMode() const; // 0 none, 1 average, 2 pull string
@@ -100,6 +112,10 @@ private:
     QSettings m_settings;
     mutable ResponseCurve m_pressure; // cached (mapPressure runs per tablet event)
     mutable bool m_pressureCached = false;
+    mutable double m_threshold = 0;
+    mutable QPointF m_offset;
+    QString m_penDevice;
+    QString curveKey() const;
 };
 
 } // namespace wp

@@ -254,6 +254,8 @@ public:
     void setShape(Shape shape);
     // A corner mark: more tools behind this button.
     void setHasMore(bool on);
+    // held() after a long press even without more behind the button.
+    void setHoldable(bool on) { m_holdable = on; }
     void setExtent(int size); // At scale 1
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return sizeHint(); }
@@ -274,6 +276,7 @@ private:
     int m_extent = 30;
     bool m_more = false;
     int m_holdTimer = 0;
+    bool m_holdable = false;
 };
 
 // A floating card inside the window, next to the control that opened it. A

@@ -54,10 +54,13 @@ public:
     void setBrushSize(double size) override;
     double brushSizeMaximum() const override { return 300; }
 
+    void hover(const ToolEvent &e) override;
     void press(const ToolEvent &e) override;
     void move(const ToolEvent &e) override;
     void release(const ToolEvent &e) override;
     void cancel() override;
+    std::optional<StrokeLead> strokeLead() const override;
+    std::optional<QRectF> overlayArea(const CanvasView &view) const override;
     void paintOverlay(QPainter &p, const CanvasView &view) override;
     QWidget *createOptionsWidget(QWidget *parent) override;
     QWidget *createOptionsBar(QWidget *parent) override;
@@ -106,11 +109,11 @@ private:
     void applyShape();
     Stabilizer m_stabilizer;
     QVector<StrokePoint> m_stagePoints; // Freehand points (stage coordinates)
+    QRectF m_changed; // Painted since the canvas was told
     stayinside::Region m_overflow; // Anti-overflow region of the running bitmap stroke
     QVector<QTransform> m_copies;
     StrokePoint m_start;
     StrokePoint m_straightEnd;
-    BitmapCanvas m_snapshot; // Bitmap before the stroke (for straight-line redraw)
     bool m_straight = false;
     bool m_bitmap = false;
     bool m_active = false;

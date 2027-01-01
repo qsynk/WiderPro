@@ -76,6 +76,17 @@ void pastePixels(QImage &image, const QImage &piece, const QPoint &at)
             piece.constScanLine(from.y() + y) + size_t(from.x()) * 4, size_t(area.width()) * 4);
 }
 
+QRect pixelsTouched(const BitmapCanvas &canvas, const QRectF &area)
+{
+    if (canvas.isNull() || area.isEmpty())
+        return {};
+    return QRectF(canvas.toPixel(area.topLeft()), canvas.toPixel(area.bottomRight()))
+               .normalized()
+               .toAlignedRect()
+               .adjusted(-2, -2, 2, 2)
+        & canvas.image.rect();
+}
+
 bool sameArtwork(const Drawing &a, const Drawing &b)
 {
     if (a.name != b.name || a.mark != b.mark || a.retake != b.retake
@@ -113,7 +124,7 @@ namespace {
 
 } // namespace
 
-void DrawingDelta::pack(bool sub, Uid key)
+void DrawingDelta::pack(bool sub, Uid key, const QRectF &changed)
 {
     ArtContent *b = artAt(*m_before, sub, key);
     ArtContent *a = artAt(*m_after, sub, key);
@@ -151,13 +162,30 @@ void DrawingDelta::pack(bool sub, Uid key)
     } else {
         p.area = now.isNull() ? old.size() : now.size();
     }
-    const QImage from = inArea(old, p.before, p.area, p.format);
-    const QImage to = inArea(now, p.after, p.area, p.format);
-    if (from.isNull() || to.isNull())
+    p.part = QRect(QPoint(0, 0), p.area);
+    if (!changed.isEmpty() && !now.isNull() && !old.isNull()) {
+        const QRect part = pixelsTouched(a->bitmap, changed).translated(p.after.topLeft()) & p.part;
+        if (!part.isEmpty())
+            p.part = part;
+    }
+    // One side of the patch: the pixels of `part`, without a copy of the rest.
+    QImage cut[2];
+    const auto side = [&](const QImage &img, const QRect &where, int i, int &stride) -> const uint32_t * {
+        if (where.contains(p.part)) {
+            stride = int(img.bytesPerLine() / 4);
+            const QPoint at = p.part.topLeft() - where.topLeft();
+            return bitsOf(img) + qsizetype(at.y()) * stride + at.x();
+        }
+        cut[i] = inArea(img, where.translated(-p.part.topLeft()), p.part.size(), p.format);
+        stride = int(cut[i].bytesPerLine() / 4);
+        return cut[i].isNull() ? nullptr : bitsOf(cut[i]);
+    };
+    int fromStride = 0, toStride = 0;
+    const uint32_t *from = side(old, p.before, 0, fromStride);
+    const uint32_t *to = side(now, p.after, 1, toStride);
+    if (!from || !to)
         return; // Out of memory: keep the pictures as they are
-    p.pixels.reset(wp_patch_new(bitsOf(from), int(from.bytesPerLine() / 4), bitsOf(to),
-                       int(to.bytesPerLine() / 4), p.area.width(), p.area.height()),
-        wp_patch_free);
+    p.pixels.reset(wp_patch_new(from, fromStride, to, toStride, p.part.width(), p.part.height()), wp_patch_free);
     if (!p.pixels)
         return;
     m_patches.append(p);
@@ -165,16 +193,16 @@ void DrawingDelta::pack(bool sub, Uid key)
     now = {};
 }
 
-DrawingDelta::DrawingDelta(std::optional<Drawing> before, std::optional<Drawing> after)
+DrawingDelta::DrawingDelta(std::optional<Drawing> before, std::optional<Drawing> after, const QRectF &changed)
     : m_before(std::move(before))
     , m_after(std::move(after))
 {
     if (!m_before || !m_after)
         return;
     for (int i = 0; i < kArtLayerCount; ++i)
-        pack(false, Uid(i));
+        pack(false, Uid(i), changed);
     for (const auto &sub : m_before->subArt)
-        pack(true, sub.first);
+        pack(true, sub.first, changed);
 }
 
 std::optional<Drawing> DrawingDelta::restore(
@@ -194,8 +222,10 @@ std::optional<Drawing> DrawingDelta::restore(
         QImage img = inArea(live->bitmap.image, redo ? p.before : p.after, p.area, p.format);
         if (img.size() != p.area)
             continue;
-        wp_patch_apply(p.pixels.get(), reinterpret_cast<uint32_t *>(img.bits()),
-            int(img.bytesPerLine() / 4), img.width(), img.height(), redo ? 1 : 0);
+        const int stride = int(img.bytesPerLine() / 4);
+        wp_patch_apply(p.pixels.get(),
+            reinterpret_cast<uint32_t *>(img.bits()) + qsizetype(p.part.y()) * stride + p.part.x(), stride,
+            p.part.width(), p.part.height(), redo ? 1 : 0);
         art->bitmap.image = wanted == img.rect() ? img : img.copy(wanted);
     }
     return out;

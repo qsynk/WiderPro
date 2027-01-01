@@ -169,6 +169,12 @@ void PencilTool::applyShape()
     requestRepaint();
 }
 
+void PencilTool::hover(const ToolEvent &)
+{
+    if (!m_active)
+        DrawingEdit::prepare(document());
+}
+
 void PencilTool::press(const ToolEvent &e)
 {
     if (e.button != Qt::LeftButton || !document())
@@ -212,7 +218,7 @@ void PencilTool::press(const ToolEvent &e)
     m_hold.begin(first.pos, canvas() ? 1.0 / canvas()->viewScale() : 1.0, m_settings.smartShape);
     m_overflow = stayinside::Region();
     if (m_bitmap) {
-        m_snapshot = m_edit.art().bitmap;
+        m_edit.trackWrites();
         if (m_settings.stayInside && !m_edit.isMaskEdit())
             m_overflow = stayinside::regionAt(*document(),
                 stayinside::Refer(std::clamp(m_settings.stayInsideRefer, 0, 1)), first.pos);
@@ -272,7 +278,6 @@ void PencilTool::release(const ToolEvent &e)
     m_stagePoints.clear();
     m_shape.clear();
     m_hold.end();
-    m_snapshot = BitmapCanvas();
     m_straight = false;
     requestRepaint();
 }
@@ -286,7 +291,6 @@ void PencilTool::cancel()
     m_stagePoints.clear();
     m_shape.clear();
     m_hold.end();
-    m_snapshot = BitmapCanvas();
     m_straight = false;
     requestRepaint();
 }
@@ -305,7 +309,7 @@ void PencilTool::addPoints(const QVector<StrokePoint> &pts)
         m_stagePoints.push_back(p);
     }
     if (m_bitmap)
-        m_edit.touch();
+        m_edit.touch(std::exchange(m_changed, QRectF()));
     requestRepaint();
 }
 
@@ -341,8 +345,10 @@ void PencilTool::paintSegment(const StrokePoint &a, const StrokePoint &b, bool d
         m_edit.maskInvertsPaint() ? QPainter::CompositionMode_DestinationOut
                                   : QPainter::CompositionMode_SourceOver);
     const double pad = std::max(width(a), width(b)) + 2;
-    clipOverflow(QRectF(QPointF(std::min(la.x(), lb.x()) - pad, std::min(la.y(), lb.y()) - pad),
-        QPointF(std::max(la.x(), lb.x()) + pad, std::max(la.y(), lb.y()) + pad)));
+    const QRectF painted(QPointF(std::min(la.x(), lb.x()) - pad, std::min(la.y(), lb.y()) - pad),
+        QPointF(std::max(la.x(), lb.x()) + pad, std::max(la.y(), lb.y()) + pad));
+    m_changed = m_changed.united(painted);
+    clipOverflow(painted);
 }
 
 // Anti-overflow: pixels outside the start region go back to what they were
@@ -354,6 +360,7 @@ void PencilTool::clipOverflow(const QRectF &localRect)
     BitmapCanvas &bm = m_edit.art().bitmap;
     if (bm.isNull())
         return;
+    const BitmapCanvas &snapshot = m_edit.beforeBitmap();
     const auto cov = stayinside::coverage(m_overflow, m_edit.localToStage());
     const QRectF pr = QRectF(bm.toPixel(localRect.topLeft()), bm.toPixel(localRect.bottomRight())).normalized();
     const int x0 = std::max(0, int(std::floor(pr.left())) - 1), x1 = std::min(bm.image.width() - 1, int(std::ceil(pr.right())) + 1);
@@ -366,11 +373,11 @@ void PencilTool::clipOverflow(const QRectF &localRect)
             if (c >= 1.0)
                 continue;
             QRgb before = 0;
-            if (!m_snapshot.isNull()) {
-                const QPointF sp = m_snapshot.toPixel(local);
+            if (!snapshot.isNull()) {
+                const QPointF sp = snapshot.toPixel(local);
                 const int sx = int(std::floor(sp.x())), sy = int(std::floor(sp.y()));
-                if (sx >= 0 && sy >= 0 && sx < m_snapshot.image.width() && sy < m_snapshot.image.height())
-                    before = reinterpret_cast<const QRgb *>(m_snapshot.image.constScanLine(sy))[sx];
+                if (sx >= 0 && sy >= 0 && sx < snapshot.image.width() && sy < snapshot.image.height())
+                    before = reinterpret_cast<const QRgb *>(snapshot.image.constScanLine(sy))[sx];
             }
             const QRgb cur = row[x];
             auto lerp = [c](int a, int b) { return int(std::lround(a + (b - a) * c)); };
@@ -382,7 +389,7 @@ void PencilTool::clipOverflow(const QRectF &localRect)
 
 void PencilTool::redrawBitmap()
 {
-    m_edit.art().bitmap = m_snapshot;
+    m_edit.restoreBitmap();
     const QVector<StrokePoint> pts = effectivePoints();
     for (int i = 0; i < pts.size(); ++i) {
         if (i == 0)
@@ -390,7 +397,8 @@ void PencilTool::redrawBitmap()
         else
             drawBitmapSegment(pts[i - 1], pts[i], false);
     }
-    m_edit.touch();
+    m_edit.wrote(std::exchange(m_changed, QRectF()));
+    m_edit.touch(); // What was there before is gone too: repaint it all
 }
 
 VectorStroke PencilTool::makeStroke(const QVector<StrokePoint> &localPoints) const
@@ -491,6 +499,32 @@ void PencilTool::finishVector()
     else
         art.strokes += strokes;
     m_edit.commit(tr("Pencil Line"));
+}
+
+std::optional<StrokeLead> PencilTool::strokeLead() const
+{
+    if (!m_active || m_straight || !m_shape.isEmpty() || m_stagePoints.isEmpty() || m_edit.isMaskEdit()
+        || m_overflow.restrict || m_stabilizer.mode() == Stabilizer::Mode::PullString)
+        return std::nullopt;
+    const StrokePoint &tip = m_stagePoints.last();
+    const double factor = m_settings.pressureSize
+        ? m_settings.minSizeRatio + (1 - m_settings.minSizeRatio) * std::clamp(double(tip.pressure), 0.0, 1.0)
+        : 1.0;
+    return StrokeLead { tip.pos, m_settings.size * factor, document()->scene().palettes.colorOf(strokeColor()) };
+}
+
+std::optional<QRectF> PencilTool::overlayArea(const CanvasView &view) const
+{
+    if (!m_active || m_bitmap)
+        return QRectF();
+    if (m_straight || !m_shape.isEmpty() || !m_copies.isEmpty())
+        return std::nullopt;
+    // The line only changes at its end.
+    QPolygonF tail;
+    for (qsizetype i = std::max<qsizetype>(0, m_stagePoints.size() - 8); i < m_stagePoints.size(); ++i)
+        tail << m_stagePoints[i].pos;
+    const double pad = m_settings.size + 2;
+    return view.stageToView().mapRect(tail.boundingRect().adjusted(-pad, -pad, pad, pad));
 }
 
 void PencilTool::paintOverlay(QPainter &p, const CanvasView &view)

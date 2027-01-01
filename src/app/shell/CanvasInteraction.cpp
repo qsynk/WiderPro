@@ -1,6 +1,7 @@
 #include "app/shell/CanvasInteraction.h"
 
 #include "app/Theme.h"
+#include "app/pen/PenButtons.h"
 #include "app/shell/RadialMenu.h"
 #include "canvas/CanvasView.h"
 #include "tools/ToolManager.h"
@@ -298,7 +299,8 @@ bool CanvasInteraction::handlePointer(QEvent *event, const QPointF &pos, Qt::Mou
             }
         }
         if (button == Qt::RightButton && mods == Qt::NoModifier && m_drag == Drag::None
-            && !m_radial->isOpen()) {
+            && !m_radial->isOpen()
+            && (!tablet || penbuttons::action(penbuttons::Part::Lower) == penbuttons::Action::RightClick)) {
             m_holdPending = true;
             m_holdTimer.start();
         }

@@ -5,6 +5,7 @@
 #include "app/pen/PressureTestArea.h"
 #include "widgets/ResponseCurveEditor.h"
 
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -25,6 +26,7 @@ PenPressureDialog::PenPressureDialog(QWidget *parent)
     setModal(true);
 
     m_curve = m_base = Preferences::instance()->pressureCurve();
+    m_threshold = Preferences::instance()->pressureThreshold();
 
     m_editor = new ResponseCurveEditor(this);
     m_editor->setMinimumSize(280, 260);
@@ -60,6 +62,33 @@ PenPressureDialog::PenPressureDialog(QWidget *parent)
     left->addWidget(axes);
     left->addLayout(presets);
 
+    m_calibrate = new QPushButton(tr("Calibrate"), this);
+    m_calibrate->setToolTip(tr("Draw one light and one hard stroke in the test area."));
+    connect(m_calibrate, &QPushButton::clicked, this, &PenPressureDialog::startCalibration);
+    left->addWidget(m_calibrate);
+
+    auto *lightest = new QHBoxLayout;
+    lightest->addWidget(new QLabel(tr("Ignore lighter than"), this));
+    m_thresholdSlider = new QSlider(Qt::Horizontal, this);
+    m_thresholdSlider->setRange(0, 30);
+    m_thresholdSlider->setValue(int(m_threshold * 100 + 0.5));
+    m_thresholdSlider->setToolTip(tr("Against blobs where the pen lands: pressure below this counts as none."));
+    m_thresholdLabel = new QLabel(this);
+    lightest->addWidget(m_thresholdSlider, 1);
+    lightest->addWidget(m_thresholdLabel);
+    left->addLayout(lightest);
+    connect(m_thresholdSlider, &QSlider::valueChanged, this, [this](int v) {
+        m_threshold = v / 100.0;
+        refreshTexts();
+    });
+
+    m_ownCurve = new QCheckBox(this);
+    left->addWidget(m_ownCurve);
+    connect(m_ownCurve, &QCheckBox::clicked, this, [this](bool on) {
+        Preferences::instance()->setDeviceCurveEnabled(on);
+        showDevice();
+    });
+
     // Right: test area and "Adjust by drawing".
     auto *testTitle = new QLabel(tr("Test area"), this);
     testTitle->setStyleSheet(QStringLiteral("font-weight: 600;"));
@@ -94,6 +123,10 @@ PenPressureDialog::PenPressureDialog(QWidget *parent)
     right->addWidget(testTitle);
     right->addWidget(testHint);
     right->addWidget(m_test, 1);
+    m_readout = new QLabel(this);
+    m_readout->setWordWrap(true);
+    m_readout->setProperty("dim", true);
+    right->addWidget(m_readout);
     right->addWidget(calib);
 
     auto *columns = new QHBoxLayout;
@@ -120,11 +153,14 @@ PenPressureDialog::PenPressureDialog(QWidget *parent)
         &PenPressureDialog::addCalibrationStroke);
     connect(m_test, &PressureTestArea::livePressure, this,
         [this](double raw) { m_editor->setMarker(raw); });
+    connect(m_test, &PressureTestArea::reading, this, &PenPressureDialog::showReading);
     connect(m_slider, &QSlider::valueChanged, this, [this](int v) { setStrength(v / 100.0); });
     connect(m_clearSamples, &QPushButton::clicked, this, &PenPressureDialog::clearCalibration);
 
+    showReading({});
+    showDevice();
     refreshTexts();
-    resize(820, 520);
+    resize(820, 600);
 }
 
 void PenPressureDialog::setCurve(const ResponseCurve &curve)
@@ -143,8 +179,82 @@ void PenPressureDialog::setWorkingCurve(const ResponseCurve &curve, bool asBase)
     refreshTexts();
 }
 
+void PenPressureDialog::startCalibration()
+{
+    clearCalibration();
+    m_step = 1;
+    refreshTexts();
+}
+
+void PenPressureDialog::showDevice()
+{
+    Preferences *prefs = Preferences::instance();
+    const QString name = prefs->penDevice();
+    m_ownCurve->setVisible(!name.isEmpty());
+    m_ownCurve->setText(tr("A curve of its own for %1").arg(name));
+    m_ownCurve->setChecked(prefs->hasDeviceCurve());
+}
+
+void PenPressureDialog::deviceChanged(const QString &name)
+{
+    Preferences *prefs = Preferences::instance();
+    prefs->setPenDevice(name);
+    // Another pen tablet: show its curve.
+    setWorkingCurve(prefs->pressureCurve(), true);
+    showDevice();
+}
+
+void PenPressureDialog::showReading(const PenReading &now)
+{
+    if (!now.device.isEmpty() && now.device != Preferences::instance()->penDevice())
+        deviceChanged(now.device);
+    QStringList buttons;
+    if (now.buttons & Qt::LeftButton)
+        buttons << tr("tip");
+    if (now.buttons & Qt::RightButton)
+        buttons << tr("lower button");
+    if (now.buttons & Qt::MiddleButton)
+        buttons << tr("upper button");
+    if (now.eraserEnd)
+        buttons << tr("eraser end");
+    m_readout->setText(tr("Pressure %1 %   Tilt %2, %3   Rotation %4   Speed %5 px/s\nPressed: %6\nDevice: %7")
+            .arg(int(now.pressure * 100 + 0.5))
+            .arg(int(now.tiltX))
+            .arg(int(now.tiltY))
+            .arg(int(now.rotation))
+            .arg(int(now.speed))
+            .arg(buttons.isEmpty() ? tr("nothing") : buttons.join(QStringLiteral(", ")))
+            .arg(Preferences::instance()->penDevice().isEmpty() ? tr("no pen seen yet")
+                                                                : Preferences::instance()->penDevice()));
+}
+
 void PenPressureDialog::addCalibrationStroke(const QVector<double> &rawPressures)
 {
+    if (m_step) {
+        const QVector<double> stroke = trimStrokeSamples(sanitizePressureSamples(rawPressures));
+        if (stroke.size() < 4)
+            return;
+        if (m_step == 1) {
+            m_light = pressurePercentile(stroke, 0.5);
+            m_step = 2;
+        } else {
+            const double hard = pressurePercentile(stroke, 0.9);
+            if (hard - m_light < 0.08)
+                return; // Not clearly harder: draw it again
+            m_step = 0;
+            // From nothing at the light stroke to the top at the hard one.
+            const double start = m_light * 0.5;
+            QVector<QPointF> points { { 0, 0 } };
+            if (start > 0.003)
+                points << QPointF(start, 0);
+            points << QPointF(hard, 1);
+            if (hard < 0.995)
+                points << QPointF(1, 1);
+            setWorkingCurve(ResponseCurve(points), true);
+        }
+        refreshTexts();
+        return;
+    }
     const QVector<double> trimmed = trimStrokeSamples(sanitizePressureSamples(rawPressures));
     if (trimmed.isEmpty())
         return;
@@ -189,6 +299,8 @@ void PenPressureDialog::recompute()
 
 void PenPressureDialog::reset()
 {
+    m_step = 0;
+    m_thresholdSlider->setValue(0);
     m_samples.clear();
     m_strokeCount = 0;
     m_fit = {};
@@ -201,6 +313,7 @@ void PenPressureDialog::reset()
 void PenPressureDialog::accept()
 {
     Preferences::instance()->setPressureCurve(m_curve);
+    Preferences::instance()->setPressureThreshold(m_threshold);
     QDialog::accept();
 }
 
@@ -230,7 +343,12 @@ void PenPressureDialog::refreshTexts()
                    .arg(m_fit.light, 0, 'f', 2)
                    .arg(m_fit.typical, 0, 'f', 2)
                    .arg(m_fit.heavy, 0, 'f', 2);
+    if (m_step == 1)
+        text = tr("Calibrate: draw one stroke as lightly as you ever do.");
+    else if (m_step == 2)
+        text = tr("Now one stroke as hard as you ever press.");
     m_status->setText(text);
+    m_thresholdLabel->setText(QStringLiteral("%1%").arg(int(m_threshold * 100 + 0.5)));
 }
 
 void PenPressureDialog::run(QWidget *parent)

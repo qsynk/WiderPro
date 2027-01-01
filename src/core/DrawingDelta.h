@@ -9,6 +9,9 @@ struct WpPatch;
 
 namespace wp {
 
+// The pixels of `canvas` that `area` (drawing units) touches, with a margin.
+QRect pixelsTouched(const BitmapCanvas &canvas, const QRectF &area);
+
 // The area where two images of the same size and format differ. Empty when
 // they are equal; the whole of `b` when they cannot be compared pixel by pixel.
 QRect changedPixels(const QImage &a, const QImage &b);
@@ -27,7 +30,9 @@ bool sameArtwork(const Drawing &a, const Drawing &b);
 class DrawingDelta {
 public:
     DrawingDelta() = default;
-    DrawingDelta(std::optional<Drawing> before, std::optional<Drawing> after);
+    // `changed`, in drawing units, holds every pixel that differs, when the
+    // editor knows it (a stroke): only there are the pictures compared.
+    DrawingDelta(std::optional<Drawing> before, std::optional<Drawing> after, const QRectF &changed = {});
 
     // The drawing before (undo) or after (redo) the edit. `current` is the
     // drawing in the scene now; the unchanged pixels come from it.
@@ -49,9 +54,10 @@ private:
         // canvas grew; empty when there was no picture.
         QRect before, after;
         QSize area;
+        QRect part; // Of the area: what the patch covers
         QImage::Format format = QImage::Format_ARGB32_Premultiplied;
     };
-    void pack(bool sub, Uid key);
+    void pack(bool sub, Uid key, const QRectF &changed);
     std::optional<Drawing> restore(
         const std::optional<Drawing> &side, const Drawing *current, bool redo) const;
 

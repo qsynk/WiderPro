@@ -222,7 +222,7 @@ void BrushTool::applyShape()
     m_strokePreset.smoothing = 0; // It would round the corners
     if (m_bitmap && !m_stageSamples.isEmpty()) {
         m_raster.reset();
-        m_edit.art().bitmap = m_before;
+        m_edit.restoreBitmap();
         PenSample first = m_stageSamples.first();
         beginRaster(first);
         for (qsizetype i = 1; i < m_stageSamples.size(); ++i) {
@@ -230,11 +230,17 @@ void BrushTool::applyShape()
             s.pos = m_edit.toLocal(s.pos);
             m_raster->add(s);
         }
-        m_raster->takeChangedRect();
+        m_edit.wrote(m_raster->takeChangedRect());
         m_rasterChanged = true;
         m_edit.touch();
     }
     requestRepaint();
+}
+
+void BrushTool::hover(const ToolEvent &)
+{
+    if (!m_active)
+        DrawingEdit::prepare(document());
 }
 
 void BrushTool::press(const ToolEvent &e)
@@ -289,13 +295,13 @@ void BrushTool::press(const ToolEvent &e)
     m_hold.begin(first.pos, canvas() ? 1.0 / canvas()->viewScale() : 1.0, m_settings.holdShape);
 
     if (m_bitmap) {
-        m_before = m_edit.art().bitmap;
+        m_edit.trackWrites();
         m_paintColor = document()->scene().palettes.colorOf(document()->currentColor());
         m_rasterChanged = false;
         beginRaster(sampleFor(first));
-        if (!m_raster->takeChangedRect().isEmpty()) {
+        if (const QRectF changed = m_raster->takeChangedRect(); !changed.isEmpty()) {
             m_rasterChanged = true;
-            m_edit.touch();
+            m_edit.touch(changed);
         }
     }
     m_stageSamples.push_back(sampleFor(first));
@@ -352,8 +358,10 @@ void BrushTool::finishRasterCopies()
             m_raster->add(sample);
         }
         m_raster->end();
-        if (!m_raster->takeChangedRect().isEmpty())
+        if (const QRectF changed = m_raster->takeChangedRect(); !changed.isEmpty()) {
+            m_edit.wrote(changed);
             m_rasterChanged = true;
+        }
         m_raster.reset();
     }
 }
@@ -401,7 +409,7 @@ void BrushTool::release(const ToolEvent &e)
     if (m_bitmap) {
         if (m_raster) {
             m_raster->end();
-            m_raster->takeChangedRect();
+            m_edit.wrote(m_raster->takeChangedRect());
             m_raster.reset();
             finishRasterCopies();
         }
@@ -415,7 +423,6 @@ void BrushTool::release(const ToolEvent &e)
         finishVector();
     }
     m_hold.end();
-    m_before = BitmapCanvas();
     m_stageSamples.clear();
     requestRepaint();
 }
@@ -427,8 +434,7 @@ void BrushTool::cancel()
         m_raster.reset();
         m_edit.cancel();
         m_hold.end();
-        m_before = BitmapCanvas();
-        m_stageSamples.clear();
+            m_stageSamples.clear();
         requestRepaint();
     }
 }
@@ -445,9 +451,11 @@ void BrushTool::addPoints(const QVector<StrokePoint> &pts)
             m_raster->add(s);
         }
     }
-    if (m_bitmap && m_raster && !m_raster->takeChangedRect().isEmpty()) {
-        m_rasterChanged = true;
-        m_edit.touch();
+    if (m_bitmap && m_raster) {
+        if (const QRectF changed = m_raster->takeChangedRect(); !changed.isEmpty()) {
+            m_rasterChanged = true;
+            m_edit.touch(changed);
+        }
     }
     requestRepaint();
 }
@@ -516,6 +524,7 @@ void BrushTool::fillEnclosed()
         p.translate(-bitmap.origin);
         p.fillPath(path, document()->scene().palettes.colorOf(colour));
         p.end();
+        m_edit.wrote(path.boundingRect().adjusted(-2, -2, 2, 2));
         m_edit.touch();
         return;
     }
@@ -545,6 +554,54 @@ void BrushTool::paintStringOverlay(QPainter &p, const CanvasView &view)
     p.setBrush(Qt::white);
     p.drawEllipse(tip, 3.0, 3.0);
     p.restore();
+}
+
+std::optional<StrokeLead> BrushTool::strokeLead() const
+{
+    // Only where a plain line shows what the brush will do: not for erasing or
+    // mixing, nor on a string, which is meant to trail behind.
+    if (!m_active || m_hold.isHeld() || m_stageSamples.isEmpty() || m_edit.isMaskEdit()
+        || m_strokePreset.blend != BrushBlend::Normal || m_strokePreset.mixing > 0 || m_strokePreset.scatter > 0
+        || m_stabilizer.mode() == Stabilizer::Mode::PullString || m_settings.stayInside)
+        return std::nullopt;
+    const PenSample &tip = m_stageSamples.last();
+    const BrushDynamic &size = m_strokePreset.sizeDynamic;
+    const double factor = size.input == PenInput::Pressure
+        ? size.minimum + (1 - size.minimum) * std::clamp(double(tip.pressure), 0.0, 1.0)
+        : 1.0;
+    StrokeLead lead { tip.pos, m_strokePreset.size * factor,
+        document()->scene().palettes.colorOf(document()->currentColor()) };
+    const bool grain = !m_strokePreset.texture.image.isNull();
+    lead.colour.setAlphaF(float(lead.colour.alphaF() * m_strokePreset.opacity * (grain ? 0.5 : 1.0)));
+    return lead;
+}
+
+std::optional<QRectF> BrushTool::overlayArea(const CanvasView &view) const
+{
+    if (!m_active)
+        return QRectF();
+    if (m_hold.isHeld() || m_stageSamples.isEmpty()
+        || !guides::symmetryTransforms(document()->scene().guides, m_strokeStartStage).isEmpty())
+        return std::nullopt;
+    const QTransform toView = view.stageToView();
+    QRectF area;
+    if (m_stabilizer.mode() == Stabilizer::Mode::PullString)
+        area = QRectF(toView.map(m_stabilizer.anchor().pos), toView.map(m_lastPointerStage))
+                   .normalized()
+                   .adjusted(-6, -6, 6, 6);
+    if (m_bitmap)
+        return area;
+    // A vector line only changes at its end: the last points and the taper.
+    QPolygonF tail;
+    double length = 0;
+    const double taper = std::max(0.0, m_strokePreset.taperEnd);
+    for (qsizetype i = m_stageSamples.size() - 1, n = 0; i >= 0 && (n < 8 || length < taper); --i, ++n) {
+        if (!tail.isEmpty())
+            length += QLineF(tail.last(), m_stageSamples[i].pos).length();
+        tail << m_stageSamples[i].pos;
+    }
+    const double pad = m_strokePreset.size + 2;
+    return area.united(toView.mapRect(tail.boundingRect().adjusted(-pad, -pad, pad, pad)));
 }
 
 void BrushTool::paintOverlay(QPainter &p, const CanvasView &view)

@@ -535,10 +535,15 @@ void EraserTool::press(const ToolEvent &e)
     m_hasLast = false;
     m_changed = false;
     m_dirty = false;
+    m_area = QRectF();
+    m_wholeArea = false;
     m_dabCarry = 0;
     m_sweeps.clear();
     m_touchTimer.start();
     m_rasters.clear();
+    // The pixel eraser says where it rubs; other ways of erasing do not.
+    if (m_settings.eraseOnly == eraseops::Filter::All && m_targets.size() == 1)
+        m_edit.trackWrites();
     m_strokePreset = eraserPreset();
     processPoint(e.stagePos, e.pressure, &e);
 }
@@ -626,7 +631,7 @@ void EraserTool::endRasters()
     for (auto &r : m_rasters)
         if (r) {
             r->end();
-            r->takeChangedRect();
+            m_edit.wrote(r->takeChangedRect());
         }
     m_rasters.clear();
 }
@@ -667,7 +672,10 @@ bool EraserTool::rasterErase(
     } else {
         stroke->add(s);
     }
-    return !stroke->takeChangedRect().isEmpty();
+    const QRectF changed = stroke->takeChangedRect();
+    m_area = m_area.united(changed);
+    m_edit.wrote(changed);
+    return !changed.isEmpty();
 }
 
 void EraserTool::cancel()
@@ -741,13 +749,16 @@ void EraserTool::processPoint(const QPointF &stagePos, float pressure, const Too
             changed |= rasterErase(ti, art, local, pressure, e);
         } else if (bitmap) {
             const eraseops::Filter filter = currentFilter();
+            m_wholeArea = true;
             for (const QPointF &d : dabs)
                 changed |= eraseops::eraseBitmapDab(
                     art.bitmap, d, radius, m_settings.hardness, filter);
         } else if (m_settings.eraseMode == WholeStroke) {
+            m_wholeArea = true;
             changed |= eraseops::eraseWholeStrokes(art, area, currentFilter(),
                 document()->scene().palettes, document()->viewOptions().showInvisibleStrokes);
         } else {
+            m_wholeArea = true;
             changed |= eraseops::eraseVectorArea(art, area, currentFilter(),
                 document()->scene().palettes, document()->viewOptions().showInvisibleStrokes);
         }
@@ -758,10 +769,13 @@ void EraserTool::processPoint(const QPointF &stagePos, float pressure, const Too
         m_changed = true;
         m_dirty = true;
     }
-    // Throttled repaint requests while dragging.
-    if (m_dirty && m_touchTimer.elapsed() >= 16) {
-        m_edit.touch();
+    // Pixels are cheap to repaint where they changed, so every sample shows.
+    // Strokes cut apart redraw the whole drawing: at most once a frame.
+    if (m_dirty && (!m_wholeArea || m_touchTimer.elapsed() >= 16)) {
+        m_edit.touch(m_wholeArea ? QRectF() : m_area);
         m_dirty = false;
+        m_area = QRectF();
+        m_wholeArea = false;
         m_touchTimer.restart();
     }
     if (!m_active)

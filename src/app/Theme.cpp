@@ -11,12 +11,29 @@
 #include <QIconEngine>
 #include <QPainter>
 #include <QPalette>
+#include <QProxyStyle>
 #include <QStyleFactory>
 #include <QSvgRenderer>
 
 namespace wp {
 
 namespace {
+
+    // No little pictures on OK and Cancel, whatever the desktop likes.
+    class PlainStyle : public QProxyStyle {
+    public:
+        PlainStyle()
+            : QProxyStyle(QStyleFactory::create(QStringLiteral("Fusion")))
+        {
+        }
+        int styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
+            QStyleHintReturn *data) const override
+        {
+            return hint == SH_DialogButtonBox_ButtonsHaveIcons ? 0
+                                                               : QProxyStyle::styleHint(hint, option, widget, data);
+        }
+    };
+
 
     ThemeColors g_colors;
     QString g_current;
@@ -284,7 +301,7 @@ void Theme::apply(const QString &theme)
     g_colors = makeColors(g_current);
     const ThemeColors &c = g_colors;
 
-    qApp->setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    qApp->setStyle(new PlainStyle);
     QPalette pal;
     pal.setColor(QPalette::Window, c.window);
     pal.setColor(QPalette::WindowText, c.text);

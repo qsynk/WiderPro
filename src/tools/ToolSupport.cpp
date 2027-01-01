@@ -1,10 +1,13 @@
 #include "tools/ToolSupport.h"
 
+#include "core/DrawingDelta.h"
+
 #include "render/AlphaLock.h"
 #include "core/CelTiming.h"
 #include "core/Selection.h"
 #include "core/WrapTile.h"
 
+#include <cstring>
 #include <QCoreApplication>
 #include <QLineF>
 #include <QUndoCommand>
@@ -18,6 +21,103 @@ DrawingEdit::~DrawingEdit()
 {
     if (m_active)
         cancel();
+}
+
+namespace {
+
+// A copy of the painted picture being edited, kept from stroke to stroke. The
+// undo step compares with it, so the picture itself is never shared and the
+// first dab does not copy all of it. Only the pixels of a stroke move over to
+// the copy when the stroke ends.
+struct Shadow {
+    QImage image;
+    qint64 of = 0; // cacheKey() of the picture it equals; 0: of none
+};
+thread_local Shadow shadow;
+
+const QImage &shadowOf(const QImage &picture)
+{
+    if (!shadow.of || shadow.of != picture.cacheKey()) {
+        shadow.image = QImage(); // Let go of the old one first
+        shadow.image = picture.copy();
+        shadow.of = picture.cacheKey();
+    }
+    return shadow.image;
+}
+
+void copyPixels(QImage &to, const QImage &from, const QRect &area)
+{
+    if (area.isEmpty() || to.size() != from.size() || to.depth() != 32 || from.depth() != 32)
+        return;
+    for (int y = area.top(); y <= area.bottom(); ++y)
+        std::memcpy(to.scanLine(y) + size_t(area.x()) * 4, from.constScanLine(y) + size_t(area.x()) * 4,
+            size_t(area.width()) * 4);
+}
+
+// The bitmap of `d` that an edit of this art layer or sub-layer paints into.
+BitmapCanvas *bitmapOf(Drawing *d, ArtLayer art, Uid sub)
+{
+    if (!d)
+        return nullptr;
+    if (!sub)
+        return &d->layer(art).bitmap;
+    const auto it = d->subArt.find(sub);
+    return it == d->subArt.end() ? nullptr : &it->second.bitmap;
+}
+
+} // namespace
+
+void DrawingEdit::prepare(Document *doc)
+{
+    if (!doc || doc->editingMask())
+        return;
+    Layer *l = doc->currentLayer();
+    Drawing *d = l && l->isDrawingLayer() ? l->drawingAt(doc->currentFrame()) : nullptr;
+    const BitmapCanvas *bm = bitmapOf(d, doc->currentArtLayer(), doc->currentSubLayer());
+    if (bm && !bm->isNull() && !l->wrapAround)
+        shadowOf(bm->image);
+}
+
+const BitmapCanvas &DrawingEdit::beforeBitmap() const
+{
+    static const BitmapCanvas none;
+    if (m_maskMode)
+        return m_maskBefore ? m_maskBefore->art.bitmap : none;
+    if (!m_padded.isNull())
+        return m_padded;
+    const BitmapCanvas *bm
+        = m_before ? bitmapOf(const_cast<Drawing *>(&*m_before), m_artLayer, m_subLayer) : nullptr;
+    return bm ? *bm : none;
+}
+
+bool DrawingEdit::shadowedMatches() const
+{
+    const BitmapCanvas &was = beforeBitmap();
+    const BitmapCanvas &now = art().bitmap;
+    return m_shadowed && was.origin == now.origin && was.image.size() == now.image.size();
+}
+
+void DrawingEdit::restoreBitmap()
+{
+    if (!m_active)
+        return;
+    BitmapCanvas &bm = art().bitmap;
+    if (m_tracking && shadowedMatches())
+        copyPixels(bm.image, beforeBitmap().image, pixelsTouched(bm, m_written));
+    else
+        bm = beforeBitmap();
+}
+
+void DrawingEdit::keepShadow(const QRect &pixels)
+{
+    const Drawing *d = drawing();
+    const BitmapCanvas *bm = bitmapOf(const_cast<Drawing *>(d), m_artLayer, m_subLayer);
+    if (!bm || pixels.isEmpty() || shadow.image.size() != bm->image.size()) {
+        shadow.of = 0; // It grew, say: copied anew while the pen hovers
+        return;
+    }
+    copyPixels(shadow.image, bm->image, pixels);
+    shadow.of = bm->image.cacheKey();
 }
 
 bool DrawingEdit::begin(QString *error, bool createIfEmpty)
@@ -159,6 +259,9 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
     m_layer = l->uid;
     m_name = d->name;
     m_before = *d;
+    m_tracking = m_shadowed = false;
+    m_written = {};
+    m_padded = {};
     m_toStage = worldNow;
     m_toLocal = inverse;
     m_active = true;
@@ -168,6 +271,14 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
         // commit() folds the changes back into the tile.
         BitmapCanvas &bc = art().bitmap;
         wrap::padForWrap(bc, m_wrapTile, kWrapMargin);
+        m_padded = bc;
+    } else if (artMode() == ArtMode::Bitmap) {
+        const BitmapCanvas *live = bitmapOf(drawing(), m_artLayer, m_subLayer);
+        BitmapCanvas *kept = bitmapOf(&*m_before, m_artLayer, m_subLayer);
+        if (live && kept && !live->isNull()) {
+            kept->image = shadowOf(live->image);
+            m_shadowed = true;
+        }
     }
     return true;
 }
@@ -392,14 +503,17 @@ double DrawingEdit::stageScale() const
     return std::max(1e-6, std::sqrt(std::abs(m_toStage.determinant())));
 }
 
-void DrawingEdit::touch()
+void DrawingEdit::touch(const QRectF &area)
 {
     if (!m_doc || !m_active)
         return;
+    wrote(area);
     if (m_maskMode)
         m_doc->notifyLayerChanged(m_layer);
     else
-        m_doc->notifyDrawingChanged(m_layer, m_name);
+        // Wrapped art shows again far from where it was painted.
+        m_doc->notifyDrawingChanged(m_layer, m_name,
+            area.isEmpty() || m_wrapTile.isValid() ? QRectF() : m_toStage.mapRect(area));
 }
 
 void DrawingEdit::restoreGap()
@@ -487,15 +601,32 @@ void DrawingEdit::commit(const QString &text)
         m_doc->endMacro();
         return;
     }
+    // Where the pixels changed, if the tool kept track of it.
+    QRectF written;
+    QRect pixels;
+    if (m_shadowed && m_tracking && m_wrapTile.isNull()) {
+        const BitmapCanvas &bm = art().bitmap;
+        pixels = pixelsTouched(bm, m_written);
+        if (!pixels.isEmpty())
+            written = m_written;
+        if (!shadowedMatches())
+            pixels = {};
+    }
+    const bool shadowed = m_shadowed;
+    m_padded = {};
     const bool extended = m_extendFrom >= 0;
     if (extended) {
         restoreGap();
         m_doc->beginMacro(text);
         m_doc->extendExposure(m_layer, m_createdFrame);
     }
-    m_doc->commitDrawing(m_layer, m_name, m_before, text);
+    m_doc->commitDrawing(m_layer, m_name, m_before, text, written,
+        written.isEmpty() ? QRectF() : m_toStage.mapRect(written));
     if (extended)
         m_doc->endMacro();
+    m_before.reset(); // Lets go of the copy, so that it can follow in place
+    if (shadowed)
+        keepShadow(pixels);
 }
 
 void DrawingEdit::abandon()
@@ -505,6 +636,7 @@ void DrawingEdit::abandon()
     m_active = false;
     restoreGap();
     m_before.reset();
+    m_padded = {};
     m_maskMode = false;
     m_effectMaskIndex = -1;
     m_maskBefore.reset();
@@ -532,7 +664,18 @@ void DrawingEdit::cancel()
         m_createdCell = false;
         removeCreatedCell();
     } else if (Layer *l = layer(); l && m_before) {
+        BitmapCanvas *live = bitmapOf(drawing(), m_artLayer, m_subLayer);
+        BitmapCanvas *was = bitmapOf(&*m_before, m_artLayer, m_subLayer);
+        if (live && was && m_tracking && shadowedMatches()) {
+            // Only what the stroke painted goes back, in place.
+            copyPixels(live->image, was->image, pixelsTouched(*live, m_written));
+            was->image = live->image;
+            shadow.of = live->image.cacheKey();
+        } else if (m_shadowed) {
+            shadow.of = 0; // The drawing takes the copy itself
+        }
         l->drawings[m_name] = *m_before;
+        m_before.reset();
         restoreGap();
     }
     m_doc->notifyDrawingChanged(m_layer, m_name);

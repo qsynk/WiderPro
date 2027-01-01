@@ -64,7 +64,7 @@ QString pressurePresetName(PressurePreset preset)
     case PressurePreset::Firm: return QCoreApplication::translate("wp::PressureCurve", "Firm");
     case PressurePreset::Linear: break;
     }
-    return QCoreApplication::translate("wp::PressureCurve", "Linear");
+    return QCoreApplication::translate("wp::PressureCurve", "Normal");
 }
 
 QStringList pressurePresetNames()

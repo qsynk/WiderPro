@@ -287,6 +287,7 @@ void ToolStrip::rebuild()
         b->setExtent(32);
         b->setCheckable(true);
         b->setHasMore(s.tools.size() > 1);
+        b->setHoldable(true); // A long press with the pen opens its options
         m_buttons.insert(s.id, b);
         updateButton(s.id);
         const QString id = s.id;
