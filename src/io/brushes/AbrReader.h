@@ -16,6 +16,9 @@ struct AbrTip {
     QString name; // May be empty
     QImage image; // Format_Grayscale8, white = paint
     double spacing = 0.0; // Fraction of the tip size; 0 = not stored in the file
+    // A computed (round) brush has no picture, only these.
+    double diameter = 30.0;
+    double hardness = 1.0, roundness = 1.0, angle = 0.0;
 };
 
 struct AbrFile {

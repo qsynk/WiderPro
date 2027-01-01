@@ -55,12 +55,26 @@ public:
     bool resetPreset(const QString &id); // Built-in presets: back to the defaults
     bool movePreset(const QString &id, int newIndex); // Within its group
 
+    // Groups of the user's own. Their names and the order of all groups are
+    // kept in groups.json beside the brushes.
+    QString addGroup(const QString &name); // Returns its id; empty for no name
+    bool isUserGroup(const QString &id) const;
+    bool renameGroup(const QString &id, const QString &name); // User groups only
+    // User groups only; their brushes move to Decoration, none is deleted.
+    bool removeGroup(const QString &id);
+    bool moveGroup(const QString &id, int newIndex);
+
     // .wpbrush files; importFile also takes images (a tip from a grayscale
     // or alpha image) and, where supported, other apps' brush files. Returns
     // the ids of the imported presets.
     bool exportPreset(const QString &id, const QString &path, QString *error = nullptr) const;
     QStringList importFile(const QString &path, QString *error = nullptr);
     static QStringList importFilters(); // For file dialogs
+    // What the last import left out or could only approximate.
+    QStringList lastImportNotes() const { return m_lastImportNotes; }
+    // Several brushes in one file to share (.wpbrushset).
+    bool exportSet(const QStringList &ids, const QString &path, const QString &name,
+        QString *error = nullptr) const;
 
     // The preset a tool uses (falls back to the first preset of `fallbackGroup`).
     QString currentPresetId(const QString &toolId, const QString &fallbackGroup) const;
@@ -77,6 +91,8 @@ private:
     void loadUserPresets();
     QString addPresetQuiet(BrushPreset preset); // addPreset without the signal
     bool saveUserPreset(const BrushPreset &preset, QString *error = nullptr) const;
+    void loadGroups();
+    void saveGroups() const;
 
     QVector<BrushGroup> m_groups;
     QVector<std::shared_ptr<BrushPreset>> m_builtins; // Pristine definitions
@@ -84,11 +100,15 @@ private:
     QHash<QString, QString> m_current; // tool id -> preset id
     QString m_userFolder;
     QString m_lastSaveError;
+    QStringList m_lastImportNotes;
 };
 
 // The built-in presets (core/BuiltinBrushes.cpp): tips and textures
 // are generated procedurally, so no image files ship with the app.
 QVector<BrushPreset> builtinBrushPresets();
 QVector<BrushGroup> builtinBrushGroups();
+// Further ones (core/NatureBrushes.cpp): plants, sky, weather, tones.
+QVector<BrushPreset> natureBrushPresets();
+QVector<BrushGroup> natureBrushGroups();
 
 } // namespace wp

@@ -1009,6 +1009,18 @@ namespace {
                 p.tip.image = mask;
             }
         }
+        // A list of several tip pictures: each further one the reference names.
+        if (p.tip.shape == BrushTip::Shape::Image && tipRef) {
+            for (const QString &token : extractMaterialTokens(*tipRef)) {
+                const MaterialEntry *more = matchMaterial(materials, { token });
+                if (!more || more == tipMat || more == textureMat
+                    || p.tip.imageCount() >= BrushTip::kMaxImages)
+                    continue;
+                const QImage mask = masks.mask(more, false, pixelBudget, warnings, p.name);
+                if (!mask.isNull() && mask != p.tip.image && !p.tip.moreImages.contains(mask))
+                    p.tip.moreImages.push_back(mask);
+            }
+        }
 
         p.group = inferBrushGroup(p, folder);
         return p;

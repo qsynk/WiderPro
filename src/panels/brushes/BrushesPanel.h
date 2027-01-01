@@ -5,6 +5,7 @@
 #include <QWidget>
 
 class QListView;
+class QMenu;
 
 namespace wp {
 
@@ -43,10 +44,15 @@ public:
     QStringList importFiles(const QStringList &paths);
     bool exportSelected(const QString &path);
     void openSettings();
+    bool moveSelectedTo(const QString &group);
+    // The menu of the selected brush; the caller shows and deletes it.
+    QMenu *brushMenu();
+    QMenu *groupMenu(const QString &group);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void timerEvent(QTimerEvent *event) override;
 
 private:
     void rebuildGroups();
@@ -55,12 +61,16 @@ private:
     void doImport();
     void doExport();
     void showContextMenu(const QPoint &pos);
+    QString askName(const QString &title, const QString &now = {});
     void showMenu(const QPoint &global);
 
     AppContext m_ctx;
     BrushListModel *m_model = nullptr;
     QListView *m_view = nullptr;
     QString m_group;
+    QPointF m_pressAt;
+    int m_holdTimer = 0;
+    bool m_held = false;
     kit::PanelBar *m_bar = nullptr;
     kit::Chips *m_chips = nullptr;
     kit::IconButton *m_new = nullptr, *m_reset = nullptr, *m_settings = nullptr, *m_grid = nullptr,

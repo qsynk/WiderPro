@@ -1,13 +1,14 @@
 #include "core/BrushLibrary.h"
-#include "io/brushes/SutReader.h"
-#include "io/brushes/AbrReader.h"
+#include "core/BrushShapes.h"
+#include "io/brushes/BrushImport.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QImageReader>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QSettings>
@@ -93,37 +94,6 @@ namespace {
         return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("qsynk"),
             QStringLiteral("WiderPro"));
     }
-
-    // A tip mask from any image: its alpha if it has one, else dark = paint.
-    QImage maskFromImage(const QImage &source)
-    {
-        QImage img = source;
-        if (img.width() > 1024 || img.height() > 1024)
-            img = img.scaled(1024, 1024, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        QImage mask(img.size(), QImage::Format_Grayscale8);
-        const QImage argb = img.convertToFormat(QImage::Format_ARGB32);
-        // The alpha channel is the shape only when it actually carries one (some pixel is not
-        // opaque, same rule as the Brush Settings dialog); an opaque image is dark = paint.
-        bool alpha = false;
-        if (img.hasAlphaChannel())
-            for (int y = 0; y < argb.height() && !alpha; ++y) {
-                const auto *in = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
-                for (int x = 0; x < argb.width(); ++x)
-                    if (qAlpha(in[x]) < 255) {
-                        alpha = true;
-                        break;
-                    }
-            }
-        for (int y = 0; y < argb.height(); ++y) {
-            const auto *in = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
-            uchar *out = mask.scanLine(y);
-            for (int x = 0; x < argb.width(); ++x) {
-                const int gray = qGray(in[x]);
-                out[x] = uchar(alpha ? qAlpha(in[x]) : 255 - gray);
-            }
-        }
-        return mask;
-    }
 } // namespace
 
 BrushLibrary *BrushLibrary::instance()
@@ -145,9 +115,10 @@ BrushLibrary::BrushLibrary()
 
 void BrushLibrary::loadBuiltins()
 {
-    m_groups = builtinBrushGroups();
+    m_groups = builtinBrushGroups() + natureBrushGroups();
     m_builtins.clear();
-    for (BrushPreset p : builtinBrushPresets()) {
+    const QVector<BrushPreset> shipped = builtinBrushPresets() + natureBrushPresets();
+    for (BrushPreset p : shipped) {
         p.builtin = true;
         m_builtins.push_back(std::make_shared<BrushPreset>(p));
     }
@@ -185,6 +156,120 @@ void BrushLibrary::loadUserPresets()
         if (!known)
             m_groups.push_back({ p->group, p->group, QStringLiteral("tools/brush") });
     }
+    loadGroups();
+}
+
+void BrushLibrary::loadGroups()
+{
+    QFile f(QDir(m_userFolder).filePath(QStringLiteral("groups.json")));
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024)
+        return;
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonArray own = o.value("groups").toArray();
+    for (const QJsonValue &v : own) {
+        const QString id = v.toObject().value("id").toString().left(64);
+        const QString name = v.toObject().value("name").toString().left(100);
+        if (id.isEmpty() || name.isEmpty() || !isUserGroup(id))
+            continue;
+        auto it = std::find_if(m_groups.begin(), m_groups.end(), [&](const BrushGroup &g) { return g.id == id; });
+        if (it == m_groups.end())
+            m_groups.push_back({ id, name, QStringLiteral("tools/brush") });
+        else
+            it->name = name;
+    }
+    // The stored order first; groups it does not know keep their place after.
+    QVector<BrushGroup> sorted;
+    const QJsonArray order = o.value("order").toArray();
+    for (const QJsonValue &v : order) {
+        const QString id = v.toString();
+        for (qsizetype i = 0; i < m_groups.size(); ++i)
+            if (m_groups[i].id == id) {
+                sorted.push_back(m_groups.takeAt(i));
+                break;
+            }
+    }
+    m_groups = sorted + m_groups;
+}
+
+void BrushLibrary::saveGroups() const
+{
+    QJsonArray own, order;
+    for (const BrushGroup &g : m_groups) {
+        order.append(g.id);
+        if (isUserGroup(g.id))
+            own.append(QJsonObject { { "id", g.id }, { "name", g.name } });
+    }
+    if (!QDir().mkpath(m_userFolder))
+        return;
+    QSaveFile f(QDir(m_userFolder).filePath(QStringLiteral("groups.json")));
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(QJsonObject { { "groups", own }, { "order", order } }).toJson());
+        f.commit();
+    }
+}
+
+bool BrushLibrary::isUserGroup(const QString &id) const
+{
+    const QVector<BrushGroup> shipped = builtinBrushGroups() + natureBrushGroups();
+    return !id.isEmpty()
+        && std::none_of(shipped.begin(), shipped.end(), [&](const BrushGroup &g) { return g.id == id; });
+}
+
+QString BrushLibrary::addGroup(const QString &name)
+{
+    const QString clean = name.trimmed().left(100);
+    if (clean.isEmpty())
+        return {};
+    const QString id = QStringLiteral("group-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_groups.push_back({ id, clean, QStringLiteral("tools/brush") });
+    saveGroups();
+    emit presetsChanged();
+    return id;
+}
+
+bool BrushLibrary::renameGroup(const QString &id, const QString &name)
+{
+    const QString clean = name.trimmed().left(100);
+    if (clean.isEmpty() || !isUserGroup(id))
+        return false;
+    for (BrushGroup &g : m_groups)
+        if (g.id == id) {
+            g.name = clean;
+            saveGroups();
+            emit presetsChanged();
+            return true;
+        }
+    return false;
+}
+
+bool BrushLibrary::removeGroup(const QString &id)
+{
+    if (!isUserGroup(id))
+        return false;
+    const auto it = std::find_if(m_groups.begin(), m_groups.end(), [&](const BrushGroup &g) { return g.id == id; });
+    if (it == m_groups.end())
+        return false;
+    m_groups.erase(it);
+    for (const auto &p : m_presets)
+        if (p->group == id) {
+            p->group = QString::fromLatin1(brushgroup::Decoration);
+            saveUserPreset(*p);
+        }
+    saveGroups();
+    emit presetsChanged();
+    return true;
+}
+
+bool BrushLibrary::moveGroup(const QString &id, int newIndex)
+{
+    for (qsizetype i = 0; i < m_groups.size(); ++i)
+        if (m_groups[i].id == id) {
+            m_groups.move(i, std::clamp<qsizetype>(newIndex, 0, m_groups.size() - 1));
+            saveGroups();
+            emit presetsChanged();
+            return true;
+        }
+    return false;
 }
 
 void BrushLibrary::setUserFolder(const QString &folder)
@@ -418,85 +503,61 @@ bool BrushLibrary::exportPreset(const QString &id, const QString &path, QString 
 
 QStringList BrushLibrary::importFilters()
 {
-    return { QCoreApplication::translate("wp::Brush", "Brushes (*.wpbrush *.abr *.sut *.sutg *.png *.jpg *.jpeg *.bmp *.tif *.tiff)"),
-        QCoreApplication::translate("wp::Brush", "WiderPro brush (*.wpbrush)"),
+    return { QCoreApplication::translate("wp::Brush",
+                 "Brushes (*.wpbrush *.wpbrushset *.abr *.sut *.sutg *.brush *.brushset *.gbr *.gih *.kpp "
+                 "*.bundle *.zip *.png *.jpg *.jpeg *.bmp *.tif *.tiff)"),
+        QCoreApplication::translate("wp::Brush", "WiderPro brushes (*.wpbrush *.wpbrushset)"),
         QCoreApplication::translate("wp::Brush", "Photoshop brushes (*.abr)"),
         QCoreApplication::translate("wp::Brush", "Clip Studio brushes (*.sut *.sutg)"),
+        QCoreApplication::translate("wp::Brush", "Procreate brushes (*.brush *.brushset)"),
+        QCoreApplication::translate("wp::Brush", "GIMP brushes (*.gbr *.gih)"),
+        QCoreApplication::translate("wp::Brush", "Krita presets and bundles (*.kpp *.bundle)"),
         QCoreApplication::translate("wp::Brush", "Image as brush tip (*.png *.jpg *.jpeg *.bmp *.tif *.tiff)") };
 }
 
 QStringList BrushLibrary::importFile(const QString &path, QString *error)
 {
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    if (suffix == QLatin1String("sut") || suffix == QLatin1String("sutg"))
-        return importSutFile(path, this, nullptr, error);
-    if (suffix == QLatin1String("wpbrush")) {
-        QFile f(path);
-        if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024 * 1024) {
-            if (error)
-                *error = f.errorString();
-            return {};
-        }
-        auto preset = BrushPreset::fromJson(QJsonDocument::fromJson(f.readAll()).object(), error);
-        if (!preset)
-            return {};
-        if (this->preset(preset->id)) // Importing the same file twice: a copy
-            preset->id.clear();
-        return { addPreset(*preset) };
+    const BrushImport read = importBrushes(path);
+    m_lastImportNotes = read.notes;
+    if (read.brushes.isEmpty()) {
+        if (error)
+            *error = read.error;
+        return {};
     }
-    if (suffix == QLatin1String("abr")) {
-        const AbrFile abr = readAbrFile(path);
-        if (abr.tips.isEmpty()) {
-            if (error)
-                *error = abr.error;
-            return {};
-        }
-        const QString groupName = QFileInfo(path).completeBaseName();
-        QStringList ids;
-        int n = 0;
-        for (const AbrTip &tip : abr.tips) {
-            ++n;
-            BrushPreset p = BrushPreset::defaultPen();
+    int unsaved = 0;
+    QVector<BrushPreset> presets = read.brushes;
+    for (BrushPreset &p : presets)
+        if (preset(p.id)) // Importing the same file twice: a copy
             p.id.clear();
-            p.name = tip.name.isEmpty() ? QStringLiteral("%1 %2").arg(groupName).arg(n) : tip.name;
-            p.group = groupName;
-            p.tip.shape = BrushTip::Shape::Image;
-            p.tip.image = tip.image;
-            p.spacing = tip.spacing > 0.0 ? std::clamp(tip.spacing, 0.02, 4.0) : 0.25;
-            p.size = std::clamp(double(std::max(tip.image.width(), tip.image.height())), 8.0, 300.0);
-            ids.push_back(addPresetQuiet(p));
+    const QStringList ids = addPresets(presets, &unsaved);
+    if (unsaved)
+        m_lastImportNotes << QCoreApplication::translate("wp::Brush", "Could not be saved: %1")
+                                 .arg(m_lastSaveError);
+    return ids;
+}
+
+bool BrushLibrary::exportSet(
+    const QStringList &ids, const QString &path, const QString &name, QString *error) const
+{
+    QVector<BrushPreset> brushes;
+    for (const QString &id : ids)
+        if (const BrushPreset *p = preset(id)) {
+            brushes.push_back(*p);
+            brushes.last().builtin = false;
         }
-        emit presetsChanged(); // Once for the whole file, not once per tip
-        return ids;
+    if (brushes.isEmpty()) {
+        if (error)
+            *error = QCoreApplication::translate("wp::Brush", "Unknown brush.");
+        return false;
     }
-    QImageReader reader(path);
-    if (reader.canRead()) {
-        const QSize size = reader.size();
-        if (size.isValid() && qint64(size.width()) * size.height() > 64LL * 1024 * 1024) {
-            if (error)
-                *error = QCoreApplication::translate("wp::Brush", "The image is too large.");
-            return {};
-        }
-        const QImage img = reader.read();
-        if (img.isNull()) {
-            if (error)
-                *error = reader.errorString();
-            return {};
-        }
-        BrushPreset p = BrushPreset::defaultPen();
-        p.id.clear();
-        p.name = QFileInfo(path).completeBaseName();
-        p.group = QString::fromLatin1(brushgroup::Decoration);
-        p.tip.shape = BrushTip::Shape::Image;
-        p.tip.image = maskFromImage(img);
-        p.spacing = 0.25;
-        p.size = std::clamp(double(std::max(img.width(), img.height())), 8.0, 200.0);
-        return { addPreset(p) };
+    QSaveFile f(path);
+    const QByteArray data = writeBrushSet(brushes, name);
+    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) {
+        if (error)
+            *error = f.errorString();
+        return false;
     }
-    if (error)
-        *error = QCoreApplication::translate("wp::Brush", "Unsupported brush file: %1")
-                     .arg(QFileInfo(path).fileName());
-    return {};
+    return true;
 }
 
 QString BrushLibrary::currentPresetId(const QString &toolId, const QString &fallbackGroup) const

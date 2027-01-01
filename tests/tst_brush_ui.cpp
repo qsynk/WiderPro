@@ -3,7 +3,7 @@
 #include "app/Preferences.h"
 #include "core/BrushLibrary.h"
 #include "panels/brushes/BrushListModel.h"
-#include "panels/brushes/BrushSettingsDialog.h"
+#include "panels/brushes/BrushStudio.h"
 #include "panels/brushes/BrushesPanel.h"
 #include "widgets/OptionsForm.h"
 
@@ -15,6 +15,7 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QMenu>
 #include <QTest>
 
 using namespace wp;
@@ -35,6 +36,7 @@ private slots:
     void modelListsGroupAndCachesPreviews()
     {
         auto *lib = BrushLibrary::instance();
+        QDir(BrushListModel::previewCacheFolder()).removeRecursively();
         BrushListModel m;
         m.setPreviewSize({ 200, 36 }, 1.0);
         m.setGroup(QString::fromLatin1(brushgroup::Pen));
@@ -43,23 +45,29 @@ private slots:
         QCOMPARE(m.rowCount(), int(presets.size()));
         QCOMPARE(m.idAt(0), presets[0]->id);
         QCOMPARE(m.renderedCount(), 0); // Lazy
-        const QPixmap a = m.preview(0);
-        QVERIFY(!a.isNull());
-        QCOMPARE(m.previewRenderCount(), 1);
-        m.preview(0);
+        // Drawn on a thread: asking does not wait for it.
+        QVERIFY(m.preview(0).isNull());
+        QTRY_COMPARE(m.previewRenderCount(), 1);
+        QVERIFY(!m.preview(0).isNull());
         QCOMPARE(m.previewRenderCount(), 1); // Cached
 
-        // A settings change invalidates exactly that preset.
+        // Another list finds it on disk and does not draw it again.
+        BrushListModel again;
+        again.setPreviewSize({ 200, 36 }, 1.0);
+        again.setGroup(QString::fromLatin1(brushgroup::Pen));
+        QVERIFY(!again.preview(0).isNull());
+        QCOMPARE(again.previewRenderCount(), 0);
+
+        // A settings change draws exactly that preset anew.
         BrushPreset p = *presets[0];
         p.size += 3;
         QVERIFY(lib->updatePreset(p));
-        QVERIFY(!m.hasCachedPreview(p.id));
         m.preview(0);
-        QCOMPARE(m.previewRenderCount(), 2);
-        // A new size re-renders.
+        QTRY_COMPARE(m.previewRenderCount(), 2);
+        // A new size as well.
         m.setPreviewSize({ 220, 36 }, 1.0);
         m.preview(0);
-        QCOMPARE(m.previewRenderCount(), 3);
+        QTRY_COMPARE(m.previewRenderCount(), 3);
         QVERIFY(lib->resetPreset(p.id));
     }
 
@@ -154,6 +162,58 @@ private slots:
         panel.activatePreset(lib->presets(QString::fromLatin1(brushgroup::Pen)).first()->id);
     }
 
+    void groupsAreMadeNamedOrderedAndRemoved()
+    {
+        auto *lib = BrushLibrary::instance();
+        const QString id = lib->addGroup(QStringLiteral("Trees"));
+        QVERIFY(lib->isUserGroup(id));
+        BrushesPanel panel{ AppContext {} };
+        panel.setGroup(QString::fromLatin1(brushgroup::Pen));
+        const QString copy = panel.duplicateSelected(QStringLiteral("Twig"));
+        panel.selectId(copy);
+        QVERIFY(panel.moveSelectedTo(id));
+        panel.setGroup(id);
+        QCOMPARE(panel.model()->rowCount(), 1);
+        QVERIFY(lib->renameGroup(id, QStringLiteral("Forest")));
+        QVERIFY(lib->moveGroup(id, 0));
+        // Names and order are there again after a restart.
+        lib->setUserFolder(lib->userFolder());
+        QCOMPARE(lib->groups().first().id, id);
+        QCOMPARE(lib->groups().first().name, QStringLiteral("Forest"));
+        QCOMPARE(lib->preset(copy)->group, id);
+        // Built-in groups stay; removing one's own keeps its brushes.
+        QVERIFY(!lib->removeGroup(QString::fromLatin1(brushgroup::Pen)));
+        QVERIFY(lib->removeGroup(id));
+        QCOMPARE(lib->preset(copy)->group, QString::fromLatin1(brushgroup::Decoration));
+        lib->removePreset(copy);
+    }
+
+    void favouritesAndTheMenu()
+    {
+        auto *lib = BrushLibrary::instance();
+        BrushesPanel panel{ AppContext {} };
+        panel.setGroup(QString::fromLatin1(brushgroup::Pen));
+        panel.selectId(panel.model()->idAt(1));
+        const QString id = panel.selectedId();
+        std::unique_ptr<QMenu> menu(panel.brushMenu());
+        QStringList offered;
+        QAction *favourite = nullptr;
+        for (QAction *a : menu->actions()) {
+            offered << a->text();
+            if (a->text() == QStringLiteral("Favourite"))
+                favourite = a;
+        }
+        for (const char *wanted : { "Edit...", "Duplicate", "Rename...", "Move to group", "Share...", "Reset", "Delete" })
+            QVERIFY2(offered.contains(QString::fromLatin1(wanted)), wanted);
+        QVERIFY(favourite);
+        favourite->trigger();
+        panel.setGroup(BrushListModel::favouriteGroup());
+        QCOMPARE(panel.model()->rowCount(), 1);
+        QCOMPARE(panel.model()->idAt(0), id);
+        BrushListModel::setFavourite(id, false);
+        QVERIFY(lib->preset(id));
+    }
+
     void importExportRoundTrip()
     {
         auto *lib = BrushLibrary::instance();
@@ -175,7 +235,7 @@ private slots:
     {
         auto *lib = BrushLibrary::instance();
         const QString id = lib->presets(QString::fromLatin1(brushgroup::Pen)).first()->id;
-        BrushSettingsDialog dlg;
+        BrushStudio dlg;
         dlg.setPresetId(id);
         auto *size = dlg.findChild<SliderSpin *>(QStringLiteral("size"));
         QVERIFY(size);
@@ -216,12 +276,16 @@ private slots:
         QCOMPARE(lib->preset(id)->tip.shape, BrushTip::Shape::Image);
         QVERIFY(!lib->preset(id)->tip.image.isNull());
 
-        // Save as new, then reset the built-in.
+        // Save as new: the new brush has the edits, the built-in one is as before.
         const QString newId = dlg.saveAsNew(QStringLiteral("Edited pen"));
         QVERIFY(!newId.isEmpty() && newId != id);
         QCOMPARE(lib->preset(newId)->size, 42.0);
         QCOMPARE(dlg.presetId(), newId);
+        QVERIFY(!lib->isModifiedBuiltin(id));
         dlg.setPresetId(id);
+        auto *again = dlg.findChild<SliderSpin *>(QStringLiteral("size"));
+        type(again, QStringLiteral("77"));
+        dlg.flush();
         QVERIFY(dlg.resetToDefault());
         QVERIFY(!lib->isModifiedBuiltin(id));
         QCOMPARE(lib->preset(id)->size, lib->builtinPreset(id)->size);

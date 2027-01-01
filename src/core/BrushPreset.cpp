@@ -1,6 +1,7 @@
 #include "core/BrushPreset.h"
 
 #include <QBuffer>
+#include <QColor>
 #include <QImageReader>
 #include <QCoreApplication>
 #include <QUuid>
@@ -371,9 +372,45 @@ QJsonObject BrushPreset::toJson() const
     t["angleInput"] = penInputKey(tip.angleInput);
     t["angleJitter"] = tip.angleJitter;
     t["roundnessDynamic"] = tip.roundnessDynamic.toJson();
-    if (tip.shape == BrushTip::Shape::Image)
+    if (tip.shape == BrushTip::Shape::Image) {
         t["image"] = imageToBase64(tip.image);
+        if (!tip.moreImages.isEmpty()) {
+            QJsonArray more;
+            for (const QImage &img : tip.moreImages)
+                more.append(imageToBase64(img));
+            t["moreImages"] = more;
+            t["pick"] = int(tip.pick);
+        }
+    }
+    if (tip.flipXByChance)
+        t["flipX"] = true;
+    if (tip.flipYByChance)
+        t["flipY"] = true;
     o["tip"] = t;
+
+    // Written only when used, so that plain brushes read as before.
+    auto number = [&o](const char *key, double v, double plain = 0.0) {
+        if (v != plain)
+            o[QLatin1String(key)] = v;
+    };
+    auto dynamic = [&o](const char *key, const BrushDynamic &d) {
+        if (d.enabled())
+            o[QLatin1String(key)] = d.toJson();
+    };
+    number("count", count, 1);
+    number("countJitter", countJitter);
+    number("sizeJitter", sizeJitter);
+    number("opacityJitter", opacityJitter);
+    number("secondMix", secondMix);
+    number("secondJitter", secondJitter);
+    if (secondMix > 0 || secondJitter > 0 || secondColor != 0xffffffffu)
+        o["secondColor"] = QColor::fromRgb(secondColor).name();
+    if (scatterAlong)
+        o["scatterAlong"] = true;
+    dynamic("scatterDynamic", scatterDynamic);
+    dynamic("spacingDynamic", spacingDynamic);
+    dynamic("countDynamic", countDynamic);
+    dynamic("secondDynamic", secondDynamic);
 
     o["size"] = size;
     o["sizeDynamic"] = sizeDynamic.toJson();
@@ -400,6 +437,12 @@ QJsonObject BrushPreset::toJson() const
         x["strength"] = texture.strength;
         x["invert"] = texture.invert;
         x["strengthDynamic"] = texture.strengthDynamic.toJson();
+        if (texture.mode != BrushTexture::Mode::Multiply)
+            x["mode"] = int(texture.mode);
+        if (texture.contrast != 0)
+            x["contrast"] = texture.contrast;
+        if (texture.moving)
+            x["moving"] = true;
         o["texture"] = x;
     }
 
@@ -448,7 +491,18 @@ std::optional<BrushPreset> BrushPreset::fromJson(const QJsonObject &o, QString *
         p.tip.image = maskFromBase64(t.value("image").toString());
         if (p.tip.image.isNull())
             p.tip.shape = BrushTip::Shape::Round; // Unreadable tip: fall back
+        const QJsonArray more = t.value("moreImages").toArray();
+        for (const QJsonValue &v : more) {
+            if (p.tip.moreImages.size() >= BrushTip::kMaxImages - 1)
+                break;
+            const QImage img = maskFromBase64(v.toString());
+            if (!img.isNull())
+                p.tip.moreImages.push_back(img);
+        }
+        p.tip.pick = BrushTip::Pick(int(num(t, "pick", 0, 0, 2)));
     }
+    p.tip.flipXByChance = t.value("flipX").toBool();
+    p.tip.flipYByChance = t.value("flipY").toBool();
 
     p.size = num(o, "size", p.size, 0.1, 5000);
     p.sizeDynamic = BrushDynamic::fromJson(o.value("sizeDynamic").toObject());
@@ -475,7 +529,24 @@ std::optional<BrushPreset> BrushPreset::fromJson(const QJsonObject &o, QString *
         p.texture.strength = num(x, "strength", 1, 0, 1);
         p.texture.invert = x.value("invert").toBool();
         p.texture.strengthDynamic = BrushDynamic::fromJson(x.value("strengthDynamic").toObject());
+        p.texture.mode = BrushTexture::Mode(int(num(x, "mode", 0, 0, 2)));
+        p.texture.contrast = num(x, "contrast", 0, -1, 1);
+        p.texture.moving = x.value("moving").toBool();
     }
+    p.count = int(num(o, "count", 1, 1, 16));
+    p.countJitter = num(o, "countJitter", 0, 0, 1);
+    p.sizeJitter = num(o, "sizeJitter", 0, 0, 1);
+    p.opacityJitter = num(o, "opacityJitter", 0, 0, 1);
+    p.secondMix = num(o, "secondMix", 0, 0, 1);
+    p.secondJitter = num(o, "secondJitter", 0, 0, 1);
+    const QColor second(o.value("secondColor").toString());
+    if (second.isValid())
+        p.secondColor = second.rgb();
+    p.scatterAlong = o.value("scatterAlong").toBool();
+    p.scatterDynamic = BrushDynamic::fromJson(o.value("scatterDynamic").toObject());
+    p.spacingDynamic = BrushDynamic::fromJson(o.value("spacingDynamic").toObject());
+    p.countDynamic = BrushDynamic::fromJson(o.value("countDynamic").toObject());
+    p.secondDynamic = BrushDynamic::fromJson(o.value("secondDynamic").toObject());
 
     p.taperStart = num(o, "taperStart", 0, 0, 10000);
     p.taperEnd = num(o, "taperEnd", 0, 0, 10000);

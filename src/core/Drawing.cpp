@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace wp {
 
@@ -87,10 +88,18 @@ bool BitmapCanvas::ensureCovers(const QRectF &area)
     if (grown.isNull())
         return !image.isNull();
     grown.fill(Qt::transparent);
-    if (!image.isNull()) {
+    const QPointF offset = (origin - QPointF(left, top)) / scale;
+    const QPoint at(int(std::lround(offset.x())), int(std::lround(offset.y())));
+    if (!image.isNull() && image.format() == grown.format()
+        && grown.rect().contains(QRect(at, image.size()))) {
+        // Row by row: a 4K picture is moved several times faster than painted,
+        // and this happens in the middle of a stroke.
+        for (int y = 0; y < image.height(); ++y)
+            std::memcpy(grown.scanLine(at.y() + y) + size_t(at.x()) * 4, image.constScanLine(y),
+                size_t(image.width()) * 4);
+    } else if (!image.isNull()) {
         QPainter p(&grown);
-        const QPointF offset = (origin - QPointF(left, top)) / scale;
-        p.drawImage(QPointF(std::round(offset.x()), std::round(offset.y())), image);
+        p.drawImage(at, image);
     }
     image = grown;
     origin = QPointF(left, top);

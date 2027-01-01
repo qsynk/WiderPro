@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstring>
 
 namespace wp {
@@ -242,7 +243,27 @@ namespace {
             if (!r.ok() || qint64(size) > r.remaining())
                 break;
             const qint64 next = r.pos() + size;
-            if (type != 2) { // Computed (round) brush: no sample
+            if (type == 1) { // Computed (round) brush: numbers instead of a picture
+                Reader br(r.ptr(), size);
+                br.u32(); // misc
+                AbrTip tip;
+                tip.spacing = std::clamp(br.u16() / 100.0, 0.0, 10.0);
+                if (version >= 2 && size > 14)
+                    tip.name = br.unicode();
+                const int diameter = br.i16(), roundness = br.i16(), angle = br.i16(), hardness = br.i16();
+                if (br.ok() && diameter > 0 && diameter <= 5000) {
+                    tip.diameter = diameter;
+                    tip.roundness = std::clamp(roundness / 100.0, 0.05, 1.0);
+                    tip.angle = std::clamp(angle, -180, 180);
+                    tip.hardness = std::clamp(hardness / 100.0, 0.0, 1.0);
+                    out.tips.push_back(tip);
+                } else {
+                    ++out.skippedBrushes;
+                }
+                r.seek(next);
+                continue;
+            }
+            if (type != 2) {
                 ++out.skippedBrushes;
                 r.seek(next);
                 continue;
@@ -282,6 +303,7 @@ namespace {
         double spacing = 0.0;
         QString sampleId;
         bool spacingSet = false;
+        double diameter = 0.0, hardness = 100.0, roundness = 100.0, angle = 0.0;
     };
 
     // A descriptor key or class id: uint32 length (0 = four characters) + ASCII.
@@ -336,6 +358,16 @@ namespace {
             } else if (type == "UntF") {
                 r.skip(4);
                 const double v = r.f64();
+                if (info && std::isfinite(v)) {
+                    if (key == QLatin1String("Dmtr") && info->diameter <= 0)
+                        info->diameter = v;
+                    else if (key == QLatin1String("Hrdn"))
+                        info->hardness = v;
+                    else if (key == QLatin1String("Rndn"))
+                        info->roundness = v;
+                    else if (key == QLatin1String("Angl"))
+                        info->angle = v;
+                }
                 if (info && key == QLatin1String("Spcn") && !info->spacingSet) {
                     info->spacing = std::clamp(v / 100.0, 0.0, 10.0);
                     info->spacingSet = true;
@@ -518,6 +550,20 @@ namespace {
                 item.tip.spacing = it->spacing;
             }
             out.tips.push_back(item.tip);
+        }
+        // Brushes of the list that name no sample are computed round ones.
+        for (const DescInfo &d : std::as_const(descs)) {
+            if (!d.sampleId.isEmpty() || d.diameter <= 0 || d.diameter > 5000
+                || out.tips.size() >= abr::kMaxTips)
+                continue;
+            AbrTip tip;
+            tip.name = d.name;
+            tip.spacing = d.spacing;
+            tip.diameter = d.diameter;
+            tip.hardness = std::clamp(d.hardness / 100.0, 0.0, 1.0);
+            tip.roundness = std::clamp(d.roundness / 100.0, 0.05, 1.0);
+            tip.angle = std::clamp(d.angle, -180.0, 180.0);
+            out.tips.push_back(tip);
         }
     }
 

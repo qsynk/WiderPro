@@ -122,6 +122,17 @@ struct BrushTip {
     PenInput angleInput = PenInput::None;
     double angleJitter = 0.0; // Degrees of random turn per dab (0..180)
     BrushDynamic roundnessDynamic; // E.g. tilt altitude: a pencil on its side
+
+    // Image tips: further shapes besides `image`, and which one a stamp takes
+    // (leaves, bushes: every stamp another one).
+    enum class Pick { Random, InOrder, Pressure };
+    QVector<QImage> moreImages;
+    Pick pick = Pick::Random;
+    bool flipXByChance = false; // Each stamp mirrored or not
+    bool flipYByChance = false;
+
+    static constexpr int kMaxImages = 16;
+    int imageCount() const { return image.isNull() ? 0 : 1 + int(moreImages.size()); }
 };
 
 // Paper grain: a tile in canvas space, so repeated strokes rub into the same
@@ -132,6 +143,12 @@ struct BrushTexture {
     double strength = 1.0; // 0..1: how much the grain holds paint back
     bool invert = false;
     BrushDynamic strengthDynamic; // E.g. pressure: pressing hard fills the grain
+    // How the grain holds paint back: a share of it (Multiply), its depth taken
+    // off the paint (Subtract), or all or nothing (Hard).
+    enum class Mode { Multiply, Subtract, Hard };
+    Mode mode = Mode::Multiply;
+    double contrast = 0.0; // -1 flat .. 1 black and white
+    bool moving = false; // The grain travels with the stroke, not fixed to the page
 
     bool isNull() const { return image.isNull(); }
 };
@@ -173,6 +190,27 @@ struct BrushPreset {
     BrushDynamic sizeDynamic; // Default: pressure, minimum 0.15
     double spacing = 0.12; // Distance between dabs, fraction of the current size
     double scatter = 0.0; // Random offset of each dab, fraction of the size
+    BrushDynamic scatterDynamic;
+    bool scatterAlong = false; // Also along the stroke, not only across it
+    BrushDynamic spacingDynamic;
+    int count = 1; // Stamps at every step
+    double countJitter = 0.0; // 0..1: by chance fewer
+    BrushDynamic countDynamic;
+    double sizeJitter = 0.0; // 0..1: by chance smaller, each stamp for itself
+    double opacityJitter = 0.0; // 0..1: by chance fainter
+
+    // A second colour of the brush's own, mixed into the chosen one.
+    QRgb secondColor = 0xffffffffu;
+    double secondMix = 0.0; // 0..1, for every stamp
+    double secondJitter = 0.0; // 0..1, up to this much more by chance
+    BrushDynamic secondDynamic; // Scales secondMix
+
+    // Whether stamps of one stroke can differ in colour.
+    bool variesColour() const
+    {
+        return hueJitter > 0 || saturationJitter > 0 || valueJitter > 0 || secondMix > 0
+            || secondJitter > 0;
+    }
 
     // Ink
     double opacity = 1.0; // Ceiling of the whole stroke: overlapping dabs never exceed it

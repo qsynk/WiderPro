@@ -5,7 +5,7 @@
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
 #include "core/Pages.h"
-#include "io/brushes/SutReader.h"
+#include "io/brushes/BrushImport.h"
 #include "io/import/ImageImport.h"
 #include "tools/ToolManager.h"
 #include "tools/select/SelectionSupport.h"
@@ -35,7 +35,7 @@ namespace {
         return false;
     }
     bool isProject(const QString &path) { return ends(path, { "wpro", "wpkg", "clip" }); }
-    bool isBrush(const QString &path) { return ends(path, { "sut", "sutg" }); }
+    bool isBrush(const QString &path) { return isBrushFile(path) || ends(path, { "zip" }); }
 
     QStringList localFiles(const QMimeData *mime)
     {
@@ -166,7 +166,7 @@ bool DropTarget::drop(const QMimeData *mime, QWidget *on, const QPoint &pos)
     if (!brushes.isEmpty()) {
         int made = 0;
         for (const QString &f : std::as_const(brushes))
-            made += int(importSutFile(f, BrushLibrary::instance()).size());
+            made += int(BrushLibrary::instance()->importFile(f).size());
         say(made ? tr("%n brushes added", nullptr, made) : tr("This brush file cannot be read"));
     }
     QPointF stage;

@@ -5,12 +5,15 @@
 #include <QPixmap>
 #include <QSize>
 #include <QString>
+#include <QSet>
+#include <QThreadPool>
 
 namespace wp {
 
-// The presets of one brush group, or a mix of groups, with lazily rendered stroke previews. A
-// preview is cached per preset id and re-rendered when the preset's settings,
-// the preview size, the device pixel ratio or the theme change.
+// The presets of one brush group, or a mix of groups, with stroke previews.
+// They are drawn on a thread of their own when first asked for and kept on
+// disk; one is drawn again when the preset's settings, the preview size, the
+// device pixel ratio or the theme change.
 class BrushListModel : public QAbstractListModel {
     Q_OBJECT
 
@@ -24,6 +27,7 @@ public:
     };
 
     explicit BrushListModel(QObject *parent = nullptr);
+    ~BrushListModel() override;
 
     // The tool that uses presets of `group` ("eraser" for the eraser group).
     static QString toolIdForGroup(const QString &group);
@@ -31,6 +35,9 @@ public:
     // Two groups are not real ones: all presets, and those used last.
     static QString allGroup() { return QStringLiteral("*all"); }
     static QString recentGroup() { return QStringLiteral("*recent"); }
+    static QString favouriteGroup() { return QStringLiteral("*favourites"); }
+    static bool isFavourite(const QString &id);
+    static void setFavourite(const QString &id, bool on);
     void setGroup(const QString &group);
     // Only presets with `text` in their name, from every group; empty: the group.
     void setFilter(const QString &text);
@@ -43,7 +50,10 @@ public:
     QString idAt(int row) const;
     int rowOfId(const QString &id) const;
     int currentRow() const; // Row of the group's current preset, or -1
+    // Empty until it is drawn; dataChanged tells when it is.
     QPixmap preview(int row) const;
+    // Where previews are kept between runs.
+    static QString previewCacheFolder();
     int previewRenderCount() const { return m_renders; }
     int renderedCount() const { return m_renders; }
     bool hasCachedPreview(const QString &id) const { return m_cache.contains(id); }
@@ -67,6 +77,7 @@ private:
         QString theme;
     };
     void reload();
+    void draw(const QString &id) const; // On the preview thread
 
     QString m_group, m_filter;
     QVector<QString> m_ids;
@@ -74,6 +85,8 @@ private:
     qreal m_dpr = 1.0;
     mutable QHash<QString, Entry> m_cache;
     mutable int m_renders = 0;
+    mutable QSet<QString> m_waiting;
+    mutable QThreadPool m_pool;
 };
 
 } // namespace wp

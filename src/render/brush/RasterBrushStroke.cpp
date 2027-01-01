@@ -6,9 +6,9 @@
 // between the reference grid and the current image is recomputed per dab, so
 // the coverage buffer and the saved original pixels stay valid.
 //
-// Normal/Behind/Erase: `cov` holds the stroke's coverage (0..1, float) and
-// `orig` the pixels as they were before the stroke, over the area touched.
-// Each dab raises the coverage towards the dab's opacity ceiling and the
+// Normal/Behind/Erase: blocks of 64 x 64 pixels, made where the stroke goes,
+// hold the stroke's coverage (0..1, float) and the pixels as they were before
+// the stroke. Each dab raises the coverage towards the dab's opacity ceiling and the
 // affected canvas pixels are recomposed from `orig` (exactly, however many
 // dabs overlap). Smudge and Blur work on the canvas pixels directly.
 
@@ -17,14 +17,19 @@
 #include "render/AlphaLock.h"
 #include "render/PaintMath.h"
 
+#include <widerpro_rs.h>
+
+#include <QCache>
 #include <QColor>
 #include <QImage>
+#include <QMutex>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <new>
+#include <unordered_map>
 #include <vector>
 
 namespace wp {
@@ -66,25 +71,55 @@ struct TipImage {
         return true;
     }
 
-    // Bilinear sample at image-pixel coordinates of `level` (pixel centres at +0.5);
-    // outside the image is 0.
-    static float sample(const QImage &img, float x, float y)
-    {
-        x -= 0.5f;
-        y -= 0.5f;
-        const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
-        const float fx = x - x0, fy = y - y0;
-        const int w = img.width(), h = img.height();
-        auto at = [&](int ix, int iy) -> float {
-            if (ix < 0 || iy < 0 || ix >= w || iy >= h)
-                return 0.0f;
-            return img.constScanLine(iy)[ix];
-        };
-        const float a = at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx;
-        const float b = at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx;
-        return (a * (1 - fy) + b * fy) * (1.0f / 255.0f);
-    }
 };
+
+// Tip pictures made ready for stamping, kept between strokes: halving large
+// ones anew at every stroke would delay the first stamp. The memory they may
+// take is limited; the least recently used go first.
+std::shared_ptr<const TipImage> readyTip(const QImage &image)
+{
+    constexpr int kMostKiB = 64 * 1024;
+    static QMutex mutex;
+    static QCache<qint64, std::shared_ptr<const TipImage>> ready(kMostKiB);
+    const qint64 key = image.cacheKey();
+    {
+        const QMutexLocker lock(&mutex);
+        if (const auto *found = ready.object(key))
+            return *found;
+    }
+    auto tip = std::make_shared<TipImage>();
+    if (!tip->build(image))
+        return nullptr;
+    qsizetype bytes = 0;
+    for (const QImage &level : tip->levels)
+        bytes += level.sizeInBytes();
+    const QMutexLocker lock(&mutex);
+    ready.insert(key, new std::shared_ptr<const TipImage>(tip), int(bytes / 1024) + 1);
+    return tip;
+}
+
+// Coverage and original pixels of one block of the stroke.
+constexpr int kTile = 64;
+struct Tile {
+    float cov[kTile * kTile];
+    quint32 orig[kTile * kTile];
+    std::unique_ptr<quint32[]> rgb; // Only with colour variation
+};
+
+// How the grain answers for each of its 256 greys, after contrast and inversion.
+std::array<float, 256> grainTable(const BrushTexture &texture)
+{
+    std::array<float, 256> table {};
+    const double c = std::clamp(texture.contrast, -1.0, 1.0);
+    const double gain = c >= 0 ? 1.0 / std::max(0.02, 1.0 - c) : 1.0 + c;
+    for (int i = 0; i < 256; ++i) {
+        float t = i * (1.0f / 255.0f);
+        if (c != 0)
+            t = float(std::clamp((t - 0.5) * gain + 0.5, 0.0, 1.0));
+        table[size_t(i)] = texture.invert ? 1.0f - t : t;
+    }
+    return table;
+}
 
 struct Rgbf {
     float r = 0, g = 0, b = 0, a = 0; // Premultiplied, 0..255
@@ -122,12 +157,10 @@ struct RasterBrushStroke::Impl {
     QPointF refOrigin;
     QPoint shift; // reference px = canvas px + shift
 
-    // Per-stroke buffers (reference px)
-    QRect region;
-    std::vector<float> cov;
-    QImage orig;
-    std::vector<QRgb> strokeRgb; // Only with colour jitter
-    bool jitter = false;
+    // Per-stroke buffers (reference px), in blocks made where the stroke goes.
+    std::unordered_map<quint64, std::unique_ptr<Tile>> tiles;
+    size_t tileCount = 0;
+    bool jitter = false; // Stamps differ in colour
 
     // Smudge
     Rgbf carry;
@@ -146,9 +179,15 @@ struct RasterBrushStroke::Impl {
     std::function<double(const QPointF &)> clip; // Selection coverage
     QImage lockRef; // Also the reference for the selection clip
 
-    TipImage tip;
+    std::vector<std::shared_ptr<const TipImage>> tips;
     bool imageTip = false;
     std::vector<float> mask; // Scratch
+    std::array<float, 256> grain {};
+    std::vector<float> greys; // One row of the grain under a stamp
+    QPointF stampCentre; // Of the stamp being painted, reference px
+    int stamps = 0; // So far, for shapes taken in order
+    int tipIndex = 0;
+    bool flipX = false, flipY = false;
 
     bool usesCoverage() const
     {
@@ -173,9 +212,13 @@ struct RasterBrushStroke::Impl {
         return QRectF(refOrigin + QPointF(r.left(), r.top()) * canvas->scale,
             QSizeF(r.width() * canvas->scale, r.height() * canvas->scale));
     }
+    // The picture's own bytes, detached once per stamp in syncShift's wake.
+    uchar *bits = nullptr;
+    qsizetype stride = 0;
     quint32 *canvasRow(int refY, int refX)
     {
-        return reinterpret_cast<quint32 *>(canvas->image.scanLine(refY - shift.y())) + (refX - shift.x());
+        return reinterpret_cast<quint32 *>(bits + qsizetype(refY - shift.y()) * stride)
+            + (refX - shift.x());
     }
 
     // ---- pen state -------------------------------------------------------
@@ -194,63 +237,41 @@ struct RasterBrushStroke::Impl {
         return pen;
     }
 
-    // ---- region buffers --------------------------------------------------
+    // ---- stroke buffers --------------------------------------------------
 
-    // False when the buffers cannot be allocated (huge canvas, low memory):
-    // the dab is then skipped instead of writing through a null image.
-    bool ensureRegion(const QRect &need)
+    // The block at (bx, by), filled with the canvas as it is: nothing in it has
+    // been painted yet. Null when memory has run out.
+    Tile *tile(int bx, int by)
     {
-        if (!region.isNull() && region.contains(need))
-            return true;
-        QRect target = need;
-        if (!region.isNull())
-            target = target.united(region);
-        // Grow with headroom so long strokes do not reallocate per dab.
-        target = target.adjusted(-48, -48, 48, 48).intersected(canvasRectRef().united(region));
-        target = target.united(need);
-        const int w = target.width(), h = target.height();
-        constexpr qint64 kMaxRegionPixels = qint64(64) * 1024 * 1024; // As BitmapCanvas
-        if (w <= 0 || h <= 0 || qint64(w) * h > kMaxRegionPixels)
-            return false;
-        std::vector<float> ncov;
-        std::vector<QRgb> nrgb;
-        try {
-            ncov.assign(size_t(w) * size_t(h), 0.0f);
-            if (jitter)
-                nrgb.assign(size_t(w) * size_t(h), 0u);
-        } catch (const std::bad_alloc &) {
-            return false;
-        }
-        QImage norig(w, h, QImage::Format_ARGB32_Premultiplied);
-        if (norig.isNull())
-            return false;
-        // Untouched canvas pixels are the originals.
-        const QRect cr = canvasRectRef();
-        norig.fill(Qt::transparent);
-        const QRect fromCanvas = target.intersected(cr);
-        for (int y = fromCanvas.top(); y <= fromCanvas.bottom(); ++y)
-            std::memcpy(reinterpret_cast<quint32 *>(norig.scanLine(y - target.top()))
-                    + (fromCanvas.left() - target.left()),
-                canvasRow(y, fromCanvas.left()), size_t(fromCanvas.width()) * 4);
-        if (!region.isNull()) {
-            for (int y = region.top(); y <= region.bottom(); ++y) {
-                const int oy = y - region.top(), ny = y - target.top();
-                std::memcpy(reinterpret_cast<quint32 *>(norig.scanLine(ny))
-                        + (region.left() - target.left()),
-                    orig.constScanLine(oy), size_t(region.width()) * 4);
-                std::memcpy(&ncov[size_t(ny) * w + (region.left() - target.left())],
-                    &cov[size_t(oy) * region.width()], size_t(region.width()) * sizeof(float));
-                if (jitter)
-                    std::memcpy(&nrgb[size_t(ny) * w + (region.left() - target.left())],
-                        &strokeRgb[size_t(oy) * region.width()], size_t(region.width()) * sizeof(QRgb));
+        const quint64 key = (quint64(quint32(bx)) << 32) | quint32(by);
+        auto &slot = tiles[key];
+        if (slot)
+            return slot.get();
+        constexpr size_t kMaxTiles = (qint64(64) * 1024 * 1024) / (kTile * kTile); // As BitmapCanvas
+        if (tileCount >= kMaxTiles)
+            return nullptr;
+        slot.reset(new (std::nothrow) Tile);
+        if (!slot)
+            return nullptr;
+        if (jitter) {
+            slot->rgb.reset(new (std::nothrow) quint32[kTile * kTile]());
+            if (!slot->rgb) {
+                slot.reset();
+                return nullptr;
             }
         }
-        region = target;
-        cov.swap(ncov);
-        orig = norig;
-        strokeRgb.swap(nrgb);
-        return true;
+        ++tileCount;
+        std::memset(slot->cov, 0, sizeof(slot->cov));
+        std::memset(slot->orig, 0, sizeof(slot->orig));
+        const QRect block(bx * kTile, by * kTile, kTile, kTile);
+        const QRect from = block.intersected(canvasRectRef());
+        for (int y = from.top(); y <= from.bottom(); ++y)
+            std::memcpy(&slot->orig[(y - block.top()) * kTile + (from.left() - block.left())],
+                canvasRow(y, from.left()), size_t(from.width()) * 4);
+        return slot.get();
     }
+
+    static int blockOf(int v) { return v >= 0 ? v / kTile : -((-v + kTile - 1) / kTile); }
 
     // ---- masks -----------------------------------------------------------
 
@@ -260,7 +281,7 @@ struct RasterBrushStroke::Impl {
         double &areaScale)
     {
         const int w = rect.width(), h = rect.height();
-        mask.assign(size_t(w) * size_t(h), 0.0f);
+        mask.resize(size_t(w) * size_t(h)); // Every value is written below
         areaScale = 1.0;
         const bool aa = preset.antialias;
         const double ang = d.angle * kPi / 180.0;
@@ -280,38 +301,26 @@ struct RasterBrushStroke::Impl {
             const float aaw = 1.0f / std::max(0.5f, std::min(rx, ry)); // One pixel, normalised
             const float hard = float(std::clamp(preset.tip.hardness, 0.0, 1.0));
             const float ramp = std::max(aaw, 1.0f - hard);
-            const float top = 1.0f + aaw * 0.5f;
-            const float invRamp = 1.0f / ramp;
-            const bool softEdge = (1.0f - hard) > aaw;
-            const float limit = top * top;
-            const float irx = 1.0f / rx, iry = 1.0f / ry;
-            for (int y = 0; y < h; ++y) {
-                const float dy = float(rect.top() + y) + 0.5f - cy;
-                float *row = &mask[size_t(y) * w];
-                for (int x = 0; x < w; ++x) {
-                    const float dx = float(rect.left() + x) + 0.5f - cx;
-                    const float u = (dx * ca - dy * sa) * irx;
-                    const float v = (dx * sa + dy * ca) * iry;
-                    const float r2 = u * u + v * v;
-                    if (r2 >= limit)
-                        continue;
-                    if (!aa) {
-                        // Hard binary mask; a soft tip is cut halfway down its falloff.
-                        const float cut = hard + (1.0f - hard) * 0.5f;
-                        row[x] = r2 <= cut * cut ? 1.0f : 0.0f;
-                        continue;
-                    }
-                    const float r = std::sqrt(r2);
-                    float t = std::clamp((top - r) * invRamp, 0.0f, 1.0f);
-                    if (softEdge)
-                        t = smooth(t);
-                    row[x] = t;
-                }
-            }
+            WpRound stamp;
+            stamp.left = rect.left();
+            stamp.top = rect.top();
+            stamp.cx = cx;
+            stamp.cy = cy;
+            stamp.cos = ca;
+            stamp.sin = sa;
+            stamp.inv_rx = 1.0f / rx;
+            stamp.inv_ry = 1.0f / ry;
+            stamp.top_r = 1.0f + aaw * 0.5f;
+            stamp.inv_ramp = 1.0f / ramp;
+            stamp.hardness = hard;
+            stamp.soft_edge = (1.0f - hard) > aaw;
+            stamp.antialias = aa;
+            wp_brush_round_mask(mask.data(), w, h, &stamp);
             return true;
         }
 
         // Image tip: fit into size x size keeping the aspect, rotated and squashed.
+        const TipImage &tip = *tips[size_t(tipIndex) % tips.size()];
         const int L = std::max(tip.width, tip.height);
         const double sizeEff = std::max(sizePx, 0.5);
         const double ratio = double(L) / sizeEff; // Image px per output px
@@ -322,90 +331,122 @@ struct RasterBrushStroke::Impl {
         // Levels are halved with floor division, so a level is not exactly
         // width / 2^level wide: map with the real size of the level or the tip
         // centre drifts for non-power-of-two images.
-        const float toImgX = float(double(L) / sizeEff) * float(img.width()) / float(tip.width);
-        const float toImgY = float(double(L) / sizeEff) * float(img.height()) / float(tip.height);
-        const float hw = float(img.width()) * 0.5f;
-        const float hh = float(img.height()) * 0.5f;
-        const float halfW = float(tip.width) / float(L) * float(sizeEff) * 0.5f;
-        const float halfH = float(tip.height) / float(L) * float(sizeEff) * 0.5f;
-        for (int y = 0; y < h; ++y) {
-            const float dy = float(rect.top() + y) + 0.5f - cy;
-            float *row = &mask[size_t(y) * w];
-            for (int x = 0; x < w; ++x) {
-                const float dx = float(rect.left() + x) + 0.5f - cx;
-                const float qx = dx * ca - dy * sa;
-                const float qy = (dx * sa + dy * ca) / rnd;
-                if (std::fabs(qx) > halfW + 1.0f || std::fabs(qy) > halfH + 1.0f)
-                    continue;
-                float v = TipImage::sample(img, qx * toImgX + hw, qy * toImgY + hh);
-                if (!aa)
-                    v = v >= 0.5f ? 1.0f : 0.0f;
-                row[x] = v;
-            }
-        }
+        WpTip stamp;
+        stamp.left = rect.left();
+        stamp.top = rect.top();
+        stamp.cx = cx;
+        stamp.cy = cy;
+        stamp.cos = ca;
+        stamp.sin = sa;
+        stamp.roundness = rnd;
+        stamp.half_w = float(tip.width) / float(L) * float(sizeEff) * 0.5f;
+        stamp.half_h = float(tip.height) / float(L) * float(sizeEff) * 0.5f;
+        stamp.to_x = float(double(L) / sizeEff) * float(img.width()) / float(tip.width);
+        stamp.to_y = float(double(L) / sizeEff) * float(img.height()) / float(tip.height);
+        stamp.antialias = aa;
+        stamp.flip_x = flipX;
+        stamp.flip_y = flipY;
+        wp_brush_tip_mask(mask.data(), w, h, &stamp, img.constBits(), img.width(), img.height(),
+            int(img.bytesPerLine()));
         return true;
     }
 
-    // Multiplies the mask by the paper grain, in canvas space.
+    // Multiplies the mask by the paper grain, in canvas space (or, for a grain
+    // that moves with the stroke, from the middle of the stamp).
     void applyTexture(const QRect &rect, double strength)
     {
         const QImage &tex = preset.texture.image;
         const int tw = tex.width(), th = tex.height();
         const double scale = std::max(0.01, preset.texture.scale);
-        const bool invert = preset.texture.invert;
         const float s = float(strength);
+        const BrushTexture::Mode mode = preset.texture.mode;
         // Absolute canvas pixel position, independent of canvas growth.
-        const double offX = refOrigin.x() / canvas->scale;
-        const double offY = refOrigin.y() / canvas->scale;
+        double offX = refOrigin.x() / canvas->scale;
+        double offY = refOrigin.y() / canvas->scale;
+        if (preset.texture.moving) {
+            offX = -stampCentre.x();
+            offY = -stampCentre.y();
+        }
         const int w = rect.width(), h = rect.height();
         const bool unit = std::abs(scale - 1.0) < 1e-9;
         const long long ox = std::llround(offX), oy = std::llround(offY);
         const bool intOrigin = std::abs(offX - double(ox)) < 1e-6 && std::abs(offY - double(oy)) < 1e-6;
+        const int how = int(mode);
+        greys.resize(size_t(w));
+        if (unit && intOrigin) {
+            // One grain pixel for one canvas pixel: the tile row by row.
+            int first = int((rect.left() + ox) % tw);
+            if (first < 0)
+                first += tw;
+            for (int y = 0; y < h; ++y) {
+                long long iy = (rect.top() + y + oy) % th;
+                if (iy < 0)
+                    iy += th;
+                const uchar *line = tex.constScanLine(int(iy));
+                for (int x = 0, ix = first; x < w; ++x) {
+                    greys[size_t(x)] = grain[line[ix]];
+                    if (++ix == tw)
+                        ix = 0;
+                }
+                wp_brush_grain(&mask[size_t(y) * w], greys.data(), w, s, how);
+            }
+            return;
+        }
         for (int y = 0; y < h; ++y) {
             float *row = &mask[size_t(y) * w];
+            const double fy = (rect.top() + y + 0.5 + offY) * scale - 0.5;
+            const double y0 = std::floor(fy);
+            const float ay = float(fy - y0);
+            long long iy0 = (long long)y0 % th;
+            if (iy0 < 0)
+                iy0 += th;
+            const uchar *line0 = tex.constScanLine(int(iy0));
+            const uchar *line1 = tex.constScanLine(int((iy0 + 1) % th));
             for (int x = 0; x < w; ++x) {
+                greys[size_t(x)] = 1.0f;
                 if (row[x] <= 0.0f)
                     continue;
-                float t;
-                if (unit && intOrigin) {
-                    long long ix = (rect.left() + x + ox) % tw;
-                    long long iy = (rect.top() + y + oy) % th;
-                    if (ix < 0)
-                        ix += tw;
-                    if (iy < 0)
-                        iy += th;
-                    t = tex.constScanLine(int(iy))[ix] * (1.0f / 255.0f);
-                } else {
-                    const double fx = (rect.left() + x + 0.5 + offX) * scale - 0.5;
-                    const double fy = (rect.top() + y + 0.5 + offY) * scale - 0.5;
-                    const double x0 = std::floor(fx), y0 = std::floor(fy);
-                    const float ax = float(fx - x0), ay = float(fy - y0);
-                    auto at = [&](double gx, double gy) {
-                        long long ix = (long long)gx % tw, iy = (long long)gy % th;
-                        if (ix < 0)
-                            ix += tw;
-                        if (iy < 0)
-                            iy += th;
-                        return float(tex.constScanLine(int(iy))[ix]);
-                    };
-                    const float a = at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax;
-                    const float b = at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax;
-                    t = (a * (1 - ay) + b * ay) * (1.0f / 255.0f);
-                }
-                if (invert)
+                const double fx = (rect.left() + x + 0.5 + offX) * scale - 0.5;
+                const double x0 = std::floor(fx);
+                const float ax = float(fx - x0);
+                long long ix0 = (long long)x0 % tw;
+                if (ix0 < 0)
+                    ix0 += tw;
+                const long long ix1 = ix0 + 1 == tw ? 0 : ix0 + 1;
+                const float a = float(line0[ix0]) * (1 - ax) + float(line0[ix1]) * ax;
+                const float b = float(line1[ix0]) * (1 - ax) + float(line1[ix1]) * ax;
+                float t = (a * (1 - ay) + b * ay) * (1.0f / 255.0f);
+                if (preset.texture.contrast != 0)
+                    t = grain[size_t(std::clamp(t * 255.0f + 0.5f, 0.0f, 255.0f))];
+                else if (preset.texture.invert)
                     t = 1.0f - t;
-                row[x] *= 1.0f + s * (t - 1.0f);
+                greys[size_t(x)] = t;
             }
+            wp_brush_grain(row, greys.data(), w, s, how);
         }
     }
 
     // ---- dab -------------------------------------------------------------
 
-    QColor jitteredColor()
+    // The colour of one stamp. `pressure` and friends scale the second colour.
+    QColor jitteredColor(const PenState &pen)
     {
         if (!jitter)
             return color;
-        double h = color.hsvHueF(), s = color.hsvSaturationF(), v = color.valueF();
+        QColor base = color;
+        if (preset.secondMix > 0 || preset.secondJitter > 0) {
+            double mix = preset.secondMix * preset.secondDynamic.factor(pen);
+            if (preset.secondJitter > 0)
+                mix += preset.secondJitter * nextRandom();
+            const float k = float(std::clamp(mix, 0.0, 1.0));
+            const QColor other = QColor::fromRgb(preset.secondColor);
+            base = QColor::fromRgbF(color.redF() + (other.redF() - color.redF()) * k,
+                color.greenF() + (other.greenF() - color.greenF()) * k,
+                color.blueF() + (other.blueF() - color.blueF()) * k, color.alphaF());
+        }
+        if (preset.hueJitter <= 0 && preset.saturationJitter <= 0 && preset.valueJitter <= 0)
+            return base;
+        double h = base.hsvHueF(), s = base.hsvSaturationF(), v = base.valueF();
         if (h < 0)
             h = 0;
         h = fract(h + preset.hueJitter * (nextRandom() * 2 - 1));
@@ -430,6 +471,8 @@ struct RasterBrushStroke::Impl {
         canvas->ensureCovers(area); // May refuse: we clip to the real image below
         if (canvas->image.isNull())
             return;
+        bits = canvas->image.bits(); // Detaches now, if it still has to
+        stride = canvas->image.bytesPerLine();
         syncShift();
         const QPointF center = toRefPx(pos);
         QRect rect(int(std::floor(center.x() - radius)), int(std::floor(center.y() - radius)),
@@ -444,6 +487,7 @@ struct RasterBrushStroke::Impl {
         if (clip)
             before = canvas->image.copy(rect.translated(-shift));
         double areaScale = 1.0;
+        stampCentre = center;
         buildMask(d, sizePx, center, rect, areaScale);
         if (d.textureStrength > 0 && !preset.texture.isNull())
             applyTexture(rect, d.textureStrength);
@@ -512,21 +556,10 @@ struct RasterBrushStroke::Impl {
     QColor mixedColor(const QRect &rect, const QColor &dabColor)
     {
         const int w = rect.width(), h = rect.height();
-        double sr = 0, sg = 0, sb = 0, sa = 0, sw = 0;
-        for (int y = 0; y < h; ++y) {
-            const float *m = &mask[size_t(y) * w];
-            const quint32 *px = canvasRow(rect.top() + y, rect.left());
-            for (int x = 0; x < w; ++x) {
-                if (m[x] <= 0.0f)
-                    continue;
-                const Rgbf p = unpack(px[x]);
-                sr += p.r * m[x];
-                sg += p.g * m[x];
-                sb += p.b * m[x];
-                sa += p.a * m[x];
-                sw += m[x];
-            }
-        }
+        double sums[5] = {};
+        for (int y = 0; y < h; ++y)
+            wp_brush_colour_sums(&mask[size_t(y) * w], canvasRow(rect.top() + y, rect.left()), w, sums);
+        const double sr = sums[0], sg = sums[1], sb = sums[2], sa = sums[3], sw = sums[4];
         const bool running = preset.inkMix == InkMixMode::Running;
         const bool smear = preset.inkMix == InkMixMode::Smear;
         const QColor base = color.toRgb();
@@ -557,78 +590,41 @@ struct RasterBrushStroke::Impl {
 
     void doCoverage(const BrushDab &d, const QRect &rect, double areaScale, const QColor &dabColor)
     {
-        if (!ensureRegion(rect))
-            return;
-        const float cap = float(d.opacity);
-        const float flow = float(d.flow * areaScale);
-        const int w = rect.width();
+        WpInk ink;
         const float ca = float(dabColor.alphaF());
-        const float cr = float(dabColor.red()) * ca, cg = float(dabColor.green()) * ca,
-                    cb = float(dabColor.blue()) * ca, cA = 255.0f * ca;
-        const QRgb dabRgb = dabColor.rgb();
-        const BrushBlend blend = preset.blend;
-        for (int y = 0; y < rect.height(); ++y) {
-            const int ry = rect.top() + y;
-            const float *m = &mask[size_t(y) * w];
-            const int ry0 = ry - region.top();
-            float *covRow = &cov[size_t(ry0) * region.width()];
-            const quint32 *origRow = reinterpret_cast<const quint32 *>(orig.constScanLine(ry0));
-            quint32 *out = canvasRow(ry, rect.left());
-            QRgb *rgbRow = jitter ? &strokeRgb[size_t(ry0) * region.width()] : nullptr;
-            for (int x = 0; x < w; ++x) {
-                const float a = m[x] * flow;
-                if (a <= 0.0f)
+        ink.r = float(dabColor.red()) * ca;
+        ink.g = float(dabColor.green()) * ca;
+        ink.b = float(dabColor.blue()) * ca;
+        ink.a = 255.0f * ca;
+        ink.alpha = ca;
+        ink.cap = float(d.opacity);
+        ink.flow = float(d.flow * areaScale);
+        ink.mode = preset.blend == BrushBlend::Erase ? 2 : preset.blend == BrushBlend::Behind ? 1 : 0;
+        ink.rgb = dabColor.rgb() | 0xff000000u;
+        const int w = rect.width();
+        for (int by = blockOf(rect.top()); by <= blockOf(rect.bottom()); ++by) {
+            for (int bx = blockOf(rect.left()); bx <= blockOf(rect.right()); ++bx) {
+                const QRect part = rect.intersected(QRect(bx * kTile, by * kTile, kTile, kTile));
+                if (part.isEmpty())
                     continue;
-                const int rx0 = rect.left() + x - region.left();
-                float &c = covRow[rx0];
-                if (c >= cap)
+                // Blocks the stamp does not reach (the corners of a round one) are not made.
+                bool reached = false;
+                for (int y = part.top(); y <= part.bottom() && !reached; ++y) {
+                    const float *m = &mask[size_t(y - rect.top()) * w + (part.left() - rect.left())];
+                    for (int x = 0; x < part.width(); ++x)
+                        reached = reached || m[x] > 0.0f;
+                }
+                if (!reached)
                     continue;
-                const float oldC = c;
-                c += (cap - c) * std::min(a, 1.0f);
-                float fr = cr, fg = cg, fb = cb;
-                if (jitter) {
-                    QRgb &sr = rgbRow[rx0];
-                    if (oldC <= 0.0f || sr == 0u) {
-                        sr = dabRgb | 0xff000000u;
-                    } else {
-                        const float wgt = (c - oldC) / c;
-                        const int r = int(qRed(sr) + (qRed(dabRgb) - qRed(sr)) * wgt + 0.5f);
-                        const int g = int(qGreen(sr) + (qGreen(dabRgb) - qGreen(sr)) * wgt + 0.5f);
-                        const int b = int(qBlue(sr) + (qBlue(dabRgb) - qBlue(sr)) * wgt + 0.5f);
-                        sr = qRgb(r, g, b);
-                    }
-                    fr = float(qRed(sr)) * ca;
-                    fg = float(qGreen(sr)) * ca;
-                    fb = float(qBlue(sr)) * ca;
+                Tile *t = tile(bx, by);
+                if (!t)
+                    continue; // Out of memory: the stamp is left out
+                for (int y = part.top(); y <= part.bottom(); ++y) {
+                    const int at = (y - by * kTile) * kTile + (part.left() - bx * kTile);
+                    wp_brush_compose(canvasRow(y, part.left()),
+                        &mask[size_t(y - rect.top()) * w + (part.left() - rect.left())], t->cov + at,
+                        t->orig + at, t->rgb ? t->rgb.get() + at : nullptr, part.width(), &ink);
                 }
-                const quint32 o = origRow[rx0];
-                const float oa = float(qAlpha(o)), orr = float(qRed(o)), og = float(qGreen(o)),
-                            ob = float(qBlue(o));
-                float nr, ng, nb, na;
-                if (blend == BrushBlend::Erase) {
-                    const float k = 1.0f - c;
-                    nr = orr * k;
-                    ng = og * k;
-                    nb = ob * k;
-                    na = oa * k;
-                } else if (blend == BrushBlend::Behind) {
-                    const float k = 1.0f - oa * (1.0f / 255.0f);
-                    nr = orr + fr * c * k;
-                    ng = og + fg * c * k;
-                    nb = ob + fb * c * k;
-                    na = oa + cA * c * k;
-                } else {
-                    const float k = 1.0f - c * ca;
-                    nr = fr * c + orr * k;
-                    ng = fg * c + og * k;
-                    nb = fb * c + ob * k;
-                    na = cA * c + oa * k;
-                }
-                const int iA = std::clamp(int(na + 0.5f), 0, 255);
-                const int iR = std::clamp(int(nr + 0.5f), 0, iA);
-                const int iG = std::clamp(int(ng + 0.5f), 0, iA);
-                const int iB = std::clamp(int(nb + 0.5f), 0, iA);
-                out[x] = (quint32(iA) << 24) | (quint32(iR) << 16) | (quint32(iG) << 8) | quint32(iB);
             }
         }
     }
@@ -773,24 +769,77 @@ struct RasterBrushStroke::Impl {
         return s;
     }
 
-    // Places a dab at the sample and sets the distance to the next one.
-    void placeDab(const PenSample &s, const QPointF &dirUnit)
+    // Which shape and which way round the next stamp is.
+    void chooseTip(const PenState &pen)
     {
-        const PenState pen = penState(s);
-        const BrushDab d = evaluateDab(preset, pen, s.pos, distance);
-        QPointF pos = s.pos;
-        if (preset.scatter > 0 && d.size > 0) {
-            const double off = (nextRandom() * 2 - 1) * preset.scatter * d.size * units;
-            if (dirUnit.isNull()) { // No direction yet: scatter both ways
-                pos += QPointF(off, (nextRandom() * 2 - 1) * preset.scatter * d.size * units);
-            } else {
-                const QPointF perp(-dirUnit.y(), dirUnit.x());
-                pos += perp * off;
+        flipX = flipY = false;
+        if (!imageTip)
+            return;
+        const int n = int(tips.size());
+        if (n > 1) {
+            switch (preset.tip.pick) {
+            case BrushTip::Pick::Random:
+                tipIndex = std::min(n - 1, int(nextRandom() * n));
+                break;
+            case BrushTip::Pick::InOrder:
+                tipIndex = stamps % n;
+                break;
+            case BrushTip::Pick::Pressure:
+                tipIndex = std::clamp(int(pen.pressure * n), 0, n - 1);
+                break;
             }
         }
-        dab(d, pos, jitteredColor());
-        const double sizeUnits = std::max(d.size * units, 0.0);
-        spacing = std::max(sizeUnits * std::max(0.005, preset.spacing), 0.35 * canvas->scale);
+        if (preset.tip.flipXByChance)
+            flipX = nextRandom() < 0.5;
+        if (preset.tip.flipYByChance)
+            flipY = nextRandom() < 0.5;
+    }
+
+    // Places the stamps of one step at the sample and sets the distance to the
+    // next one.
+    void placeDab(const PenSample &s, const QPointF &dirUnit)
+    {
+        PenState pen = penState(s);
+        const BrushDab step = evaluateDab(preset, pen, s.pos, distance);
+        int n = std::clamp(preset.count, 1, 16);
+        if (n > 1) {
+            double wanted = n * preset.countDynamic.factor(pen);
+            if (preset.countJitter > 0)
+                wanted *= 1.0 - preset.countJitter * nextRandom();
+            n = std::clamp(int(std::lround(wanted)), 1, 16);
+        }
+        const double scatter = preset.scatter * preset.scatterDynamic.factor(pen);
+        const double stepSize = step.size;
+        for (int i = 0; i < n; ++i) {
+            BrushDab d = step;
+            if (i > 0) { // Every further stamp has its own chance
+                pen.random = nextRandom();
+                d = evaluateDab(preset, pen, s.pos, distance);
+            }
+            QPointF pos = s.pos;
+            if (scatter > 0 && d.size > 0) {
+                const double reach = scatter * d.size * units;
+                const double off = (nextRandom() * 2 - 1) * reach;
+                if (dirUnit.isNull()) { // No direction yet: scatter both ways
+                    pos += QPointF(off, (nextRandom() * 2 - 1) * reach);
+                } else {
+                    const QPointF perp(-dirUnit.y(), dirUnit.x());
+                    pos += perp * off;
+                    if (preset.scatterAlong)
+                        pos += dirUnit * ((nextRandom() * 2 - 1) * reach);
+                }
+            }
+            if (preset.sizeJitter > 0)
+                d.size *= 1.0 - preset.sizeJitter * nextRandom();
+            if (preset.opacityJitter > 0)
+                d.opacity *= 1.0 - preset.opacityJitter * nextRandom();
+            chooseTip(pen);
+            dab(d, pos, jitteredColor(pen));
+            ++stamps;
+        }
+        const double sizeUnits = std::max(stepSize * units, 0.0);
+        const double apart = preset.spacing * preset.spacingDynamic.factor(pen);
+        spacing = std::max(sizeUnits * std::max(0.005, apart), 0.35 * canvas->scale);
         toNext = spacing;
     }
 };
@@ -802,9 +851,20 @@ RasterBrushStroke::RasterBrushStroke(
     d->preset = preset;
     d->color = color;
     d->units = std::max(1e-6, unitsPerStagePixel);
-    d->jitter = preset.hueJitter > 0 || preset.saturationJitter > 0 || preset.valueJitter > 0;
-    if (preset.tip.shape == BrushTip::Shape::Image)
-        d->imageTip = d->tip.build(preset.tip.image);
+    d->jitter = preset.variesColour();
+    if (preset.tip.shape == BrushTip::Shape::Image) {
+        auto add = [this](const QImage &image) {
+            if (int(d->tips.size()) >= BrushTip::kMaxImages)
+                return;
+            if (auto tip = readyTip(image))
+                d->tips.push_back(std::move(tip));
+        };
+        add(preset.tip.image);
+        for (const QImage &image : preset.tip.moreImages)
+            add(image);
+        d->imageTip = !d->tips.empty();
+    }
+    d->grain = grainTable(preset.texture);
     // Texture tile must be grayscale 8 for the sampler.
     if (!d->preset.texture.image.isNull()
         && d->preset.texture.image.format() != QImage::Format_Grayscale8)
@@ -851,10 +911,10 @@ void RasterBrushStroke::begin(BitmapCanvas &canvas, const PenSample &first)
     d->distance = 0.0;
     d->speed = 0.0;
     d->dirValue = 0.0;
-    d->region = QRect();
-    d->cov.clear();
-    d->strokeRgb.clear();
-    d->orig = QImage();
+    d->tiles.clear();
+    d->tileCount = 0;
+    d->stamps = 0;
+    d->tipIndex = 0;
     d->carryValid = false;
     d->carried = QColor();
     d->refOrigin = canvas.origin;
@@ -905,12 +965,9 @@ void RasterBrushStroke::add(const PenSample &sample)
 void RasterBrushStroke::end()
 {
     d->active = false;
-    d->cov.clear();
-    d->cov.shrink_to_fit();
-    d->strokeRgb.clear();
-    d->strokeRgb.shrink_to_fit();
-    d->orig = QImage();
-    d->region = QRect();
+    d->tiles.clear();
+    d->tileCount = 0;
+    d->mask = {};
     d->lockRef = QImage();
 }
 

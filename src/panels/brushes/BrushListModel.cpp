@@ -6,13 +6,65 @@
 #include "render/brush/BrushPreview.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QJsonDocument>
 #include <QMimeData>
+#include <QPointer>
+#include <QSaveFile>
+#include <QStandardPaths>
 
 namespace wp {
 
 namespace {
     const char *kMime = "application/x-widerpro-brush-id";
     const char *kRecentKey = "brushes/recent";
+    const char *kFavouriteKey = "brushes/favourites";
+    constexpr int kMostCached = 800; // Preview files
+
+    // Everything the picture depends on, as a file name.
+    QString previewKey(const BrushPreset &p, const QSize &size, qreal dpr, const QColor &color)
+    {
+        QCryptographicHash hash(QCryptographicHash::Sha1);
+        auto picture = [&hash](const QImage &img) {
+            const int dims[] = { img.width(), img.height() };
+            hash.addData(QByteArrayView(reinterpret_cast<const char *>(dims), sizeof(dims)));
+            if (!img.isNull())
+                hash.addData(QByteArrayView(reinterpret_cast<const char *>(img.constBits()), img.sizeInBytes()));
+        };
+        picture(p.tip.image);
+        for (const QImage &img : p.tip.moreImages)
+            picture(img);
+        picture(p.texture.image);
+        // The settings, without writing the pictures out as text again.
+        BrushPreset bare = p;
+        QImage dot(1, 1, QImage::Format_Grayscale8);
+        dot.fill(0);
+        bare.name.clear();
+        bare.group.clear();
+        if (!bare.tip.image.isNull())
+            bare.tip.image = dot;
+        bare.tip.moreImages.clear();
+        if (!bare.texture.image.isNull())
+            bare.texture.image = dot;
+        hash.addData(QJsonDocument(bare.toJson()).toJson(QJsonDocument::Compact));
+        hash.addData(QStringLiteral("1 %1 %2 %3 %4").arg(size.width()).arg(size.height()).arg(dpr)
+                         .arg(color.rgba()).toLatin1());
+        return QString::fromLatin1(hash.result().toHex());
+    }
+
+    // Keeps the folder from growing without end: the oldest files go.
+    void trimCache(const QString &folder)
+    {
+        static bool done = false;
+        if (done)
+            return;
+        done = true;
+        const QFileInfoList files = QDir(folder).entryInfoList(QDir::Files, QDir::Time);
+        for (qsizetype i = kMostCached; i < files.size(); ++i)
+            QFile::remove(files[i].filePath());
+    }
 
     QStringList recentIds()
     {
@@ -27,9 +79,36 @@ namespace {
 
 } // namespace
 
+QString BrushListModel::previewCacheFolder()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/brush-previews");
+}
+
+bool BrushListModel::isFavourite(const QString &id)
+{
+    return Preferences::instance()->value(QLatin1String(kFavouriteKey)).toStringList().contains(id);
+}
+
+void BrushListModel::setFavourite(const QString &id, bool on)
+{
+    QStringList ids = Preferences::instance()->value(QLatin1String(kFavouriteKey)).toStringList();
+    ids.removeAll(id);
+    if (on)
+        ids.push_back(id);
+    Preferences::instance()->setValue(QLatin1String(kFavouriteKey), ids);
+}
+
+BrushListModel::~BrushListModel()
+{
+    m_pool.clear();
+    m_pool.waitForDone();
+}
+
 BrushListModel::BrushListModel(QObject *parent)
     : QAbstractListModel(parent)
 {
+    m_pool.setMaxThreadCount(1); // The pen keeps the other cores
+    trimCache(previewCacheFolder());
     auto *lib = BrushLibrary::instance();
     connect(lib, &BrushLibrary::presetsChanged, this, [this] {
         beginResetModel();
@@ -38,7 +117,9 @@ BrushListModel::BrushListModel(QObject *parent)
         endResetModel();
     });
     connect(lib, &BrushLibrary::presetChanged, this, [this](const QString &id) {
-        m_cache.remove(id);
+        auto old = m_cache.find(id);
+        if (old != m_cache.end())
+            old->size = {}; // Stale, but shown until the new one is there
         const int row = rowOfId(id);
         if (row >= 0)
             emit dataChanged(index(row), index(row));
@@ -67,6 +148,10 @@ void BrushListModel::reload()
     if (!m_filter.isEmpty()) {
         for (const BrushPreset *p : lib->allPresets())
             if (shownName(*p).contains(m_filter, Qt::CaseInsensitive))
+                m_ids.push_back(p->id);
+    } else if (m_group == favouriteGroup()) {
+        for (const BrushPreset *p : lib->allPresets())
+            if (isFavourite(p->id))
                 m_ids.push_back(p->id);
     } else if (m_group == recentGroup()) {
         for (const QString &id : recentIds())
@@ -148,16 +233,54 @@ QPixmap BrushListModel::preview(int row) const
     auto it = m_cache.find(id);
     if (it != m_cache.end() && it->size == m_size && it->dpr == m_dpr && it->theme == theme)
         return it->pixmap;
-    Entry e;
-    e.size = m_size;
-    e.dpr = m_dpr;
-    e.theme = theme;
-    QImage img = renderBrushPreview(*p, m_size, Theme::colors().text, m_dpr);
-    img.setDevicePixelRatio(m_dpr);
-    e.pixmap = QPixmap::fromImage(img);
-    ++m_renders;
-    m_cache.insert(id, e);
-    return e.pixmap;
+    const QColor color = Theme::colors().text;
+    const QString file = previewCacheFolder() + QLatin1Char('/') + previewKey(*p, m_size, m_dpr, color)
+        + QStringLiteral(".png");
+    QImage stored(file);
+    if (!stored.isNull()) {
+        stored.setDevicePixelRatio(m_dpr);
+        m_cache.insert(id, { QPixmap::fromImage(stored), m_size, m_dpr, theme });
+        return m_cache[id].pixmap;
+    }
+    draw(id);
+    // Until then the old picture, if there is one of about this size.
+    return it != m_cache.end() && it->theme == theme ? it->pixmap : QPixmap();
+}
+
+void BrushListModel::draw(const QString &id) const
+{
+    const BrushPreset *p = BrushLibrary::instance()->preset(id);
+    if (!p || m_waiting.contains(id))
+        return;
+    m_waiting.insert(id);
+    const BrushPreset preset = *p;
+    const QSize size = m_size;
+    const qreal dpr = m_dpr;
+    const QString theme = Theme::current();
+    const QColor color = Theme::colors().text;
+    const QString folder = previewCacheFolder();
+    auto *self = const_cast<BrushListModel *>(this);
+    // The destructor waits for the thread, so `self` outlives the job; the
+    // result is posted to it and dropped with it.
+    m_pool.start([self, id, preset, size, dpr, theme, color, folder] {
+        QImage img = renderBrushPreview(preset, size, color, dpr);
+        QDir().mkpath(folder);
+        QSaveFile out(folder + QLatin1Char('/') + previewKey(preset, size, dpr, color) + QStringLiteral(".png"));
+        if (out.open(QIODevice::WriteOnly) && img.save(&out, "PNG"))
+            out.commit();
+        QMetaObject::invokeMethod(
+            self,
+            [self, id, img, size, dpr, theme]() mutable {
+                self->m_waiting.remove(id);
+                img.setDevicePixelRatio(dpr);
+                ++self->m_renders;
+                self->m_cache.insert(id, { QPixmap::fromImage(img), size, dpr, theme });
+                const int row = self->rowOfId(id);
+                if (row >= 0)
+                    emit self->dataChanged(self->index(row), self->index(row), { PreviewRole });
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 int BrushListModel::rowCount(const QModelIndex &parent) const

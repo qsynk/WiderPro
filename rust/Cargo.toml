@@ -9,6 +9,7 @@ rust-version = "1.85"
 publish = false
 
 [workspace.dependencies]
+wp-brush = { path = "crates/wp-brush" }
 wp-fx = { path = "crates/wp-fx" }
 wp-undo = { path = "crates/wp-undo" }
 wp-project = { path = "crates/wp-project" }
