@@ -595,8 +595,7 @@ private slots:
         QCoreApplication::processEvents();
         const int open = panel->height();
         panel->setCollapsed(true);
-        QCoreApplication::processEvents();
-        QVERIFY(tabs->height() < 80);
+        QTRY_VERIFY(tabs->height() < 80);
         tabs->setCurrentWidget(other);
         QTRY_COMPARE(tabs->height(), open);
         tabs->setCurrentWidget(panel);

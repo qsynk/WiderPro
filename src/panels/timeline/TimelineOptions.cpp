@@ -116,7 +116,7 @@ void TimelinePanel::giveRoomBack()
     QSplitter *split = splitAbove(&child);
     if (!split || !m_collapsed || isVisible() || m_openHeight <= 0)
         return;
-    const int around = std::max(0, child->height() - height());
+    const int around = m_around;
     for (QWidget *w = parentWidget(); w && w != split; w = w->parentWidget())
         w->setMinimumHeight(0);
     QList<int> sizes = split->sizes();
@@ -149,8 +149,11 @@ void TimelinePanel::applyHeight()
 {
     QWidget *child = nullptr;
     QSplitter *split = splitAbove(&child);
-    // The panel's header and margins stay as they are.
-    const int around = split ? std::max(0, child->height() - height()) : 0;
+    // The panel's header and margins stay as they are. A folded panel does not
+    // fill its place, so they are measured while it is open.
+    if (maximumHeight() == QWIDGETSIZE_MAX)
+        m_around = split ? std::max(0, child->height() - height()) : 0;
+    const int around = split ? m_around : 0;
     m_view->setVisible(!m_collapsed);
     setMaximumHeight(m_collapsed ? m_bar->sizeHint().height() : QWIDGETSIZE_MAX);
     // What holds the panel asks for more room than a row of buttons needs.

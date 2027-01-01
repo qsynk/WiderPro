@@ -284,12 +284,9 @@ private:
     QSplitter *splitAbove(QWidget **child);
     // Another tab took the place of the folded panel: it needs its room back.
     void giveRoomBack();
-
-protected:
+    int m_around = 0; // Header and margins of what holds the panel
     void hideEvent(QHideEvent *event) override;
     void showEvent(QShowEvent *event) override;
-
-private:
 
     QWidget *m_bar = nullptr;
     kit::IconButton *m_collapse = nullptr, *m_options = nullptr;
