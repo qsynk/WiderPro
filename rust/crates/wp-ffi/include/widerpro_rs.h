@@ -165,6 +165,157 @@ typedef int32_t (*WpTraceSink)(void *context, uint32_t kind, uint32_t argb,
 int32_t wp_trace_rgba(const uint8_t *pixels, size_t bytes, int32_t width, int32_t height,
     const WpTraceOptions *options, void *context, WpTraceSink sink);
 
+// ---------------------------------------------------------------------------
+// The 3D engine (rust/crates/wp-3d). The operations, the render settings and
+// the file formats are described in docs/3D.md.
+//
+// A WpSpace is a whole 3D scene. Cloning is cheap (parts are shared until
+// changed): keep the old one to undo. One space may be read (rendered, picked,
+// saved) by several threads at once, but not changed while it is read.
+// Coordinates are in metres, y up, right-handed. Angles are degrees.
+// Pictures are 0xAARRGGBB with colours multiplied by alpha, rows from the top
+// (QImage::Format_ARGB32_Premultiplied). Calls that can fail give 0 or null and
+// say why in `error`, which may be null. Nothing throws or unwinds.
+typedef struct WpSpace WpSpace;
+typedef struct WpBuf WpBuf; // Bytes owned by the library
+typedef struct WpLines WpLines; // Paths on the picture
+
+const uint8_t *wp_buf_data(const WpBuf *buf);
+uint64_t wp_buf_len(const WpBuf *buf);
+void wp_buf_free(WpBuf *buf);
+
+// An empty scene with one material, one sun and a camera.
+WpSpace *wp_space_new(void);
+WpSpace *wp_space_clone(const WpSpace *space);
+void wp_space_free(WpSpace *space);
+// Applies operations, one per line ("obj + cube", "bev 0.05 2" ...), all or
+// none. 1: done.
+int32_t wp_space_apply(WpSpace *space, const char *script, WpError *error);
+// Different after every change, also across clones (for caches).
+uint64_t wp_space_revision(const WpSpace *space);
+// From the contents: equal scenes have equal hashes on every system.
+uint64_t wp_space_hash(const WpSpace *space);
+// JSON, UTF-8 without a closing 0. `what`: "outline", "object <id or name>",
+// "mesh <id or name>", "selection".
+WpBuf *wp_space_query(const WpSpace *space, const char *what, WpError *error);
+
+// WpSpaceView.flags
+#define WP_VIEW_NO_LINES 1u
+#define WP_VIEW_NO_SHADOW 2u
+#define WP_VIEW_GRID 4u // The ground grid of a viewport
+#define WP_VIEW_NO_SKY 8u
+#define WP_VIEW_DRAFT 16u // One sample per pixel, for dragging
+typedef struct WpSpaceView {
+    int32_t width, height;
+    uint32_t flags;
+    // 0: the camera of the scene and the seven numbers after it are unused.
+    int32_t own_camera;
+    double eye[3], target[3];
+    double lens; // Focal length in mm on a frame 24 mm high
+    double ortho; // Above 0: no perspective, this many metres high
+    double shift_x, shift_y; // In picture heights
+    double roll;
+    double line_scale; // Line widths are multiplied by this
+} WpSpaceView;
+// Each picture that is not null is drawn; each holds width * height entries.
+typedef struct WpSpaceImages {
+    uint32_t *color; // The finished picture; transparent where nothing is
+    uint32_t *flat; // Base colours alone
+    uint32_t *shade; // Toon shade alone, to multiply over `flat`
+    uint32_t *shadow; // Cast shadows alone, to multiply
+    uint32_t *lines; // Ink lines alone
+    uint32_t *normals;
+    uint32_t *ids; // Object numbers, not colours
+    uint32_t *ao; // Occlusion, grey, to multiply
+    float *depth; // Metres from the camera; infinity where nothing is
+} WpSpaceImages;
+// `values` (may be null): "path value" lines that stand for the animation at
+// one frame, such as "obj/Cube/rot/y 40" (paths: docs/3D.md).
+int32_t wp_space_render(const WpSpace *space, const WpSpaceView *view, const char *values,
+    const WpSpaceImages *out, WpError *error);
+
+// WpLine.kind: ink lines of wp_space_lines ...
+#define WP_LINE_SILHOUETTE 0
+#define WP_LINE_CREASE 1
+#define WP_LINE_BORDER 2
+#define WP_LINE_INTERSECTION 3
+#define WP_LINE_MATERIAL 4
+// ... and of wp_space_overlay, where `object` is the number of the vertex,
+// face or bone shown.
+#define WP_LINE_EDGE 100
+#define WP_LINE_EDGE_CHOSEN 101
+#define WP_LINE_VERTEX 102
+#define WP_LINE_VERTEX_CHOSEN 103
+#define WP_LINE_FACE_CHOSEN 104
+#define WP_LINE_BONE 105
+typedef struct WpLine {
+    const float *points; // x, y pairs in pixels
+    const float *widths; // One per point
+    uint32_t count; // Points
+    int32_t kind;
+    uint32_t object;
+} WpLine;
+// The visible ink lines as paths, hidden parts removed.
+WpLines *wp_space_lines(
+    const WpSpace *space, const WpSpaceView *view, const char *values, WpError *error);
+// Edges, points, chosen parts and bones of one object, for drawing handles.
+WpLines *wp_space_overlay(const WpSpace *space, const WpSpaceView *view, const char *values,
+    uint32_t object, WpError *error);
+uint32_t wp_lines_count(const WpLines *lines);
+// The pointers live as long as `lines`.
+int32_t wp_lines_get(const WpLines *lines, uint32_t index, WpLine *out);
+void wp_lines_free(WpLines *lines);
+
+typedef struct WpHit {
+    uint32_t object; // 0: nothing there
+    uint32_t face; // Of the mesh with its modifiers
+    uint32_t vertex, edge_a, edge_b; // Nearest to the pixel
+    int32_t bone; // A bone near the pixel, or -1
+    uint32_t bone_object;
+    double point[3], normal[3];
+    double uv[2];
+    double distance;
+} WpHit;
+// What is at pixel (x, y). 1: `out` is filled.
+int32_t wp_space_pick(const WpSpace *space, const WpSpaceView *view, const char *values, double x,
+    double y, WpHit *out, WpError *error);
+// out: pixel x, y and metres ahead. 0: behind the camera.
+int32_t wp_space_project(const WpSpace *space, const WpSpaceView *view, const char *values,
+    const double point[3], double out[3]);
+
+// Pictures for textures. id 0 adds one; another id replaces it (painting on a
+// model). Gives the id; put it on a material with "mat <id> picture=<n>".
+uint32_t wp_space_picture_set(WpSpace *space, uint32_t id, const uint32_t *pixels, int32_t width,
+    int32_t height, WpError *error);
+// Null when there is none. Valid until the space changes.
+const uint32_t *wp_space_picture(const WpSpace *space, uint32_t id, int32_t *width, int32_t *height);
+
+// Model files. Import reads GLB, glTF, VRM, FBX, OBJ, STL and PLY into a new
+// group of the scene; options: "scale=2 up=z ground=1". Export writes GLB, OBJ
+// or STL; options: "selected=1". Both give a report as JSON (counts and
+// "notes": what was changed or left out). `progress` may be null; 0 cancels.
+typedef int32_t (*WpProgressFn)(void *user, double done);
+WpBuf *wp_space_import(WpSpace *space, const char *path, const char *options,
+    WpProgressFn progress, void *user, WpError *error);
+WpBuf *wp_space_export(
+    const WpSpace *space, const char *path, const char *options, WpError *error);
+
+// Everything as one block of bytes, and back.
+WpBuf *wp_space_save(const WpSpace *space, WpError *error);
+WpSpace *wp_space_load(const uint8_t *data, uint64_t len, WpError *error);
+// For project files: a small part with the settings and poses, and one part for
+// each mesh and picture. A part of the same name has the same contents, so it
+// need not be written again.
+WpBuf *wp_space_state(const WpSpace *space, WpError *error);
+WpBuf *wp_space_part_names(const WpSpace *space, WpError *error); // uint64, little endian
+WpBuf *wp_space_part(const WpSpace *space, uint32_t index, WpError *error);
+typedef struct WpSlice {
+    const uint8_t *data;
+    uint64_t len;
+} WpSlice;
+WpSpace *wp_space_load_parts(const uint8_t *state, uint64_t len, const WpSlice *parts,
+    uint32_t count, WpError *error);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,0 +1,141 @@
+mod common;
+use common::*;
+use wp_3d::render::{self, View};
+
+fn alpha(p: u32) -> u32 {
+    p >> 24
+}
+fn rgb(p: u32) -> [u32; 3] {
+    [(p >> 16) & 255, (p >> 8) & 255, p & 255]
+}
+
+fn looking_front(script: &str) -> wp_3d::Space {
+    make(&format!("{script}\ncam eye=0,0,4 target=0,0,0 lens=48"))
+}
+
+#[test]
+fn a_cube_is_seen_flat_coloured_with_ink_round_it() {
+    let s = looking_front("obj + cube color=#c04020\nline width=3 color=#000000");
+    let view = View::new(200, 200);
+    let f = render::render(&s, &view, render::COLOR | render::FLAT | render::DEPTH | render::ID)
+        .unwrap();
+    let at = |x: usize, y: usize| y * 200 + x;
+    assert_eq!(alpha(f.color[at(5, 5)]), 0, "the background is clear");
+    assert_eq!(rgb(f.flat[at(100, 100)]), [0xc0, 0x40, 0x20]);
+    assert!((f.depth[at(100, 100)] - 3.5).abs() < 0.01);
+    assert_eq!(f.id[at(100, 100)], s.state.sel.obj);
+    assert!(f.depth[at(5, 5)].is_infinite());
+    // The front face is 1 m wide at 3.5 m: 2 * 200 / 3.5 pixels, its left edge.
+    let left = (100.0 - 400.0 / 3.5 / 2.0) as usize;
+    assert!(rgb(f.color[at(left, 100)])[0] < 60, "a line at the edge");
+    assert_eq!(f.paths.iter().filter(|l| l.points.len() > 1).count(), f.paths.len());
+    assert!(!f.paths.is_empty());
+}
+
+#[test]
+fn hidden_lines_are_left_out_and_crossings_drawn() {
+    let s = looking_front("obj + cube size=0.4 at=0,0,-1\nobj + cube size=1");
+    let f = render::render(&s, &View::new(200, 200), render::LINES).unwrap();
+    let hidden = s.state.objects.keys().next().copied().unwrap();
+    assert!(f.paths.iter().all(|l| l.object != hidden), "the cube behind shows no line");
+    let s = looking_front("obj + cube\nobj + cube size=0.6 at=0,0,0.5");
+    let f = render::render(&s, &View::new(200, 200), render::LINES).unwrap();
+    let s2 = looking_front("obj + plane size=2\nrot 90 0 0\nobj + cube\nrot 0 45 0");
+    let f2 = render::render(&s2, &View::new(200, 200), render::LINES).unwrap();
+    assert!(f.paths.len() >= 2);
+    assert!(f2.paths.iter().any(|l| l.kind == render::lines::INTERSECTION), "plane through cube");
+}
+
+#[test]
+fn shade_shadow_and_layers() {
+    let s = make(
+        "obj + plane size=6 color=#808080\nobj + sph r=0.6 at=0,1.2,0 color=#ffffff\n\
+         lt 2 az=0 el=60\ncam eye=0,3,5 target=0,0.5,0 lens=35\nline on=0",
+    );
+    let v = View::new(240, 180);
+    let f = render::render(&s, &v, render::COLOR | render::SHADE | render::SHADOW | render::NORMAL)
+        .unwrap();
+    let grey = |p: u32| rgb(p)[0];
+    assert!(f.shadow.iter().any(|&p| alpha(p) == 255 && grey(p) < 200), "a cast shadow");
+    assert!(f.shadow.iter().any(|&p| alpha(p) == 255 && grey(p) == 255));
+    assert!(f.shade.iter().any(|&p| alpha(p) == 255 && grey(p) < 200), "a shaded side");
+    assert!(f.normal.iter().any(|&p| alpha(p) == 255));
+    let mut off = v.clone();
+    off.flags = render::NO_SHADOW;
+    let g = render::render(&s, &off, render::COLOR).unwrap();
+    assert_ne!(f.color, g.color);
+}
+
+#[test]
+fn the_same_picture_every_time_and_on_one_thread() {
+    let s = make(
+        "obj + mannequin\nenv sky=1 grid=1 ao=1\nmat + g alpha=0.5 color=#3060ff\nobj + cube at=0.4,1,0.4 mat=g",
+    );
+    let v = View::new(320, 240);
+    let a = render::render(&s, &v, render::COLOR).unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let b = pool.install(|| render::render(&s, &v, render::COLOR).unwrap());
+    assert!(a.color == b.color);
+    assert!(a.color.iter().any(|&p| alpha(p) == 255));
+}
+
+#[test]
+fn see_through_cameras_and_sizes() {
+    let solid = looking_front("obj + plane size=1\nrot 90 0 0\nline on=0");
+    let mut glass = solid.clone();
+    let material = *glass.state.materials.keys().next().unwrap();
+    wp_3d::apply(&mut glass, &format!("mat {material} alpha=0.5")).unwrap();
+    let v = View::new(100, 100);
+    let f = render::render(&glass, &v, render::COLOR).unwrap();
+    assert!((i64::from(alpha(f.color[50 * 100 + 50])) - 128).abs() <= 2);
+    for script in [
+        "obj + cube\ncam ortho=3",
+        "obj + cube\ncam upright=1 eye=0,0.2,4 target=0,2,0",
+        "obj + cube size=30\ncam eye=0,0,1 target=0,0,0",
+        "obj + cube\ncam eye=0,5,0 target=0,0,0",
+    ] {
+        let s = make(script);
+        for (w, h) in [(1, 1), (65, 63), (300, 200)] {
+            let mut v = View::new(w, h);
+            v.flags = render::DRAFT | render::GRID;
+            render::render(&s, &v, render::COLOR | render::LINES).unwrap();
+        }
+    }
+    assert!(render::render(&solid, &View::new(0, 10), render::COLOR).is_err());
+    assert!(render::render(&solid, &View::new(100_000, 100_000), render::COLOR).is_err());
+}
+
+#[test]
+fn pictures_on_materials() {
+    let mut s = looking_front("obj + plane size=1\nrot 90 0 0\nline on=0");
+    let id = s.new_id();
+    // Red on the left half, nothing on the right.
+    let px = (0..64).map(|i| if i % 8 < 4 { 0xffff0000u32 } else { 0 }).collect();
+    s.pictures.insert(id, wp_3d::model::Picture { w: 8, h: 8, px }.into());
+    let material = *s.state.materials.keys().next().unwrap();
+    wp_3d::apply(&mut s, &format!("mat {material} picture={id} color=#ffffff mode=flat")).unwrap();
+    let f = render::render(&s, &View::new(100, 100), render::COLOR).unwrap();
+    assert_eq!(f.color[50 * 100 + 40], 0xffff0000);
+    assert_eq!(alpha(f.color[50 * 100 + 60]), 0);
+}
+
+#[test]
+fn picking_and_projecting() {
+    let s = looking_front("obj + cube");
+    let v = View::new(200, 200);
+    let hit = wp_3d::pick::pick(&s, &v, 110.0, 90.0).unwrap();
+    assert_eq!(hit.object, s.state.sel.obj);
+    assert_eq!(hit.face, 0, "the front");
+    assert!((hit.point[2] - 0.5).abs() < 1e-6);
+    assert_eq!(wp_3d::pick::pick(&s, &v, 2.0, 2.0).unwrap().object, 0);
+    let (at, depth) = wp_3d::pick::project(&s, &v, [0.0, 0.0, 0.0]).unwrap();
+    assert!((at[0] - 100.0).abs() < 1e-6 && (depth - 4.0).abs() < 1e-6);
+    let lines = wp_3d::pick::overlay(&s, &v, s.state.sel.obj).unwrap();
+    assert_eq!(lines.len(), 12);
+    let mut doll = make("obj + mannequin\ncam eye=0,0.9,4 target=0,0.9,0");
+    let v = View::new(400, 400);
+    let (at, _) = wp_3d::pick::project(&doll, &v, [0.0, 1.55, 0.0]).unwrap();
+    let hit = wp_3d::pick::pick(&doll, &v, at[0], at[1]).unwrap();
+    assert!(hit.bone >= 0 && hit.bone_object == doll.state.sel.obj);
+    wp_3d::apply(&mut doll, "sel obj none").unwrap();
+}

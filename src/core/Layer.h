@@ -21,6 +21,8 @@
 
 namespace wp {
 
+class Scene3D;
+
 // Describes one parameter of an effect or generator so panels can build
 // editors generically.
 struct ParamSpec {
@@ -65,9 +67,15 @@ struct GeneratorSettings {
         SpeedLines, // Radial or parallel speed lines. params: mode, count, color, centerX/Y,
                     // innerRadius, thickness, seed
         LensFlare, // params: x, y, color, intensity, rays
+        Space3D, // A 3D scene in `space` (core/Scene3D.h), seen by its own camera
     };
     Type type = Type::Gradient;
     QVariantMap params;
+    // Space3D only. Never changed in place: a change makes a new one.
+    std::shared_ptr<const Scene3D> space;
+    // Values of the 3D scene that change over time, by path ("obj/Cube/rot/y",
+    // "cam/fov"; see docs/3D.md).
+    QMap<QString, AnimatedValue> tracks;
 
     static QString typeName(Type t);
     static GeneratorSettings create(Type t); // Sensible defaults

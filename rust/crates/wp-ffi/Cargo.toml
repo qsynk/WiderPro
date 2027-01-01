@@ -17,3 +17,4 @@ wp-project.workspace = true
 serde_json.workspace = true
 wp-brush.workspace = true
 wp-trace.workspace = true
+wp-3d.workspace = true

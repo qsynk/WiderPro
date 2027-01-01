@@ -3,6 +3,7 @@
 // What ProjectContainer needs from ProjectIO: the project as JSON with the
 // heavy arrays taken out. Everything else stays as ProjectIO writes it.
 
+#include "core/Scene3D.h"
 #include "io/ProjectIO.h"
 
 #include <QDir>
@@ -26,6 +27,9 @@ struct Hooks {
     // Stands in for a whole drawing.
     std::function<QJsonValue(const Drawing &)> drawingOut;
     std::function<Drawing(const QJsonObject &)> drawingIn;
+    // Stands in for the contents of a 3D scene.
+    std::function<QJsonObject(const Scene3D &)> spaceOut;
+    std::function<std::shared_ptr<Scene3D>(const QJsonObject &)> spaceIn;
     // Pictures become tokens that are collected, or tokens are read back.
     EmbeddedImages *imagesOut = nullptr;
     const EmbeddedImages *imagesIn = nullptr;

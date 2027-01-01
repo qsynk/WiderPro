@@ -1,6 +1,7 @@
 #include "core/Layer.h"
 
 #include "core/Scene.h"
+#include "core/Scene3D.h"
 
 #include "core/EffectCatalog.h"
 #include "core/EffectParams.h"
@@ -124,6 +125,8 @@ QString GeneratorSettings::typeName(Type t)
         return QCoreApplication::translate("wp", "Speed Lines");
     case Type::LensFlare:
         return QCoreApplication::translate("wp", "Lens Flare");
+    case Type::Space3D:
+        return QCoreApplication::translate("wp", "3D");
     }
     return {};
 }
@@ -163,6 +166,13 @@ GeneratorSettings GeneratorSettings::create(Type t)
         g.params = { { "x", -400.0 }, { "y", -250.0 }, { "color", QColor(255, 230, 190) },
             { "intensity", 1.0 }, { "rays", 8 } };
         break;
+    case Type::Space3D: {
+        // A cube, so that a new layer shows something.
+        auto space = Scene3D::create();
+        space->apply(QStringLiteral("obj + cube at=0,0.5,0"));
+        g.space = space;
+        break;
+    }
     }
     return g;
 }
@@ -804,7 +814,7 @@ QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
 QVector<GeneratorSettings::Type> GeneratorSettings::allTypes()
 {
     QVector<Type> out;
-    for (int i = 0; i <= int(Type::LensFlare); ++i)
+    for (int i = 0; i <= int(Type::Space3D); ++i)
         out << Type(i);
     return out;
 }
@@ -846,6 +856,8 @@ QVector<ParamSpec> GeneratorSettings::paramSpecs(Type t)
         return { num("x", "X", -4000, 4000, 0), num("y", "Y", -4000, 4000, 0),
             col("color", "Colour"), num("intensity", "Intensity", 0, 3, 2),
             num("rays", "Rays", 0, 32, 0) };
+    case Type::Space3D:
+        break; // Edited with its own tools
     }
     return {};
 }

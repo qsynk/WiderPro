@@ -407,6 +407,38 @@ namespace {
         return v;
     }
 
+    // A 3D layer. It says it is a clear solid colour, so that a program that
+    // does not know 3D shows nothing rather than something else.
+    QJsonObject spaceToJson(const GeneratorSettings &g)
+    {
+        QJsonObject o { { "type", int(GeneratorSettings::Type::Solid) },
+            { "params", QJsonObject { { "color", "#00000000" } } }, { "kind", "3d" } };
+        o["space"] = hooks && hooks->spaceOut
+            ? hooks->spaceOut(*g.space)
+            : QJsonObject { { "data", QString::fromLatin1(g.space->save().toBase64()) } };
+        QJsonObject tracks;
+        for (auto it = g.tracks.cbegin(); it != g.tracks.cend(); ++it)
+            tracks[it.key()] = animatedToJson(*it);
+        if (!tracks.isEmpty())
+            o["tracks"] = tracks;
+        return o;
+    }
+
+    GeneratorSettings spaceFromJson(const QJsonObject &o)
+    {
+        GeneratorSettings g;
+        g.type = GeneratorSettings::Type::Space3D;
+        const QJsonObject space = o.value("space").toObject();
+        std::shared_ptr<Scene3D> loaded = hooks && hooks->spaceIn
+            ? hooks->spaceIn(space)
+            : Scene3D::load(QByteArray::fromBase64(space.value("data").toString().toLatin1()));
+        g.space = loaded ? loaded : Scene3D::create();
+        const QJsonObject tracks = o.value("tracks").toObject();
+        for (auto it = tracks.begin(); it != tracks.end(); ++it)
+            g.tracks.insert(it.key(), animatedFromJson(it.value().toObject(), 0));
+        return g;
+    }
+
     QJsonArray exposureToJson(const QVector<QString> &exposure)
     {
         // Run-length encoded: [name, count, name, count, ...]
@@ -706,9 +738,13 @@ QJsonObject layerToJson(const Layer &l)
         o["fileDrawing"] = l.fileDrawing;
         o["fileScale"] = l.fileScale;
     }
-    if (l.type == LayerType::Generator)
-        o["generator"] = QJsonObject { { "type", int(l.generator.type) },
-            { "params", paramsToJson(l.generator.params) } };
+    if (l.type == LayerType::Generator) {
+        if (l.generator.type == GeneratorSettings::Type::Space3D && l.generator.space)
+            o["generator"] = spaceToJson(l.generator);
+        else
+            o["generator"] = QJsonObject { { "type", int(l.generator.type) },
+                { "params", paramsToJson(l.generator.params) } };
+    }
     if (l.tagColor.isValid())
         o["tag"] = colorToString(l.tagColor);
     // Clip Studio-style settings: written only when set, so older builds
@@ -843,6 +879,8 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
         l->generator = GeneratorSettings::create(GeneratorSettings::Type(
             std::clamp(go.value("type").toInt(), 0, int(GeneratorSettings::Type::LensFlare))));
         l->generator.params = paramsFromJson(go.value("params").toObject(), l->generator.params);
+        if (go.value("kind").toString() == QLatin1String("3d"))
+            l->generator = spaceFromJson(go);
     }
     l->tagColor = colorFromString(o.value("tag").toString());
     l->clipToBelow = o.value("clipToBelow").toBool(false);

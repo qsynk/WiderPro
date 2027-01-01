@@ -1,0 +1,42 @@
+Third-party code in the 3D part of WiderPro
+===========================================
+
+ufbx (FBX and OBJ reading), with its Rust bindings
+  Copyright (c) 2020 Samuli Raivio. Used under the MIT licence.
+gltf, gltf-json, gltf-derive (glTF reading)
+  Copyright (c) 2017 The gltf Library Developers; gltf-derive also
+  Copyright (c) 2016 Vincent Prouillet. Used under the MIT licence.
+inflections
+  Copyright (c) 2016 Caleb Meredith. MIT licence.
+byteorder
+  Copyright (c) 2015 Andrew Gallant. MIT licence.
+libm (the same trigonometry on every system)
+  Copyright (c) 2018 Jorge Aparicio. MIT licence. Parts derive from msun:
+  Copyright (C) 1993, 2004 by Sun Microsystems. Permission to use, copy,
+  modify, and distribute this software is freely granted, provided that this
+  notice is preserved.
+zune-jpeg, zune-core (JPEG textures)
+  Copyright (c) zune-image developers. Used under the MIT licence.
+serde, serde_json, lazy_static, zmij
+  Copyright (c) their authors. Used under the MIT licence.
+
+The MIT licence
+---------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

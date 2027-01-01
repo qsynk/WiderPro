@@ -1,5 +1,7 @@
 #include "render/Generators.h"
 
+#include "render/Space3D.h"
+
 #include "render/fx/FxUtil.h"
 
 #include <QLinearGradient>
@@ -509,6 +511,12 @@ void renderGenerator(
     switch (g.type) {
     case GeneratorSettings::Type::Solid:
         p.fillPath(clip, col("color", Qt::black));
+        break;
+    case GeneratorSettings::Type::Space3D:
+        // In camera coordinates, then moved and sized as the layer says.
+        p.setTransform(scene.cameraMatrixAt(frame), true);
+        p.setTransform(layer.worldTransform(frame), true);
+        drawSpace3D(p, g, frame, QSize(scene.width, scene.height));
         break;
     case GeneratorSettings::Type::Gradient: {
         const QColor c1 = col("color1", QColor(255, 214, 160, 150));

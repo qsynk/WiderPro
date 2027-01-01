@@ -23,7 +23,8 @@ namespace wp::io {
 
 namespace {
 
-    enum ChunkKind { MetaChunk = 1, DrawingChunk = 2, PictureChunk = 3 };
+    // SpaceChunk: one part of a 3D scene (its settings, a mesh or a picture).
+    enum ChunkKind { MetaChunk = 1, DrawingChunk = 2, PictureChunk = 3, SpaceChunk = 4 };
     enum PartKind { BytesPart = 0, NumbersPart = 1, PixelsPart = 2 };
 
     QString tr(const char *s)
@@ -139,6 +140,7 @@ struct SaveCache::Data {
     QMutex mutex;
     QMultiHash<size_t, SavedDrawing> drawings;
     QHash<qint64, Places> pictures; // By QImage::cacheKey()
+    QHash<quint64, Places> parts; // Of 3D scenes, by their names
 
     Places find(const Drawing &d)
     {
@@ -164,6 +166,7 @@ void SaveCache::clear()
     const QMutexLocker lock(&m_data->mutex);
     m_data->drawings.clear();
     m_data->pictures.clear();
+    m_data->parts.clear();
 }
 
 namespace {
@@ -280,6 +283,20 @@ namespace {
         return result;
     }
 
+    // One piece of a 3D scene, ready to be written.
+    Packing packBytes(const QByteArray &bytes)
+    {
+        Packing result;
+        result.packed = pack({ bytesPart(bytes) }, &result.error);
+        return result;
+    }
+
+    struct SpacePiece {
+        const Scene3D *space;
+        int part; // -1: the settings
+        quint64 name; // Of a part
+    };
+
     QString tooLarge()
     {
         return tr("An embedded image is too large or could not be encoded. The file "
@@ -312,6 +329,10 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
     QMultiHash<size_t, int> shared;
     std::vector<double> points, elements;
     EmbeddedImages art = chunkImages();
+    // 3D scenes: a chunk for the settings of each, and one for each mesh and
+    // picture, which is taken over from the last file when it did not change.
+    QVector<SpacePiece> pieces;
+    QHash<quint64, int> pieceOf;
     QJsonObject project;
     {
         detail::Hooks hooks;
@@ -333,6 +354,22 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
                 shared.insert(h, chunk);
             }
             return QJsonObject { { "chunk", chunk }, { "name", d.name } };
+        };
+        hooks.spaceOut = [&](const Scene3D &space) {
+            const int state = int(pieces.size());
+            pieces.append({ &space, -1, 0 });
+            QJsonArray parts;
+            const QVector<quint64> names = space.partNames();
+            for (int i = 0; i < names.size(); ++i) {
+                int at = pieceOf.value(names[i], -1);
+                if (at < 0) {
+                    at = int(pieces.size());
+                    pieces.append({ &space, i, names[i] });
+                    pieceOf.insert(names[i], at);
+                }
+                parts.append(at);
+            }
+            return QJsonObject { { "state", state }, { "parts", parts } };
         };
         const detail::ScopedHooks scope(hooks);
         project = sceneToJson(scene);
@@ -428,11 +465,30 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
         const quint32 chunk = quint32(firstPicture + i);
         pictureList.append(reinterpret_cast<const char *>(&chunk), sizeof chunk);
     }
+    const int firstPiece = firstPicture + int(art.images.size());
+    QByteArray pieceList;
+    for (int i = 0; i < pieces.size(); ++i) {
+        if (!goOn())
+            return fail(tr("Cancelled."));
+        const SpacePiece &piece = pieces[i];
+        Places places;
+        if (piece.part >= 0) {
+            const QMutexLocker lock(&cache.mutex);
+            places = cache.parts.value(piece.name);
+        }
+        if (!put(SpaceChunk, places, {}, [&] {
+                return packBytes(
+                    piece.part < 0 ? piece.space->state() : piece.space->part(piece.part));
+            }))
+            return false;
+        const quint32 chunk = quint32(firstPiece + i);
+        pieceList.append(reinterpret_cast<const char *>(&chunk), sizeof chunk);
+    }
     {
         const QByteArray json = QJsonDocument(project).toJson(QJsonDocument::Compact);
         Packing meta;
         meta.packed = pack({ bytesPart(json), numbersPart(points, 5), numbersPart(elements, 3),
-                               bytesPart(pictureList) },
+                               bytesPart(pictureList), bytesPart(pieceList) },
             &meta.error);
         if (json.isEmpty() || !put(MetaChunk, {}, meta, [&] { return meta; }))
             return json.isEmpty() ? fail(tr("Could not write the complete file. Check "
@@ -441,7 +497,7 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
     }
 
     // Where everything lies now, before the writer is gone.
-    QVector<WpEntry> entries(drawings.size() + art.images.size());
+    QVector<WpEntry> entries(drawings.size() + art.images.size() + pieces.size());
     for (int i = 0; i < entries.size(); ++i)
         wp_writer_entry(writer.get(), uint32_t(i), &entries[i]);
     done = 1;
@@ -466,6 +522,15 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
             addPlace(places, { target, entries[firstPicture + i] });
             pictures.insert(key, places);
         }
+        QHash<quint64, Places> parts;
+        for (int i = 0; i < pieces.size(); ++i) {
+            if (pieces[i].part < 0)
+                continue;
+            const QMutexLocker lock(&cache.mutex);
+            Places places = cache.parts.value(pieces[i].name);
+            addPlace(places, { target, entries[firstPiece + i] });
+            parts.insert(pieces[i].name, places);
+        }
         const QMutexLocker lock(&cache.mutex);
         // Keep what other files still hold; this file holds only the new chunks.
         const auto elsewhere = [&](Places &places) {
@@ -482,6 +547,7 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
         }
         cache.drawings = std::move(now);
         cache.pictures = std::move(pictures);
+        cache.parts = std::move(parts);
     }
     if (options.stats)
         *options.stats = stats;
@@ -641,6 +707,22 @@ std::unique_ptr<Scene> loadProject(const QString &path, SaveCache *cache, QStrin
         damagedPictures += art.images.last().isNull();
     }
 
+    // The pieces of the 3D scenes. (Older files have none.)
+    const QByteArray pieceList = parts.bytes(4);
+    QVector<quint32> pieceChunks(pieceList.size() / 4);
+    if (!pieceChunks.isEmpty())
+        std::memcpy(pieceChunks.data(), pieceList.constData(), size_t(pieceChunks.size()) * 4);
+    int damagedSpaces = 0;
+    const auto piece = [&](int at) -> QByteArray {
+        if (at < 0 || at >= pieceChunks.size() || pieceChunks[at] >= count)
+            return {};
+        const ChunkPtr chunk(
+            wp_reader_read(reader.get(), pieceChunks[at], nullptr), wp_chunk_free);
+        return Parts(chunk.get()).bytes(0);
+    };
+    // The parts of each scene loaded, to take them over at the next save.
+    QHash<quint64, int> partChunks;
+
     // The drawings, on several threads.
     QVector<int> wanted;
     findChunks(project, &wanted);
@@ -679,11 +761,31 @@ std::unique_ptr<Scene> loadProject(const QString &path, SaveCache *cache, QStrin
             d.name = o.value("name").toString();
             return d;
         };
+        hooks.spaceIn = [&](const QJsonObject &o) {
+            QVector<QByteArray> blocks;
+            QVector<int> at;
+            for (const QJsonValue &v : o.value("parts").toArray()) {
+                at.append(v.toInt(-1));
+                blocks.append(piece(at.last()));
+            }
+            auto space = Scene3D::loadParts(piece(o.value("state").toInt(-1)), blocks);
+            if (!space) {
+                ++damagedSpaces;
+                return space;
+            }
+            const QVector<quint64> names = space->partNames();
+            if (names.size() == at.size())
+                for (int i = 0; i < names.size(); ++i)
+                    partChunks.insert(names[i], int(pieceChunks.value(at[i])));
+            return space;
+        };
         const detail::ScopedHooks scope(hooks);
         scene = sceneFromJson(whole, error);
     }
     if (!scene)
         return nullptr;
+    if (damagedSpaces)
+        lost << QCoreApplication::translate("wp::io", "%n 3D layer(s)", "", damagedSpaces);
 
     // The next save can take every drawing over from this file.
     if (cache) {
@@ -706,6 +808,8 @@ std::unique_ptr<Scene> loadProject(const QString &path, SaveCache *cache, QStrin
         for (int i = 0; i < art.images.size(); ++i)
             if (!art.images[i].isNull())
                 c.pictures.insert(art.images[i].cacheKey(), { place(pictureChunks[i]) });
+        for (auto it = partChunks.cbegin(); it != partChunks.cend(); ++it)
+            c.parts.insert(it.key(), { place(uint32_t(it.value())) });
     }
     if (missing)
         *missing = lost;
