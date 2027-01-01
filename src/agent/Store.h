@@ -4,10 +4,22 @@
 #include <QSqlDatabase>
 #include <QTimer>
 
+#include <functional>
+
 namespace wp {
 class Scene;
 }
 namespace wp::agent {
+// A step without its contents.
+struct StepInfo {
+    qint64 ms = 0; // Since the step before
+    int frame = 0;
+    int penSamples = 0;
+    bool checkpoint = false;
+    bool changes = false; // The project is different after it
+    bool ai = false;
+};
+
 // One database per local recording. Only the desktop opens a writable store.
 class Store : public QObject {
 public:
@@ -25,10 +37,21 @@ public:
     int count() const;
     int checkpoint(int number) const;
     Step read(int number, QString *phase = nullptr) const;
+    // Every step from `first` on, in order, until `take` says no. Much faster
+    // than reading them one by one. A step that cannot be unpacked has no
+    // delta and `whole` false.
+    bool forEach(int first,
+        const std::function<bool(const Step &step, const QString &phase, bool whole)> &take) const;
     bool seek(Replay &replay, int number) const;
     bool hasSnapshot(int number) const;
     QByteArray snapshot(int number) const; // Empty when there is none or it is damaged
     QString created() const;
+    qint64 drawingTime() const; // ms, each break cut to five seconds
+    // All steps, by number - 1. A number missing in the recording is an empty
+    // entry.
+    QVector<StepInfo> index() const;
+    // The stored picture of the last step up to `number` that has one.
+    QByteArray lastPicture(int number) const;
 
 private:
     bool fail();

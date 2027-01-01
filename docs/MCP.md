@@ -204,39 +204,41 @@ tablet samples. This describes the gesture and does not delay execution.
 
 ## Local recording and replay
 
-Choose **Window → Training Data** for each project. Recording requires explicit
-adult opt-in and is independent of the MCP connection. Use the status button
-or Ctrl+Alt+Pause to pause and resume, Ctrl+Alt+N for an intent note. Change
-the phase in Training Data. Resume captures a complete new checkpoint, which
-includes any edits made during the pause. Stop recording before opening sensitive
-content. The viewer and delete controls are available when stopped. Exports
-are independent copies. Nothing here contacts a model or uploads recordings.
+The **Record** button in the top bar (Ctrl+F9) starts and stops recording. The
+first time it asks for an adult's agreement; the answer and its date are kept in
+the settings and can be withdrawn in **Window → Recording Settings**. The
+button shows the running time; its arrow has pause, note, phase, the list of
+recordings and **Record Every Project** (off unless turned on). Ctrl+Alt+Pause
+pauses, Ctrl+Alt+N adds a note. Recording is independent of the MCP connection.
+Resume captures a complete new checkpoint, which includes edits made during the
+pause. Stop recording before opening sensitive content. Nothing here contacts a
+model or uploads recordings.
 
-Recordings are unencrypted SQLite files under AppData/training-v1. They contain
-full projects, including linked source names and artwork. The writer commits
-checkpoints immediately and otherwise uses a one-second GUI timer. Long
-operations can delay the timer. Qt SQL needs its SQLite plugin. Per-stroke
-previews use WebP if available and PNG otherwise. The undo stack, desktop
-actions, selected preferences, brush fields and view signals supplement the
-raw canvas and synthetic pen events. Hover-only motion and arbitrary widget
-input are excluded. Commands are identified by ID, without distinguishing
-which menu or shortcut invoked them. The recording format includes audit
-events that are not standalone WPL commands.
+Recordings are unencrypted SQLite files under AppData/training-v1, with the
+name of each beside it. They contain full projects, including linked source
+names and artwork. The writer commits checkpoints immediately and otherwise
+uses a one-second timer. A step stores only what changed. The strokes a client
+draws are stored as pen movements when they are drawn; the artwork follows once
+for the whole request. Per-stroke previews (WebP or PNG) are left out while the
+writer is behind. Commands are identified by ID. Hover-only motion and
+arbitrary widget input are excluded.
 
-Replay verifies SHA-256 of the full-precision project after applying each
-stored change. It never executes recorded commands. The local viewer seeks
-from checkpoints, shows the last pen position and supports three timing modes.
-Lossless FFV1 replay export requires FFmpeg, constant canvas dimensions
-and a new MKV path. Recording, replay and exports can slow down large scenes
-because each changed step serializes the project.
+**Window → Recordings** lists them with picture, date, length, steps and size.
+The replay window verifies SHA-256 while it applies stored changes, never
+executes recorded commands, and reads only: it remembers states in memory for
+seeking. By default it leaves out the times in which nothing was drawn and
+picks a speed of about a minute. A video of a recording is written with FFmpeg
+when present (MP4, or lossless FFV1), otherwise with Qt Multimedia (H.264, or
+MPEG-4 where the system has no H.264 encoder); where neither works, as a
+folder of PNG pictures.
 
 Local dataset export requires a separate confirmation, lesson title and
 rating. Each new folder contains a one-project manifest, labels with raw
 byte offsets and undo indices, notes, action log, checkpoints, snapshots,
 checksums and pen.bin.zst (raw pen.bin when libzstd is unavailable). Samples
-use Qt 6.5 QDataStream in the field order in Journal.cpp. Per-step hashes,
-file checksums, required files, step counts and both project files are checked
-during export. A false kept label marks steps above the final undo index.
+use Qt 6.5 QDataStream in the field order in Journal.cpp. Steps that cannot be
+read are left out, with everything up to the next checkpoint, and listed in
+skipped.txt. A false kept label marks steps above the final undo index.
 Uncertain steps remain unlabeled. Linked file fields are removed and text
 is filtered for paths and local account or machine names. Always review
 pictures, handwritten content and free text for identifying details before

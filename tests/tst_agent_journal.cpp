@@ -39,12 +39,13 @@ private slots:
                 QCOMPARE(pen.size(), 3);
                 QCOMPARE(pen.first().rawPressure, float(1. / 9));
                 QCOMPARE(pen.last().timestampMs, 123);
-                auto scene = io::sceneFromJson(QJsonDocument::fromJson(replay.project()).object());
-                QVERIFY(scene);
-                QCOMPARE(Renderer::renderFrame(*scene, s.frame, .2),
-                    Renderer::renderFrame(d.scene(), s.frame, .2));
             }
             QCOMPARE(n, 2);
+            // A client's strokes arrive in the artwork with their undo step.
+            auto scene = io::sceneFromJson(QJsonDocument::fromJson(replay.project()).object());
+            QVERIFY(scene);
+            for (int f : { 0, 1 })
+                QCOMPARE(Renderer::renderFrame(*scene, f, .2), Renderer::renderFrame(d.scene(), f, .2));
             auto end = replay.project();
             d.undoStack()->undo();
             for (int i = replay.number(); i < log.size(); i++)

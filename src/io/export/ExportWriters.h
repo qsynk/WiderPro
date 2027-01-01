@@ -127,6 +127,8 @@ QImage renderFrame16(const Scene &scene, int frame, double scale = 1.0, bool tra
 QString findFfmpeg();
 QStringList ffmpegArguments(ExportFormat format, const QSize &size, double fps, const QString &out);
 QString ffmpegMissingMessage();
+// What to say when frames were written because no video could be.
+QString picturesInstead(const QString &folder, const QString &why);
 
 // Runs ffmpeg and feeds it raw RGBA frames.
 class FfmpegPipe {

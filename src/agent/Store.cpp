@@ -6,8 +6,11 @@
 
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QDataStream>
 #include <QDateTime>
+#include <QtEndian>
 #include <QFile>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
 
@@ -193,6 +196,37 @@ Step Store::read(int n, QString *phase) const
         *phase = q.value(9).toString();
     return s;
 }
+bool Store::forEach(
+    int first, const std::function<bool(const Step &, const QString &, bool)> &take) const
+{
+    if (!m_good)
+        return false;
+    QSqlQuery q(m_db);
+    q.setForwardOnly(true);
+    q.prepare("SELECT n,frame,undo_idx,ms,ai,checkpoint,action,delta,digest,pen,phase FROM steps "
+              "WHERE n>=? ORDER BY n");
+    q.addBindValue(first);
+    if (!q.exec())
+        return false;
+    while (q.next()) {
+        Step s;
+        s.number = q.value(0).toInt();
+        s.frame = q.value(1).toInt();
+        s.undo = q.value(2).toInt();
+        s.ms = q.value(3).toLongLong();
+        s.ai = q.value(4).toBool();
+        s.checkpoint = q.value(5).toBool();
+        s.action = q.value(6).toString();
+        const auto delta = q.value(7).toByteArray(), pen = q.value(9).toByteArray();
+        s.delta = unpack(delta);
+        s.hash = q.value(8).toByteArray();
+        s.pen = unpack(pen);
+        const bool whole = (delta.isEmpty() || !s.delta.isEmpty()) && (pen.isEmpty() || !s.pen.isEmpty());
+        if (!take(s, q.value(10).toString(), whole))
+            return true;
+    }
+    return !q.lastError().isValid();
+}
 bool Store::seek(Replay &r, int n) const
 {
     if (n <= 0 || n > count())
@@ -215,6 +249,57 @@ QByteArray Store::picture(const QByteArray &id) const
     QSqlQuery q(m_db);
     q.prepare("SELECT bytes FROM images WHERE id=?");
     q.addBindValue(id);
+    return q.exec() && q.next() ? q.value(0).toByteArray() : QByteArray();
+}
+qint64 Store::drawingTime() const
+{
+    QSqlQuery q(m_db);
+    return m_good && q.exec("SELECT sum(min(max(ms,0),5000)) FROM steps") && q.next() ? q.value(0).toLongLong() : 0;
+}
+QVector<StepInfo> Store::index() const
+{
+    if (!m_good)
+        return {};
+    // A pen sample is this long before compression; the compressed form starts
+    // with the length it had.
+    static const qsizetype sample = [] {
+        QByteArray bytes;
+        QDataStream out(&bytes, QIODevice::WriteOnly);
+        out.setVersion(QDataStream::Qt_6_5);
+        out << QPointF() << QPointF() << 0.f << 0.f << 0.f << 0.f << 0.f << false << false << 0 << 0
+            << 0 << qint64(0);
+        return bytes.size();
+    }();
+    QVector<StepInfo> out(m_count);
+    QSqlQuery q(m_db);
+    q.setForwardOnly(true);
+    if (!q.exec("SELECT n,ms,frame,checkpoint,ai,length(delta),substr(pen,1,4) FROM steps ORDER BY n"))
+        return {};
+    while (q.next()) {
+        const int n = q.value(0).toInt();
+        if (n < 1 || n > m_count)
+            continue;
+        StepInfo &step = out[n - 1];
+        step.ms = q.value(1).toLongLong();
+        step.frame = q.value(2).toInt();
+        step.checkpoint = q.value(3).toBool();
+        step.ai = q.value(4).toBool();
+        step.changes = q.value(5).toLongLong() > 0;
+        const auto head = q.value(6).toByteArray();
+        if (head.size() == 4)
+            step.penSamples = int(std::min<quint32>(qFromBigEndian<quint32>(head.constData()) / sample, 1000000));
+    }
+    return out;
+}
+QByteArray Store::lastPicture(int number) const
+{
+    if (!m_good)
+        return {};
+    // Backwards along the steps, so that only the last few are looked at.
+    QSqlQuery q(m_db);
+    q.prepare("SELECT bytes FROM images WHERE id=(SELECT image FROM steps WHERE n<=? AND length(image)>0 "
+              "ORDER BY n DESC LIMIT 1)");
+    q.addBindValue(number);
     return q.exec() && q.next() ? q.value(0).toByteArray() : QByteArray();
 }
 bool Store::hasSnapshot(int n) const

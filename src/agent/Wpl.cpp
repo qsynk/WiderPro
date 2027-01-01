@@ -8,7 +8,6 @@
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
-#include "tools/drawing/PencilTool.h"
 
 #include <QRegularExpression>
 #include <QThread>
@@ -47,12 +46,14 @@ namespace {
         return rule.match(name).hasMatch();
     }
 
-    // The same gesture through the desktop pencil, for a recording.
-    void penStroke(PencilTool &pen, const Mark &mark, const QTransform &toStage)
+    // The pen gesture of a line, for a recording.
+    QVector<ToolEvent> penPath(const Mark &mark, const QTransform &toStage)
     {
-        pen.settings().size = mark.style.width;
+        QVector<ToolEvent> events;
         ToolEvent event;
         event.isTablet = true;
+        event.button = Qt::LeftButton;
+        event.buttons = Qt::LeftButton;
         const bool curve = mark.kind == Mark::Kind::Curve;
         const auto &p = mark.points;
         const int last = std::max(1, mark.sampleCount() - 1);
@@ -60,9 +61,10 @@ namespace {
         const auto point = [&](const QPointF &at, double pressure) {
             event.timestampMs = mark.duration ? qint64(mark.duration) * sample / last : 8 * sample;
             event.stagePos = toStage.map(at);
-            event.viewPos = pen.canvas() ? pen.canvas()->mapToView(event.stagePos) : event.stagePos;
+            event.viewPos = event.stagePos;
             event.rawPressure = event.pressure = float(pressure);
-            Journal::dispatch(&pen, sample++ ? &Tool::move : &Tool::press, event);
+            events.append(event);
+            ++sample;
         };
         point(p.first(), mark.pressure.first());
         for (qsizetype i = 1; !curve && i < p.size(); ++i)
@@ -76,7 +78,8 @@ namespace {
             }
         event.timestampMs = mark.duration ? mark.duration : 8 * sample;
         event.buttons = Qt::NoButton;
-        Journal::dispatch(&pen, &Tool::release, event);
+        events.append(event);
+        return events;
     }
 
 } // namespace
@@ -980,36 +983,20 @@ bool Script::step(int ms)
             Drawing *drawing = m_maskEdit || !layer ? nullptr : const_cast<Layer *>(layer)->findDrawing(m_drawing);
             if (!m_maskEdit && !drawing)
                 return fail(QStringLiteral("the drawing was removed meanwhile"));
-            const Style &style = mark.style;
-            if (journal && !m_maskEdit && mark.kind != Mark::Kind::Shape && !style.brush && !style.clip
-                && style.soft <= 0 && style.opacity >= 1 && style.mode == Style::Mode::Normal) {
-                // A recording wants the pen's movements.
-                PencilTool pen;
-                pen.setContext(&m_doc, m_ctx.canvas, nullptr);
-                pen.settings().stabilizerMode = 0;
-                pen.settings().lineBuilding = false;
-                pen.settings().smoothing = 0;
-                pen.setGridSnap(false);
-                const ColorId before = m_doc.currentColor();
-                if (style.ink.isValid())
-                    m_doc.setCurrentColor(m_doc.scene().palettes.idFor(style.ink));
-                const Scene &scene = m_doc.scene();
-                penStroke(pen, mark,
-                    QTransform::fromScale(scene.width / m_grid, scene.height / m_grid)
-                        * scene.cameraToOutput(c.frame).inverted());
-                m_doc.setCurrentColor(before);
-                ++m_done;
-                ++m_lines;
-            } else {
+            {
                 ArtContent &art = m_maskEdit ? m_maskEdit->art : drawing->layer(ArtLayer::Line);
                 if (!m_marking)
                     m_marker->start(art, mark);
                 m_marking = !m_marker->step(art, ms < 0 ? -1 : std::max(1, ms - int(slice.elapsed())));
                 if (!m_marking) {
                     markDone(mark);
-                    if (journal)
-                        journal->change(QStringLiteral("mark ")
-                            + (m_made.isEmpty() ? QString() : QString::number(m_made.last())));
+                    if (journal && !m_maskEdit && mark.kind != Mark::Kind::Shape) {
+                        // A recording also wants the pen's movements.
+                        const Scene &scene = m_doc.scene();
+                        journal->stroke(QStringLiteral("pencil"),
+                            penPath(mark, QTransform::fromScale(scene.width / m_grid, scene.height / m_grid)
+                                    * scene.cameraToOutput(c.frame).inverted()));
+                    }
                 }
             }
             // Show progress, but spend at most a fifth of the time on it.

@@ -1,3 +1,4 @@
+#include "io/export/QtVideo.h"
 #include "VideoEncoding.h"
 #include "io/export/BackgroundExport.h"
 
@@ -244,7 +245,8 @@ ExportOutcome runChunkedExport(const Scene &scene, const ExportSettings &s, int 
     QString ffmpeg;
     if (video) {
         ffmpeg = findFfmpeg();
-        if (ffmpeg.isEmpty())
+        // MP4 does not need FFmpeg: Qt writes it, or pictures are left.
+        if (ffmpeg.isEmpty() && s.format != ExportFormat::VideoMp4)
             return fail(ffmpegMissingMessage());
     }
 
@@ -327,6 +329,31 @@ ExportOutcome runChunkedExport(const Scene &scene, const ExportSettings &s, int 
 
     // Phase 2: encode the cached frames.
     const QSize size = exportSize(scene, s.scale, true);
+    if (s.format == ExportFormat::VideoMp4 && ffmpeg.isEmpty()) {
+        const auto frame = [&](int i) { return QImageReader(frameCacheFile(cacheDir, first + i)).read(); };
+        const auto sent = [&](int n) {
+            report(n, 1);
+            return !cancel.load();
+        };
+        const auto stop = [&] { return cancel.load(); };
+        const auto result = encodeWithQt(s.path, size, scene.fps, last - first + 1, frame, sent, stop);
+        if (result.cancelled) {
+            out.cancelled = true;
+            return out;
+        }
+        if (!result.ok) {
+            const auto pictures
+                = writePictures(stripExtension(s.path) + " frames", last - first + 1, frame, sent, stop);
+            out.cancelled = pictures.cancelled;
+            if (pictures.cancelled)
+                return out;
+            return fail(pictures.ok ? picturesInstead(pictures.encoder, result.error) : pictures.error);
+        }
+        QFile::remove(sidecar);
+        QDir(cacheDir).removeRecursively();
+        out.ok = true;
+        return out;
+    }
     if (s.format == ExportFormat::VideoMp4) {
         const auto result = encodeMp4(ffmpeg, s.path, size, scene.fps, last - first + 1,
             VideoChoice::load(),

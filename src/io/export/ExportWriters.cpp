@@ -1,3 +1,4 @@
+#include "io/export/QtVideo.h"
 #include "VideoEncoding.h"
 #include <QElapsedTimer>
 #include "io/export/ExportWriters.h"
@@ -452,6 +453,13 @@ QString ffmpegMissingMessage()
               "in Preferences (key \"export/ffmpegPath\").");
 }
 
+QString picturesInstead(const QString &folder, const QString &why)
+{
+    return tr("This computer could not write a video (%1). The frames were written as pictures to %2. "
+              "Install FFmpeg to get a video file.")
+        .arg(why, QDir::toNativeSeparators(folder));
+}
+
 QStringList ffmpegArguments(ExportFormat format, const QSize &size, double fps, const QString &out)
 {
     QStringList a { "-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt",
@@ -741,6 +749,19 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
     case ExportFormat::VideoMov:
     case ExportFormat::VideoWebm: {
         const QString ffmpeg = findFfmpeg();
+        if (ffmpeg.isEmpty() && s.format == ExportFormat::VideoMp4) {
+            // What Qt and the system bring; where that fails too, pictures.
+            const auto frame = [&](int i) { return render(first + i); };
+            auto result = encodeWithQt(s.path, size, scene.fps, total, frame, report);
+            if (result.cancelled)
+                return false;
+            if (result.ok)
+                return true;
+            const auto pictures = writePictures(stripExtension(s.path) + " frames", total, frame, report);
+            if (pictures.cancelled)
+                return false;
+            return fail(pictures.ok ? picturesInstead(pictures.encoder, result.error) : pictures.error);
+        }
         if (ffmpeg.isEmpty())
             return fail(ffmpegMissingMessage());
         if (s.format == ExportFormat::VideoMp4) {

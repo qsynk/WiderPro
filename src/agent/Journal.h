@@ -34,16 +34,25 @@ public:
     }
     void setSource(Find find) { m_find = std::move(find); }
     bool apply(const Step &step);
+    // The same for a step that changed something, when all steps between it
+    // and the last one changed nothing and are left out.
+    bool applyChange(const Step &step);
+    // Everything but the drawings, as text, and a number that moves with it.
+    QByteArray outline() const;
+    quint64 outlineRevision() const;
     QByteArray project() const; // The whole project file at this step
     std::unique_ptr<Scene> scene(int frame) const; // Enough of it to draw `frame`
     int number() const { return m_number; }
 
 private:
+    bool take(const Step &step, bool gaps);
     Find m_find;
     Blobs m_blobs;
     ProjectState m_parts;
     QByteArray m_state; // Older recordings: the whole project as one text
     QByteArray m_hash;
+    mutable std::shared_ptr<const Scene> m_old; // Parsed m_state
+    quint64 m_oldRevision = 0;
     int m_number = 0;
 };
 
@@ -63,7 +72,9 @@ public:
     void pause(bool on);
     void note(QString action);
     void checkpoint(QString action);
-    void change(QString action) { append(action, true); }
+    // A stroke drawn for a connected client: the pen's movements, without a
+    // copy of the artwork. The picture follows when its undo step is complete.
+    void stroke(const QString &tool, const QVector<ToolEvent> &points);
     static void dispatch(Tool *tool, void (Tool::*method)(const ToolEvent &), const ToolEvent &e);
     static QVector<ToolEvent> decode(const QByteArray &bytes);
     bool ai = false;
@@ -78,12 +89,14 @@ private:
         std::atomic<int> waiting { 0 };
         QSemaphore room { kMaxWaitingKb };
     };
-    // Artwork that waiting steps may keep alive. Strokes on a line layer are
-    // small, so a script can queue thousands and the window never waits.
-    static constexpr int kMaxWaitingKb = 1024 * 1024;
+    // Artwork that waiting steps may keep alive. When this is full the window
+    // waits: pictures are dropped long before that, strokes never.
+    static constexpr int kMaxWaitingKb = 256 * 1024;
     void append(QString action, bool changed = false, bool full = false, QByteArray pen = { });
     StateChange takeChange(bool full);
     static int heldKb(const StateChange &change);
+    std::shared_ptr<const Scene> pictureOfNow() const;
+    QString strokeLine(const QString &tool) const;
     static void process(Work &work, Step &step, StateChange &change);
 
     QPointer<Document> m_doc;

@@ -56,8 +56,14 @@ public:
     static bool isEncoded(const QByteArray &bytes); // Else: an older recording
 
     QByteArray projectJson() const; // The project file for this state
-    // The project as a scene. Only the drawings shown at `frame` are read.
+    // The project as a scene. Only the drawings shown at `frame` are read, and
+    // what did not change since the last call is not read again.
     std::unique_ptr<Scene> scene(int frame) const;
+
+    // Everything but the drawings, as project text, and a number that moves
+    // when it changes.
+    const QByteArray &outline() const { return m_scene.text; }
+    quint64 outlineRevision() const { return m_outlineRevision; }
 
 private:
     struct Picture {
@@ -69,15 +75,27 @@ private:
     struct Part {
         QByteArray text; // JSON with tokens for the pictures
         QVector<Picture> pictures;
+        mutable std::shared_ptr<const Drawing> read; // Of a drawing's part
+    };
+    // One part of a step, checked and ready to be put in place.
+    struct Change {
+        DrawingKey key;
+        bool present = true;
+        qint64 first = 0, last = 0;
+        QByteArray middle;
+        QVector<Picture> pictures;
     };
     void writePart(QDataStream &out, Part &part, const QByteArray &text,
         const QVector<QImage> &images, Blobs *blobs);
-    static bool readPart(QDataStream &in, Part &part, const Find &picture);
+    static bool readPart(QDataStream &in, const Part *part, Change &change, const Find &picture);
+    static void put(Part &part, Change &change);
     QByteArray filled(const Part &part) const; // Text with the pictures in place
 
     QByteArray m_nonce;
     Part m_scene;
     std::map<DrawingKey, Part> m_drawings;
+    quint64 m_outlineRevision = 0;
+    mutable std::shared_ptr<const Scene> m_parsed; // Of m_scene
 };
 
 } // namespace wp::agent

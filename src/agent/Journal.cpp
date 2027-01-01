@@ -63,7 +63,18 @@ QVector<ToolEvent> Journal::decode(const QByteArray &bytes)
 
 bool Replay::apply(const Step &s)
 {
-    if (s.number <= 0 || (!s.checkpoint && (s.number != m_number + 1 || !m_number)))
+    return take(s, false);
+}
+
+bool Replay::applyChange(const Step &s)
+{
+    return take(s, true);
+}
+
+bool Replay::take(const Step &s, bool gaps)
+{
+    if (s.number <= 0
+        || (!s.checkpoint && (!m_number || s.number <= m_number || (!gaps && s.number != m_number + 1))))
         return false;
     if (ProjectState::isEncoded(s.delta) || (s.delta.isEmpty() && m_state.isEmpty())) {
         // The hash of a step covers its bytes and, through the previous hash,
@@ -101,6 +112,8 @@ bool Replay::apply(const Step &s)
     if (next.isEmpty() || digest(next) != s.hash)
         return false;
     m_state = std::move(next);
+    m_old.reset();
+    ++m_oldRevision;
     m_parts = {};
     m_hash = s.hash;
     m_number = s.number;
@@ -112,11 +125,24 @@ QByteArray Replay::project() const
     return m_state.isEmpty() ? m_parts.projectJson() : m_state;
 }
 
+QByteArray Replay::outline() const
+{
+    return m_state.isEmpty() ? m_parts.outline() : m_state;
+}
+
+quint64 Replay::outlineRevision() const
+{
+    return m_state.isEmpty() ? m_parts.outlineRevision() : m_oldRevision;
+}
+
 std::unique_ptr<Scene> Replay::scene(int frame) const
 {
-    return m_state.isEmpty()
-        ? m_parts.scene(frame)
-        : io::sceneFromJson(QJsonDocument::fromJson(m_state).object());
+    if (m_state.isEmpty())
+        return m_parts.scene(frame);
+    // Recordings of the old format: the whole project is one text.
+    if (!m_old)
+        m_old = io::sceneFromJson(QJsonDocument::fromJson(m_state).object());
+    return m_old ? m_old->snapshot() : nullptr;
 }
 
 Journal *Journal::active(Document *doc)
@@ -270,12 +296,6 @@ StateChange Journal::takeChange(bool full)
     if (full)
         m_known.clear();
     std::set<std::pair<QString, Uid>> seen;
-    const auto keep = [](Drawing d) {
-        // Paths compute and store their bounds when first asked, so another
-        // thread needs its own copies.
-        fillops::detachDrawingPaths(d);
-        return d;
-    };
     const auto visit = [&](const Scene &s) {
         s.forEachLayer([&](Layer *layer) {
             const auto id = std::pair(s.timelineName, layer->uid);
@@ -299,9 +319,11 @@ StateChange Journal::takeChange(bool full)
                 const auto old = known.drawings.find(name);
                 if (old != known.drawings.end() && sameArtwork(old->second, drawing))
                     continue;
+                // Shared with the document. The writer only reads the shapes,
+                // which is safe while they are shared.
                 known.drawings.insert_or_assign(name, drawing);
                 change.drawings.append(
-                    StateChange::Item { { s.timelineName, layer->uid, name }, keep(drawing) });
+                    StateChange::Item { { s.timelineName, layer->uid, name }, drawing });
             }
         });
     };
@@ -320,10 +342,18 @@ StateChange Journal::takeChange(bool full)
             it = m_known.erase(it);
         }
     }
-    auto copy = scene.snapshotForFrame(m_doc->currentFrame());
-    fillops::detachScenePaths(*copy);
-    change.scene = std::move(copy);
+    // No frame: everything but the drawings.
+    change.scene = scene.snapshotForFrame(-1);
     return change;
+}
+
+// A copy that may be painted on another thread. Paths compute and store their
+// bounds when first asked, so it needs its own.
+std::shared_ptr<const Scene> Journal::pictureOfNow() const
+{
+    auto copy = m_doc->scene().snapshotForFrame(m_doc->currentFrame());
+    fillops::detachScenePaths(*copy);
+    return copy;
 }
 
 // About how much artwork `change` keeps alive once the document moves on.
@@ -331,8 +361,11 @@ int Journal::heldKb(const StateChange &change)
 {
     qint64 bytes = 16 * 1024;
     const auto add = [&](const ArtContent &art) {
-        bytes += art.bitmap.image.sizeInBytes()
-            + (art.strokes.size() + art.fills.size()) * qint64(sizeof(VectorStroke));
+        bytes += art.bitmap.image.sizeInBytes();
+        for (const auto &stroke : art.strokes)
+            bytes += sizeof(VectorStroke) + stroke.points.size() * qint64(sizeof(StrokePoint));
+        for (const auto &fill : art.fills)
+            bytes += sizeof(FillRegion) + fill.path.elementCount() * qint64(sizeof(QPainterPath::Element));
     };
     if (!change.checkpoint) // A checkpoint shares the document's own artwork
         for (const auto &item : change.drawings) {
@@ -384,11 +417,11 @@ void Journal::append(QString action, bool changed, bool full, QByteArray pen)
         if (full)
             m_full = now;
         change = takeChange(full);
-        // One picture per stroke and checkpoint. In a fast batch (a script
-        // draws hundreds of strokes per second) only some strokes get one.
-        if (full || (!step.pen.isEmpty() && m_work->waiting < 8))
-            step.picture = change.scene;
     }
+    // One picture per checkpoint and stroke of the artist; a stroke's is left
+    // out while the writer is behind.
+    if (full || (changed && !step.pen.isEmpty() && m_work->waiting == 0))
+        step.picture = pictureOfNow();
     const int kb = heldKb(change);
     m_work->room.acquire(kb);
     ++m_work->waiting;
@@ -416,6 +449,7 @@ void Journal::dispatch(Tool *tool, void (Tool::*method)(const ToolEvent &), cons
         j->m_points.clear();
     j->m_points.append(e);
     auto id = tool->id();
+    const int before = j->m_doc ? j->m_doc->undoStack()->index() : 0;
     j->m_inTool = true;
     (tool->*method)(e);
     if (!j)
@@ -425,10 +459,22 @@ void Journal::dispatch(Tool *tool, void (Tool::*method)(const ToolEvent &), cons
         auto points = std::exchange(j->m_points, { });
         if (points.isEmpty())
             return;
-        const auto curve = Preferences::instance()->pressureCurve().toJson();
-        j->append(QString("S#%1 %2 seed=12345 curve=").arg(j->m_count + 1).arg(id)
-                + QString::fromUtf8(QJsonDocument(curve).toJson(QJsonDocument::Compact)),
-            true, false, encode(points));
+        // Inside a client's script the stroke is not an undo step of its own.
+        const bool ownStep = !j->ai || (j->m_doc && j->m_doc->undoStack()->index() != before);
+        j->append(j->strokeLine(id), ownStep, false, encode(points));
     }
+}
+
+QString Journal::strokeLine(const QString &tool) const
+{
+    const auto curve = Preferences::instance()->pressureCurve().toJson();
+    return QString("S#%1 %2 seed=12345 curve=").arg(m_count + 1).arg(tool)
+        + QString::fromUtf8(QJsonDocument(curve).toJson(QJsonDocument::Compact));
+}
+
+void Journal::stroke(const QString &tool, const QVector<ToolEvent> &points)
+{
+    if (!points.isEmpty())
+        append(strokeLine(tool), false, false, encode(points));
 }
 } // namespace wp::agent

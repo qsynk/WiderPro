@@ -276,7 +276,8 @@ signals:
     void sceneSettingsChanged();
     void marksChanged(); // Ruler flags or the play range
     void documentReset(); // Another scene is edited: another project or another page
-    void projectReplaced(); // Only another project
+    // Only another project. Sent first, before documentReset and the others.
+    void projectReplaced();
     void projectKindChanged();
     void pagesChanged(); // Order, names or notes, or another page is edited
     void filePathChanged(const QString &path);

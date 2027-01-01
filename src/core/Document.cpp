@@ -84,8 +84,8 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
         m_scene->timelineName = pageWord(m_scene->kind).arg(1);
     setFilePath(path);
     m_undo.setClean();
-    resetEditingState();
     emit projectReplaced();
+    resetEditingState();
     emit projectKindChanged();
     emit pagesChanged();
 }

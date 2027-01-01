@@ -9,20 +9,18 @@
 #include "agent/Mcp.h"
 #include "app/CommandRegistry.h"
 #include "app/MainWindow.h"
+#include "app/Preferences.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "core/Scene.h"
 #include "tools/ToolManager.h"
 
 #include <QApplication>
-#include <QCheckBox>
-#include <QDialog>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
-#include <QPushButton>
 #include <QStandardPaths>
 #include <QTest>
 #include <QTimer>
@@ -172,24 +170,11 @@ QString batch(int first, int frames, int perFrame, const QString &layer)
 
 void startRecording(MainWindow &w)
 {
-    for (const auto &cmd : CommandRegistry::commands()) {
-        if (cmd.id != QLatin1String("training.manage"))
-            continue;
-        QTimer::singleShot(0, &w, [] {
-            auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dlg)
-                return;
-            for (auto *box : dlg->findChildren<QCheckBox *>())
-                box->setChecked(true);
-            for (auto *b : dlg->findChildren<QPushButton *>())
-                if (b->text() == QLatin1String("Turn on recording")) {
-                    b->click();
-                    return;
-                }
-            dlg->reject();
-        });
-        cmd.run(w.context());
-    }
+    // The agreement is given once; from then on one command starts recording.
+    Preferences::instance()->setValue("training/consent", "2027-01-01T00:00:00");
+    for (const auto &cmd : CommandRegistry::commands())
+        if (cmd.id == QLatin1String("training.record"))
+            cmd.run(w.context());
 }
 
 void stroke(MainWindow &w, int n)

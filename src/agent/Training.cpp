@@ -1,21 +1,27 @@
-#include "agent/Dataset.h"
+#include "agent/replay/Library.h"
+#include "agent/replay/RecordButton.h"
+#include "agent/replay/RecordingsWindow.h"
+#include "agent/Store.h"
 #include "app/CommandRegistry.h"
+#include "app/MainWindow.h"
+#include "app/Preferences.h"
+#include "app/StatusTask.h"
 #include "core/Document.h"
-#include "io/ProjectProgress.h"
+#include "widgets/kit/Kit.h"
 
 #include <QApplication>
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QCheckBox>
-#include <QComboBox>
 #include <QDialog>
 #include <QDir>
-#include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSlider>
-#include <QStandardPaths>
+#include <QStorageInfo>
 #include <QStatusBar>
 #include <QThread>
 #include <QUuid>
@@ -23,142 +29,14 @@
 
 #include <atomic>
 #include <utility>
+#include <vector>
 
 namespace wp::agent {
 namespace {
     QString root()
     {
-        auto path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        return path.isEmpty() ? QString() : path + "/training-v1";
+        return recordingsRoot();
     }
-    void fail(QWidget *parent)
-    {
-        QMessageBox::warning(parent, QObject::tr("Training data"),
-            QObject::tr("Operation failed. Check recording integrity, free space and destination. "
-                        "Choose a new filename for exports."));
-    }
-    // Runs an export on a worker thread. A database connection belongs to the
-    // thread that opened it, so the job gets its own.
-    void exportRecording(QWidget *parent, const QString &label, const QString &path,
-        const std::function<bool(const Store &, const io::Progress &)> &job)
-    {
-        bool cancelled = false;
-        const bool ok = io::runWithProgress(
-            parent, label,
-            [&](const io::Progress &progress) {
-                Store store(path, false);
-                return store.good() && job(store, progress);
-            },
-            &cancelled);
-        if (!ok && !cancelled)
-            fail(parent);
-    }
-    void viewer(QWidget *parent, const QString &path)
-    {
-        Store db(path, false);
-        if (!db.count()) {
-            fail(parent);
-            return;
-        }
-        QDialog dlg(parent);
-        dlg.setWindowTitle(QObject::tr("Local replay"));
-        QVBoxLayout layout(&dlg);
-        QLabel image, status;
-        status.setTextFormat(Qt::PlainText);
-        QSlider position(Qt::Horizontal);
-        position.setRange(1, db.count());
-        QComboBox timing;
-        timing.addItems(
-            { QObject::tr("Original"), QObject::tr("Compressed"), QObject::tr("Fixed") });
-        QPushButton play(QObject::tr("Play / pause")), video(QObject::tr("Export lossless video…")),
-            dataset(QObject::tr("Export local dataset…"));
-        layout.addWidget(&image);
-        layout.addWidget(&status);
-        layout.addWidget(&position);
-        layout.addWidget(&timing);
-        layout.addWidget(&play);
-        layout.addWidget(&video);
-        layout.addWidget(&dataset);
-        Replay state;
-        QTimer timer;
-        auto show = [&](int n) {
-            auto step = db.read(n);
-            QImage frame;
-            if (db.seek(state, n))
-                frame = replayImage(state, step, true);
-            if (frame.isNull()) {
-                timer.stop();
-                status.setText(QObject::tr("Replay failed at step %1").arg(n));
-                play.setEnabled(false);
-                dataset.setEnabled(false);
-                video.setEnabled(false);
-                return;
-            }
-            image.setPixmap(QPixmap::fromImage(
-                frame.scaled(640, 360, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
-            status.setText(
-                QString("%1 / %2   %3").arg(n).arg(db.count()).arg(step.action.left(60)));
-            if (n >= db.count())
-                timer.stop();
-            else
-                timer.setInterval(replayDelay(db.read(n + 1), timing.currentIndex()));
-        };
-        QObject::connect(&position, &QSlider::valueChanged, &dlg, show);
-        QObject::connect(
-            &timer, &QTimer::timeout, &dlg, [&] { position.setValue(position.value() + 1); });
-        QObject::connect(&play, &QPushButton::clicked, &dlg, [&] {
-            if (timer.isActive())
-                timer.stop();
-            else if (db.count() > 1) {
-                if (position.value() == db.count())
-                    position.setValue(1);
-                timer.start();
-            }
-        });
-        QObject::connect(&video, &QPushButton::clicked, &dlg, [&] {
-            timer.stop();
-            auto out = QFileDialog::getSaveFileName(
-                &dlg, QObject::tr("New video file"), "replay.mkv", "Matroska (*.mkv)");
-            if (!out.isEmpty())
-                exportRecording(&dlg, QObject::tr("Exporting video..."), path,
-                    [out, mode = timing.currentIndex()](
-                        const Store &store, const io::Progress &progress) {
-                        return exportReplay(store, out, mode, progress);
-                    });
-        });
-        QObject::connect(&dataset, &QPushButton::clicked, &dlg, [&] {
-            timer.stop();
-            if (QMessageBox::question(&dlg, QObject::tr("Export training data?"),
-                    QObject::tr("This creates a separate local copy of the project, input, notes "
-                                "and pictures. Only export work you have rights to use. Artist, "
-                                "author, memo and timesheet text is left out; review other text and "
-                                "images for personal information before sharing. Deleting "
-                                "recordings will not delete exported copies."),
-                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-                != QMessageBox::Yes)
-                return;
-            bool ok;
-            auto lesson = QInputDialog::getText(
-                &dlg, QObject::tr("Lesson"), QObject::tr("Title"), QLineEdit::Normal, { }, &ok);
-            if (!ok)
-                return;
-            int rating = QInputDialog::getInt(
-                &dlg, QObject::tr("Rating"), QObject::tr("Quality"), 3, 1, 5, 1, &ok);
-            if (!ok)
-                return;
-            auto out
-                = QFileDialog::getExistingDirectory(&dlg, QObject::tr("Dataset parent folder"));
-            if (!out.isEmpty())
-                exportRecording(&dlg, QObject::tr("Exporting dataset..."), path,
-                    [folder = out + "/lesson-" + QFileInfo(path).baseName(), lesson, rating](
-                        const Store &store, const io::Progress &progress) {
-                        return exportDataset(store, folder, lesson, rating, progress);
-                    });
-        });
-        show(1);
-        dlg.exec();
-    }
-
     // One recording: a journal on the UI thread and a thread that serializes
     // its steps and owns the database. Drawing never waits for the disk.
     class Recording {
@@ -169,7 +47,7 @@ namespace {
         {
             m_worker->moveToThread(&m_thread);
             m_thread.setObjectName("wpRecording");
-            m_thread.start();
+            m_thread.start(QThread::LowPriority);
             // A database connection belongs to the thread that opened it.
             QMetaObject::invokeMethod(
                 m_worker,
@@ -187,7 +65,19 @@ namespace {
                     return (*store)->append(s, s.picture.get(), phase());
                 },
                 [worker = m_worker](std::function<void()> job) {
-                    QMetaObject::invokeMethod(worker, std::move(job), Qt::QueuedConnection);
+                    // The writer gives the window a few milliseconds to finish
+                    // what it is doing before it takes a processor.
+                    QMetaObject::invokeMethod(
+                        worker,
+                        [worker, job = std::move(job)] {
+                            if (!worker->property("busy").toBool()) {
+                                QThread::msleep(5);
+                                worker->setProperty("busy", true);
+                                QTimer::singleShot(0, worker, [worker] { worker->setProperty("busy", false); });
+                            }
+                            job();
+                        },
+                        Qt::QueuedConnection);
                 });
         }
         ~Recording()
@@ -225,6 +115,31 @@ namespace {
         std::unique_ptr<Journal> m_journal;
     };
 
+    const char *const kConsent = "training/consent"; // The date it was given
+    const char *const kEveryProject = "training/everyProject";
+
+    bool consented()
+    {
+        return !Preferences::instance()->value(kConsent).toString().isEmpty();
+    }
+
+    QString phaseName(int n)
+    {
+        static const char *const names[] = { QT_TRANSLATE_NOOP("wp::Training", "Construction"),
+            QT_TRANSLATE_NOOP("wp::Training", "Rough"), QT_TRANSLATE_NOOP("wp::Training", "Line art"),
+            QT_TRANSLATE_NOOP("wp::Training", "Flats"), QT_TRANSLATE_NOOP("wp::Training", "Shadow"),
+            QT_TRANSLATE_NOOP("wp::Training", "Highlight"), QT_TRANSLATE_NOOP("wp::Training", "Effects"),
+            QT_TRANSLATE_NOOP("wp::Training", "Timing") };
+        return QCoreApplication::translate("wp::Training", names[std::clamp(n, 0, 7)]);
+    }
+    QStringList phaseNames()
+    {
+        QStringList out;
+        for (int i = 0; i < 8; ++i)
+            out << phaseName(i);
+        return out;
+    }
+
     class Training : public QObject {
     public:
         explicit Training(AppContext ctx)
@@ -232,42 +147,99 @@ namespace {
             , c(ctx)
         {
             setObjectName("wpTraining");
-            connect(c.doc, &Document::projectReplaced, this, [this] { stop(false); });
-            connect(&health, &QTimer::timeout, this, [this] {
-                if (auto *j = journal(); j && !j->good()) {
-                    stop(false);
-                    fail(c.window);
-                }
+            connect(c.doc, &Document::projectReplaced, this, [this] {
+                stop(false);
+                QTimer::singleShot(0, this, [this] { autoStart(); });
             });
+            connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { stop(true); });
+            health.setInterval(500);
+            connect(&health, &QTimer::timeout, this, [this] { tick(); });
+            ensureButton();
         }
-        ~Training() override { closing.reset(); }
+        ~Training() override
+        {
+            recording.reset();
+            closing.clear();
+        }
         Journal *journal() const { return recording ? recording->journal() : nullptr; }
-        // True while the last steps of a stopped recording are being written.
-        bool busy() const { return closing && !closing->finished(); }
+        bool paused() const { return journal() && journal()->paused(); }
+        // One click: start, or stop what is running.
+        void toggleRecording()
+        {
+            if (journal())
+                stop(true);
+            else if (consented())
+                begin();
+            else
+                open();
+        }
+        void autoStart()
+        {
+            if (!journal() && consented() && Preferences::instance()->value(kEveryProject, false).toBool())
+                begin();
+        }
+
+        bool begin()
+        {
+            if (journal())
+                return true;
+            std::erase_if(closing, [](const auto &r) { return r->finished(); });
+            const QString folder = root();
+            if (folder.isEmpty() || QFileInfo(folder).isSymLink() || !QDir().mkpath(folder)) {
+                warn(tr("The folder for recordings cannot be used: %1").arg(QDir::toNativeSeparators(folder)));
+                return false;
+            }
+            const auto path = folder + "/" + QUuid::createUuid().toString(QUuid::Id128) + ".db";
+            recording = std::make_unique<Recording>(c, path, [this] {
+                static const QStringList phases = { "construction", "rough", "line", "flats",
+                    "shadow", "highlight", "effects", "timing" };
+                return phases.value(phase);
+            });
+            if (!journal() || !journal()->good()) {
+                recording.reset();
+                removeRecording(path);
+                warnWrite();
+                return false;
+            }
+            const QString file = c.doc->filePath();
+            setRecordingName(path, file.isEmpty() ? c.doc->scene().name : QFileInfo(file).completeBaseName());
+            recordingPath = path;
+            seconds = 0;
+            clock.start();
+            health.start();
+            update();
+            say(tr("Recording started"));
+            return true;
+        }
+
         void stop(bool finish)
         {
             health.stop();
+            if (!recording)
+                return;
             if (auto *j = journal(); j && finish && !j->paused())
                 j->checkpoint("end");
-            if (recording) {
-                closing = std::move(recording);
-                closing->close([self = QPointer(this), window = c.window, finish](bool saved) {
-                    if (finish && !saved)
-                        QMetaObject::invokeMethod(
-                            qApp, [self, window] { if (self) fail(window); }, Qt::QueuedConnection);
-                });
-            }
-            if (badge)
-                badge->deleteLater();
-            badge = nullptr;
+            recording->close([self = QPointer(this), finish](bool saved) {
+                if (finish && !saved)
+                    QMetaObject::invokeMethod(
+                        qApp, [self] { if (self) self->warnWrite(); }, Qt::QueuedConnection);
+            });
+            closing.push_back(std::move(recording));
+            update();
+            if (finish)
+                say(tr("Recording saved"));
         }
-        void toggle()
+        void togglePause()
         {
             auto *j = journal();
             if (!j)
                 return;
+            if (!j->paused())
+                seconds += clock.elapsed();
+            else
+                clock.restart();
             j->pause(!j->paused());
-            badge->setText(j->paused() ? tr("Recording paused") : tr("Recording · Pause"));
+            update();
         }
         void note()
         {
@@ -275,129 +247,191 @@ namespace {
                 return;
             bool ok;
             auto text = QInputDialog::getText(
-                c.window, tr("Intent"), tr("What are you drawing?"), QLineEdit::Normal, { }, &ok);
+                c.window, tr("Add a Note"), tr("What are you drawing?"), QLineEdit::Normal, { }, &ok);
             if (ok && journal() && !text.isEmpty())
                 journal()->note("note " + text.left(512));
         }
+        // The list of recordings: one window, which does not hold up drawing.
+        void browse()
+        {
+            if (!recordings) {
+                recordings = new RecordingsWindow(
+                    [this] { return recording ? QStringList(recordingPath) : QStringList(); }, c.window);
+            }
+            recordings->show();
+            recordings->raise();
+            recordings->activateWindow();
+        }
+
+        // Consent, and the settings of recording.
         void open()
         {
             QDialog dlg(c.window);
-            dlg.setWindowTitle(tr("Training data"));
+            dlg.setWindowTitle(tr("Recording"));
             QVBoxLayout layout(&dlg);
-            QLabel info(tr(
-                "Help train drawing AI (optional)\n\nWiderPro can record how you draw (pen "
-                "strokes, pressure, tool and menu use, settings and canvas snapshots) and save it "
-                "on this computer as training data for AI drawing models. Nothing leaves your "
-                "computer unless you export or share it. Recording is off unless you turn it on. "
-                "You can pause it at any time, turn it off per project, and delete everything it "
-                "has recorded here.\n\nRecording covers this project until stopped or closed. "
-                "Checkpoints include the entire project, including edits made during a pause once "
-                "you resume. Local recordings are unencrypted. No model is trained by WiderPro."));
+            const bool agreed = consented();
+            QLabel info(tr("WiderPro can record how you draw: pen strokes with pressure, the tools "
+                           "and commands you use, settings, and pictures of the project. It stays on "
+                           "this computer, not encrypted, until you export or delete it. Nothing is "
+                           "uploaded and no model is trained."));
             info.setWordWrap(true);
-            info.setMinimumWidth(420);
+            info.setMinimumWidth(kit::px(400));
             layout.addWidget(&info);
-            QCheckBox adult(tr("I am 18 or older and agree to local recording."));
-            QPushButton start(tr("Turn on recording")), stopBtn(tr("Stop recording")),
-                pause(tr("Pause / resume")), remove(tr("Delete all recordings…")),
-                view(tr("View recordings…")), close(tr("Close"));
-            QComboBox phases;
-            phases.addItems({ tr("Construction"), tr("Rough"), tr("Line art"), tr("Flats"),
-                tr("Shadow"), tr("Highlight"), tr("Effects"), tr("Timing") });
-            phases.setCurrentIndex(phase);
-            layout.addWidget(&phases);
-            layout.addWidget(&adult);
-            layout.addWidget(&start);
-            layout.addWidget(&pause);
-            layout.addWidget(&stopBtn);
-            layout.addWidget(&view);
-            layout.addWidget(&remove);
-            layout.addWidget(&close);
-            close.setDefault(true);
-            start.setEnabled(false);
-            start.setVisible(!journal());
-            adult.setVisible(!journal());
-            stopBtn.setVisible(journal() != nullptr);
-            pause.setVisible(journal() != nullptr);
-            view.setEnabled(!journal() && !busy());
-            remove.setEnabled(!journal() && !busy());
-            connect(&adult, &QCheckBox::toggled, &start, &QPushButton::setEnabled);
-            connect(&phases, &QComboBox::currentIndexChanged, &dlg, [this](int n) { phase = n; });
-            connect(&close, &QPushButton::clicked, &dlg, &QDialog::reject);
-            connect(&pause, &QPushButton::clicked, &dlg, [&] {
-                toggle();
-                dlg.accept();
-            });
-            connect(&stopBtn, &QPushButton::clicked, &dlg, [&] {
-                stop(true);
-                dlg.accept();
-            });
+            auto *adult = agreed ? nullptr
+                                 : new QCheckBox(tr("I am 18 or older and agree to local recording."), &dlg);
+            if (adult)
+                layout.addWidget(adult);
+            QLabel since;
+            since.setProperty("dim", true);
+            if (agreed) {
+                since.setText(tr("You agreed on %1.")
+                        .arg(QLocale().toString(QDateTime::fromString(
+                                 Preferences::instance()->value(kConsent).toString(), Qt::ISODate).date(),
+                            QLocale::ShortFormat)));
+                layout.addWidget(&since);
+            }
+            QPushButton start(journal() ? tr("Stop recording") : tr("Turn on recording"), &dlg);
+            start.setEnabled(agreed);
+            start.setDefault(true);
+            if (adult)
+                connect(adult, &QCheckBox::toggled, &start, &QPushButton::setEnabled);
             connect(&start, &QPushButton::clicked, &dlg, [&] {
-                if (!adult.isChecked() || journal() || busy() || root().isEmpty()
-                    || QFileInfo(root()).isSymLink() || !QDir().mkpath(root())) {
-                    fail(&dlg);
-                    return;
+                if (journal()) {
+                    stop(true);
+                } else {
+                    if (!consented()) {
+                        if (!adult || !adult->isChecked())
+                            return;
+                        Preferences::instance()->setValue(
+                            kConsent, QDateTime::currentDateTime().toString(Qt::ISODate));
+                    }
+                    if (!begin())
+                        return;
                 }
-                auto path = root() + "/" + QUuid::createUuid().toString(QUuid::Id128) + ".db";
-                recording = std::make_unique<Recording>(c, path, [this] {
-                    static const QStringList phases = { "construction", "rough", "line", "flats",
-                        "shadow", "highlight", "effects", "timing" };
-                    return phases.value(phase);
-                });
-                if (!journal() || !journal()->good()) {
-                    stop(false);
-                    fail(&dlg);
-                    return;
-                }
-                badge = new QPushButton(tr("Recording · Pause"), c.window);
-                c.window->statusBar()->addPermanentWidget(badge);
-                connect(badge, &QPushButton::clicked, this, &Training::toggle);
-                health.start(1000);
                 dlg.accept();
             });
-            connect(&view, &QPushButton::clicked, &dlg, [&] {
-                if (root().isEmpty() || !QDir(root()).exists())
-                    return;
-                auto files = QDir(root()).entryList(
-                    { "*.db" }, QDir::Files | QDir::NoSymLinks, QDir::Time);
-                if (files.isEmpty())
-                    return;
-                QStringList labels;
-                for (const auto &file : files)
-                    labels << QFileInfo(root() + "/" + file).lastModified().toString(Qt::ISODate)
-                            + " " + file.left(8);
-                auto name = QInputDialog::getItem(
-                    &dlg, tr("Recordings"), tr("Choose recording"), labels, 0, false);
-                if (labels.contains(name))
-                    viewer(&dlg, root() + "/" + files.at(labels.indexOf(name)));
-            });
-            connect(&remove, &QPushButton::clicked, &dlg, [&] {
-                if (!root().isEmpty() && !QFileInfo(root()).isSymLink()
-                    && QMessageBox::question(&dlg, tr("Delete recordings"),
-                           tr("Permanently delete all local recordings? Exported files stay in "
-                              "place."),
-                           QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-                        == QMessageBox::Yes) {
-                    QDir dir(root());
-                    for (auto &name :
-                        dir.entryList({ "*.db", "*.db-shm", "*.db-wal", "*.db-journal" },
-                            QDir::Files | QDir::NoSymLinks))
-                        if (!dir.remove(name)) {
-                            fail(&dlg);
-                            return;
-                        }
+            kit::Choice phases(tr("Phase"), &dlg);
+            phases.addItems(phaseNames());
+            phases.setCurrentIndex(phase);
+            connect(&phases, &QComboBox::currentIndexChanged, &dlg, [this](int n) { phase = n; });
+            layout.addWidget(&phases);
+            kit::Toggle every(tr("Record every project"), &dlg);
+            QPushButton withdraw(tr("Withdraw my agreement"), &dlg);
+            if (agreed) {
+                every.setChecked(Preferences::instance()->value(kEveryProject, false).toBool());
+                connect(&every, &QCheckBox::toggled, &dlg, [](bool on) {
+                    Preferences::instance()->setValue(kEveryProject, on);
+                });
+                connect(&withdraw, &QPushButton::clicked, &dlg, [&] {
+                    stop(true);
+                    Preferences::instance()->setValue(kConsent, QString());
+                    Preferences::instance()->setValue(kEveryProject, false);
+                    say(tr("Agreement withdrawn. Your recordings are still on this computer."));
                     dlg.accept();
-                }
+                });
+                layout.addWidget(&every);
+            } else {
+                every.hide();
+                withdraw.hide();
+            }
+            QPushButton view(tr("Recordings…"), &dlg), close(tr("Close"), &dlg);
+            layout.addWidget(&start);
+            layout.addWidget(&view);
+            layout.addWidget(&withdraw);
+            layout.addWidget(&close);
+            for (auto *b : { &view, &withdraw, &close })
+                b->setAutoDefault(false);
+            connect(&close, &QPushButton::clicked, &dlg, &QDialog::reject);
+            connect(&view, &QPushButton::clicked, &dlg, [&] {
+                dlg.accept();
+                browse();
             });
             dlg.exec();
         }
 
     private:
+        void ensureButton()
+        {
+            if (button || !c.window)
+                return;
+            button = new RecordButton(c.window);
+            showIndicator(c.window, button);
+            connect(button, &QAbstractButton::clicked, this, [this] { toggleRecording(); });
+            QMenu *menu = button->menu();
+            connect(menu, &QMenu::aboutToShow, this, [this, menu] {
+                menu->clear();
+                menu->addAction(journal() ? tr("Stop Recording") : tr("Start Recording"), this,
+                    [this] { toggleRecording(); });
+                menu->addAction(paused() ? tr("Resume") : tr("Pause"), this, [this] { togglePause(); })
+                    ->setEnabled(journal() != nullptr);
+                menu->addAction(tr("Add a Note…"), this, [this] { note(); })
+                    ->setEnabled(journal() && !paused());
+                auto *phases = menu->addMenu(tr("Phase"));
+                for (int i = 0; i < 8; ++i) {
+                    auto *a = phases->addAction(phaseName(i), this, [this, i] { phase = i; });
+                    a->setCheckable(true);
+                    a->setChecked(phase == i);
+                }
+                menu->addSeparator();
+                menu->addAction(tr("Recordings…"), this, [this] { browse(); });
+                auto *every = menu->addAction(tr("Record Every Project"), this, [this](bool on) {
+                    Preferences::instance()->setValue(kEveryProject, on);
+                    autoStart();
+                });
+                every->setCheckable(true);
+                every->setEnabled(consented());
+                every->setChecked(Preferences::instance()->value(kEveryProject, false).toBool());
+                menu->addAction(tr("Recording Settings…"), this, [this] { open(); });
+            });
+        }
+        void update()
+        {
+            if (!button)
+                return;
+            auto *j = journal();
+            if (!j)
+                button->setState(RecordButton::State::Idle, 0);
+            else
+                button->setState(j->paused() ? RecordButton::State::Paused : RecordButton::State::Recording,
+                    (seconds + (j->paused() ? 0 : clock.elapsed())) / 1000);
+        }
+        void tick()
+        {
+            if (auto *j = journal(); j && !j->good()) {
+                stop(false);
+                warnWrite();
+            } else {
+                update();
+            }
+        }
+        void say(const QString &text)
+        {
+            if (auto *window = qobject_cast<MainWindow *>(c.window))
+                window->showStatus(text, 3000);
+        }
+        void warn(const QString &text)
+        {
+            QMessageBox::warning(c.window, tr("Recording"), text);
+        }
+        void warnWrite()
+        {
+            const QStorageInfo disk(root());
+            warn(tr("The recording stopped because it could not be written.\n\nFolder: %1\nFree space: "
+                    "%2 MB")
+                    .arg(QDir::toNativeSeparators(root()))
+                    .arg(disk.isValid() ? disk.bytesAvailable() / (1024 * 1024) : 0));
+        }
+
         AppContext c;
         QTimer health;
+        QElapsedTimer clock; // Since the last start or resume
+        qint64 seconds = 0; // Recorded before that, in milliseconds
         std::atomic<int> phase { 0 }; // Also read by the recording thread
-        QPointer<QPushButton> badge;
+        QPointer<RecordButton> button;
         std::unique_ptr<Recording> recording;
-        std::unique_ptr<Recording> closing; // Stopped, still writing
+        QString recordingPath;
+        QPointer<RecordingsWindow> recordings;
+        std::vector<std::unique_ptr<Recording>> closing; // Stopped, still writing
     };
 
     Training *training(AppContext c)
@@ -406,12 +440,40 @@ namespace {
             return static_cast<Training *>(existing);
         return new Training(c);
     }
+
+    // Puts the record button into a main window as soon as it is shown, and
+    // starts recording there when the artist asked for every project.
+    class Watcher : public QObject {
+    public:
+        using QObject::QObject;
+        bool eventFilter(QObject *watched, QEvent *event) override
+        {
+            if (event->type() == QEvent::Show && watched->isWidgetType()
+                && static_cast<QWidget *>(watched)->isWindow()) {
+                if (auto *window = qobject_cast<MainWindow *>(watched);
+                    window && !window->findChild<QObject *>("wpTraining"))
+                    QTimer::singleShot(0, window,
+                        [window] { training(window->context())->autoStart(); });
+            }
+            return false;
+        }
+    };
+    void watchWindows()
+    {
+        qApp->installEventFilter(new Watcher(qApp));
+    }
 }
-WP_REGISTER_COMMAND({ "training.manage", QT_TRANSLATE_NOOP("wp::Commands", "Training Data..."),
-    "Window", 860, { }, [](const AppContext &c) { training(c)->open(); } })
+Q_COREAPP_STARTUP_FUNCTION(watchWindows)
+WP_REGISTER_COMMAND({ "training.record", QT_TRANSLATE_NOOP("wp::Commands", "Record"), "Window", 860,
+    "Ctrl+F9", [](const AppContext &c) { training(c)->toggleRecording(); }, { },
+    [](const AppContext &c) { return training(c)->journal() != nullptr; }, "actions/record" })
+WP_REGISTER_COMMAND({ "training.recordings", QT_TRANSLATE_NOOP("wp::Commands", "Recordings..."),
+    "Window", 861, { }, [](const AppContext &c) { training(c)->browse(); } })
+WP_REGISTER_COMMAND({ "training.manage", QT_TRANSLATE_NOOP("wp::Commands", "Recording Settings..."),
+    "Window", 862, { }, [](const AppContext &c) { training(c)->open(); } })
 WP_REGISTER_COMMAND(
     { "training.pause", QT_TRANSLATE_NOOP("wp::Commands", "Pause or Resume Recording"), "Window",
-        861, "Ctrl+Alt+Pause", [](const AppContext &c) { training(c)->toggle(); } })
-WP_REGISTER_COMMAND({ "training.note", QT_TRANSLATE_NOOP("wp::Commands", "Record Intent..."),
-    "Window", 862, "Ctrl+Alt+N", [](const AppContext &c) { training(c)->note(); } })
+        863, "Ctrl+Alt+Pause", [](const AppContext &c) { training(c)->togglePause(); } })
+WP_REGISTER_COMMAND({ "training.note", QT_TRANSLATE_NOOP("wp::Commands", "Add a Recording Note..."),
+    "Window", 864, "Ctrl+Alt+N", [](const AppContext &c) { training(c)->note(); } })
 }

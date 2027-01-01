@@ -9,6 +9,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QtConcurrentMap>
+
+#include <set>
+#include <vector>
 
 namespace wp::agent {
 namespace {
@@ -33,18 +37,6 @@ namespace {
             ++last;
         out << qint64(first) << qint64(last)
             << QByteArray::fromRawData(after.constData() + first, after.size() - first - last);
-    }
-
-    bool readText(QDataStream &in, QByteArray &text)
-    {
-        qint64 first = 0, last = 0;
-        QByteArray middle;
-        in >> first >> last >> middle;
-        if (in.status() != QDataStream::Ok || first < 0 || last < 0
-            || first + last > text.size())
-            return false;
-        text = text.first(first) + middle + text.last(last);
-        return true;
     }
 
     // Each drawing's own object goes back into its layer's empty list.
@@ -120,33 +112,37 @@ void ProjectState::writePart(QDataStream &out, Part &part, const QByteArray &tex
     part.pictures = pictures;
 }
 
-bool ProjectState::readPart(QDataStream &in, Part &part, const Find &picture)
+// Reads the change of one part. `part` is what it applies to (null: a new one).
+bool ProjectState::readPart(QDataStream &in, const Part *part, Change &change, const Find &picture)
 {
+    static const Part none;
+    const Part &now = part ? *part : none;
     quint32 count = 0;
-    if (!readText(in, part.text))
+    in >> change.first >> change.last >> change.middle;
+    if (in.status() != QDataStream::Ok || change.first < 0 || change.last < 0
+        || change.first + change.last > now.text.size())
         return false;
     in >> count;
-    QVector<Picture> pictures;
     for (quint32 i = 0; i < count; ++i) {
         quint8 kind = 255;
         in >> kind;
-        const bool known = qsizetype(i) < part.pictures.size();
+        const bool known = qsizetype(i) < now.pictures.size();
         if (in.status() != QDataStream::Ok)
             return false;
         if (kind == Same && known) {
-            pictures.append(part.pictures.at(i));
+            change.pictures.append(now.pictures.at(i));
         } else if (kind == Stored) {
             QByteArray id;
             in >> id;
             const QByteArray png = picture ? picture(id) : QByteArray();
             if (png.isEmpty() || QCryptographicHash::hash(png, QCryptographicHash::Sha256) != id)
                 return false;
-            pictures.append({ png, {} });
+            change.pictures.append({ png, {} });
         } else if (kind == Pixels && known) {
             QRect area;
             QByteArray raw;
             in >> area >> raw;
-            QImage image = part.pictures.at(i).image();
+            QImage image = now.pictures.at(i).image();
             if (in.status() != QDataStream::Ok || image.isNull()
                 || (!area.isEmpty() && !image.rect().contains(area))
                 || raw.size() != (area.isEmpty() ? 0 : qint64(area.width()) * area.height() * 4))
@@ -157,13 +153,21 @@ bool ProjectState::readPart(QDataStream &in, Part &part, const Find &picture)
                         area.height(), qsizetype(area.width()) * 4,
                         QImage::Format_ARGB32_Premultiplied),
                     area.topLeft());
-            pictures.append({ {}, image });
+            change.pictures.append({ {}, image });
         } else {
             return false;
         }
     }
-    part.pictures = pictures;
     return in.status() == QDataStream::Ok;
+}
+
+// In place where nothing else holds the text, so that a small change of a long
+// drawing costs little.
+void ProjectState::put(Part &part, Change &change)
+{
+    part.text.replace(change.first, part.text.size() - change.first - change.last, change.middle);
+    part.pictures = std::move(change.pictures);
+    part.read.reset();
 }
 
 QByteArray ProjectState::encode(const StateChange &change, Blobs *blobs)
@@ -180,6 +184,7 @@ QByteArray ProjectState::encode(const StateChange &change, Blobs *blobs)
     io::EmbeddedImages art;
     art.nonce = m_nonce;
     const QByteArray scene = io::sceneSkeleton(*change.scene, &art);
+    m_parsed.reset();
     writePart(out, m_scene, scene, art.images, blobs);
     out << quint32(change.drawings.size());
     for (const auto &item : change.drawings) {
@@ -207,31 +212,49 @@ bool ProjectState::apply(const QByteArray &bytes, const Find &picture)
     setUp(in) >> checkpoint >> nonce;
     if (in.status() != QDataStream::Ok || (!checkpoint && nonce != m_nonce))
         return false;
-    // Copies share the text and pixels, and keep this state intact on failure.
+    // Everything is read and checked before anything changes, so that a damaged
+    // step leaves the state as it was.
     ProjectState next;
-    if (!checkpoint)
-        next = *this;
-    next.m_nonce = nonce;
-    quint32 count = 0;
-    if (!readPart(in, next.m_scene, picture))
+    ProjectState &target = checkpoint ? next : *this;
+    Change outline;
+    if (!readPart(in, &target.m_scene, outline, picture))
         return false;
+    quint32 count = 0;
     in >> count;
+    std::vector<Change> changes;
+    std::set<DrawingKey> seen;
     for (quint32 i = 0; i < count; ++i) {
-        DrawingKey key;
+        Change change;
         quint64 layer = 0;
-        bool present = false;
-        in >> key.timeline >> layer >> key.name >> present;
-        key.layer = layer;
-        if (in.status() != QDataStream::Ok)
+        in >> change.key.timeline >> layer >> change.key.name >> change.present;
+        change.key.layer = layer;
+        if (in.status() != QDataStream::Ok || !seen.insert(change.key).second)
             return false;
-        if (!present)
-            next.m_drawings.erase(key);
-        else if (!readPart(in, next.m_drawings[key], picture))
-            return false;
+        if (change.present) {
+            const auto it = target.m_drawings.find(change.key);
+            if (!readPart(in, it == target.m_drawings.end() ? nullptr : &it->second, change, picture))
+                return false;
+        }
+        changes.push_back(std::move(change));
     }
     if (in.status() != QDataStream::Ok || !in.atEnd())
         return false;
-    *this = std::move(next);
+    const bool moved = checkpoint || outline.first + outline.last != target.m_scene.text.size()
+        || !outline.middle.isEmpty() || !outline.pictures.isEmpty();
+    if (moved) {
+        put(target.m_scene, outline);
+        target.m_parsed.reset();
+        target.m_outlineRevision = m_outlineRevision + 1;
+    }
+    for (Change &change : changes) {
+        if (!change.present)
+            target.m_drawings.erase(change.key);
+        else
+            put(target.m_drawings[change.key], change);
+    }
+    target.m_nonce = nonce;
+    if (checkpoint)
+        *this = std::move(next);
     return true;
 }
 
@@ -294,15 +317,28 @@ std::unique_ptr<Scene> ProjectState::scene(int frame) const
             art.images.append(p.image());
         return art;
     };
-    auto scene = io::sceneFromSkeleton(m_scene.text, decoded(m_scene));
-    if (!scene)
+    if (!m_parsed)
+        m_parsed = io::sceneFromSkeleton(m_scene.text, decoded(m_scene));
+    if (!m_parsed)
         return nullptr;
+    auto scene = m_parsed->snapshot();
+    // Drawings not read yet are read side by side: there are as many as layers.
+    QVector<const Part *> unread;
     scene->forEachLayer([&](Layer *layer) {
         const auto it = m_drawings.find(
             { scene->timelineName, layer->uid, layer->drawingNameAt(layer->sourceFrame(frame)) });
-        if (it != m_drawings.end())
-            layer->drawings[it->first.name]
-                = io::drawingFromFragment(it->second.text, decoded(it->second));
+        if (it != m_drawings.end() && !it->second.read)
+            unread.append(&it->second);
+    });
+    QtConcurrent::blockingMap(unread, [&decoded](const Part *part) {
+        part->read = std::make_shared<const Drawing>(io::drawingFromFragment(part->text, decoded(*part)));
+    });
+    scene->forEachLayer([&](Layer *layer) {
+        const auto it = m_drawings.find(
+            { scene->timelineName, layer->uid, layer->drawingNameAt(layer->sourceFrame(frame)) });
+        if (it == m_drawings.end())
+            return;
+        layer->drawings[it->first.name] = *it->second.read;
     });
     return scene;
 }

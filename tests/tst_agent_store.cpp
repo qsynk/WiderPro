@@ -1,6 +1,8 @@
 #include "agent/Controls.h"
 #include "agent/Dataset.h"
 #include "agent/Wpl.h"
+#include "agent/replay/ReplayVideo.h"
+#include "agent/replay/Steps.h"
 #include "app/CommandRegistry.h"
 #include "core/Document.h"
 #include "io/ProjectIO.h"
@@ -71,19 +73,27 @@ private slots:
         QVERIFY(!validateDataset(out));
         if (io::findFfmpeg().isEmpty())
             QSKIP("ffmpeg unavailable");
-        auto video = dir.filePath("test.mkv");
-        QVERIFY(!exportReplay(db, video, 2, [](double) { return false; }));
-        QVERIFY(!QFileInfo::exists(video));
-        QVERIFY(exportReplay(db, video, 2));
+        VideoOptions options;
+        options.path = dir.filePath("test.mkv");
+        options.size = VideoOptions::Size::Project;
+        options.lossless = true;
+        options.pen = false;
+        options.seconds = 1;
+        options.hold = 0;
+        options.fps = 12;
+        QVERIFY(exportReplayVideo(db, options, [](double) { return false; }).cancelled);
+        QVERIFY(!QFileInfo::exists(options.path));
+        const auto result = exportReplayVideo(db, options);
+        QVERIFY2(result.ok, qPrintable(result.error));
         QProcess process;
         process.start(io::findFfmpeg(),
-            { "-v", "error", "-i", video, "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1" });
+            { "-v", "error", "-i", options.path, "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1" });
         QVERIFY(process.waitForFinished());
         QCOMPARE(process.exitCode(), 0);
         auto bytes = process.readAllStandardOutput();
         auto final = Renderer::renderFrame(doc.scene(), doc.currentFrame())
                          .convertToFormat(QImage::Format_RGBA8888);
-        QCOMPARE(bytes.size(), final.sizeInBytes() * (1 + 3 * (db.count() - 1)));
+        QCOMPARE(bytes.size(), final.sizeInBytes() * 12);
         QCOMPARE(bytes.right(final.sizeInBytes()),
             QByteArray(reinterpret_cast<const char *>(final.constBits()), final.sizeInBytes()));
     }
@@ -142,11 +152,13 @@ private slots:
     }
     void idleGaps()
     {
-        Step step;
-        step.ms = 3600000;
-        QCOMPARE(replayDelay(step, 0), 5000);
-        step.ms = 700;
-        QCOMPARE(replayDelay(step, 0), 700);
+        // Long breaks are cut; without waiting only drawing takes time.
+        QVector<StepInfo> steps(3);
+        steps[0].ms = 3600000;
+        steps[1].ms = 700;
+        steps[2].changes = true;
+        QCOMPARE(Playtime(steps, false).length(), 5700);
+        QCOMPARE(Playtime(steps, true).length(), 150);
     }
     void reopen()
     {

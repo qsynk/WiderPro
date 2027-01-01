@@ -1,8 +1,6 @@
 #include "agent/Dataset.h"
 
 #include "core/Scene.h"
-#include "io/export/ExportWriters.h"
-#include "render/Renderer.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -11,9 +9,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLibrary>
-#include <QPainter>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStorageInfo>
 #include <QTemporaryDir>
 #include <QUuid>
 
@@ -25,7 +23,7 @@ namespace {
     {
         return QJsonDocument(o).toJson(QJsonDocument::Compact);
     }
-    QByteArray read(const QString &path)
+    QByteArray contentsOf(const QString &path)
     {
         QFile file(path);
         return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
@@ -236,28 +234,33 @@ namespace {
     };
 
     // Layers, drawings and timing of a project: scrubbing must not change them.
+    // Read from the text, so that no picture is decoded for it.
+    void shapeOfLayers(const QJsonArray &layers, QStringList &out)
+    {
+        for (const auto &v : layers) {
+            const auto layer = v.toObject();
+            QString line = layer["uid"].toString();
+            for (const auto &drawing : layer["drawings"].toArray())
+                line += QChar(0x1f) + drawing.toObject()["name"].toString();
+            line += QChar(0x1e)
+                + QString::fromUtf8(
+                    QJsonDocument(layer["exposure"].toArray()).toJson(QJsonDocument::Compact));
+            out.append(line);
+            shapeOfLayers(layer["children"].toArray(), out);
+        }
+    }
     QStringList shape(const QJsonObject &project)
     {
         QStringList out;
-        const auto scene = io::sceneFromJson(project, nullptr);
-        if (!scene)
+        const auto scene = project["scene"].toObject();
+        if (!scene["layers"].isArray())
             return out;
-        const auto visit = [&out](const Scene &s) {
-            s.forEachLayer([&out](Layer *l) {
-                QString line = QString::number(l->uid);
-                for (const auto &[name, drawing] : l->drawings)
-                    line += QChar(0x1f) + name;
-                line += QChar(0x1e);
-                for (const auto &name : l->exposure)
-                    line += QChar(0x1f) + name;
-                out.append(line);
-            });
-        };
-        visit(*scene);
-        for (const auto &[name, other] : scene->otherTimelines)
-            visit(*other);
+        shapeOfLayers(scene["layers"].toArray(), out);
+        const auto others = scene["otherTimelines"].toArray();
+        for (const auto &other : others)
+            shapeOfLayers(other.toObject()["layers"].toArray(), out);
         out.sort();
-        out.prepend(QString::number(scene->otherTimelines.size()));
+        out.prepend(QString::number(others.size()));
         return out;
     }
     QString sha(QByteArray b)
@@ -286,7 +289,7 @@ namespace {
 bool validateDataset(const QString &folder)
 {
     QDir dir(folder);
-    auto checks = QJsonDocument::fromJson(read(dir.filePath("checksums.json"))).object();
+    auto checks = QJsonDocument::fromJson(contentsOf(dir.filePath("checksums.json"))).object();
     for (auto name : { "manifest.jsonl", "meta.json", "start.wpro", "end.wpro", "labels.json",
              "log.wpl", "notes.wpl" })
         if (!checks.contains(name))
@@ -295,207 +298,291 @@ bool validateDataset(const QString &folder)
         return false;
     for (auto i = checks.begin(); i != checks.end(); ++i) {
         const auto name = i.key();
-        QFileInfo file(dir.filePath(name));
+        QFileInfo info(dir.filePath(name));
         if (name.contains("..") || name.contains('\\') || name.contains(':') || name.startsWith('/')
-            || !file.isFile() || file.isSymLink()
-            || !file.canonicalFilePath().startsWith(dir.canonicalPath() + "/")
-            || sha(read(file.filePath())) != i.value().toString())
+            || !info.isFile() || info.isSymLink()
+            || !info.canonicalFilePath().startsWith(dir.canonicalPath() + "/"))
+            return false;
+        QFile file(info.filePath());
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file)
+            || QString::fromLatin1(hash.result().toHex()) != i.value().toString())
             return false;
     }
-    auto meta = QJsonDocument::fromJson(read(dir.filePath("meta.json"))).object();
-    auto labels = QJsonDocument::fromJson(read(dir.filePath("labels.json"))).array();
+    auto meta = QJsonDocument::fromJson(contentsOf(dir.filePath("meta.json"))).object();
+    auto labels = QJsonDocument::fromJson(contentsOf(dir.filePath("labels.json"))).array();
     return meta["consent"].toInt() == 1 && !meta["created"].toString().isEmpty()
-        && !labels.isEmpty() && labels.size() == read(dir.filePath("log.wpl")).count('\n')
+        && !labels.isEmpty() && labels.size() == contentsOf(dir.filePath("log.wpl")).count('\n')
         && io::loadScene(dir.filePath("start.wpro")) && io::loadScene(dir.filePath("end.wpro"));
 }
 
-bool exportDataset(const Store &store, const QString &folder, const QString &lesson, int rating,
-    const io::Progress &progress)
+QString freeFolderName(const QString &folder)
 {
-    if (store.count() < 1 || rating < 1 || rating > 5 || QFileInfo::exists(folder))
+    QString name = folder;
+    for (int n = 2; QFileInfo::exists(name); ++n)
+        name = folder + " " + QString::number(n);
+    return name;
+}
+
+namespace {
+    QString said(const char *text)
+    {
+        return QCoreApplication::translate("wp::Dataset", text);
+    }
+
+    // A file of the dataset that is written piece by piece.
+    class Out {
+    public:
+        bool open(const QDir &dir, const QString &name)
+        {
+            m_name = name;
+            m_file.setFileName(dir.filePath(name));
+            return m_file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+        }
+        bool add(const QByteArray &bytes)
+        {
+            m_hash.addData(bytes);
+            m_size += bytes.size();
+            return m_file.write(bytes) == bytes.size();
+        }
+        qint64 size() const { return m_size; } // Without asking the disk
+        bool close(QJsonObject &checks)
+        {
+            const bool ok = m_file.flush();
+            m_file.close();
+            checks[m_name] = QString::fromLatin1(m_hash.result().toHex());
+            return ok;
+        }
+        QString path() const { return m_file.fileName(); }
+        QString reason() const { return m_file.errorString(); }
+
+    private:
+        QString m_name;
+        QFile m_file;
+        qint64 m_size = 0;
+        QCryptographicHash m_hash { QCryptographicHash::Sha256 };
+    };
+
+    // Goes through the steps that can be read. A step that cannot is listed,
+    // and so is everything after it up to the next complete copy of the
+    // project, because only there the state is known again.
+    bool walk(const Store &store, Replay &replay, QStringList *leftOut,
+        const std::function<bool(const Step &, const QString &)> &take)
+    {
+        int next = 1, brokenAt = 0;
+        const auto lost = [leftOut](int from, int to, const QString &why) {
+            if (!leftOut || to < from)
+                return;
+            leftOut->append(from == to ? said("step %1: %2").arg(from).arg(why)
+                                       : said("steps %1 to %2: %3").arg(from).arg(to).arg(why));
+        };
+        QString why;
+        bool stopped = false;
+        const bool read = store.forEach(1, [&](const Step &step, const QString &phase, bool whole) {
+            if (step.number > next && !brokenAt) {
+                brokenAt = next;
+                why = said("missing from the recording");
+            }
+            next = step.number + 1;
+            if (whole && (!brokenAt || step.checkpoint) && replay.applyChange(step)) {
+                if (brokenAt)
+                    lost(brokenAt, step.number - 1, why);
+                brokenAt = 0;
+                stopped = !take(step, phase);
+                return !stopped;
+            }
+            if (!brokenAt) {
+                brokenAt = step.number;
+                why = whole ? said("does not fit the steps before it") : said("damaged");
+            }
+            return true;
+        });
+        if (brokenAt)
+            lost(brokenAt, next - 1, why);
+        return read && !stopped;
+    }
+}
+
+bool exportDataset(const Store &store, const QString &folder, const QString &lesson, int rating,
+    const io::Progress &progress, DatasetResult *result)
+{
+    DatasetResult unused;
+    DatasetResult &report = result ? *result : unused;
+    report = {};
+    const QString parent = QFileInfo(folder).absolutePath();
+    const auto fail = [&](const QString &message) {
+        const QStorageInfo disk(parent);
+        report.error = message;
+        if (disk.isValid())
+            report.error += "\n" + said("Free space there: %1 MB").arg(disk.bytesAvailable() / (1024 * 1024));
         return false;
-    QTemporaryDir tmp(QFileInfo(folder).absolutePath() + "/.wp-XXXXXX");
+    };
+    const int count = store.count();
+    if (count < 1)
+        return fail(said("The recording cannot be opened or holds no steps."));
+    if (rating < 1 || rating > 5)
+        return fail(said("The rating must be between 1 and 5."));
+    if (QFileInfo::exists(folder))
+        return fail(said("The folder exists already: %1").arg(QDir::toNativeSeparators(folder)));
+    QTemporaryDir tmp(parent + "/.wp-XXXXXX");
     if (!tmp.isValid())
-        return false;
+        return fail(said("No folder can be made in %1: %2")
+                .arg(QDir::toNativeSeparators(parent), tmp.errorString()));
     QDir dir(tmp.path());
     if (!dir.mkdir("snaps") || !dir.mkdir("full"))
-        return false;
+        return fail(said("No folder can be made in %1").arg(QDir::toNativeSeparators(parent)));
     QJsonObject checks;
-    auto put = [&](QString name, QByteArray bytes) {
-        QFile file(dir.filePath(name));
-        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)
-            || file.write(bytes) != bytes.size() || !file.flush())
-            return false;
-        checks[name] = sha(bytes);
-        return true;
+    int at = 0; // The step being written, for messages
+    const auto cannotWrite = [&](const QString &name, const QString &reason) {
+        return fail(said("Step %1: %2 could not be written: %3")
+                .arg(at)
+                .arg(QDir::toNativeSeparators(QDir(parent).filePath(name)), reason));
+    };
+    const auto put = [&](const QString &name, const QByteArray &bytes) {
+        Out out;
+        return (out.open(dir, name) && out.add(bytes) && out.close(checks))
+            || cannotWrite(name, out.reason());
     };
     const auto find = [&store](const QByteArray &id) { return store.picture(id); };
-    const int count = store.count();
     const auto going = [&progress](double part) { return !progress || progress(part); };
+
     // A first pass finds the names to remove, before anything is written.
     Scrubber scrub;
+    int last = 0, finalUndo = 0;
+    bool cancelled = false;
     {
         Replay first(find);
-        for (int n = 1; n <= count; ++n) {
-            auto step = store.read(n);
-            if (!going(.3 * (n - 1) / count) || !first.apply(step))
-                return false;
-            if (step.checkpoint || n == count)
-                scrub.learn(QJsonDocument::fromJson(first.project()).object());
-        }
+        quint64 revision = 0;
+        const bool read = walk(store, first, &report.leftOut, [&](const Step &step, const QString &) {
+            if (last % 512 == 0 && !going(.3 * step.number / count))
+                return !(cancelled = true);
+            if (!last || first.outlineRevision() != revision) {
+                revision = first.outlineRevision();
+                scrub.learn(QJsonDocument::fromJson(first.outline()).object());
+            }
+            last = step.number;
+            finalUndo = step.undo;
+            return true;
+        });
+        if (cancelled)
+            return false;
+        if (!read)
+            return fail(said("The recording could not be read."));
+        if (!last)
+            return fail(said("No step of the recording can be read.\n%1").arg(report.leftOut.value(0)));
     }
     const QString title = scrub.text(lesson).replace('\n', ' ').replace('\r', ' ');
-    Replay replay(find);
-    QByteArray pen, log, notes;
-    QJsonArray labels;
-    qint64 total = 0;
-    int finalUndo = store.read(store.count()).undo;
     QJsonObject meta { { "id", QUuid::createUuid().toString(QUuid::Id128) },
         { "lesson", title }, { "title", title }, { "rating", rating },
         { "created", store.created() }, { "consent", 1 },
         { "app", QCoreApplication::applicationVersion() }, { "brushFormat", 1 },
         { "licence", "private" }, { "penFormat", "QDataStream Qt_6_5" } };
-    for (int n = 1; n <= store.count(); ++n) {
-        QString phase;
-        auto step = store.read(n, &phase);
-        if (!going(.3 + .65 * (n - 1) / count) || !replay.apply(step))
-            return false;
+
+    // The state now, with personal data removed.
+    const auto projectText = [&](const Replay &replay, QByteArray *bytes) {
+        const auto original = QJsonDocument::fromJson(replay.project()).object();
+        const auto state = scrub.project(original);
+        const auto before = shape(original);
+        if (before.isEmpty() || shape(state) != before)
+            return fail(said("Step %1: the project of this step could not be prepared.").arg(at));
+        const auto scene = state["scene"].toObject();
+        for (auto k : { "width", "height", "fps" })
+            meta[k] = scene.value(k);
+        *bytes = json(state);
+        return true;
+    };
+
+    Out pen, log, notes, labels;
+    for (auto [file, name] : { std::pair(&pen, "pen.bin"), std::pair(&log, "log.wpl"),
+             std::pair(&notes, "notes.wpl"), std::pair(&labels, "labels.json") })
+        if (!file->open(dir, name))
+            return cannotWrite(name, file->reason());
+    if (!labels.add("["))
+        return cannotWrite("labels.json", labels.reason());
+    Replay replay(find);
+    qint64 total = 0;
+    int first = 0;
+    const bool read = walk(store, replay, nullptr, [&](const Step &step, const QString &phase) {
+        const int n = at = step.number;
+        if (!first)
+            first = n;
+        if ((n % 512 == 0 || step.checkpoint) && !going(.3 + .65 * n / count))
+            return !(cancelled = true);
         total += step.ms;
-        auto num = QString("%1").arg(n, 6, 10, QChar('0'));
-        if (step.checkpoint || n == store.count()) {
-            const auto original = QJsonDocument::fromJson(replay.project()).object();
-            const auto state = scrub.project(original);
-            const auto before = shape(original);
-            if (before.isEmpty() || shape(state) != before)
+        const auto num = QString("%1").arg(n, 6, 10, QChar('0'));
+        if (n == first || (step.checkpoint && n != last)) {
+            QByteArray bytes;
+            if (!projectText(replay, &bytes))
                 return false;
-            auto bytes = json(state);
-            auto scene = state["scene"].toObject();
-            for (auto k : { "width", "height", "fps" })
-                meta[k] = scene.value(k);
-            if (n == 1 && !put("start.wpro", bytes))
-                return false;
-            if (n == store.count() && !put("end.wpro", bytes))
-                return false;
-            if (n > 1 && n < store.count() && !put("full/" + num + ".wpro", bytes))
+            if (!put(n == first ? "start.wpro" : "full/" + num + ".wpro", bytes))
                 return false;
         }
         if (!step.pen.isEmpty() || step.checkpoint) {
             // In a fast scripted batch only some strokes have a picture.
-            auto image = store.snapshot(n);
-            if (image.isEmpty() && (step.checkpoint || store.hasSnapshot(n)))
+            const auto image = store.snapshot(n);
+            if (image.isEmpty()) {
+                if (step.checkpoint || store.hasSnapshot(n))
+                    report.leftOut.append(said("step %1: its picture is missing or damaged").arg(n));
+            } else if (!put((step.checkpoint ? "full/" : "snaps/") + num
+                               + (image.startsWith("RIFF") ? ".webp" : ".png"),
+                           image)) {
                 return false;
-            auto file = (step.checkpoint ? "full/" : "snaps/") + num
-                + (image.startsWith("RIFF") ? ".webp" : ".png");
-            if (!image.isEmpty() && !put(file, image))
-                return false;
+            }
         }
         const QString text = scrub.action(step.action).replace('\n', ' ').replace('\r', ' ');
-        if (text.startsWith("note "))
-            notes += QByteArray::number(n) + " " + text.mid(5).toUtf8() + "\n";
-        log += QByteArray::number(step.ms) + (step.ai ? " a " : " u ") + text.toUtf8() + "\n";
+        if (text.startsWith("note ")
+            && !notes.add(QByteArray::number(n) + " " + text.mid(5).toUtf8() + "\n"))
+            return cannotWrite("notes.wpl", notes.reason());
+        if (!log.add(QByteArray::number(step.ms) + (step.ai ? " a " : " u ") + text.toUtf8() + "\n"))
+            return cannotWrite("log.wpl", log.reason());
         QJsonObject label { { "step", n }, { "frame", step.frame + 1 }, { "phase", phase },
             { "undoIndex", step.undo }, { "offset", pen.size() }, { "bytes", step.pen.size() } };
         if (step.undo > finalUndo)
             label["kept"] = false;
-        labels.append(label);
-        pen += step.pen;
+        if (!labels.add((n == first ? QByteArray() : QByteArray(",")) + json(label)))
+            return cannotWrite("labels.json", labels.reason());
+        if (!pen.add(step.pen))
+            return cannotWrite("pen.bin", pen.reason());
+        return true;
+    });
+    if (cancelled || !report.error.isEmpty())
+        return false;
+    if (!read)
+        return fail(said("Step %1: the recording could not be read further.").arg(at));
+    {
+        QByteArray bytes;
+        if (!projectText(replay, &bytes) || !put("end.wpro", bytes))
+            return false;
+    }
+    if (!labels.add("]") || !pen.close(checks) || !log.close(checks) || !notes.close(checks)
+        || !labels.close(checks))
+        return cannotWrite("labels.json", labels.reason());
+    {
+        const auto compressed = compressPen(contentsOf(pen.path()));
+        if (!compressed.isEmpty()) {
+            if (!put("pen.bin.zst", compressed))
+                return false;
+            checks.remove("pen.bin");
+            QFile::remove(pen.path());
+        }
     }
     meta["hours"] = total / 3600000.;
-    auto compressed = compressPen(pen);
-    if (!(compressed.isEmpty() ? put("pen.bin", pen) : put("pen.bin.zst", compressed))
-        || !put("log.wpl", log) || !put("notes.wpl", notes)
-        || !put("labels.json", QJsonDocument(labels).toJson(QJsonDocument::Compact))
-        || !put("meta.json", json(meta)) || !put("manifest.jsonl", json(meta) + "\n")
-        || !put("checksums.json", json(checks)) || !validateDataset(tmp.path()) || !going(1.))
+    if (!report.leftOut.isEmpty()
+        && !put("skipped.txt", report.leftOut.join('\n').toUtf8() + "\n"))
+        return false;
+    if (!put("meta.json", json(meta)) || !put("manifest.jsonl", json(meta) + "\n")
+        || !put("checksums.json", json(checks)))
+        return false;
+    if (!going(.97))
+        return false;
+    if (!validateDataset(tmp.path()))
+        return fail(said("The written files did not pass the check. The disk may be failing."));
+    if (!going(1.))
         return false;
     if (!QDir().rename(tmp.path(), folder))
-        return false;
+        return fail(said("The finished folder could not be named %1. Another program may hold it open.")
+                .arg(QDir::toNativeSeparators(folder)));
     tmp.setAutoRemove(false);
     return true;
-}
-
-QImage replayImage(const Replay &state, const Step &step, bool cursor)
-{
-    if (state.number() != step.number)
-        return { };
-    auto scene = state.scene(step.frame);
-    if (!scene || step.frame < 0 || step.frame >= scene->frameCount)
-        return { };
-    auto image = Renderer::renderFrame(*scene, step.frame);
-    if (cursor && !step.pen.isEmpty()) {
-        auto points = Journal::decode(step.pen);
-        if (!points.isEmpty()) {
-            auto p = scene->cameraToOutput(step.frame).map(points.last().stagePos);
-            QPainter painter(&image);
-            painter.setPen(QPen(Qt::white, 4));
-            painter.drawEllipse(p, 8., 8.);
-            painter.setPen(QPen(Qt::black, 2));
-            painter.drawEllipse(p, 8., 8.);
-        }
-    }
-    return image;
-}
-
-int replayDelay(const Step &step, int mode)
-{
-    if (mode == 2)
-        return 125;
-    auto delay = step.ms;
-    qint64 drawing = 0;
-    if (!step.pen.isEmpty()) {
-        auto samples = Journal::decode(step.pen);
-        if (!samples.isEmpty())
-            drawing = samples.last().timestampMs - samples.first().timestampMs;
-    }
-    if (step.ai)
-        delay = qMax(delay, drawing);
-    // The recorded gap includes breaks and pauses: keep only a short wait.
-    delay = qMin(delay, drawing + 5000);
-    return int(qBound<qint64>(
-        qint64(1), mode == 1 ? qMin<qint64>(500, delay / 4) : delay, qint64(3600000)));
-}
-
-bool exportReplay(
-    const Store &store, const QString &path, int mode, const io::Progress &progress)
-{
-    const auto ffmpeg = io::findFfmpeg();
-    if (ffmpeg.isEmpty() || !store.count() || QFileInfo::exists(path))
-        return false;
-    QTemporaryDir tmp(QFileInfo(path).absolutePath() + "/.wp-XXXXXX");
-    if (!tmp.isValid())
-        return false;
-    auto output = tmp.filePath("video.mkv");
-    Replay replay([&store](const QByteArray &id) { return store.picture(id); });
-    io::FfmpegPipe pipe;
-    double done = 0;
-    const auto stopped = [&] { return progress && !progress(done); };
-    pipe.setCancellation(stopped);
-    QSize size;
-    for (int i = 1; i <= store.count(); ++i) {
-        auto step = store.read(i);
-        done = double(i - 1) / store.count();
-        if (stopped() || !replay.apply(step))
-            return false;
-        auto frame = replayImage(replay, step, false);
-        if (frame.isNull())
-            return false;
-        if (i == 1) {
-            size = frame.size();
-            if (!pipe.start(ffmpeg,
-                    { "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s",
-                        QString("%1x%2").arg(size.width()).arg(size.height()), "-r", "24", "-i",
-                        "pipe:0", "-c:v", "ffv1", output }))
-                return false;
-        }
-        if (frame.size() != size)
-            return false;
-        int frames = i == store.count()
-            ? 1
-            : qMax(1, qRound(24 * replayDelay(store.read(i + 1), mode) / 1000.));
-        while (frames--)
-            if (stopped() || !pipe.writeFrame(frame))
-                return false;
-    }
-    return pipe.finish() && !stopped() && QFile::rename(output, path);
 }
 }

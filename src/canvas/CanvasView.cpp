@@ -108,8 +108,7 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
         invalidate(); // New content: no moved preview of the old document
     });
     connect(doc, &Document::projectReplaced, this, [this]() {
-        placePages();
-        resetView();
+        m_places.clear(); // documentReset follows and shows the new project whole
     });
     connect(doc, &Document::pagesChanged, this, [this]() {
         placePages();
