@@ -670,6 +670,7 @@ dependencies = [
  "wp-brush",
  "wp-fx",
  "wp-project",
+ "wp-sound",
  "wp-undo",
 ]
 

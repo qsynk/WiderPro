@@ -50,7 +50,7 @@ fn report(error: *mut WpError, e: &io::Error) {
     error.text[n] = 0;
 }
 
-fn guard<T>(error: *mut WpError, failed: T, work: impl FnOnce() -> io::Result<T>) -> T {
+pub(super) fn guard<T>(error: *mut WpError, failed: T, work: impl FnOnce() -> io::Result<T>) -> T {
     let result = catch_unwind(AssertUnwindSafe(work))
         .unwrap_or_else(|_| Err(io::Error::other("internal error")));
     result.unwrap_or_else(|e| {
