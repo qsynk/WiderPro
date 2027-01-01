@@ -47,6 +47,7 @@ private:
         QRectF rect; // Of its own stage
         double scale = 0;
         quint64 used = 0;
+        const void *who = nullptr; // The page's root: a name can be used again
         bool stale = false;
         QImage seen; // See standIn
         QRectF seenRect;
@@ -64,6 +65,7 @@ private:
         QString name;
         double scale = 0;
         std::shared_ptr<Scene> scene;
+        const void *who = nullptr;
     };
     QList<Job> m_queue; // The newest wish first
     Job m_running;

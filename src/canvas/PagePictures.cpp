@@ -73,6 +73,7 @@ PagePictures::PagePictures(Document *doc, QObject *parent)
             Picture made = m_watcher.result();
             made.stale = std::exchange(m_changedMeanwhile, false);
             made.used = ++m_clock;
+            made.who = m_running.who;
             Picture &slot = m_pictures[m_running.name];
             m_bytes += made.image.sizeInBytes() - slot.image.sizeInBytes();
             slot = std::move(made);
@@ -102,7 +103,7 @@ void PagePictures::want(const QString &name, const Scene &scene, double scale)
         return;
     m_queue.removeIf([&](const Job &j) { return j.name == name; });
     // A copy that shares the artwork takes no time.
-    m_queue.prepend({ name, scale, std::shared_ptr<Scene>(scene.snapshotOfPage(0)) });
+    m_queue.prepend({ name, scale, std::shared_ptr<Scene>(scene.snapshotOfPage(0)), scene.root.get() });
     while (m_queue.size() > 6)
         m_queue.removeLast(); // Scrolled past
     next();
@@ -164,7 +165,14 @@ void PagePictures::paint(QPainter &p, const QRectF &view, double scale, bool wit
         if ((place.current && !withCurrent) || !place.rect.adjusted(0, -reach, 0, reach).intersects(view))
             continue;
         const double sharp = level(scale, *place.scene);
-        const auto it = m_pictures.find(place.name);
+        auto it = m_pictures.find(place.name);
+        const void *who = place.scene->root.get();
+        if (it != m_pictures.end() && it->who && it->who != who) {
+            // Another page by the old one's name.
+            m_bytes -= it->image.sizeInBytes();
+            m_pictures.erase(it);
+            it = m_pictures.end();
+        }
         if (it == m_pictures.end() || it->stale || it->scale < sharp * 0.99)
             want(place.name, *place.scene, sharp);
         if (it == m_pictures.end())

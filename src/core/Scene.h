@@ -107,6 +107,7 @@ public:
     ProjectKind kind = ProjectKind::Animation;
     QStringList pageOrder;
     QString pageNotes; // What is said or explained on this page
+    double pageSeconds = 0; // How long a slide stays in a video; 0: as chosen at export
 
     // Camera transform at `frame` including camera shake (camera-local -> stage).
     QTransform cameraMatrixAt(double frame) const;

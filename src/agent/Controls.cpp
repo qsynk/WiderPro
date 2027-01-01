@@ -1,4 +1,5 @@
 #include "agent/Controls.h"
+#include "agent/PageOps.h"
 #include "agent/Ids.h"
 
 #include "agent/Journal.h"
@@ -594,6 +595,8 @@ std::optional<Reply> control(AppContext c, const QString &script)
     bool valid;
     int n = id.toInt(&valid);
     auto label = QObject::tr("MCP edit");
+    if (isPageOperation(op))
+        return pageOperation(c, line);
     if (op == "run" && a.size() == 2) {
         // Agreements and who has access are for the person at the computer.
         if (id.startsWith("training.") || id == "window.mcp")

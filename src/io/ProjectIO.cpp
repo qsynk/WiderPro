@@ -1148,6 +1148,8 @@ QJsonObject sceneToJson(const Scene &scene)
         sceneObj["pageOrder"] = QJsonArray::fromStringList(scene.pageOrder);
     if (!scene.pageNotes.isEmpty())
         sceneObj["pageNotes"] = scene.pageNotes;
+    if (scene.pageSeconds > 0)
+        sceneObj["pageSeconds"] = scene.pageSeconds;
     QJsonArray timelines;
     for (const auto &[name, other] : scene.otherTimelines)
         timelines.append(sceneToJson(*other).value("scene"));
@@ -1194,6 +1196,7 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     for (const auto &v : s.value("pageOrder").toArray())
         scene->pageOrder << v.toString();
     scene->pageNotes = s.value("pageNotes").toString();
+    scene->pageSeconds = std::clamp(s.value("pageSeconds").toDouble(), 0.0, 600.0);
     scene->name = s.value("name").toString(scene->name);
     scene->width = std::clamp(s.value("width").toInt(1920), 16, 16384);
     scene->height = std::clamp(s.value("height").toInt(1080), 16, 16384);

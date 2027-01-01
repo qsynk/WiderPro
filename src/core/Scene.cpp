@@ -190,6 +190,7 @@ std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame, bool ot
     c->root = onlyFrame ? src.root->cloneForFrame(*onlyFrame) : src.root->clone(false);
     c->kind = src.kind;
     c->pageNotes = src.pageNotes;
+    c->pageSeconds = src.pageSeconds;
     if (!others)
         return c;
     c->pageOrder = src.pageOrder;

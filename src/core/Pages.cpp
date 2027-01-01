@@ -244,6 +244,20 @@ bool Document::setPageHeight(int height)
     return true;
 }
 
+void Document::setPageSeconds(double seconds)
+{
+    seconds = std::clamp(seconds, 0.0, 600.0);
+    if (seconds == m_scene->pageSeconds)
+        return;
+    m_undo.push(new SnapshotCommand<double>(
+        tr("Time of the Slide"), m_scene->pageSeconds, seconds,
+        [this](const double &s) {
+            m_scene->pageSeconds = s;
+            emit pagesChanged();
+        },
+        kGoToPageId + 2, m_scene->timelineName));
+}
+
 void Document::setPageNotes(const QString &notes)
 {
     if (notes == m_scene->pageNotes)

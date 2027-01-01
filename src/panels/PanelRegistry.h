@@ -41,6 +41,8 @@ struct PanelInfo {
     int order = 100; // Lower first within its area
     QString tabGroup; // Panels with the same group are tabbed together
     std::function<QWidget *(const AppContext &, QWidget *)> create;
+    // A title that depends on what is open, instead of `title`.
+    std::function<QString(const AppContext &)> titleNow {};
 };
 
 class PanelRegistry {

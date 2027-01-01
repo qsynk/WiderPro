@@ -21,9 +21,12 @@
 #include <memory>
 #include <utility>
 
+class QTouchEvent;
+
 namespace wp {
 
 class PagePictures;
+class StripControls;
 
 class Document;
 class Layer;
@@ -63,6 +66,9 @@ public:
     void scrollBy(double viewPixels, bool smooth = true); // Down the strip
     void showPage(int index); // Edits this page and brings it into view
     PagePictures *pagePictures() const { return m_pages; }
+    // The first and last page of the strip that are seen; -1 without a strip.
+    std::pair<int, int> pagesInView() const;
+    StripControls *stripControls() const { return m_strip.get(); }
 
     QTransform stageToView() const;
     QTransform viewToStage() const;
@@ -183,6 +189,13 @@ private:
     QPointer<ToolManager> m_tools;
     PagePictures *m_pages;
     QVector<pages::Place> m_places; // Where the pages lay before a switch
+    std::unique_ptr<StripControls> m_strip;
+    // Fingers on a strip: one draws, two scroll and zoom.
+    bool stripTouch(QTouchEvent *event);
+    QPointF m_touchAt; // Between the two fingers
+    double m_touchSpan = 0;
+    int m_fingers = 0;
+    bool m_overStrip = false;
     double m_scrollRest = 0; // Still to scroll
     QTimer m_scrollTimer;
 

@@ -1,5 +1,7 @@
 #include "app/shell/PanelHost.h"
 
+#include "core/Document.h"
+
 #include "app/Theme.h"
 #include "widgets/kit/Kit.h"
 
@@ -596,10 +598,22 @@ void PanelHost::add(const PanelInfo &info)
     connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, a,
         [a, id]() { a->setIcon(icon(panelIconName(id))); });
     m_actions.insert(info.id, a);
+    if (info.titleNow && m_ctx.doc) {
+        const auto rename = [this, a, id]() {
+            a->setText(title(id));
+            const auto widgets = findChildren<QWidget *>();
+            for (QWidget *w : widgets)
+                w->update(); // Tabs paint the title as it is now
+        };
+        connect(m_ctx.doc, &Document::projectKindChanged, a, rename);
+        connect(m_ctx.doc, &Document::projectReplaced, a, rename);
+    }
 }
 
 QString PanelHost::title(const QString &id) const
 {
+    if (const auto it = m_infos.constFind(id); it != m_infos.cend() && it->titleNow)
+        return it->titleNow(m_ctx);
     return QCoreApplication::translate("wp::Panels", m_infos.value(id).title);
 }
 

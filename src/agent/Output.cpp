@@ -5,6 +5,7 @@
 #include "app/Preferences.h"
 #include "core/Document.h"
 #include "io/ProjectIO.h"
+#include "io/export/PageExport.h"
 #include "io/import/ImageImport.h"
 #include "render/Renderer.h"
 #include "tools/inkpaint/FillOps.h"
@@ -223,6 +224,41 @@ namespace {
 
 // ---- wp_see ---------------------------------------------------------------------------
 
+namespace {
+
+    // The edited part of a webtoon with its neighbours, as a reader sees them.
+    std::unique_ptr<Job> seeStrip(Document &doc, int size, const QString &revision)
+    {
+        const int here = doc.currentPage(), count = int(doc.pages().size());
+        const int from = std::max(0, here - 1), to = std::min(count - 1, here + 1);
+        QVector<int> which;
+        for (int i = from; i <= to; ++i)
+            which << i;
+        const auto parts = io::snapshotPages(doc.scene(), which);
+        int width = 1, height = 0;
+        for (const auto &s : parts) {
+            width = std::max(width, s->width);
+            height += s->height;
+        }
+        const double scale = std::min(1.0, double(size) / std::max(width, height));
+        const QString text = QStringLiteral("strip pg %1..%2 of %3, current %4 %5")
+                                 .arg(from + 1)
+                                 .arg(to + 1)
+                                 .arg(count)
+                                 .arg(here + 1)
+                                 .arg(revision);
+        return std::make_unique<Background>([=](const std::atomic<bool> &) {
+            const io::StripPicture strip(parts, scale);
+            const QJsonObject image = imageContent(strip.band(0, strip.height()));
+            if (image.isEmpty())
+                return textResult(QStringLiteral("the picture could not be written"), true);
+            return QJsonObject { { "content",
+                QJsonArray { QJsonObject { { "type", "text" }, { "text", text } }, image } } };
+        });
+    }
+
+} // namespace
+
 std::unique_ptr<Job> see(Document &doc, const QJsonObject &args, const QString &revision, QString *error)
 {
     const Scene &scene = doc.scene();
@@ -237,6 +273,8 @@ std::unique_ptr<Job> see(Document &doc, const QJsonObject &args, const QString &
         return wrong(QStringLiteral("count 1..16"));
     if (size < 64 || size > 2048)
         return wrong(QStringLiteral("size 64..2048 (long edge). For the full size: wp_do render NAME.png"));
+    if (args.value("strip").toBool())
+        return seeStrip(doc, size, revision);
     if (first < 1 || step < 1 || first + qint64(count - 1) * step > scene.frameCount)
         return wrong(QStringLiteral("frames %1..%2, the scene has 1..%3")
                 .arg(first)

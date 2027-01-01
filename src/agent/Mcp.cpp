@@ -5,6 +5,7 @@
 #include "agent/Journal.h"
 #include "agent/Objects.h"
 #include "agent/Windows.h"
+#include "agent/PageOps.h"
 #include "app/PlaybackController.h"
 #include "core/Document.h"
 #include "core/DrawingDelta.h"
@@ -48,14 +49,16 @@ namespace {
                      "project is still at it. id: a repeated call with the same id is not done twice.",
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
-                "scene (default), layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
+                "scene (default), pages, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
                 "tool, caps, mem.",
                 { { "what", text } }),
             tool("wp_see",
                 "Picture of a frame. size 64..2048, count and step for more frames, region \"x y w h\" of 1000 "
-                "or \"... px\", layer ID alone, grid divisions, ref \"NAME.png side|over 40|diff\".",
+                "or \"... px\", layer ID alone, grid divisions, ref \"NAME.png side|over 40|diff\", strip: a webtoon "
+                "around this part.",
                 { { "frame", number }, { "size", number }, { "count", number }, { "step", number },
-                    { "region", text }, { "layer", text }, { "grid", number }, { "ref", text } }),
+                    { "region", text }, { "layer", text }, { "grid", number }, { "ref", text },
+                    { "strip", QJsonObject { { "type", "boolean" } } } }),
             tool("wp_help",
                 "The language. Topics: layers brushes shading animation files desktop settings tools cmds "
                 "panels brush fx gen.",
@@ -394,6 +397,10 @@ QJsonObject McpSession::get(const QString &what)
                        .arg(m_step - m_recent.size() + 1)
                        .arg(m_step);
         return textResult(out);
+    }
+    if (op == QLatin1String("pages")) {
+        const Reply r = listPages(doc, words.value(0).remove(QLatin1Char('@')).toInt());
+        return textResult(r.text, r.error);
     }
     if (op == QLatin1String("poses") || op == QLatin1String("layers")) {
         const bool layers = op == QLatin1String("layers");

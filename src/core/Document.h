@@ -238,6 +238,7 @@ public:
     // Of the edited page: more or less paper at its lower edge.
     bool setPageHeight(int height);
     void setPageNotes(const QString &notes);
+    void setPageSeconds(double seconds);
     void setProjectKind(ProjectKind kind);
     // The colour model sheet of the project (undoable; an empty image removes it).
     void setColourModel(const ColourModel &model);

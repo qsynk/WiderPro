@@ -4,6 +4,7 @@
 #include "agent/Controls.h"
 #include "agent/Journal.h"
 #include "agent/Objects.h"
+#include "agent/PageOps.h"
 #include "agent/PathText.h"
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
@@ -232,10 +233,10 @@ QString Script::addMark(Mark mark)
         if (const Layer *layer = readingLayer()) {
             if (QString why = checkLayer(*layer, m_frame, mark); !why.isEmpty())
                 return why;
-        } else if (m_newLayer < 0) {
+        } else if (m_newLayer < 0 && !m_paged) {
             return QStringLiteral("no layer chosen. ly ID or ly+ NAME");
         }
-    } else if (!m_pose) {
+    } else if (!m_pose && (readingLayer() || m_newLayer >= 0)) {
         // Only what depends on the mark itself.
         const Layer *layer = readingLayer();
         const bool vector = m_mask.isEmpty()
@@ -470,6 +471,8 @@ QString Script::readLayer(const QString &op, QStringList words)
                                          : QStringLiteral("ly+ NAME [vec|ras] [op=60 blend=multiply clip ...]");
     m_held = m_fresh = false;
     m_mask.clear();
+    if (op == QLatin1String("ly") && m_paged)
+        return QStringLiteral("after pg the marks go to that page's current layer; make another with ly+ NAME");
     if (op == QLatin1String("ly")) {
         QString id = words.first();
         if (id.startsWith(QLatin1Char('L')))
@@ -771,6 +774,14 @@ QString Script::read(const QString &text)
                           .arg(m_length);
             else
                 nextCel(frame);
+        } else if (isPageOperation(op)) {
+            m_steps << Step { m_line, {}, line, 0 };
+            m_steps.last().cels << Cel { 0, -1, 0, false, {}, {} };
+            // What follows goes to whatever is current on that page then.
+            m_layer = 0;
+            m_newLayer = -1;
+            m_frame = 0;
+            m_paged = true;
         } else if (isObjectOperation(op) || isScriptControl(op)) {
             m_steps << Step { m_line, {}, line, 0 };
             // It works on what is current then.
@@ -824,6 +835,8 @@ QString Script::beginCel(Cel &c)
         }
         c.layer = n.uid;
     }
+    if (!c.layer && m_paged)
+        c.layer = m_doc.currentLayerUid();
     if (!m_doc.layer(c.layer))
         return QStringLiteral("layer L%1 is gone").arg(c.layer);
     m_doc.setCurrentLayer(c.layer);
@@ -941,12 +954,17 @@ bool Script::step(int ms)
         if (!s.operation.isEmpty()) {
             // Work on the layer and frame that the script had chosen by then.
             Cel &where = s.cels.first();
+            const bool page = isPageOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page)
+                open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
                     return fail(why);
             }
             Reply r;
-            if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
+            if (page)
+                r = pageOperation(m_ctx, s.operation);
+            else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
                 r = editObjects(m_ctx, s.operation, m_grid, *m_memory, &m_made);
             else
                 r = control(m_ctx, s.operation).value_or(Reply { QStringLiteral("not possible in a script"), true });
@@ -1209,7 +1227,8 @@ QString syntaxMore(const QString &topic)
                 "removes. add group NAME makes a group. mask hide, marks, mask end: paints away parts of the "
                 "layer (mask show: only what is painted stays); soft and op work there. fx+ gaussian-like and 73 "
                 "other effects: wp_help fx; fx 0 radius=8 @12 sets a keyframe on frame 12; fx- 0. "
-                "Look at one layer: wp_see layer ID.") },
+                "Look at one layer: wp_see layer ID. Pages (parts, slides): pg N, pg+ [NAME], pg-, pg height PX, "
+                "pg name TEXT, pg notes TEXT; wp_get pages, wp_see strip true.") },
         { "brushes",
             QStringLiteral(
                 "br ID chooses a brush for P S C lines, br - the plain pencil. Settings after it, for this script "

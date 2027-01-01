@@ -111,6 +111,7 @@ namespace agent {
         // Reading
         bool m_pose = false;
         bool m_held = false, m_fresh = false;
+        bool m_paged = false; // The script has changed the page
         QString m_mask;
         QHash<QString, QVector<Mark>> m_poses;
         double m_grid = 1000;

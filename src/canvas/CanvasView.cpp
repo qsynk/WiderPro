@@ -4,6 +4,7 @@
 #include "render/gpu/Presentation.h"
 #include "canvas/CameraPath.h"
 #include "canvas/PagePictures.h"
+#include "canvas/StripControls.h"
 #include "tools/CelNavigation.h"
 #include "core/EffectParams.h"
 
@@ -114,6 +115,8 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
         placePages();
         invalidate();
     });
+    m_strip = std::make_unique<StripControls>(this);
+    m_strip->setPlaces(&m_places);
     connect(doc, &Document::sceneSettingsChanged, this, &CanvasView::placePages);
     connect(doc, &Document::cameraChanged, this, &CanvasView::placePages);
     m_pages = new PagePictures(doc, this);
@@ -395,6 +398,22 @@ void CanvasView::placePages()
     m_places = isScrolled() ? pages::strip(m_doc->scene()) : QVector<pages::Place>();
     for (pages::Place &p : m_places)
         p.scene = nullptr; // Only the places are kept
+    setAttribute(Qt::WA_AcceptTouchEvents, isScrolled());
+}
+
+std::pair<int, int> CanvasView::pagesInView() const
+{
+    std::pair<int, int> out { -1, -1 };
+    if (m_places.isEmpty())
+        return out;
+    const QRectF view = viewToStage().mapRect(QRectF(rect()));
+    for (int i = 0; i < m_places.size(); ++i)
+        if (m_places[i].rect.bottom() > view.top() && m_places[i].rect.top() < view.bottom()) {
+            if (out.first < 0)
+                out.first = i;
+            out.second = i;
+        }
+    return out;
 }
 
 void CanvasView::pageSwitched()
@@ -491,6 +510,8 @@ bool CanvasView::enterPage(const QPointF &viewPos)
 {
     if (!isScrolled())
         return false;
+    if (m_strip->press(viewPos))
+        return true;
     if (newPageButton().contains(viewPos)) {
         m_doc->addPage(int(m_doc->pages().size()) - 1);
         return true;
@@ -506,6 +527,9 @@ bool CanvasView::enterPage(const QPointF &viewPos)
 
 void CanvasView::paintPaper(QPainter &p, const Scene &scene, int frame) const
 {
+    Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
+        m_doc->viewOptions().checkView, scene.backgroundColor);
+    // After the edited paper, so that lines from its neighbours lie on it.
     if (m_pages->isStrip()) {
         p.save();
         m_pages->paint(p, viewToStage().mapRect(QRectF(rect())), m_zoom * devicePixelRatioF());
@@ -523,8 +547,6 @@ void CanvasView::paintPaper(QPainter &p, const Scene &scene, int frame) const
             return;
         }
     }
-    Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
-        m_doc->viewOptions().checkView, scene.backgroundColor);
 }
 
 // ---------------------------------------------------------------------------
@@ -1272,6 +1294,8 @@ void CanvasView::paintEvent(QPaintEvent *)
     paintCameraFrame(p);
     paintGrid(p);
     paintNewPageButton(p);
+    if (isScrolled())
+        m_strip->paint(p, m_hoverView, m_hovering);
 
     const Scene &scene = m_doc->scene();
     if (m_doc->viewOptions().showGuides && !scene.guides.isEmpty())
@@ -1585,6 +1609,11 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
         flipSetIndex(m_flip.scrubStartIndex + int(std::floor((pos.x() - m_flip.scrubStartX) / 24.0)));
         return;
     }
+    if (m_strip->isDragging()) {
+        setHover(pos);
+        m_strip->move(pos);
+        return;
+    }
     switch (m_nav) {
     case Nav::Pan:
         m_pan = m_navPanStart + (pos - m_navStart);
@@ -1606,6 +1635,17 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
         break;
     }
     setHover(pos);
+    if (isScrolled() && !m_toolPressed) {
+        const bool over = m_strip->isOver(pos);
+        if (over)
+            setCursor(m_strip->grip().contains(pos) ? Qt::SizeVerCursor : Qt::ArrowCursor);
+        if (std::exchange(m_overStrip, over) && !over)
+            updateCursor();
+        if (over) {
+            update();
+            return;
+        }
+    }
     if (Tool *t = tool()) {
         const ToolEvent e = stamped(
             makeEvent(pos, Qt::NoButton, event->buttons(), event->modifiers()), event);
@@ -1623,6 +1663,10 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
         return;
     if (m_flip.scrubbing) {
         m_flip.scrubbing = false;
+        return;
+    }
+    if (m_strip->isDragging()) {
+        m_strip->release();
         return;
     }
     if (m_nav != Nav::None) {
@@ -1688,6 +1732,11 @@ void CanvasView::tabletEvent(QTabletEvent *event)
         return;
     case QEvent::TabletMove:
         event->accept();
+        if (m_strip->isDragging()) {
+            setHover(pos);
+            m_strip->move(pos);
+            return;
+        }
         if (m_nav != Nav::None) {
             QMouseEvent fake(QEvent::MouseMove, pos, event->globalPosition(), Qt::NoButton,
                 event->buttons(), event->modifiers());
@@ -1709,6 +1758,10 @@ void CanvasView::tabletEvent(QTabletEvent *event)
     case QEvent::TabletRelease:
         event->accept();
         m_tabletDown = false;
+        if (m_strip->isDragging()) {
+            m_strip->release();
+            return;
+        }
         if (m_nav != Nav::None) {
             m_nav = Nav::None;
             updateCursor();
@@ -1746,6 +1799,10 @@ void CanvasView::wheelEvent(QWheelEvent *event)
         const double steps = angle.y() / 120.0;
         if (!qFuzzyIsNull(steps))
             setZoomAt(m_zoom * std::pow(1.2, steps), event->position());
+    } else if (isScrolled()) {
+        // Two fingers read down the strip, no further than its ends.
+        panBy({ double(pixel.x()), 0 });
+        scrollBy(-pixel.y(), false);
     } else {
         // Trackpad two-finger scroll pans.
         m_pan += QPointF(pixel);
@@ -1755,8 +1812,54 @@ void CanvasView::wheelEvent(QWheelEvent *event)
     event->accept();
 }
 
+bool CanvasView::stripTouch(QTouchEvent *event)
+{
+    const auto &points = event->points();
+    const bool end = event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel;
+    const auto mouse = [this, event](QEvent::Type type, const QPointF &at) {
+        const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent e(type, at, mapToGlobal(at), button,
+            type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, event->modifiers());
+        QCoreApplication::sendEvent(this, &e);
+    };
+    if (event->type() == QEvent::TouchBegin)
+        m_fingers = 0;
+    if (points.size() >= 2) {
+        const QPointF a = points[0].position(), b = points[1].position();
+        const QPointF middle = (a + b) / 2;
+        const double span = std::max(1.0, QLineF(a, b).length());
+        if (m_fingers < 2) {
+            cancelGesture(); // The first finger did not mean to draw
+            m_strip->cancel();
+            m_fingers = 2;
+        } else if (!end) {
+            setZoomAt(m_zoom * span / m_touchSpan, middle);
+            panBy({ middle.x() - m_touchAt.x(), 0 });
+            scrollBy(m_touchAt.y() - middle.y(), false);
+        }
+        m_touchAt = middle;
+        m_touchSpan = span;
+    } else if (points.size() == 1 && m_fingers < 2) {
+        const QPointF at = points[0].position();
+        if (m_fingers == 0) {
+            m_fingers = 1;
+            mouse(QEvent::MouseButtonPress, at);
+        } else {
+            mouse(end ? QEvent::MouseButtonRelease : QEvent::MouseMove, at);
+        }
+    }
+    if (end)
+        m_fingers = 0;
+    event->accept();
+    return true;
+}
+
 bool CanvasView::event(QEvent *event)
 {
+    if ((event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate
+            || event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel)
+        && isScrolled())
+        return stripTouch(static_cast<QTouchEvent *>(event));
     if (event->type() == QEvent::NativeGesture) {
         auto *g = static_cast<QNativeGestureEvent *>(event);
         if (g->gestureType() == Qt::ZoomNativeGesture) {
@@ -1787,6 +1890,12 @@ bool CanvasView::event(QEvent *event)
             event->accept();
             return true;
         }
+        if (isScrolled() && !(ke->modifiers() & ~Qt::KeypadModifier)
+            && (ke->key() == Qt::Key_Home || ke->key() == Qt::Key_End || ke->key() == Qt::Key_PageUp
+                || ke->key() == Qt::Key_PageDown || (m_strip->isDragging() && ke->key() == Qt::Key_Escape))) {
+            event->accept(); // Here they read the strip, not the frames
+            return true;
+        }
         if ((t && t->wantsKey(ke)) || (m_toolPressed && ke->key() == Qt::Key_Escape)) {
             event->accept();
             return true;
@@ -1806,6 +1915,15 @@ void CanvasView::setHoldFlipKey(const QKeySequence &key)
 
 void CanvasView::keyPressEvent(QKeyEvent *event)
 {
+    if (isScrolled() && !(event->modifiers() & ~Qt::KeypadModifier)) {
+        if (m_strip->isDragging() && event->key() == Qt::Key_Escape) {
+            m_strip->cancel();
+            update();
+            return;
+        }
+        if (m_strip->key(event->key()))
+            return;
+    }
     if (m_holdFlipKey && !event->isAutoRepeat()
         && int(event->key() | int(event->modifiers() & ~Qt::KeypadModifier)) == m_holdFlipKey
         && !m_flip.active && !m_toolPressed) {

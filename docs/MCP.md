@@ -6,58 +6,57 @@ No model is installed or trained. A connected client can read project images
 and layer names, edit the scene and send information to an external service.
 Use a trusted client and check its data handling before sharing a project.
 
-## Choose a transport
+## Connect
 
-For a URL and bearer token, open **Window → MCP Settings → HTTP** and
-follow the [Streamable HTTP instructions](MCP-HTTP.md). Both transports
-operate on the same open project and have independent Stop controls.
+Open **Window → Connected Apps (MCP)**.
 
-## Connect with stdio
+**On this computer.** Turn on "Apps on this computer may use WiderPro". It stays on,
+also after a restart, until you turn it off. No key is needed.
 
-1. Open the intended project in WiderPro. Choose **Window → MCP Settings**.
-2. Click **Start local access**, then **Copy configuration**. Close the
-   dialog to continue drawing. Access stays on until you stop it, also for other projects.
-3. In a desktop client that supports stdio, merge the copied `widerpro` entry
-   into its MCP server configuration. Preserve its other servers. If the
-   client uses a form, enter the copied command and each argument separately.
-   Restart the client connection and look for **MCP connected** in WiderPro.
-4. Ask the agent to call `wp_get` and describe the current scene before
-   making edits. Click **Stop** in the top bar to disconnect. A new start
-   generates a new name, so copy the updated configuration before reconnecting.
+- Clients that take an address: `http://127.0.0.1:45117/mcp` (Streamable HTTP). When the
+  port is in use, the next free one is taken and shown.
+- Clients that start a program (stdio): **Copy Configuration** gives
+  `{"mcpServers":{"widerpro":{"command":".../widerpro-mcp","args":[]}}}`. The helper also
+  starts WiderPro when it is not running, and finds it again after it was closed.
 
-There is no TCP port or URL in this transport. The client launches
-`widerpro-mcp` on the same computer and communicates over stdin and stdout.
-The helper connects to a local Unix socket or Windows named pipe. Installed
-Windows and Linux builds keep the helper beside WiderPro. macOS keeps it in
-`WiderPro.app/Contents/MacOS`. The Linux AppImage configuration launches the
-image with `--mcp-stdio` followed by the connection name, so it keeps working
-outside the temporary mount. A typical desktop configuration looks like this.
+Every program of this computer can use the connection. Web pages cannot: requests
+that name a page as their origin, or reach us under another name, are refused.
+Who wants a key all the same turns it on under **More**.
 
-```json
-{"mcpServers":{"widerpro":{"command":"/path/to/widerpro-mcp","args":["CONNECTION_NAME"]}}}
-```
+**From the internet.** Turn on "Chat apps on the internet may connect" for assistants
+that run elsewhere. WiderPro opens a second door for them and gives it an address with
+Cloudflare's free program `cloudflared`, which it can load from Cloudflare's releases
+on GitHub (the checksum is compared). Add the address in the chat application as a
+custom connector. The application opens a page that asks for the six-digit code that
+WiderPro shows; each code is good for one sign-in, and five wrong ones lock the page
+for a minute. This is OAuth 2.1 with PKCE and client registration, as the MCP
+specification describes. Programs that cannot sign in send **Copy Key for Scripts** as
+`Authorization: Bearer KEY`. **Sign Everybody Out** ends all of it.
 
-Alternatively start `WiderPro --mcp CONNECTION_NAME --minimized` with a fresh,
-random connection name (8–64 ASCII letters, digits, underscores or hyphens).
-Omit `--minimized` to watch the canvas. Use a trusted local machine. Local
-sockets are restricted to the current user where the platform supports it.
-Other processes under that account may be able to discover a connection name.
-One client connects at a time. **Stop** in the top bar disables the listener.
-Another project can be opened meanwhile. Disconnecting the helper alone leaves
-the listener available until stopped. Save completed art in the desktop app.
+The free address is another one after each start. With a Cloudflare account it can
+stay: make a tunnel there that leads to `http://localhost:45167` and enter its name and
+token under "An address of your own".
 
-The adapter uses newline-delimited JSON-RPC and MCP 2025-11-25. It forwards
-requests serially, up to 512 KiB each. Desktop command requests and persistent
-settings edits require local confirmation. Files are limited to one folder (see
-below); there is no shell.
+Only hashes of sign-ins are stored, in the settings. Nothing about connections is
+written into projects or logs.
+
+**What clients may do.** Everything that the program can do, without questions, except
+what only the person may decide: agreeing to recordings, and who has access. Turn on
+"Ask me before menu commands and settings are used" to be asked. Files are limited to
+one folder.
+
+Several clients can be connected. Their scripts run one after the other.
+
+`WiderPro --mcp NAME --minimized` listens for the helper under a name of its own (8 to
+64 letters, digits, `_` or `-`) without changing the settings, for automated runs.
 
 ## Short client reference
 
 | Tool | Arguments and result |
 | --- | --- |
 | `wp_do` | `script`: one operation a line. `rev` (optional): only if the project is still at this revision. `id` (optional): a call that is repeated with the same id and script is not done twice, also after a new connection. Answers such as `ok 3 L2 vec F1 ids 4-6 box 100 90 400 300 rk3x.12`: marks, layer and its kind, frame, the numbers of the new objects, what they cover, revision. |
-| `wp_get` | `scene` (default), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `caps` (limits as key=value), `mem` (undo memory). |
-| `wp_see` | A picture. `frame`, `size` 64–2048, `count` 1–16 and `step` for several frames, `region` as `x y w h` of 1000 or in page pixels as `x y w h px`, `layer` alone on a clear ground, `grid`, and `ref` to compare with a picture: `NAME.png side`, `NAME.png over 40`, `NAME.png diff`. |
+| `wp_get` | `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `caps` (limits as key=value), `mem` (undo memory). |
+| `wp_see` | A picture. `frame`, `size` 64–2048, `count` 1–16 and `step` for several frames, `region` as `x y w h` of 1000 or in page pixels as `x y w h px`, `layer` alone on a clear ground, `grid`, and `ref` to compare with a picture: `NAME.png side`, `NAME.png over 40`, `NAME.png diff`. `strip` true: the webtoon parts around the current one. |
 | `wp_help` | The language. Topics: `layers brushes shading animation files desktop settings tools cmds panels brush fx gen`. |
 | `wp_log` | Scripts that were sent, for this connection (the last 32). |
 
@@ -132,6 +131,22 @@ soft 40
 O 550 350 950 750
 ```
 
+## Pages
+
+The parts of a webtoon and the slides of a tutorial are pages. `pg N` goes to
+page N, `pg+ [NAME]` adds one after the current one, `pg-` removes the current
+one, `pg height PX` makes it higher or lower, `pg name TEXT` and `pg notes TEXT`
+(`\n` for a new line) name and annotate it. These work alone or inside a
+script, which stays one undo step and is taken back whole when a line fails.
+After `pg`, marks go to that page's current layer, or to one made with `ly+`.
+
+```text
+pg+ Eyes
+pg height 1600
+ly+ Sketch vec
+D M200 300C400 200 600 200 800 300
+```
+
 ## Files
 
 `render NAME.png [FRAME|A-B] [x2|3840x2160] [alpha] [layer=ID]` writes pictures at full
@@ -182,9 +197,10 @@ for choices and ranges. The same syntax applies to generator layers with
 settings are editable. Brush changes affect the selected library preset.
 Private settings, file paths and training consent are excluded.
 
-`run ID` requests local approval for a registered desktop command, which can
-open further dialogs. A pending response indicates receipt only. Verify the
-result before continuing. Use `tool pencil` then `pen 50 80 2 240 250 9` for a
+`run ID` runs a menu command (`wp_help cmds` lists them). It may open a dialog or a
+menu: `win` shows what is open with its fields and buttons numbered, `win 2 VALUE` sets
+a field, `win TEXT` presses a button, `win file PATH` answers a file dialog, `win close`
+leaves it. Use `tool pencil` then `pen 50 80 2 240 250 9` for a
 gesture through the selected desktop tool. It uses desktop preferences and
 normal tool behavior, including exposure extension and shared cel editing.
 `tablet` takes x, y, pressure, two tilt angles, rotation and elapsed milliseconds
@@ -293,7 +309,7 @@ recording are both off. Ordinary pen input still goes through the tool.
 
 `wp_get prefs` lists supported desktop preferences. For example, request
 `set pref.pen/stabilizerMode 1` or `set pref.pen/pressureCurve [[0,0],[1,1]]`.
-The desktop user must approve each persistent change. `view fit`,
+`view fit`,
 `view pan dx dy`, `view zoom 1`, `view mirror 1`, `view rotate 30` and
 `onion 2 3 0.4` adjust the canvas or onion skin for inspection.
 
