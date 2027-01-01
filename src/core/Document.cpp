@@ -1,3 +1,4 @@
+#include "core/UndoCost.h"
 #include "core/Document.h"
 
 #include "core/Commands.h"
@@ -533,7 +534,7 @@ void Document::clearSelection(const QString &text)
 namespace {
 // Redoes or undoes one drawing. The first redo comes from push(), when the
 // scene already holds the result.
-class DrawingCommand : public QUndoCommand {
+class DrawingCommand : public QUndoCommand, public UndoCost {
 public:
     using Apply = std::function<void(const DrawingDelta &, bool redo)>;
     DrawingCommand(const QString &text, DrawingDelta delta, Apply apply)
@@ -544,6 +545,7 @@ public:
     }
     void redo() override { m_apply(m_delta, true); }
     void undo() override { m_apply(m_delta, false); }
+    qint64 undoBytes() const override { return m_delta.imageBytes(); }
 
 private:
     DrawingDelta m_delta;

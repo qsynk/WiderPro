@@ -76,6 +76,12 @@ private:
     SliderSpin *m_next = nullptr;
     QComboBox *m_count = nullptr;
     SliderSpin *m_opacity = nullptr;
+    SliderSpin *m_falloff = nullptr;
+    QComboBox *m_order = nullptr;
+    QComboBox *m_ghost = nullptr;
+    SliderSpin *m_shiftX = nullptr;
+    SliderSpin *m_shiftY = nullptr;
+    QWidget *m_shiftReset = nullptr;
     QComboBox *m_mode = nullptr;
     OnionOffsetBars *m_bars = nullptr;
     QComboBox *m_filter = nullptr;

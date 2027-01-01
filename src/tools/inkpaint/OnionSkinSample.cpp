@@ -188,7 +188,8 @@ Sample sampleFillColor(const Document &doc, const QPointF &stage, bool allLayers
             if (!d)
                 continue;
             const QTransform world
-                = layer->worldTransform(onion.registered ? frame : skin.frame);
+                = layer->worldTransform(onion.registered ? frame : skin.frame)
+                * QTransform::fromTranslate(skin.shift.x(), skin.shift.y());
             bool ok = false;
             const QTransform inv = world.inverted(&ok);
             if (!ok)

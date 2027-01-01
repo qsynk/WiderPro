@@ -14,7 +14,8 @@ the way the last one did.
   view, panels, search, settings.
 - **Panels** (`PanelHost`) in a column at the right or left, in a row at the
   bottom, or floating. Panels in one place are tabs; a group folds down to its
-  tabs. Layouts are JSON (`PageManager`), one per workspace.
+  tabs; a side column shrinks to a strip of icons whose panels open as cards.
+  Layouts are JSON (`PageManager`), one per workspace.
 - **Timeline** at the bottom over the whole width.
 - **Status pill** in the corner of the canvas (`CanvasFrame`): art layer, onion
   skin, angle, zoom, view options. Messages show as a toast at the top right.

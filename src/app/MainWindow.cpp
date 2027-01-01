@@ -222,6 +222,7 @@ MainWindow::MainWindow(QWidget *parent)
         restoreGeometry(geometry);
     m_pages = new PageManager(m_panels, &prefs->settings(), this);
     m_topBar->setPages(m_pages->pages());
+    m_topBar->setPageManager(m_pages);
     connect(m_pages, &PageManager::pageChanged, m_topBar, &TopBar::setCurrentPage);
     m_pages->activate(PageManager::storedCurrentPage(prefs->settings()));
     updateTitle();

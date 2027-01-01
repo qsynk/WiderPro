@@ -5,6 +5,7 @@
 #include "core/Types.h"
 
 #include <QColor>
+#include <QPointF>
 #include <QVector>
 
 namespace wp {
@@ -35,6 +36,27 @@ struct OnionSkinSettings {
     // of `opacity` and the automatic fade when an entry exists for the offset.
     QVector<double> previousOpacities;
     QVector<double> nextOpacities;
+    // How much farther skins fade: 0 = all as strong as the nearest, 1 = evenly down.
+    double falloff = 1.0;
+    bool behind = false; // Under the current drawing instead of over it
+    // A skin moved aside (off the pegs), in stage coordinates, by offset.
+    QVector<QPointF> previousShifts;
+    QVector<QPointF> nextShifts;
+
+    QPointF shift(bool before, int distance) const
+    {
+        const QVector<QPointF> &v = before ? previousShifts : nextShifts;
+        return distance >= 1 && distance <= v.size() ? v[distance - 1] : QPointF();
+    }
+    void setShift(bool before, int distance, const QPointF &by)
+    {
+        QVector<QPointF> &v = before ? previousShifts : nextShifts;
+        if (distance < 1)
+            return;
+        if (v.size() < distance)
+            v.resize(distance);
+        v[distance - 1] = by;
+    }
 
     // Palette of the KeyColours mode: red, blue, green, orange, purple, teal.
     static constexpr int kKeyColourCount = 6;

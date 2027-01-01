@@ -3,17 +3,21 @@
 #include "app/Theme.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
+#include "core/UndoCost.h"
 #include "tools/Tool.h"
 #include "tools/ToolManager.h"
 #include "widgets/KeyUtil.h"
+#include "widgets/kit/Panel.h"
 
 #include <QEvent>
-#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QToolButton>
+#include <QLocale>
+#include <QMessageBox>
+#include <QPainter>
+#include <QStyledItemDelegate>
 #include <QUndoStack>
 #include <QVBoxLayout>
 
@@ -21,80 +25,135 @@
 
 namespace wp {
 
+namespace {
+
+enum { IndexRole = Qt::UserRole, LabelRole, FutureRole };
+
+QString sizeText(qint64 bytes)
+{
+    return QLocale().formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
+}
+
+qint64 bytesOf(const QUndoCommand *c)
+{
+    if (!c)
+        return 0;
+    qint64 total = 0;
+    if (const auto *cost = dynamic_cast<const UndoCost *>(c))
+        total = cost->undoBytes();
+    for (int i = 0; i < c->childCount(); ++i)
+        total += bytesOf(c->child(i));
+    return total;
+}
+
+// A step: its name, on the right when and how large. Steps that were taken
+// back are dimmed but can still be clicked.
+class StepDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
+    {
+        return { kit::px(100), kit::rowHeight() };
+    }
+
+    void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        const bool on = option.state & QStyle::State_Selected;
+        const QRectF r = QRectF(option.rect).adjusted(kit::px(3), 0.5, -kit::px(3), -0.5);
+        kit::drawRow(*p, r, on, option.state & QStyle::State_MouseOver);
+        QRectF inside = r.adjusted(kit::px(8), 0, -kit::px(8), 0);
+        const QColor dim = Theme::colors().textDim;
+        const QString note = index.data(kit::RowDelegate::NoteRole).toString();
+        if (!note.isEmpty()) {
+            const double w = std::min<double>(
+                p->fontMetrics().horizontalAdvance(note) + 2.0, inside.width() * 0.55);
+            kit::drawLabel(*p, QRectF(inside.right() - w, inside.top(), w, inside.height()), note,
+                dim, Qt::AlignRight | Qt::AlignVCenter);
+            inside.setRight(inside.right() - w - kit::px(8));
+        }
+        kit::drawLabel(*p, inside, index.data(Qt::DisplayRole).toString(),
+            index.data(FutureRole).toBool() ? dim : kit::rowText(on));
+        p->restore();
+    }
+};
+
+} // namespace
+
 HistoryPanel::HistoryPanel(const AppContext &ctx, QWidget *parent)
     : QWidget(parent)
     , m_ctx(ctx)
 {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 8, 8, 8);
-    root->setSpacing(6);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
 
-    m_filter = new QLineEdit(this);
-    m_filter->setPlaceholderText(tr("Filter history..."));
-    m_filter->setClearButtonEnabled(true);
-    m_filter->installEventFilter(this);
-    root->addWidget(m_filter);
+    m_bar = new kit::PanelBar(this);
+    auto step = [this](int by) {
+        return [this, by]() {
+            if (m_ctx.doc)
+                jumpToIndex(m_ctx.doc->undoStack()->index() + by);
+        };
+    };
+    m_undoBtn = m_bar->add(QStringLiteral("actions/undo"), tr("Undo one step"), step(-1));
+    m_redoBtn = m_bar->add(QStringLiteral("actions/redo"), tr("Redo one step"), step(1));
+    m_bar->addSearch(tr("Search the history"), [this](const QString &) { applyFilter(); });
+    m_clearBtn = m_bar->addRight(QStringLiteral("actions/delete"),
+        tr("Clear the history\nThe picture stays; the steps cannot be taken back any more."),
+        [this]() { askToClear(); });
+    m_clearBtn->setObjectName(QStringLiteral("historyClear"));
+    filterEdit()->installEventFilter(this);
+    root->addWidget(m_bar);
 
     m_list = new QListWidget(this);
+    kit::makeFlat(m_list);
+    m_list->setItemDelegate(new StepDelegate(m_list));
+    m_list->setMouseTracking(true);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setUniformItemSizes(true);
-    m_list->setAlternatingRowColors(false);
+    m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_list->installEventFilter(this);
     root->addWidget(m_list, 1);
 
-    auto *footer = new QHBoxLayout;
-    footer->setSpacing(4);
-    m_undoBtn = new QToolButton(this);
-    m_undoBtn->setAutoRaise(true);
-    m_undoBtn->setToolTip(tr("Undo one step"));
-    m_redoBtn = new QToolButton(this);
-    m_redoBtn->setAutoRaise(true);
-    m_redoBtn->setToolTip(tr("Redo one step"));
     m_statusLabel = new QLabel(this);
-    footer->addWidget(m_undoBtn);
-    footer->addWidget(m_redoBtn);
-    footer->addStretch(1);
-    footer->addWidget(m_statusLabel);
-    root->addLayout(footer);
+    m_statusLabel->setObjectName(QStringLiteral("historyStatus"));
+    m_statusLabel->setContentsMargins(kit::px(10), kit::px(4), kit::px(10), kit::px(4));
+    QPalette dim = m_statusLabel->palette();
+    dim.setColor(QPalette::WindowText, Theme::colors().textDim);
+    m_statusLabel->setPalette(dim);
+    root->addWidget(m_statusLabel);
 
-    connect(m_filter, &QLineEdit::textChanged, this, [this](const QString &) { applyFilter(); });
-
-    connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
-        if (!item || m_updating)
-            return;
-        jumpToIndex(item->data(Qt::UserRole).toInt());
-    });
-    connect(m_list, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
-        if (!item || m_updating)
-            return;
-        jumpToIndex(item->data(Qt::UserRole).toInt());
-    });
-
-    connect(m_undoBtn, &QToolButton::clicked, this, [this]() {
-        if (m_ctx.doc)
-            jumpToIndex(m_ctx.doc->undoStack()->index() - 1);
-    });
-    connect(m_redoBtn, &QToolButton::clicked, this, [this]() {
-        if (m_ctx.doc)
-            jumpToIndex(m_ctx.doc->undoStack()->index() + 1);
-    });
+    const auto go = [this](QListWidgetItem *item) {
+        if (item)
+            jumpToIndex(item->data(IndexRole).toInt());
+    };
+    connect(m_list, &QListWidget::itemClicked, this, go);
+    connect(m_list, &QListWidget::itemActivated, this, go);
 
     if (m_ctx.doc) {
         QUndoStack *stack = m_ctx.doc->undoStack();
         connect(stack, &QUndoStack::indexChanged, this, [this](int) { rebuild(); });
         connect(stack, &QUndoStack::cleanChanged, this, [this](bool) { rebuild(); });
-        connect(stack, &QUndoStack::canUndoChanged, this, [this](bool) { updateFooter(); });
-        connect(stack, &QUndoStack::canRedoChanged, this, [this](bool) { updateFooter(); });
-        connect(m_ctx.doc, &Document::documentReset, this, [this]() { rebuild(); });
+        connect(m_ctx.doc, &Document::documentReset, this, [this]() {
+            m_times.clear();
+            rebuild();
+        });
     }
 
     connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this, [this]() {
-        refreshIcons();
-        rebuild();
+        QPalette p = m_statusLabel->palette();
+        p.setColor(QPalette::WindowText, Theme::colors().textDim);
+        m_statusLabel->setPalette(p);
     });
 
-    refreshIcons();
     rebuild();
+}
+
+QLineEdit *HistoryPanel::filterEdit() const
+{
+    return m_bar->findChild<QLineEdit *>();
 }
 
 int HistoryPanel::entryCount() const
@@ -126,14 +185,42 @@ void HistoryPanel::jumpToIndex(int targetIndex)
 
 void HistoryPanel::setFilterText(const QString &text)
 {
-    m_filter->setText(text);
+    m_bar->setSearchOpen(!text.isEmpty());
+    filterEdit()->setText(text);
+}
+
+void HistoryPanel::clearHistory()
+{
+    if (!m_ctx.doc)
+        return;
+    QUndoStack *stack = m_ctx.doc->undoStack();
+    if (m_ctx.tools) {
+        if (Tool *t = m_ctx.tools->currentTool())
+            t->cancel();
+    }
+    // Unsaved work must still count as unsaved without its steps.
+    const bool clean = stack->isClean();
+    m_times.clear();
+    stack->clear();
+    if (!clean)
+        stack->resetClean();
+    rebuild();
+}
+
+void HistoryPanel::askToClear()
+{
+    if (QMessageBox::question(this, tr("Clear history"),
+            tr("Forget all undo steps? The picture stays as it is."),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+        == QMessageBox::Yes)
+        clearHistory();
 }
 
 bool HistoryPanel::eventFilter(QObject *watched, QEvent *event)
 {
     if (event->type() == QEvent::ShortcutOverride) {
         auto *ke = static_cast<QKeyEvent *>(event);
-        if (watched == m_filter && isPlainKey(ke)) {
+        if (watched == filterEdit() && isPlainKey(ke)) {
             event->accept();
             return true;
         }
@@ -155,28 +242,10 @@ bool HistoryPanel::eventFilter(QObject *watched, QEvent *event)
     return QWidget::eventFilter(watched, event);
 }
 
-void HistoryPanel::refreshIcons()
-{
-    const QIcon undoIcon = wp::icon(QStringLiteral("actions/undo"));
-    const QIcon redoIcon = wp::icon(QStringLiteral("actions/redo"));
-    if (!undoIcon.isNull())
-        m_undoBtn->setIcon(undoIcon);
-    else
-        m_undoBtn->setText(tr("Undo"));
-    if (!redoIcon.isNull())
-        m_redoBtn->setIcon(redoIcon);
-    else
-        m_redoBtn->setText(tr("Redo"));
-}
-
 void HistoryPanel::rebuild()
 {
-    m_updating = true;
     m_list->clear();
-
-    const ThemeColors &tc = Theme::colors();
     if (!m_ctx.doc) {
-        m_updating = false;
         updateFooter();
         return;
     }
@@ -185,67 +254,75 @@ void HistoryPanel::rebuild()
     const int count = stack->count();
     const int current = stack->index();
     const int clean = stack->cleanIndex();
+    const QTime now = QTime::currentTime();
+    QHash<const QUndoCommand *, QTime> times; // Only commands still there
 
     for (int i = 0; i <= count; ++i) {
-        QString label = (i == 0) ? tr("Initial State") : stack->text(i - 1);
+        const QUndoCommand *command = i ? stack->command(i - 1) : nullptr;
+        QString label = i == 0 ? tr("Start") : stack->text(i - 1);
         if (label.isEmpty())
             label = tr("Edit %1").arg(i);
-        const QString prefix = (i == current) ? QStringLiteral("\u25b6 ") : QStringLiteral("   ");
-        QString display = prefix + (i == 0 ? label : QStringLiteral("%1. %2").arg(i).arg(label));
+
+        QStringList note;
         if (i == clean)
-            display += tr("  [Saved]");
-
-        auto *item = new QListWidgetItem(display, m_list);
-        item->setData(Qt::UserRole, i);
-        item->setData(Qt::UserRole + 1, label);
-
-        QFont f = item->font();
-        f.setBold(i == current);
-        item->setFont(f);
-
-        if (i == current) {
-            item->setForeground(tc.accent);
-        } else if (i > current) {
-            item->setForeground(tc.textDim);
-        } else {
-            item->setForeground(tc.text);
+            note << tr("Saved");
+        if (command) {
+            const QTime at = m_times.value(command, now);
+            times.insert(command, at);
+            note << at.toString(QStringLiteral("HH:mm"));
+            if (const qint64 bytes = bytesOf(command); bytes > 0)
+                note << sizeText(bytes);
         }
 
+        auto *item = new QListWidgetItem(
+            i == 0 ? label : QStringLiteral("%1. %2").arg(i).arg(label), m_list);
+        item->setData(IndexRole, i);
+        item->setData(LabelRole, label);
+        item->setData(FutureRole, i > current);
+        item->setData(kit::RowDelegate::NoteRole, note.join(QStringLiteral(" \u00b7 ")));
+        item->setToolTip(item->text() + QLatin1Char('\n') + item->data(kit::RowDelegate::NoteRole).toString());
         if (i == current)
             m_list->setCurrentItem(item);
     }
+    m_times = times;
 
     applyFilter();
     if (QListWidgetItem *cur = m_list->currentItem())
         m_list->scrollToItem(cur, QAbstractItemView::EnsureVisible);
-
-    m_updating = false;
     updateFooter();
 }
 
 void HistoryPanel::applyFilter()
 {
-    const QString needle = m_filter->text().trimmed();
+    if (!m_list)
+        return;
+    const QString needle = m_bar->searchText();
     for (int i = 0; i < m_list->count(); ++i) {
         QListWidgetItem *item = m_list->item(i);
-        const QString rawLabel = item->data(Qt::UserRole + 1).toString();
-        const bool match = needle.isEmpty() || rawLabel.contains(needle, Qt::CaseInsensitive);
-        item->setHidden(!match);
+        item->setHidden(!needle.isEmpty()
+            && !item->data(LabelRole).toString().contains(needle, Qt::CaseInsensitive));
     }
 }
 
 void HistoryPanel::updateFooter()
 {
-    if (!m_ctx.doc) {
-        m_undoBtn->setEnabled(false);
-        m_redoBtn->setEnabled(false);
+    QUndoStack *stack = m_ctx.doc ? m_ctx.doc->undoStack() : nullptr;
+    m_undoBtn->setEnabled(stack && stack->canUndo());
+    m_redoBtn->setEnabled(stack && stack->canRedo());
+    m_clearBtn->setEnabled(stack && stack->count() > 0);
+    if (!stack) {
         m_statusLabel->clear();
         return;
     }
-    QUndoStack *stack = m_ctx.doc->undoStack();
-    m_undoBtn->setEnabled(stack->canUndo());
-    m_redoBtn->setEnabled(stack->canRedo());
-    m_statusLabel->setText(tr("Step %1 / %2").arg(stack->index()).arg(stack->count()));
+    if (stack->count() == 0) {
+        m_statusLabel->setText(tr("Draw something to start."));
+        return;
+    }
+    qint64 total = 0;
+    for (int i = 0; i < stack->count(); ++i)
+        total += bytesOf(stack->command(i));
+    m_statusLabel->setText(
+        tr("Step %1 of %2 \u00b7 %3").arg(stack->index()).arg(stack->count()).arg(sizeText(total)));
 }
 
 WP_REGISTER_PANEL({ "history", QT_TRANSLATE_NOOP("wp::Panels", "History"),

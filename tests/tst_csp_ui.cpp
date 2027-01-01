@@ -3,6 +3,7 @@
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "panels/navigator/NavigatorPanel.h"
+#include "widgets/kit/Kit.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -10,6 +11,7 @@
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
+#include <QAbstractButton>
 #include <QTest>
 #include <QToolButton>
 
@@ -50,10 +52,6 @@ private slots:
         moved.scale(0.5, 0.5);
         const QPointF atCentre = moved.map(stagePt);
         QVERIFY(std::abs(atCentre.x() - 400) < 1e-9 && std::abs(atCentre.y() - 300) < 1e-9);
-
-        // Zoom slider scale
-        for (double z : { 0.02, 0.1, 1.0, 8.0, 64.0 })
-            QVERIFY(std::abs(navigator::positionToZoom(navigator::zoomToPosition(z)) - z) < 1e-9);
     }
 
     void navigatorValueCheck()
@@ -67,7 +65,7 @@ private slots:
         panel.show();
         QVERIFY(QTest::qWaitForWindowExposed(&panel));
         panel.refreshNow();
-        auto *toggle = panel.findChild<QCheckBox *>("navigatorValueCheck");
+        auto *toggle = panel.findChild<QAbstractButton *>("navigatorValueCheck");
         QVERIFY(toggle && !toggle->isChecked());
         const QImage original = panel.thumbnail();
         QVERIFY(!original.isNull());
@@ -141,10 +139,10 @@ private slots:
 
         // The zoom field and the slider follow the canvas, and drive it.
         canvas.setZoom(2.0);
-        QCOMPARE(panel.zoomField()->value(), 200);
-        panel.zoomField()->setValue(50);
+        QCOMPARE(panel.zoomBar()->value(), 200.0);
+        emit panel.zoomBar()->valueChanged(50);
         QVERIFY(std::abs(canvas.zoom() - 0.5) < 1e-9);
-        panel.rotationSlider()->setValue(30);
+        emit panel.rotationBar()->valueChanged(30);
         QVERIFY(std::abs(canvas.rotation() - 30) < 1e-9);
         panel.flipButton()->click();
         QVERIFY(canvas.isMirrored());

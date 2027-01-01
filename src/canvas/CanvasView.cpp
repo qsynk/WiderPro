@@ -762,8 +762,12 @@ void CanvasView::renderScene()
         begin(m_current, p);
         Renderer::Options opt = base;
         opt.filter = soloFilter;
+        const bool behind = m_doc->onionSkin().behind;
+        if (behind)
+            drawOnion(p, scene, frame, current);
         Renderer::drawLayer(p, scene, *current, frame, opt);
-        drawOnion(p, scene, frame, current);
+        if (!behind)
+            drawOnion(p, scene, frame, current);
         p.end();
         m_dirtyCurrent = false;
         return;
@@ -820,11 +824,16 @@ void CanvasView::renderScene()
         if (cur >= 0)
             live[cur].cacheable = false;
         m_runCache.beginPass();
-        m_runCache.compose(m_current, live, 0, int(live.size()), viewKey, renderRange);
-        QPainter p;
-        begin(m_current, p);
-        drawOnion(p, scene, frame, current);
-        p.end();
+        // Skins "behind" go in before the current layer, otherwise over everything.
+        const int under = m_doc->onionSkin().behind && cur >= 0 ? cur : int(live.size());
+        m_runCache.compose(m_current, live, 0, under, viewKey, renderRange);
+        {
+            QPainter p;
+            begin(m_current, p);
+            drawOnion(p, scene, frame, current);
+        }
+        if (under < live.size())
+            m_runCache.compose(m_current, live, under, int(live.size()), viewKey, renderRange);
         m_below = QImage();
         m_above = QImage();
         m_split = false;
@@ -854,8 +863,12 @@ void CanvasView::renderScene()
         begin(m_current, p);
         Renderer::Options opt = base;
         opt.filter = rangeFilter([cur](int i) { return i == cur; });
+        const bool behind = m_doc->onionSkin().behind;
+        if (behind)
+            drawOnion(p, scene, frame, current);
         Renderer::drawLayer(p, scene, *scene.root, frame, opt);
-        drawOnion(p, scene, frame, current);
+        if (!behind)
+            drawOnion(p, scene, frame, current);
         p.end();
     }
     m_split = true;

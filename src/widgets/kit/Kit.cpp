@@ -12,6 +12,7 @@
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScreen>
 #include <QPainterPath>
 #include <QTimerEvent>
 #include <QToolTip>
@@ -1154,7 +1155,7 @@ void Card::setContent(QWidget *content)
 void Card::openAt(QWidget *anchor, Qt::Edge side)
 {
     m_anchor = anchor;
-    openAt(QRect(anchor->mapTo(window(), QPoint(0, 0)), anchor->size()), side);
+    openAt(QRect(anchor->mapTo(parentWidget(), QPoint(0, 0)), anchor->size()), side);
 }
 
 void Card::openAt(const QRect &anchorInWindow, Qt::Edge side)
@@ -1176,12 +1177,27 @@ void Card::adjust()
 void Card::place()
 {
     layout()->activate();
-    const QRect room = parentWidget()->rect().adjusted(4, 4, -4, -4);
+    QWidget *host = parentWidget();
+    QRect room = host->rect().adjusted(4, 4, -4, -4);
     // The shadow may lie outside the room, the card itself not.
     const QSize outer = sizeHint();
     QSize inner = outer - QSize(2 * kShadow, 2 * kShadow);
+    QRect a = m_anchorRect;
+    // A window too small for the card, such as a floating panel: the card
+    // becomes a window of its own, so that nothing of it is cut off.
+    const bool own = inner.width() > room.width() || inner.height() > room.height();
+    if (own != isWindow()) {
+        const bool shown = isVisible();
+        setParent(host, own ? Qt::Tool | Qt::FramelessWindowHint : Qt::Widget);
+        setAttribute(Qt::WA_TranslucentBackground, own);
+        if (shown)
+            show();
+    }
+    if (own) {
+        room = host->screen()->availableGeometry().adjusted(4, 4, -4, -4);
+        a.translate(host->mapToGlobal(QPoint(0, 0)));
+    }
     inner = inner.boundedTo(room.size());
-    const QRect a = m_anchorRect;
     const int gap = px(6);
     Qt::Edge side = m_side;
     if (side == Qt::RightEdge && a.right() + gap + inner.width() > room.right()
@@ -1254,7 +1270,7 @@ bool Card::eventFilter(QObject *watched, QEvent *event)
         if (!w || !isVisible() || m_pinned)
             break;
         // Menus and lists that belong to a control in the card are windows of their own.
-        if (w == this || isAncestorOf(w) || w->window() != window())
+        if (w == this || isAncestorOf(w) || w->window() != parentWidget()->window())
             break;
         // The button that opened the card closes it itself.
         if (m_anchor && (w == m_anchor || m_anchor->isAncestorOf(w)))
@@ -1282,7 +1298,7 @@ bool Card::eventFilter(QObject *watched, QEvent *event)
         break;
     }
     case QEvent::Resize:
-        if (watched == window() && isVisible())
+        if (watched == parentWidget() && isVisible())
             QMetaObject::invokeMethod(this, [this]() { adjust(); }, Qt::QueuedConnection);
         break;
     default:

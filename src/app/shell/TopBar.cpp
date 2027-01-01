@@ -1,5 +1,7 @@
 #include "app/shell/TopBar.h"
 
+#include "app/shell/PageManager.h"
+
 #include "app/Theme.h"
 #include "widgets/kit/Kit.h"
 
@@ -84,18 +86,19 @@ void TopBar::setDocument(const QString &name, bool modified, const QString &cut)
         + QLatin1Char('\n') + tr("Click for the cut information"));
 }
 
+void TopBar::setPageManager(PageManager *manager)
+{
+    m_manager = manager;
+    connect(manager, &PageManager::pagesChanged, this,
+        [this, manager]() { setPages(manager->pages()); });
+    connect(manager, &PageManager::saveRequested, this, &TopBar::pageSaveRequested);
+    connect(manager, &PageManager::resetRequested, this, &TopBar::pageResetRequested);
+}
+
 void TopBar::showPages()
 {
-    QMenu menu(this);
-    for (const PageDef &p : std::as_const(m_pages)) {
-        QAction *a = menu.addAction(p.title, this, [this, id = p.id]() { emit pageRequested(id); });
-        a->setCheckable(true);
-        a->setChecked(p.id == m_current);
-    }
-    menu.addSeparator();
-    menu.addAction(tr("Save This Layout"), this, &TopBar::pageSaveRequested);
-    menu.addAction(tr("Reset This Layout"), this, &TopBar::pageResetRequested);
-    menu.exec(m_page->mapToGlobal(QPoint(m_page->width() - menu.sizeHint().width(), m_page->height())));
+    if (m_manager)
+        m_manager->showMenu(m_page->mapToGlobal(QPoint(m_page->width(), m_page->height())), this);
 }
 
 void TopBar::paintEvent(QPaintEvent *)

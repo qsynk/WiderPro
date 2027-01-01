@@ -11,16 +11,17 @@
 #include <QTransform>
 #include <QWidget>
 
-class QCheckBox;
-class QDoubleSpinBox;
-class QSlider;
-class QSpinBox;
-class QToolButton;
+class QAbstractButton;
 
 namespace wp {
 
 class CanvasView;
 class Document;
+
+namespace kit {
+    class IconButton;
+    class SliderBar;
+}
 
 namespace navigator {
 
@@ -34,11 +35,6 @@ namespace navigator {
     // stage point ends up at the centre of the view.
     QPointF panDeltaToCentre(
         const QTransform &stageToView, const QSizeF &viewSize, const QPointF &stagePoint);
-    // Zoom slider scale: logarithmic 2 % .. 6400 %.
-    double zoomToPosition(double zoom);
-    double positionToZoom(double position);
-    constexpr int kZoomSteps = 1000;
-
 } // namespace navigator
 
 // Thumbnail of the current frame with the visible canvas area outlined; click
@@ -54,10 +50,11 @@ public:
     QPolygonF viewOutline() const; // In widget coordinates of the thumbnail area
     void refreshNow() { renderThumbnail(); }
     const QImage &thumbnail() const { return m_image; }
-    QSpinBox *zoomField() const { return m_zoomField; }
-    QSlider *zoomSlider() const { return m_zoomSlider; }
-    QSlider *rotationSlider() const { return m_rotSlider; }
-    QToolButton *flipButton() const { return m_flip; }
+    kit::SliderBar *zoomBar() const { return m_zoomBar; }
+    kit::SliderBar *rotationBar() const { return m_rotBar; }
+    QAbstractButton *flipButton() const;
+    // One zoom step in (positive) or out.
+    void zoomBy(int steps);
     void panToThumbPoint(const QPointF &p);
 
 protected:
@@ -78,16 +75,13 @@ private:
     Document *m_doc = nullptr;
     Thumb *m_thumb = nullptr;
     QImage m_image;
-    QCheckBox *m_valueCheck = nullptr;
+    kit::IconButton *m_valueCheck = nullptr;
     bool m_dirty = true;
     QTimer m_debounce;
     QFutureWatcher<QImage> m_render;
-    QSlider *m_zoomSlider = nullptr;
-    QSpinBox *m_zoomField = nullptr;
-    QSlider *m_rotSlider = nullptr;
-    QSpinBox *m_rotField = nullptr;
-    QToolButton *m_flip = nullptr;
-    bool m_syncing = false;
+    kit::SliderBar *m_zoomBar = nullptr;
+    kit::SliderBar *m_rotBar = nullptr;
+    kit::IconButton *m_flip = nullptr;
 };
 
 } // namespace wp

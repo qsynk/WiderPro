@@ -1443,7 +1443,8 @@ void Renderer::drawOnionSkins(
         style.outlineOnly = s.mode == OnionSkinSettings::Mode::Outline;
         p.save();
         style.frame = source;
-        p.setTransform(layer.worldTransform(s.registered ? frame : skin.frame) * stage);
+        p.setTransform(layer.worldTransform(s.registered ? frame : skin.frame)
+            * QTransform::fromTranslate(skin.shift.x(), skin.shift.y()) * stage);
         // Notes never show in onion skins; roughs do.
         drawCel(p, layer, *d, scene.palettes, style, true, true);
         p.restore();

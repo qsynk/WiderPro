@@ -11,6 +11,8 @@ class QToolButton;
 
 namespace wp {
 
+class PageManager;
+
 // The first row of the window: menus, the open document, and the workspace at
 // the right. Installed with QMainWindow::setMenuWidget().
 class TopBar : public QWidget {
@@ -22,6 +24,7 @@ public:
     QMenuBar *menuBar() const { return m_menuBar; }
     void setPages(const QVector<PageDef> &pages);
     void setCurrentPage(const QString &id);
+    void setPageManager(PageManager *manager);
     QString currentPage() const { return m_current; }
     // `cut` is the short cut number ("S01 C012"), empty when not given.
     void setDocument(const QString &name, bool modified, const QString &cut);
@@ -50,6 +53,7 @@ private:
     QToolButton *m_document;
     QToolButton *m_page;
     QVector<PageDef> m_pages;
+    PageManager *m_manager = nullptr;
     QString m_current;
 };
 

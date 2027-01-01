@@ -17,6 +17,10 @@ namespace wp {
 
 class PanelHost;
 
+namespace kit {
+    class Card;
+}
+
 QString panelIconName(const QString &panelId);
 
 // Panels that share one place: a row of tabs with the current panel below.
@@ -64,6 +68,7 @@ private:
 // they are first shown. The arrangement is saved as JSON.
 class PanelHost : public QWidget {
     Q_OBJECT
+    friend class PanelGroup;
 
 public:
     enum class Area { Left, Right, Bottom };
@@ -104,6 +109,14 @@ public:
     void setPanelsHidden(bool hidden);
     bool panelsHidden() const { return m_allHidden; }
 
+    // A side column as a narrow strip of icons; a click on one opens that
+    // panel as a card beside it.
+    void setColumnCollapsed(Area area, bool collapsed);
+    bool isColumnCollapsed(Area area) const { return m_collapsed[int(area)]; }
+    QString cardPanel() const { return m_cardId; } // Empty: no card
+    void openCard(const QString &id);
+    void closeCard();
+
     // {"right": [[ids], {"ids": [...], "folded": true}, ...], "bottom": ..., "left": ...}
     void applyLayout(const QJsonObject &layout);
     QJsonObject layout() const;
@@ -129,6 +142,9 @@ private:
     PanelGroup *newFloatingGroup(const QRect &geometry);
     void removeEmpty();
     void refresh();
+    void refreshStrips();
+    void giveRoom(PanelGroup *group);
+    bool sideOf(const PanelGroup *group, Area *area) const;
     void scheduleRefresh();
     QSplitter *splitter(Area area) const { return m_areas[int(area)]; }
 
@@ -144,6 +160,13 @@ private:
     QVector<QPointer<QWidget>> m_floating; // Windows with one group each
     QWidget *m_mark = nullptr;
     bool m_hidden[3] {};
+    bool m_collapsed[3] {};
+    int m_columnWidth[3] {}; // Of a collapsed column, to bring it back
+    QWidget *m_strips[2] {}; // Left and right
+    QStringList m_stripIds[2];
+    QPointer<kit::Card> m_card;
+    QString m_cardId;
+    QHash<QString, QRect> m_floatPlaces; // Where closed floating panels were
     bool m_allHidden = false;
     bool m_refreshPending = false;
 };

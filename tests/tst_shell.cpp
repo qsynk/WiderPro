@@ -21,6 +21,8 @@
 #include "app/shell/CutInfoDialog.h"
 #include "app/shell/PageManager.h"
 #include "app/shell/PanelHost.h"
+
+#include <QAbstractButton>
 #include "app/shell/RadialMenu.h"
 #include "app/shell/RailWidgets.h"
 #include "app/welcome/ScenePresets.h"
@@ -308,6 +310,89 @@ private slots:
         pages.switchTo("export");
         QCOMPARE(PageManager::storedCurrentPage(storage), QStringLiteral("export"));
         QVERIFY(spy.count() >= 5);
+    }
+
+    void aColumnShrinksToIconsAndOpensPanelsAsCards()
+    {
+        QWidget window;
+        window.resize(1000, 700);
+        auto *host = new PanelHost(AppContext {}, new QLabel("canvas"), &window);
+        host->resize(1000, 700);
+        for (const char *id : { "one", "two" })
+            host->add({ QString::fromLatin1(id), "Panel", Qt::RightDockWidgetArea, false, 0, {},
+                [](const AppContext &, QWidget *parent) -> QWidget * { return new QLabel(parent); } });
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        host->open("one");
+        host->open("two");
+        host->setColumnCollapsed(PanelHost::Area::Right, true);
+        QVERIFY(!host->isShown("two"));
+        auto *button = window.findChild<QAbstractButton *>("strip.one");
+        QVERIFY(button && button->isVisible());
+        button->click();
+        QCOMPARE(host->cardPanel(), QString("one"));
+        QVERIFY(host->panel("one")->isVisible());
+        button->click();
+        QVERIFY(host->cardPanel().isEmpty());
+        QVERIFY(host->layout().value("right").toObject().value("strip").toBool());
+
+        window.findChild<QAbstractButton *>("stripExpand")->click();
+        QTRY_VERIFY(!host->isColumnCollapsed(PanelHost::Area::Right));
+        QTRY_VERIFY(host->isShown("two"));
+    }
+
+    void aClosedFloatingPanelComesBackToItsPlace()
+    {
+        QWidget window;
+        window.resize(900, 600);
+        auto *host = new PanelHost(AppContext {}, new QLabel("canvas"), &window);
+        host->add({ "one", "Panel", Qt::RightDockWidgetArea, false, 0, {},
+            [](const AppContext &, QWidget *parent) -> QWidget * { return new QLabel(parent); } });
+        window.show();
+        host->floatPanel("one", QRect(60, 70, 300, 260));
+        host->close("one");
+        host->open("one");
+        QVERIFY(host->isFloating("one"));
+        QCOMPARE(host->panel("one")->window()->geometry(), QRect(60, 70, 300, 260));
+    }
+
+    void ownWorkspacesCanBeMadeRenamedMirroredSharedAndDeleted()
+    {
+        QWidget window;
+        window.resize(900, 600);
+        auto *host = new PanelHost(AppContext {}, new QLabel("canvas"), &window);
+        host->add({ "one", "Panel", Qt::RightDockWidgetArea, false, 0, {},
+            [](const AppContext &, QWidget *parent) -> QWidget * { return new QLabel(parent); } });
+        window.show();
+        QTemporaryDir dir;
+        QSettings storage(dir.filePath("pages.ini"), QSettings::IniFormat);
+        PageManager pages(host, &storage);
+        pages.activate("draw");
+        host->open("one");
+
+        const QString id = pages.addPage("Mine");
+        QCOMPARE(pages.currentPage(), id);
+        QVERIFY(pages.renamePage(id, "Cleanup"));
+        QVERIFY(!pages.renamePage("draw", "No"));
+        pages.mirror();
+        QCOMPARE(host->groups(PanelHost::Area::Left).size(), 1);
+        QCOMPARE(host->groups(PanelHost::Area::Right).size(), 0);
+
+        // Looking at another one changes nothing for good.
+        pages.preview("animate");
+        pages.endPreview();
+        QCOMPARE(host->groups(PanelHost::Area::Left).size(), 1);
+
+        const QByteArray file = pages.exportPage(id);
+        QVERIFY(pages.importPage("not a workspace").isEmpty());
+        QVERIFY(pages.removePage(id));
+        QCOMPARE(pages.currentPage(), QString("draw"));
+        const QString again = pages.importPage(file);
+        QCOMPARE(pages.page(again)->title, QString("Cleanup"));
+        QCOMPARE(host->groups(PanelHost::Area::Left).size(), 1);
+
+        PageManager later(host, &storage); // The next start
+        QVERIFY(later.page(again));
     }
 
     void pagesIgnoreMissingPanels()

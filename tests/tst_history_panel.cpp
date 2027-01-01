@@ -1,6 +1,7 @@
 #include "core/Document.h"
 #include "panels/PanelRegistry.h"
 #include "panels/history/HistoryPanel.h"
+#include "widgets/kit/Panel.h"
 
 #include <QListWidget>
 #include <QUndoStack>
@@ -76,7 +77,8 @@ private slots:
 
         // Clean/saved marker updates cleanly.
         doc.markSaved();
-        QVERIFY(panel.listWidget()->item(2)->text().contains(QStringLiteral("[Saved]")));
+        const auto note = panel.listWidget()->item(2)->data(wp::kit::RowDelegate::NoteRole).toString();
+        QVERIFY(note.contains(QStringLiteral("Saved")));
 
         // Document reset clears stack back to Initial State.
         doc.resetScene(Scene::createDefault());
@@ -115,6 +117,23 @@ private slots:
         panel.jumpToIndex(matchedIndex);
         QCOMPARE(doc.undoStack()->index(), 2);
         QCOMPARE(doc.scene().width, 1280);
+    }
+
+    void clearingForgetsStepsButNotUnsavedWork()
+    {
+        Document doc;
+        doc.resetScene(Scene::createDefault());
+        AppContext ctx;
+        ctx.doc = &doc;
+        HistoryPanel panel(ctx);
+        doc.addLayer(LayerType::Drawing, QStringLiteral("Ink"));
+        const int layers = doc.scene().layersInOrder().size();
+        QVERIFY(!panel.listWidget()->item(1)->data(wp::kit::RowDelegate::NoteRole).toString().isEmpty());
+
+        panel.clearHistory();
+        QCOMPARE(panel.entryCount(), 1);
+        QCOMPARE(doc.scene().layersInOrder().size(), layers);
+        QVERIFY(!doc.undoStack()->isClean());
     }
 
     void panelRegistered()

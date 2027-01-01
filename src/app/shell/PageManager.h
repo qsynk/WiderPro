@@ -43,18 +43,45 @@ public:
     void resetPage(const QString &id);
     bool hasSavedLayout(const QString &id) const;
 
+    // The user's own workspaces. Built-in ones can be copied, not changed in
+    // name or deleted.
+    bool isOwn(const QString &id) const { return id.startsWith(QLatin1String("own-")); }
+    // A new workspace with the layout of `from` (empty: what is on screen),
+    // and goes there. Returns its id.
+    QString addPage(const QString &title, const QString &from = {});
+    bool renamePage(const QString &id, const QString &title);
+    bool removePage(const QString &id);
+    // Swaps the left and right columns of what is on screen.
+    void mirror();
+    QByteArray exportPage(const QString &id) const;
+    // Adds the workspace from such a file and goes there; empty if it is none.
+    QString importPage(const QByteArray &data);
+    // Shows a workspace without going there; endPreview puts things back.
+    void preview(const QString &id);
+    void endPreview();
+    // The list of workspaces with everything that can be done with them.
+    void showMenu(const QPoint &global, QWidget *parent);
+
     static QString storedCurrentPage(const QSettings &storage);
 
 signals:
     void pageChanged(const QString &id);
+    void pagesChanged(); // One was added, renamed or deleted
+    void saveRequested(); // From the menu
+    void resetRequested();
 
 private:
     static QString key(const QString &id);
+    QJsonObject layoutOf(const QString &id) const; // Saved or built-in
+    void storeOwn();
+    QString insertOwn(const QString &title, const QJsonObject &layout);
 
     PanelHost *m_host;
     QSettings *m_storage;
     QVector<PageDef> m_pages;
     QString m_current;
+    QJsonObject m_beforePreview;
+    bool m_previewing = false;
 };
 
 } // namespace wp

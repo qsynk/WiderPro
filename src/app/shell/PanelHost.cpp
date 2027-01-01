@@ -8,6 +8,7 @@
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QFile>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QMenu>
 #include <QMouseEvent>
@@ -20,6 +21,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 namespace wp {
 
@@ -455,7 +457,7 @@ void PanelGroup::refresh()
     // A folded or empty group does not make its panel: that waits until it is seen.
     if (!m_folded && !m_current.isEmpty()) {
         QWidget *w = m_host->panel(m_current);
-        if (w) {
+        if (w && m_host->cardPanel() != m_current) {
             if (m_stack->indexOf(w) < 0)
                 m_stack->addWidget(w);
             m_stack->setCurrentWidget(w);
@@ -505,6 +507,10 @@ void PanelGroup::showMenu(const QString &id, const QPoint &global)
         menu.addAction(tr("Move to the Bottom"), host, [=]() { host->moveTo(id, Area::Bottom); });
     }
     menu.addAction(m_folded ? tr("Unfold") : tr("Fold"), this, [this]() { setFolded(!m_folded); });
+    for (Area a : { Area::Left, Area::Right })
+        if (host->splitter(a)->isAncestorOf(this))
+            menu.addAction(tr("Shrink the Column to Icons"), host,
+                [=]() { host->setColumnCollapsed(a, true); });
     menu.addSeparator();
     menu.addAction(tr("Close %1").arg(host->title(id)), host, [=]() { host->close(id); });
     QMenu *more = menu.addMenu(tr("Add a Panel Here"));
@@ -532,9 +538,20 @@ PanelHost::PanelHost(const AppContext &ctx, QWidget *centre, QWidget *parent)
     , m_outer(makeSplitter(Qt::Vertical, this))
     , m_middle(makeSplitter(Qt::Horizontal, m_outer))
 {
-    auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->addWidget(m_outer);
+    auto *h = new QHBoxLayout(this);
+    h->setContentsMargins(0, 0, 0, 0);
+    h->setSpacing(0);
+    for (int i = 0; i < 2; ++i) {
+        m_strips[i] = new QWidget(this);
+        m_strips[i]->setObjectName(i ? QStringLiteral("stripRight") : QStringLiteral("stripLeft"));
+        auto *column = new QVBoxLayout(m_strips[i]);
+        column->setContentsMargins(kit::px(3), kit::px(4), kit::px(3), kit::px(4));
+        column->setSpacing(kit::px(2));
+        m_strips[i]->hide();
+    }
+    h->addWidget(m_strips[0]);
+    h->addWidget(m_outer, 1);
+    h->addWidget(m_strips[1]);
     m_areas[int(Area::Left)] = makeSplitter(Qt::Vertical, m_middle);
     m_middle->addWidget(m_areas[int(Area::Left)]);
     m_middle->addWidget(centre);
@@ -636,13 +653,25 @@ bool PanelHost::isFloating(const QString &id) const
     return g && g->parentWidget() && g->parentWidget()->isWindow();
 }
 
+bool PanelHost::sideOf(const PanelGroup *group, Area *area) const
+{
+    for (Area a : { Area::Left, Area::Right, Area::Bottom })
+        if (splitter(a)->isAncestorOf(group)) {
+            *area = a;
+            return true;
+        }
+    return false;
+}
+
 bool PanelHost::isShown(const QString &id) const
 {
+    if (!id.isEmpty() && id == m_cardId)
+        return true;
     PanelGroup *g = groupOf(id);
     if (!g || g->isFolded() || g->current() != id || m_allHidden)
         return false;
     for (Area a : { Area::Left, Area::Right, Area::Bottom })
-        if (m_hidden[int(a)] && splitter(a)->isAncestorOf(g))
+        if ((m_hidden[int(a)] || m_collapsed[int(a)]) && splitter(a)->isAncestorOf(g))
             return false;
     return true;
 }
@@ -672,6 +701,10 @@ void PanelHost::open(const QString &id)
     if (!m_infos.contains(id))
         return;
     PanelGroup *g = groupOf(id);
+    if (!g && m_floatPlaces.contains(id)) {
+        floatPanel(id, m_floatPlaces.take(id));
+        return;
+    }
     if (!g) {
         const Area area = m_lastArea.value(id, Area::Right);
         const auto all = groups(area);
@@ -691,11 +724,46 @@ void PanelHost::open(const QString &id)
     for (Area a : { Area::Left, Area::Right, Area::Bottom })
         if (splitter(a)->isAncestorOf(g))
             m_hidden[int(a)] = false;
+    Area side;
+    if (sideOf(g, &side) && m_collapsed[int(side)]) {
+        g->setCurrent(id);
+        refresh();
+        openCard(id);
+        return;
+    }
     g->setFolded(false);
     g->setCurrent(id);
     if (isFloating(id))
         g->window()->raise();
     refresh();
+    giveRoom(g);
+}
+
+// A panel just opened in a sliver of its column gets a usable height, taken
+// from the largest of the others.
+void PanelHost::giveRoom(PanelGroup *group)
+{
+    Area a;
+    if (!sideOf(group, &a) || a == Area::Bottom || !splitter(a)->isVisible())
+        return;
+    QSplitter *s = splitter(a);
+    s->refresh();
+    QList<int> sizes = s->sizes();
+    const int at = s->indexOf(group);
+    int need = std::min(kit::px(300), s->height() * 2 / 3) - sizes.value(at);
+    while (need > 0) {
+        int from = -1;
+        for (int i = 0; i < sizes.size(); ++i)
+            if (i != at && sizes[i] > kit::px(160) && (from < 0 || sizes[i] > sizes[from]))
+                from = i;
+        if (from < 0)
+            break;
+        const int take = std::min(need, sizes[from] - kit::px(160));
+        sizes[from] -= take;
+        sizes[at] += take;
+        need -= take;
+    }
+    s->setSizes(sizes);
 }
 
 void PanelHost::close(const QString &id)
@@ -703,6 +771,10 @@ void PanelHost::close(const QString &id)
     PanelGroup *g = groupOf(id);
     if (!g)
         return;
+    if (m_cardId == id)
+        closeCard();
+    if (isFloating(id))
+        m_floatPlaces.insert(id, g->window()->geometry());
     for (Area a : { Area::Left, Area::Right, Area::Bottom })
         if (splitter(a)->isAncestorOf(g))
             m_lastArea.insert(id, a);
@@ -723,6 +795,7 @@ void PanelHost::toggle(const QString &id)
 
 void PanelHost::moveTo(const QString &id, Area area, int groupIndex)
 {
+    closeCard();
     if (!m_infos.contains(id))
         return;
     if (PanelGroup *old = groupOf(id))
@@ -737,6 +810,7 @@ void PanelHost::moveTo(const QString &id, Area area, int groupIndex)
 
 void PanelHost::moveToGroup(const QString &id, PanelGroup *group, int tab)
 {
+    closeCard();
     if (!group || !m_infos.contains(id))
         return;
     PanelGroup *old = groupOf(id);
@@ -758,6 +832,7 @@ void PanelHost::moveToGroup(const QString &id, PanelGroup *group, int tab)
 
 void PanelHost::floatPanel(const QString &id, const QRect &geometry)
 {
+    closeCard();
     if (!m_infos.contains(id))
         return;
     QRect r = geometry;
@@ -801,6 +876,7 @@ void PanelHost::setAreaHidden(Area area, bool hidden)
 {
     if (m_hidden[int(area)] == hidden)
         return;
+    closeCard();
     m_hidden[int(area)] = hidden;
     refresh();
 }
@@ -809,6 +885,7 @@ void PanelHost::setPanelsHidden(bool hidden)
 {
     if (m_allHidden == hidden)
         return;
+    closeCard();
     m_allHidden = hidden;
     refresh();
 }
@@ -828,7 +905,8 @@ void PanelHost::refresh()
 {
     for (Area a : { Area::Left, Area::Right, Area::Bottom }) {
         const auto all = groups(a);
-        splitter(a)->setVisible(!all.isEmpty() && !m_hidden[int(a)] && !m_allHidden);
+        splitter(a)->setVisible(
+            !all.isEmpty() && !m_hidden[int(a)] && !m_collapsed[int(a)] && !m_allHidden);
         for (PanelGroup *g : all)
             g->setHeaderHidden(a == Area::Bottom && all.size() == 1 && g->ids().size() == 1
                 && !g->isFolded());
@@ -842,9 +920,115 @@ void PanelHost::refresh()
         }
         w->setVisible(!m_allHidden && window()->isVisible());
     }
+    refreshStrips();
     for (auto it = m_actions.cbegin(); it != m_actions.cend(); ++it)
         it.value()->setChecked(isShown(it.key()));
     emit changed();
+}
+
+// ---- Icon strips ---------------------------------------------------------------------
+
+void PanelHost::refreshStrips()
+{
+    for (int i = 0; i < 2; ++i) {
+        const Area a = i ? Area::Right : Area::Left;
+        QStringList ids;
+        for (PanelGroup *g : groups(a))
+            ids << g->ids();
+        if (ids.isEmpty())
+            m_collapsed[int(a)] = false;
+        const bool shown = m_collapsed[int(a)] && !m_hidden[int(a)] && !m_allHidden;
+        m_strips[i]->setVisible(shown);
+        if (!shown || ids == m_stripIds[i])
+            continue;
+        m_stripIds[i] = ids;
+        qDeleteAll(m_strips[i]->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
+        auto *column = static_cast<QVBoxLayout *>(m_strips[i]->layout());
+        while (QLayoutItem *item = column->takeAt(0))
+            delete item;
+        auto *back = new kit::IconButton(
+            i ? QStringLiteral("cspui/chevron-left") : QStringLiteral("cspui/chevron-right"),
+            tr("Show the panels again"), m_strips[i]);
+        back->setObjectName(QStringLiteral("stripExpand"));
+        connect(back, &QAbstractButton::clicked, this, [this, a]() { setColumnCollapsed(a, false); },
+            Qt::QueuedConnection);
+        column->addWidget(back);
+        column->addSpacing(kit::px(6));
+        for (const QString &id : std::as_const(ids)) {
+            auto *b = new kit::IconButton(panelIconName(id), title(id), m_strips[i]);
+            b->setObjectName(QStringLiteral("strip.") + id);
+            connect(b, &QAbstractButton::clicked, this,
+                [this, id]() { m_cardId == id ? closeCard() : openCard(id); });
+            column->addWidget(b);
+            b->show();
+        }
+        back->show();
+        column->addStretch();
+    }
+}
+
+void PanelHost::setColumnCollapsed(Area area, bool collapsed)
+{
+    if (area == Area::Bottom || m_collapsed[int(area)] == collapsed)
+        return;
+    closeCard();
+    if (collapsed)
+        m_columnWidth[int(area)] = splitter(area)->width();
+    m_collapsed[int(area)] = collapsed;
+    refresh();
+    if (!collapsed) {
+        QList<int> sizes = m_middle->sizes();
+        const int at = area == Area::Left ? 0 : 2;
+        const int want = std::max(m_columnWidth[int(area)], splitter(area)->minimumWidth());
+        sizes[1] -= want - sizes[at];
+        sizes[at] = want;
+        m_middle->setSizes(sizes);
+    }
+}
+
+void PanelHost::openCard(const QString &id)
+{
+    closeCard();
+    PanelGroup *g = groupOf(id);
+    Area a;
+    if (!g || !sideOf(g, &a) || !m_collapsed[int(a)])
+        return;
+    const int i = a == Area::Right ? 1 : 0;
+    auto *anchor = m_strips[i]->findChild<QWidget *>(QStringLiteral("strip.") + id);
+    QWidget *w = panel(id);
+    if (!anchor || !w)
+        return;
+    if (!m_card) {
+        m_card = new kit::Card(this);
+        connect(m_card, &kit::Card::closed, this, [this]() {
+            const QString was = std::exchange(m_cardId, QString());
+            QWidget *borrowed = m_panels.value(was);
+            if (!borrowed)
+                return;
+            borrowed->hide();
+            borrowed->setParent(this);
+            if (PanelGroup *home = groupOf(was))
+                home->setCurrent(home->current()); // Takes it back
+            scheduleRefresh();
+        });
+    }
+    m_cardId = id;
+    auto *holder = new QWidget;
+    auto *v = new QVBoxLayout(holder);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->addWidget(w);
+    holder->setFixedSize(std::max(m_columnWidth[int(a)], kit::px(260)),
+        std::clamp(w->sizeHint().height(), kit::px(560), std::max(kit::px(560), height() - kit::px(40))));
+    w->show();
+    m_card->setContent(holder);
+    m_card->openAt(anchor, i ? Qt::LeftEdge : Qt::RightEdge);
+    refresh();
+}
+
+void PanelHost::closeCard()
+{
+    if (m_card && !m_cardId.isEmpty())
+        m_card->dismiss();
 }
 
 // ---- Dragging ------------------------------------------------------------------------
@@ -973,6 +1157,10 @@ QJsonObject PanelHost::layout() const
             area["size"] = size;
         if (m_hidden[int(a)])
             area["hidden"] = true;
+        if (m_collapsed[int(a)]) {
+            area["strip"] = true;
+            area["size"] = m_columnWidth[int(a)];
+        }
         out[QLatin1String(kAreaKeys[int(a)])] = area;
     }
     QJsonArray floats;
@@ -986,11 +1174,18 @@ QJsonObject PanelHost::layout() const
             }
     if (!floats.isEmpty())
         out["floating"] = floats;
+    QJsonObject places;
+    for (auto it = m_floatPlaces.cbegin(); it != m_floatPlaces.cend(); ++it)
+        places[it.key()]
+            = QJsonArray { it->x(), it->y(), it->width(), it->height() };
+    if (!places.isEmpty())
+        out["floatPlaces"] = places;
     return out;
 }
 
 void PanelHost::applyLayout(const QJsonObject &layout)
 {
+    closeCard();
     for (const QString &id : std::as_const(m_order))
         if (PanelGroup *g = groupOf(id))
             g->remove(id);
@@ -1008,6 +1203,9 @@ void PanelHost::applyLayout(const QJsonObject &layout)
     for (Area a : { Area::Left, Area::Right, Area::Bottom }) {
         const QJsonObject area = layout.value(QLatin1String(kAreaKeys[int(a)])).toObject();
         m_hidden[int(a)] = area.value("hidden").toBool();
+        m_collapsed[int(a)] = a != Area::Bottom && area.value("strip").toBool();
+        if (m_collapsed[int(a)])
+            m_columnWidth[int(a)] = area.value("size").toInt();
         QList<int> sizes;
         for (const QJsonValue &v : area.value("groups").toArray()) {
             // Fold first: a folded group must not create its panel.
@@ -1027,6 +1225,12 @@ void PanelHost::applyLayout(const QJsonObject &layout)
             bottom = size;
         else if (size > 0)
             middle[a == Area::Left ? 0 : 2] = size;
+    }
+    const QJsonObject places = layout.value("floatPlaces").toObject();
+    for (auto it = places.begin(); it != places.end(); ++it) {
+        const QJsonArray r = it.value().toArray();
+        m_floatPlaces.insert(it.key(),
+            QRect(r.at(0).toInt(), r.at(1).toInt(), r.at(2).toInt(), r.at(3).toInt()));
     }
     for (const QJsonValue &v : layout.value("floating").toArray()) {
         const QJsonArray r = v.toObject().value("rect").toArray();

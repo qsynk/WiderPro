@@ -17,6 +17,7 @@ struct SkinTarget {
     bool before = true; // Previous vs next
     QString drawingName;
     double opacity = 1.;
+    QPointF shift; // Stage offset of a skin taken off the pegs
 };
 
 // Shared by the renderer and the untinted colour picker. Nearest first.
@@ -68,12 +69,12 @@ inline QVector<SkinTarget> visibleSkins(const Layer &layer, int frame, const Oni
             if (found - 1 < perOffset.size()) {
                 op = std::clamp(perOffset[found - 1], 0.0, 1.0);
             } else {
-                const double fade = 1.0 - double(found - 1) / double(wanted);
+                const double fade = 1.0 - s.falloff * double(found - 1) / double(wanted);
                 op = std::clamp(s.opacity * fade, 0.05, 1.0);
             }
             if (op <= 0.0)
                 continue;
-            skins.push_back({ layer.uid, f, src, found, dir < 0, name, op });
+            skins.push_back({ layer.uid, f, src, found, dir < 0, name, op, s.shift(dir < 0, found) });
         }
     }
 

@@ -282,6 +282,30 @@ private slots:
         Preferences::instance()->settings().remove(QStringLiteral("interface/folded/") + title);
     }
 
+    void cardInASmallWindowIsNotCutOff()
+    {
+        QWidget window;
+        window.resize(180, 120);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QWidget anchor(&window);
+        anchor.setGeometry(10, 10, 20, 20);
+        kit::Card card(&window);
+        auto *content = new QWidget;
+        content->setMinimumSize(260, 240);
+        card.setContent(content);
+        card.openAt(&anchor);
+        QVERIFY(card.isWindow());
+        QVERIFY(content->width() >= 260 && content->height() >= 240);
+
+        // With room again it is a card inside the window.
+        card.dismiss();
+        window.resize(600, 500);
+        QTRY_COMPARE(window.width(), 600);
+        card.openAt(&anchor);
+        QVERIFY(!card.isWindow());
+    }
+
     void cardClosesOutsideAndLetsThePressThrough()
     {
         QWidget window;

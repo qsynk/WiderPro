@@ -1,22 +1,20 @@
 #include "panels/navigator/NavigatorPanel.h"
 
 #include "app/Theme.h"
+#include "app/PlaybackController.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "core/Scene.h"
 #include "render/Renderer.h"
 #include "tools/inkpaint/FillOps.h"
+#include "widgets/kit/Kit.h"
+#include "widgets/kit/Panel.h"
 
-#include <QCheckBox>
-#include <QHBoxLayout>
-#include <QLabel>
 #include <QMouseEvent>
-#include <QPainterPath>
 #include <QPainter>
-#include <QSlider>
-#include <QSpinBox>
-#include <QToolButton>
+#include <QPainterPath>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
@@ -25,11 +23,6 @@
 namespace wp {
 
 namespace navigator {
-
-    namespace {
-        constexpr double kMinZoom = 0.02;
-        constexpr double kMaxZoom = 64.0;
-    }
 
     QTransform stageToThumb(const QRectF &stageRect, const QRectF &thumbRect)
     {
@@ -55,18 +48,6 @@ namespace navigator {
         return QPointF(viewSize.width() / 2.0, viewSize.height() / 2.0) - stageToView.map(stagePoint);
     }
 
-    double zoomToPosition(double zoom)
-    {
-        zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
-        return std::log(zoom / kMinZoom) / std::log(kMaxZoom / kMinZoom);
-    }
-
-    double positionToZoom(double position)
-    {
-        position = std::clamp(position, 0.0, 1.0);
-        return kMinZoom * std::pow(kMaxZoom / kMinZoom, position);
-    }
-
 } // namespace navigator
 
 // The thumbnail area: draws the image and the view outline, handles pan gestures.
@@ -76,10 +57,10 @@ public:
         : QWidget(owner)
         , m_owner(owner)
     {
-        setMinimumHeight(110);
+        setMinimumHeight(kit::px(110));
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setCursor(Qt::OpenHandCursor);
-        setToolTip(tr("Click or drag to move the view"));
+        setToolTip(tr("Drag to move the view, turn the wheel to zoom"));
     }
 
 protected:
@@ -132,6 +113,13 @@ protected:
             m_owner->panToThumbPoint(e->position());
     }
     void mouseReleaseEvent(QMouseEvent *) override { setCursor(Qt::OpenHandCursor); }
+    void wheelEvent(QWheelEvent *e) override
+    {
+        const int delta = e->angleDelta().y();
+        if (delta)
+            m_owner->zoomBy(delta > 0 ? 1 : -1);
+        e->accept();
+    }
     void resizeEvent(QResizeEvent *) override { m_owner->scheduleRender(); }
 
 private:
@@ -145,69 +133,55 @@ NavigatorPanel::NavigatorPanel(const AppContext &ctx, QWidget *parent)
 {
     setObjectName(QStringLiteral("navigatorPanel"));
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(8, 8, 8, 8);
-    v->setSpacing(6);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(0);
+
+    auto *bar = new kit::PanelBar(this);
+    if (PlaybackController *play = ctx.playback) {
+        auto *button = bar->add(QStringLiteral("actions/play"), tr("Play or stop"),
+            [play]() { play->toggle(); });
+        button->setObjectName(QStringLiteral("navigatorPlay"));
+        connect(play, &PlaybackController::playingChanged, button, [button](bool on) {
+            button->setIconName(on ? QStringLiteral("actions/pause") : QStringLiteral("actions/play"));
+        });
+        bar->addGap();
+    }
+    bar->add(QStringLiteral("actions/fit"), tr("Fit the frame in the view"), [this]() {
+        if (m_canvas)
+            m_canvas->resetView();
+    });
+    m_flip = bar->addToggle(QStringLiteral("actions/mirror"), tr("Mirror the view"), false,
+        [this](bool on) {
+            if (m_canvas)
+                m_canvas->setMirrored(on);
+        });
+    bar->add(QStringLiteral("cspui/reset-rotation"), tr("Turn the view upright"), [this]() {
+        if (m_canvas)
+            m_canvas->resetRotation();
+    });
+    m_valueCheck = bar->addRight(QStringLiteral("actions/greyscale"),
+        tr("Greyscale\nCompare light and dark here while painting in colour."));
+    m_valueCheck->setCheckable(true);
+    m_valueCheck->setObjectName(QStringLiteral("navigatorValueCheck"));
+    connect(m_valueCheck, &QAbstractButton::toggled, this, &NavigatorPanel::renderThumbnail);
+    v->addWidget(bar);
 
     m_thumb = new Thumb(this);
     v->addWidget(m_thumb, 1);
-    m_valueCheck = new QCheckBox(tr("Greyscale value check"), this);
-    m_valueCheck->setObjectName(QStringLiteral("navigatorValueCheck"));
-    m_valueCheck->setToolTip(tr("Compare light and dark areas here while painting in colour."));
-    v->addWidget(m_valueCheck);
-    connect(m_valueCheck, &QCheckBox::toggled, this, &NavigatorPanel::renderThumbnail);
 
-    auto smallButton = [this](const QString &iconName, const QString &tip) {
-        auto *b = new QToolButton(this);
-        b->setIcon(icon(iconName));
-        b->setAutoRaise(true);
-        b->setIconSize(QSize(16, 16));
-        b->setFixedSize(24, 24);
-        b->setToolTip(tip);
-        return b;
-    };
-
-    // Zoom
-    auto *zoomRow = new QHBoxLayout;
-    zoomRow->setSpacing(4);
-    auto *zoomOut = smallButton(QStringLiteral("cspui/zoom-out"), tr("Zoom out"));
-    auto *zoomIn = smallButton(QStringLiteral("cspui/zoom-in"), tr("Zoom in"));
-    m_zoomSlider = new QSlider(Qt::Horizontal, this);
-    m_zoomSlider->setRange(0, navigator::kZoomSteps);
-    m_zoomSlider->setToolTip(tr("Zoom"));
-    m_zoomField = new QSpinBox(this);
-    m_zoomField->setRange(2, 6400);
-    m_zoomField->setSuffix(QStringLiteral(" %"));
-    m_zoomField->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    m_zoomField->setFixedWidth(64);
-    m_zoomField->setAlignment(Qt::AlignRight);
-    m_zoomField->setKeyboardTracking(false);
-    zoomRow->addWidget(zoomOut);
-    zoomRow->addWidget(m_zoomSlider, 1);
-    zoomRow->addWidget(zoomIn);
-    zoomRow->addWidget(m_zoomField);
-    v->addLayout(zoomRow);
-
-    // Rotation
-    auto *rotRow = new QHBoxLayout;
-    rotRow->setSpacing(4);
-    auto *rotReset = smallButton(QStringLiteral("cspui/reset-rotation"), tr("Reset rotation"));
-    m_rotSlider = new QSlider(Qt::Horizontal, this);
-    m_rotSlider->setRange(-180, 180);
-    m_rotSlider->setToolTip(tr("Rotation"));
-    m_rotField = new QSpinBox(this);
-    m_rotField->setRange(-180, 180);
-    m_rotField->setSuffix(QStringLiteral("°"));
-    m_rotField->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    m_rotField->setFixedWidth(64);
-    m_rotField->setAlignment(Qt::AlignRight);
-    m_rotField->setKeyboardTracking(false);
-    m_flip = smallButton(QStringLiteral("cspui/flip"), tr("Flip horizontally"));
-    m_flip->setCheckable(true);
-    rotRow->addWidget(rotReset);
-    rotRow->addWidget(m_rotSlider, 1);
-    rotRow->addWidget(m_flip);
-    rotRow->addWidget(m_rotField);
-    v->addLayout(rotRow);
+    auto *below = new QVBoxLayout;
+    below->setContentsMargins(kit::px(8), kit::px(4), kit::px(8), kit::px(8));
+    below->setSpacing(kit::px(4));
+    m_zoomBar = new kit::SliderBar(tr("Zoom"), 2, 6400, 100, 0, this);
+    m_zoomBar->setSuffix(QStringLiteral(" %"));
+    m_zoomBar->setCurve(4.0);
+    m_zoomBar->setDefaultValue(100);
+    below->addWidget(m_zoomBar);
+    m_rotBar = new kit::SliderBar(tr("Angle"), -180, 180, 0, 0, this);
+    m_rotBar->setSuffix(QStringLiteral("\u00b0"));
+    m_rotBar->setDefaultValue(0);
+    below->addWidget(m_rotBar);
+    v->addLayout(below);
 
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(250);
@@ -231,45 +205,25 @@ NavigatorPanel::NavigatorPanel(const AppContext &ctx, QWidget *parent)
             syncControls();
             m_thumb->update();
         });
-        connect(m_zoomSlider, &QSlider::valueChanged, this, [this](int pos) {
-            if (!m_syncing && m_canvas)
-                m_canvas->setZoom(navigator::positionToZoom(double(pos) / navigator::kZoomSteps));
-        });
-        connect(m_zoomField, &QSpinBox::valueChanged, this, [this](int percent) {
-            if (!m_syncing && m_canvas)
+        connect(m_zoomBar, &kit::SliderBar::valueChanged, this, [this](double percent) {
+            if (m_canvas)
                 m_canvas->setZoom(percent / 100.0);
         });
-        connect(zoomIn, &QToolButton::clicked, this, [this]() {
+        connect(m_rotBar, &kit::SliderBar::valueChanged, this, [this](double degrees) {
             if (m_canvas)
-                m_canvas->zoomIn();
+                m_canvas->setRotation(degrees);
         });
-        connect(zoomOut, &QToolButton::clicked, this, [this]() {
-            if (m_canvas)
-                m_canvas->zoomOut();
-        });
-        connect(m_rotSlider, &QSlider::valueChanged, this, [this](int deg) {
-            if (!m_syncing && m_canvas)
-                m_canvas->setRotation(deg);
-        });
-        connect(m_rotField, &QSpinBox::valueChanged, this, [this](int deg) {
-            if (!m_syncing && m_canvas)
-                m_canvas->setRotation(deg);
-        });
-        connect(rotReset, &QToolButton::clicked, this, [this]() {
-            if (m_canvas)
-                m_canvas->resetRotation();
-        });
-        connect(m_flip, &QToolButton::clicked, this,
-            [this](bool on) {
-                if (m_canvas)
-                    m_canvas->setMirrored(on);
-            });
     }
     connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, this, [this]() {
         m_thumb->update();
     });
     syncControls();
     scheduleRender();
+}
+
+QAbstractButton *NavigatorPanel::flipButton() const
+{
+    return m_flip;
 }
 
 void NavigatorPanel::showEvent(QShowEvent *event)
@@ -316,6 +270,13 @@ QPolygonF NavigatorPanel::viewOutline() const
         return {};
     return navigator::viewPolygon(m_canvas->viewToStage() * stageToOutput(),
         QSizeF(m_canvas->size()), navigator::stageToThumb(stageRect(), thumbRect()));
+}
+
+void NavigatorPanel::zoomBy(int steps)
+{
+    if (!m_canvas)
+        return;
+    steps > 0 ? m_canvas->zoomIn() : m_canvas->zoomOut();
 }
 
 void NavigatorPanel::panToThumbPoint(const QPointF &p)
@@ -400,16 +361,10 @@ void NavigatorPanel::syncControls()
 {
     if (!m_canvas)
         return;
-    m_syncing = true;
-    const double z = m_canvas->zoom();
-    m_zoomSlider->setValue(int(std::lround(navigator::zoomToPosition(z) * navigator::kZoomSteps)));
-    m_zoomField->setValue(int(std::lround(z * 100)));
+    m_zoomBar->setValue(std::round(m_canvas->zoom() * 100));
     const int rot = int(std::lround(m_canvas->rotation()));
-    const int wrapped = ((rot + 180) % 360 + 360) % 360 - 180;
-    m_rotSlider->setValue(wrapped);
-    m_rotField->setValue(wrapped);
+    m_rotBar->setValue(((rot + 180) % 360 + 360) % 360 - 180);
     m_flip->setChecked(m_canvas->isMirrored());
-    m_syncing = false;
 }
 
 WP_REGISTER_PANEL({ "navigator", QT_TRANSLATE_NOOP("wp::Panels", "Navigator"),
