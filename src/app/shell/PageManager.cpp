@@ -1,11 +1,14 @@
 #include "app/shell/PageManager.h"
 
 #include "app/shell/PanelHost.h"
+#include "widgets/kit/Kit.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSettings>
+
+#include <algorithm>
 
 namespace wp {
 
@@ -30,16 +33,19 @@ namespace {
 
 QVector<PageDef> PageManager::builtinPages()
 {
-    const QJsonObject colour = group({ "colourwheel", "colour" }, 330);
+    const QJsonObject colour = group({ "colourwheel", "colour" }, 300);
     const QJsonObject brushes = group({ "brushes", "toolproperties" }, 500);
     const QJsonObject onion = group({ "onionskin" }, 260, true);
     const QJsonObject timeline = area({ group({ "timeline" }, 900) }, 176);
     auto title = [](const char *text) { return QCoreApplication::translate("wp::Pages", text); };
+    const QJsonObject pagesGroup = group({ "pages" }, 900);
     // Few panels, and the canvas as large as possible: everything else is one
-    // click away in the bar above the canvas.
+    // click away in the bar above the canvas. A drawing has no timeline.
     return {
         { "draw", title(QT_TRANSLATE_NOOP("wp::Pages", "Draw")),
-            { { "right", area({ colour, brushes, onion }, 262) }, { "bottom", timeline } } },
+            { { "right", area({ colour, group({ "brushes", "toolproperties" }, 380),
+                               group({ "layers", "layerproperties" }, 460) },
+                               262) } } },
         { "animate", title(QT_TRANSLATE_NOOP("wp::Pages", "Animate")),
             { { "right",
                   area({ group({ "colourwheel", "colour" }, 330, true),
@@ -60,6 +66,26 @@ QVector<PageDef> PageManager::builtinPages()
         { "export", title(QT_TRANSLATE_NOOP("wp::Pages", "Export")),
             { { "right", area({ group({ "layerproperties", "camera" }, 500) }, 262) },
                 { "bottom", timeline } } },
+        // A long strip: its parts and the view of the whole at the left.
+        { "webtoon", title(QT_TRANSLATE_NOOP("wp::Pages", "Webtoon")),
+            { { "left", area({ pagesGroup, group({ "navigator" }, 420) }, 230) },
+                { "right", area({ colour, group({ "brushes", "toolproperties" }, 380),
+                               group({ "layers", "layerproperties" }, 460) },
+                               262) } } },
+        { "slides", title(QT_TRANSLATE_NOOP("wp::Pages", "Slides")),
+            { { "left", area({ pagesGroup }, 230) },
+                { "right", area({ colour, group({ "toolproperties", "brushes" }, 380),
+                               group({ "layers", "layerproperties" }, 460) },
+                               262) } } },
+        // Everything at once, for who wants it all in one place.
+        { "studio", title(QT_TRANSLATE_NOOP("wp::Pages", "Studio")),
+            { { "left", area({ group({ "pages", "navigator" }, 420), group({ "onionskin" }, 380) }, 230) },
+                { "right", area({ group({ "colourwheel", "colour" }, 280),
+                               group({ "brushes", "toolproperties" }, 300),
+                               group({ "layers", "layerproperties" }, 380),
+                               group({ "effects", "camera" }, 200) },
+                               262) },
+                { "bottom", area({ group({ "timeline" }, 900) }, 220) } } },
     };
 }
 
@@ -90,8 +116,97 @@ const PageDef *PageManager::page(const QString &id) const
 
 QString PageManager::key(const QString &id)
 {
-    // "layout" is new: what older versions saved here describes Qt docks.
+    // "layout" is new: what older versions saved here describes Qt docks. The
+    // built-in workspaces for the kinds of project changed since, so what was
+    // saved of the old ones (a drawing with a timeline) is not used.
+    if (id == QLatin1String("draw") || id == QLatin1String("animate"))
+        return QStringLiteral("pages/%1/layout2").arg(id);
     return QStringLiteral("pages/%1/layout").arg(id);
+}
+
+QString PageManager::pageFor(ProjectKind kind) const
+{
+    const QString picked = m_storage->value(QStringLiteral("pages/kind/") + projectKindId(kind)).toString();
+    if (page(picked))
+        return picked;
+    switch (kind) {
+    case ProjectKind::Animation:
+        return QStringLiteral("animate");
+    case ProjectKind::Webtoon:
+        return QStringLiteral("webtoon");
+    case ProjectKind::Slides:
+        return QStringLiteral("slides");
+    case ProjectKind::Illustration:
+        break;
+    }
+    return defaultPageId();
+}
+
+QStringList PageManager::barredFor(const QString &id) const
+{
+    if (m_kindKnown && m_kind != ProjectKind::Animation && id != QLatin1String("studio"))
+        return { QStringLiteral("timeline") };
+    return {};
+}
+
+void PageManager::showKind(ProjectKind kind, bool save, const QString &asked)
+{
+    m_kind = kind;
+    m_kindKnown = true;
+    const QString id = page(asked) ? asked : pageFor(kind);
+    if (save) {
+        if (id == m_current && barredFor(id) == m_host->barred())
+            return; // Already there, and it stays as the user has it
+        saveCurrent();
+    }
+    activate(id);
+}
+
+QJsonObject PageManager::fitted(const QString &id, QJsonObject layout) const
+{
+    const QWidget *window = m_host->window();
+    const double scale = kit::scale();
+    const double width = window->width() / scale, height = window->height() / scale;
+    if (window == m_host)
+        return layout; // No window to fit into
+    auto change = [&layout](const char *side, const char *what, const QJsonValue &value) {
+        QJsonObject o = layout.value(QLatin1String(side)).toObject();
+        if (o.isEmpty())
+            return;
+        o[QLatin1String(what)] = value;
+        layout[QLatin1String(side)] = o;
+    };
+    // The canvas keeps its room: a lower timeline and a narrower column. The
+    // layers stay where they are.
+    if (height < 850)
+        change("bottom", "size", kit::px(std::max(130.0, height * 0.17)));
+    if (width < 1500)
+        change("right", "size", kit::px(240));
+    if (id == QLatin1String("webtoon") && width < 1500)
+        change("left", "strip", true);
+    if (id == QLatin1String("studio")) {
+        if (width < 1700 || height < 850)
+            change("left", "strip", true);
+        if (height < 850) {
+            change("bottom", "size", kit::px(130));
+            // Brushes, effects and camera wait folded: the colour and the layers
+            // can then be read.
+            QJsonObject right = layout.value(QLatin1String("right")).toObject();
+            QJsonArray groups = right.value(QLatin1String("groups")).toArray();
+            if (groups.size() == 4) {
+                for (const int i : { 1, 3 }) {
+                    QJsonObject group = groups.at(i).toObject();
+                    group[QLatin1String("folded")] = true;
+                    groups.replace(i, group);
+                }
+                right[QLatin1String("groups")] = groups;
+                layout[QLatin1String("right")] = right;
+            }
+        }
+    }
+    if (id == QLatin1String("slides") && width < 1500)
+        change("left", "size", kit::px(width < 1330 ? 172 : 190));
+    return layout;
 }
 
 QString PageManager::storedCurrentPage(const QSettings &storage)
@@ -107,9 +222,16 @@ bool PageManager::hasSavedLayout(const QString &id) const
 void PageManager::saveCurrent()
 {
     endPreview();
-    if (page(m_current))
-        m_storage->setValue(key(m_current),
-            QJsonDocument(m_host->layout()).toJson(QJsonDocument::Compact));
+    if (!page(m_current))
+        return;
+    QJsonObject layout = m_host->layout();
+    // A timeline that is barred for now keeps its saved place.
+    if (!m_host->barred().isEmpty()) {
+        const QJsonValue bottom = layoutOf(m_current).value(QLatin1String("bottom"));
+        if (bottom.isObject())
+            layout[QLatin1String("bottom")] = bottom;
+    }
+    m_storage->setValue(key(m_current), QJsonDocument(layout).toJson(QJsonDocument::Compact));
 }
 
 void PageManager::switchTo(const QString &id)
@@ -118,6 +240,9 @@ void PageManager::switchTo(const QString &id)
         return;
     saveCurrent();
     activate(id);
+    // Picked while a project of this kind was open: its kind opens here again.
+    if (m_kindKnown)
+        m_storage->setValue(QStringLiteral("pages/kind/") + projectKindId(m_kind), id);
 }
 
 void PageManager::activate(const QString &id)
@@ -126,6 +251,7 @@ void PageManager::activate(const QString &id)
     if (!def)
         def = page(defaultPageId());
     m_previewing = false;
+    m_host->setBarred(barredFor(def->id));
     m_host->applyLayout(layoutOf(def->id));
     m_current = def->id;
     m_storage->setValue(QLatin1String(kCurrentKey), m_current);
@@ -140,7 +266,7 @@ void PageManager::resetPage(const QString &id)
     endPreview();
     m_storage->remove(QStringLiteral("pages/%1").arg(id));
     if (id == m_current) {
-        m_host->applyLayout(def->layout);
+        m_host->applyLayout(fitted(id, def->layout));
         emit pageChanged(m_current);
     }
 }
@@ -152,7 +278,7 @@ QJsonObject PageManager::layoutOf(const QString &id) const
         return {};
     const QJsonObject saved
         = QJsonDocument::fromJson(m_storage->value(key(id)).toByteArray()).object();
-    return saved.isEmpty() ? def->layout : saved;
+    return saved.isEmpty() ? fitted(id, def->layout) : saved;
 }
 
 void PageManager::storeOwn()

@@ -5,6 +5,7 @@
 #include "app/shell/BarCustomiser.h"
 #include "app/shell/RailWidgets.h"
 #include "core/Document.h"
+#include "core/Scene.h"
 #include "tools/ToolManager.h"
 #include "widgets/kit/Kit.h"
 #include "widgets/kit/Tips.h"
@@ -231,7 +232,32 @@ ToolStrip::ToolStrip(Document *doc, ToolManager *tools, QWidget *parent)
     });
     connect(kit::KitNotifier::instance(), &kit::KitNotifier::metricsChanged, this,
         &QWidget::updateGeometry);
+    connect(m_doc, &Document::projectKindChanged, this, &ToolStrip::followKind);
     followTool(m_tools->currentTool());
+    followKind();
+}
+
+QStringList ToolStrip::offered(const ToolSlot &slot) const
+{
+    QStringList tools = slot.tools;
+    // Stepping through frames is for what has frames.
+    if (m_doc->scene().kind != ProjectKind::Animation)
+        tools.removeAll(QStringLiteral("scrub"));
+    return tools;
+}
+
+void ToolStrip::followKind()
+{
+    for (const ToolSlot &s : std::as_const(m_slots)) {
+        const QStringList tools = offered(s);
+        if (!tools.isEmpty() && !tools.contains(m_shown.value(s.id))) {
+            m_shown.insert(s.id, tools.first());
+            updateButton(s.id);
+        }
+    }
+    if (const Tool *t = m_tools->currentTool(); t && t->id() == QLatin1String("scrub")
+        && m_doc->scene().kind != ProjectKind::Animation)
+        m_tools->setCurrentTool(QStringLiteral("brush"));
 }
 
 QSize ToolStrip::sizeHint() const
@@ -328,7 +354,7 @@ void ToolStrip::followTool(Tool *tool)
         it.value()->setChecked(s && it.key() == s->id);
     if (optionsOpen()) {
         if (s && m_card->anchor() == m_buttons.value(s->id))
-            m_view->setSiblings(s->tools);
+            m_view->setSiblings(offered(*s));
         else
             m_card->dismiss(); // The card belongs to the tool that was left
     }
@@ -355,7 +381,7 @@ void ToolStrip::openOptions(const QString &slotId)
     }
     for (const ToolSlot &s : std::as_const(m_slots))
         if (s.id == slotId)
-            m_view->setSiblings(s.tools);
+            m_view->setSiblings(offered(s));
     m_view->setMaximumContentHeight(std::max(kit::px(200), window()->height() - kit::px(60)));
     m_card->openAt(b, Qt::RightEdge);
 }

@@ -3,6 +3,7 @@
 #include "app/Theme.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
+#include "core/Scene.h"
 #include "widgets/OptionsForm.h"
 #include "widgets/kit/InlineEdit.h"
 #include "widgets/kit/Kit.h"
@@ -66,6 +67,7 @@ StatusPill::StatusPill(Document *doc, CanvasView *canvas, QWidget *parent)
     connect(doc, &Document::layersChanged, this, &StatusPill::refresh);
     connect(doc, &Document::onionSkinChanged, this, &StatusPill::refresh);
     connect(doc, &Document::documentReset, this, &StatusPill::refresh);
+    connect(doc, &Document::projectKindChanged, this, &StatusPill::refresh);
     refresh();
 }
 
@@ -89,6 +91,8 @@ void StatusPill::refresh()
     }
     m_art->setText(fontMetrics().elidedText(art, Qt::ElideRight, kit::px(120)));
     m_art->setVisible(!art.isEmpty());
+    // Onion skin shows other frames: only what moves has them.
+    m_onion->setVisible(m_doc->scene().kind == ProjectKind::Animation);
     m_onion->setChecked(m_doc->onionSkin().enabled);
     m_angle->setText(QStringLiteral("%1\u00b0").arg(std::lround(m_canvas->rotation())));
     m_zoom->setText(QStringLiteral("%1%").arg(std::lround(m_canvas->zoom() * 100)));

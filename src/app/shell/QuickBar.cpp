@@ -255,11 +255,11 @@ kit::IconButton *QuickBar::addButton(const QString &iconName, const QString &tip
     return b;
 }
 
-void QuickBar::addAction(QAction *action)
+void QuickBar::addAction(QAction *action, const QString &id)
 {
     auto *b = addButton(QString(), QString());
     b->setDefaultAction(action);
-    b->setObjectName(QStringLiteral("action:") + action->text().remove(QLatin1Char('&')));
+    b->setObjectName(id.isEmpty() ? QStringLiteral("action:") + action->text().remove(QLatin1Char('&')) : id);
 }
 
 void QuickBar::finishSetup()

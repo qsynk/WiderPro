@@ -28,7 +28,7 @@ to add files.** Re-run the configure step after adding new files.
 | `src/panels` | Panels and `PanelRegistry` |
 | `src/guides` | Drawing guide maths/painting (`GuideMath`) |
 | `src/widgets` | Reusable widgets. `widgets/kit`: the controls everything is made of, see `docs/UI.md`. `OptionsForm`: settings as rows |
-| `src/app` | `MainWindow`, `Application`, `Theme`/`icon()`, `Preferences`, `ActionManager`, `CommandRegistry`, `PlaybackController`, `BuiltinCommands`. `app/shell`: the window around the canvas: `ToolStrip`, `QuickBar`, `CanvasFrame`, `PanelHost` with its layouts (`PageManager`), `TopBar`, command palette (Ctrl+Shift+P), radial menu, quick resize. `app/welcome`: welcome screen and scene presets |
+| `src/app` | `MainWindow`, `Application`, `Theme`/`icon()`, `Preferences`, `ActionManager`, `CommandRegistry`, `PlaybackController`, `BuiltinCommands`. `app/shell`: the window around the canvas: `ToolStrip`, `QuickBar`, `CanvasFrame`, `PanelHost` with its layouts (`PageManager`), `TopBar`, command palette (Ctrl+Shift+P), radial menu, quick resize. `app/welcome`: the start screen, recent projects and sizes per kind |
 | `resources/icons` | SVG icons, auto-embedded as `:/icons/<path>.svg` |
 
 ## Extension points (no central file to edit)
@@ -285,7 +285,7 @@ on `Document` notifications. A scene change that does not go through a
   the canvas column (which would squeeze every dock).
 * Tools can provide `createOptionsBar()` (3–6 most used options, shown above
   the canvas); the full set stays in Tool Properties.
-* Pages (Draw, Animate, Timesheet, Paint, Composite, Export; Ctrl+1..6) are
+* Pages (Draw, Animate, Timesheet, Paint, Composite, Export, Ctrl+1..6; Webtoon, Slides, Studio) are
   defined in `PageManager::builtinPages()` by panel id.
 * Panels that use Delete/Copy/Paste/Enter themselves must accept the
   `QEvent::ShortcutOverride` for those keys while they have focus, otherwise the

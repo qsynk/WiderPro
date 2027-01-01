@@ -58,13 +58,19 @@ WP_REGISTER_COMMAND({ "shell.page.composite", QT_TRANSLATE_NOOP("wp::Commands", 
     [](const wp::AppContext &c) { mw(c)->switchPage("composite"); } })
 WP_REGISTER_COMMAND({ "shell.page.export", QT_TRANSLATE_NOOP("wp::Commands", "Export Page"),
     "Window/Pages", 105, "Ctrl+6", [](const wp::AppContext &c) { mw(c)->switchPage("export"); } })
+WP_REGISTER_COMMAND({ "shell.page.webtoon", QT_TRANSLATE_NOOP("wp::Commands", "Webtoon Page"),
+    "Window/Pages", 106, {}, [](const wp::AppContext &c) { mw(c)->switchPage("webtoon"); } })
+WP_REGISTER_COMMAND({ "shell.page.slides", QT_TRANSLATE_NOOP("wp::Commands", "Slides Page"),
+    "Window/Pages", 107, {}, [](const wp::AppContext &c) { mw(c)->switchPage("slides"); } })
+WP_REGISTER_COMMAND({ "shell.page.studio", QT_TRANSLATE_NOOP("wp::Commands", "Studio Page"),
+    "Window/Pages", 108, {}, [](const wp::AppContext &c) { mw(c)->switchPage("studio"); } })
 WP_REGISTER_COMMAND({ "shell.savePage", QT_TRANSLATE_NOOP("wp::Commands", "Save Page Layout"),
     "Window/Pages", 200, {}, [](const wp::AppContext &c) { mw(c)->savePageLayout(); } })
 WP_REGISTER_COMMAND({ "shell.resetPage", QT_TRANSLATE_NOOP("wp::Commands", "Reset Page"),
     "Window/Pages", 210, {}, [](const wp::AppContext &c) { mw(c)->resetPage(); } })
 
-WP_REGISTER_COMMAND({ "file.welcome", QT_TRANSLATE_NOOP("wp::Commands", "Welcome Screen..."),
-    "File", 190, {}, [](const wp::AppContext &c) { mw(c)->showWelcome(); } })
+WP_REGISTER_COMMAND({ "file.welcome", QT_TRANSLATE_NOOP("wp::Commands", "Home"),
+    "File", 190, {}, [](const wp::AppContext &c) { mw(c)->showStart(); }, {}, {}, "actions/home" })
 WP_REGISTER_COMMAND({ "shell.cutInfo", QT_TRANSLATE_NOOP("wp::Commands", "Cut Information..."),
     "Scene", 50, {}, [](const wp::AppContext &c) { mw(c)->showCutInfo(); } })
 WP_REGISTER_COMMAND({ "shell.swapColours",

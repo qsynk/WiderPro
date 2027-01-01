@@ -64,6 +64,7 @@ public:
     void setRowHeight(int height);
     bool cellAt(const QPoint &pos, int *row, int *frame) const;
     void ensureFrameVisible(int frame);
+    void ensureLayerVisible(Uid layer); // Scrolls its row into the view
 
     // --- Operations (all undoable through Document) -----------------------------
     bool canDrop(Uid layer, Uid target, DropPos pos) const;

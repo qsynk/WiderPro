@@ -14,6 +14,7 @@
 
 class QLabel;
 class QMenu;
+class QStackedWidget;
 
 namespace wp {
 
@@ -25,6 +26,7 @@ class Document;
 class PageManager;
 class PlaybackController;
 struct ScenePreset;
+class StartScreen;
 class ToolManager;
 class PanelHost;
 class QuickBar;
@@ -65,7 +67,8 @@ public:
     bool saveAsPath(const QString &path);
     bool waitForSaves(); // False when a save failed or was cancelled
     static QString untitledAutosavePath();
-    bool recoverUntitledAutosave(bool prompt = true); // Offers the autosave of an unsaved scene
+    // Offers the autosave of an unsaved scene; `only`: that file and no other.
+    bool recoverUntitledAutosave(bool prompt = true, const QString &only = {});
     bool maybeSave(); // Asks to save unsaved changes; false = cancelled
 
     // Pages and layout
@@ -78,7 +81,12 @@ public:
 
     // Shell
     void showCommandPalette();
-    void showWelcome();
+    // The start screen fills the window; the editor is not seen meanwhile.
+    // `canGoBack`: there is a project to return to.
+    void showStart(bool canGoBack = true);
+    void leaveStart();
+    bool isStartShown() const;
+    StartScreen *startScreen() const { return m_start; }
     void showCutInfo();
     void swapColours();
     void updateAllMenuStates(); // Refreshes enabled/checked state of every menu command
@@ -94,6 +102,10 @@ private:
     void setupPanels();
     void setupMenus();
     void setupMessages();
+    void followInterface();
+    void openFromStart(const QString &path);
+    void takeDroppedOnStart(const QStringList &files);
+    void saveThumbnailLater(int frame, const QString &path);
     void updateTitle();
     void updateCutChip();
     void updateRecentMenu();
@@ -117,6 +129,10 @@ private:
     QMenu *menuFor(const QString &path);
 
     Document *m_doc;
+    QStackedWidget *m_stack = nullptr; // The editor, or the start screen
+    StartScreen *m_start = nullptr;
+    bool m_layoutUnseen = false; // The editor has not been looked at yet
+    bool m_wantsStudio = false; // "Everything" was chosen on the start screen
     CanvasView *m_canvas = nullptr;
     CanvasFrame *m_frame = nullptr;
     QuickBar *m_quickBar = nullptr;

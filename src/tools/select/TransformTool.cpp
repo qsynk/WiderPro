@@ -466,7 +466,8 @@ void TransformTool::release(const ToolEvent &e)
 
 void TransformTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
-    if (!document())
+    // No handles around every layer a connected client works through.
+    if (!document() || (!m_preview && document()->isAgentDrawing()))
         return;
     const BoxGizmo g = currentGizmo();
     if (!g.isValid())

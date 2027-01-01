@@ -25,9 +25,7 @@
 #include <QAbstractButton>
 #include "app/shell/RadialMenu.h"
 #include "app/shell/RailWidgets.h"
-#include "app/welcome/ScenePresets.h"
 #include "app/Theme.h"
-#include "app/welcome/WelcomeDialog.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
 #include "tools/BrushTool.h"
@@ -281,7 +279,7 @@ private slots:
         QVERIFY(host.isShown("colourwheel"));
         QVERIFY(host.isOpen("toolproperties")); // Behind Brushes
         QVERIFY(host.isShown("brushes"));
-        QVERIFY(host.isShown("timeline")); // Flipping drawings while drawing
+        QVERIFY(!host.isOpen("timeline")); // A drawing has no frames
         QVERIFY(!host.isOpen("timesheet"));
 
         pages.switchTo("timesheet");
@@ -405,7 +403,7 @@ private slots:
         QCOMPARE(pages.currentPage(), QStringLiteral("composite"));
         pages.switchTo("animate");
         pages.saveCurrent();
-        QCOMPARE(pages.pages().size(), 6);
+        QCOMPARE(pages.pages().size(), 9);
         for (auto area : { PanelHost::Area::Left, PanelHost::Area::Right, PanelHost::Area::Bottom })
             QVERIFY(host.groups(area).isEmpty());
     }
@@ -447,71 +445,6 @@ private slots:
         QCOMPARE(again.info().part, QStringLiteral("A"));
         QCOMPARE(CutInfoDialog::chipText(doc.scene().cut), QStringLiteral("C.068 · A"));
         QVERIFY(CutInfoDialog::chipText(CutInfo()).isEmpty());
-    }
-
-    // --- Scene presets ---------------------------------------------------------
-    void scenePresets_()
-    {
-        const auto presets = scenePresets();
-        QCOMPARE(presets.size(), 10);
-        QCOMPARE(presets.at(0).id, QStringLiteral("tv"));
-        QCOMPARE(presets.at(0).width, 1920);
-        QCOMPARE(presets.at(0).height, 1080);
-        QCOMPARE(presets.at(0).frameCount(), 144);
-        QCOMPARE(presets.at(1).width, 2338);
-        QCOMPARE(presets.at(1).height, 1653);
-        QCOMPARE(presets.at(2).width, 1080);
-        QCOMPARE(presets.at(2).height, 1920);
-        QCOMPARE(presets.at(3).width, 3840);
-        QVERIFY(presets.last().isCustom());
-        for (const ScenePreset &p : presets)
-            QVERIFY(!p.name.isEmpty());
-    }
-
-    void startScreenFieldsPresetsAndRecent()
-    {
-        WelcomeDialog dlg;
-        auto *width = dlg.findChild<QLineEdit *>(QStringLiteral("newWidth"));
-        auto *create = dlg.findChild<QPushButton *>(QStringLiteral("createScene"));
-        QVERIFY(width && create);
-        width->setText(QStringLiteral("960*2"));
-        ScenePreset p;
-        QVERIFY(dlg.currentSettings(&p));
-        QCOMPARE(p.width, 1920);
-        width->setText(QStringLiteral("wide"));
-        QVERIFY(!create->isEnabled());
-
-        // Own presets are saved and come back.
-        width->setText(QStringLiteral("640"));
-        dlg.saveAsPreset(QStringLiteral("Small test"));
-        QCOMPARE(ownScenePresets().size(), 1);
-        QCOMPARE(ownScenePresets().first().width, 640);
-        removeOwnScenePreset(QStringLiteral("Small test"));
-        QVERIFY(ownScenePresets().isEmpty());
-
-        // Recent files: search, sort by name, pin, remove.
-        QTemporaryDir dir;
-        Preferences *prefs = Preferences::instance();
-        prefs->clearRecentFiles();
-        QStringList files;
-        for (const char *name : { "banana.wpro", "apple.wpro", "cherry.wpro" }) {
-            QFile f(dir.filePath(QString::fromLatin1(name)));
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            prefs->addRecentFile(f.fileName());
-            files << QFileInfo(f.fileName()).absoluteFilePath();
-        }
-        dlg.setSortByName(true);
-        QCOMPARE(dlg.shownFiles(), QStringList({ files[1], files[0], files[2] }));
-        dlg.setPinned(files[2], true);
-        QCOMPARE(dlg.shownFiles().first(), files[2]);
-        dlg.setSearch(QStringLiteral("ban"));
-        QCOMPARE(dlg.shownFiles(), QStringList { files[0] });
-        dlg.setSearch(QString());
-        dlg.removeRecent(files[2]);
-        QCOMPARE(dlg.shownFiles().size(), 2);
-        QVERIFY(prefs->pinnedFiles().isEmpty());
-        dlg.setSortByName(false);
-        prefs->clearRecentFiles();
     }
 
     void searchFiltersGroupsAndSwitchesSettings()

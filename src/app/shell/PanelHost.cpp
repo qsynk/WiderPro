@@ -710,9 +710,23 @@ PanelGroup *PanelHost::newFloatingGroup(const QRect &geometry)
     return g;
 }
 
+void PanelHost::setBarred(const QStringList &ids)
+{
+    const QStringList before = std::exchange(m_barred, ids);
+    for (const QString &id : before)
+        if (QAction *a = m_actions.value(id); a && !ids.contains(id))
+            a->setEnabled(true);
+    for (const QString &id : ids) {
+        if (isOpen(id))
+            close(id);
+        if (QAction *a = m_actions.value(id))
+            a->setEnabled(false);
+    }
+}
+
 void PanelHost::open(const QString &id)
 {
-    if (!m_infos.contains(id))
+    if (!m_infos.contains(id) || m_barred.contains(id))
         return;
     PanelGroup *g = groupOf(id);
     if (!g && m_floatPlaces.contains(id)) {
@@ -1207,7 +1221,7 @@ void PanelHost::applyLayout(const QJsonObject &layout)
 
     auto fill = [this](PanelGroup *g, const QJsonObject &o) {
         for (const QJsonValue &v : o.value("ids").toArray())
-            if (m_infos.contains(v.toString()) && !isOpen(v.toString()))
+            if (m_infos.contains(v.toString()) && !m_barred.contains(v.toString()) && !isOpen(v.toString()))
                 g->insert(v.toString());
         g->setCurrent(o.value("current").toString());
         g->setFolded(o.value("folded").toBool());

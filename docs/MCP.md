@@ -156,6 +156,10 @@ is in one folder that the user chooses in **MCP Settings → Files**, where file
 also be switched off. Nothing outside is read or written, and no file is replaced.
 Writing goes on in the background.
 
+`new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48]` starts a project
+and `open NAME.wpro` opens one, also from the start screen. With unsaved changes they
+refuse, unless `discard` stands at the end.
+
 `checkpoint [NAME]`, `restore NAME` and `checkpoints` go back in the undo history.
 
 ## Reproduce the line test

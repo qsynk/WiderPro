@@ -26,6 +26,12 @@ TopBar::TopBar(QWidget *parent)
     m_menuBar->setObjectName(QStringLiteral("topMenuBar"));
     m_menuBar->setNativeMenuBar(false);
     m_menuBar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto *home = new kit::IconButton(QStringLiteral("actions/home"), tr("Home: new and recent projects"), this);
+    home->setExtent(24);
+    home->setFocusPolicy(Qt::NoFocus);
+    m_home = home;
+    connect(m_home, &QToolButton::clicked, this, &TopBar::homeRequested);
+    h->addWidget(m_home);
     h->addWidget(m_menuBar);
     for (QToolButton *b : { m_document, m_page }) {
         b->setObjectName(QStringLiteral("topChip"));

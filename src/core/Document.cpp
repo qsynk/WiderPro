@@ -4,6 +4,7 @@
 #include "core/Commands.h"
 #include "core/DrawingDelta.h"
 
+#include <QTimer>
 #include <QCoreApplication>
 
 #include <atomic>
@@ -64,6 +65,25 @@ void Document::bump()
     else
         m_sceneGeneration = nextGeneration();
     emit sceneChanged();
+}
+
+void Document::noteAgentEdit()
+{
+    const bool was = isAgentDrawing();
+    if (!m_agentTimer) {
+        m_agentTimer = new QTimer(this);
+        m_agentTimer->setSingleShot(true);
+        m_agentTimer->setInterval(3000);
+        connect(m_agentTimer, &QTimer::timeout, this, &Document::agentDrawingChanged);
+    }
+    m_agentTimer->start();
+    if (!was)
+        emit agentDrawingChanged();
+}
+
+bool Document::isAgentDrawing() const
+{
+    return m_agentTimer && m_agentTimer->isActive();
 }
 
 void Document::setFilePath(const QString &path)

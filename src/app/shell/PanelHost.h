@@ -88,6 +88,10 @@ public:
     bool isOpen(const QString &id) const;
     // Can be seen: open, the current tab, not folded, its column not hidden.
     bool isShown(const QString &id) const;
+    // Panels that have no place for now: they close, cannot be opened and are
+    // left out of layouts. Used for the timeline of what does not move.
+    void setBarred(const QStringList &ids);
+    const QStringList &barred() const { return m_barred; }
     // Opens the panel where it was last, and brings it to the front.
     void open(const QString &id);
     void close(const QString &id);
@@ -151,6 +155,7 @@ private:
     AppContext m_ctx;
     QHash<QString, PanelInfo> m_infos;
     QStringList m_order;
+    QStringList m_barred;
     QHash<QString, QPointer<QWidget>> m_panels;
     QHash<QString, QAction *> m_actions;
     QHash<QString, Area> m_lastArea;

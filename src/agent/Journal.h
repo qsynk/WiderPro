@@ -123,6 +123,7 @@ public:
 
 private:
     QPointer<Journal> m_journal;
+    QPointer<Document> m_doc;
     bool m_previous = false;
 };
 } // namespace wp::agent

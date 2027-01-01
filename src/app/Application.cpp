@@ -108,14 +108,20 @@ int runApplication(int argc, char *argv[])
     MainWindow window;
     const bool mcp = parser.isSet("mcp");
     window.setProperty("mcpStartup", mcp);
+    const QStringList args = parser.positionalArguments();
+    const bool file = !args.isEmpty() && QFileInfo::exists(args.first());
+    // Before the window is shown, so that the editor is never seen first. The
+    // start screen also lists work that was not closed properly.
+    const bool start = !mcp && !file && atStart() == AtStart::Screen;
+    if (start)
+        window.showStart(false);
     if (parser.isSet("minimized"))
         window.showMinimized();
     else
         window.show();
-    const QStringList args = parser.positionalArguments();
-    if (!args.isEmpty() && QFileInfo::exists(args.first()))
+    if (file)
         window.openFile(args.first());
-    else if (!mcp)
+    else if (!mcp && !start)
         window.recoverUntitledAutosave();
     agent::Connections::of(window.context())->restore();
     // Our helper starts us under the usual name, which may be in use already.

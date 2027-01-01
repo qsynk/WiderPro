@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/Pages.h"
+
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -32,6 +34,14 @@ public:
     const QVector<PageDef> &pages() const { return m_pages; }
     const PageDef *page(const QString &id) const;
     QString currentPage() const { return m_current; }
+
+    // The workspace for a kind of project: the one the user picked while such a
+    // project was open, else the built-in one.
+    QString pageFor(ProjectKind kind) const;
+    // A project of this kind was made or opened: goes to its workspace, or to
+    // `asked`. `save`: what is on screen was seen by the user and is kept.
+    // Only animation and "studio" have a timeline.
+    void showKind(ProjectKind kind, bool save = true, const QString &asked = {});
 
     // Saves the current page, then shows `id`. Nothing happens for unknown ids
     // or when `id` is already current.
@@ -73,6 +83,9 @@ signals:
 private:
     static QString key(const QString &id);
     QJsonObject layoutOf(const QString &id) const; // Saved or built-in
+    // A built-in layout made to leave the canvas its room in this window.
+    QJsonObject fitted(const QString &id, QJsonObject layout) const;
+    QStringList barredFor(const QString &id) const;
     void storeOwn();
     QString insertOwn(const QString &title, const QJsonObject &layout);
 
@@ -80,6 +93,8 @@ private:
     QSettings *m_storage;
     QVector<PageDef> m_pages;
     QString m_current;
+    ProjectKind m_kind = ProjectKind::Animation;
+    bool m_kindKnown = false;
     QJsonObject m_beforePreview;
     bool m_previewing = false;
 };

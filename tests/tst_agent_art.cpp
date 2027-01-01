@@ -355,6 +355,23 @@ private slots:
         QVERIFY(c.run("restore nosuch").startsWith("ERROR"));
     }
 
+    void startsAndOpensProjects()
+    {
+        Client c;
+        RUN(c, "ly+ A ras\nR 0 0 500 500");
+        QVERIFY(c.run("new webtoon").startsWith("ERROR"));
+        QCOMPARE(c.doc.scene().kind, ProjectKind::Animation);
+        const QString said = RUN(c, "new webtoon 900x3000 discard");
+        QVERIFY2(said.contains("900x3000"), qPrintable(said));
+        QCOMPARE(c.doc.scene().kind, ProjectKind::Webtoon);
+        QCOMPARE(c.doc.scene().frameCount, 1);
+        RUN(c, "ly+ A ras\nR 0 0 500 500"); // Goes on without looking first
+        QVERIFY(c.run("new film").startsWith("ERROR"));
+        QVERIFY(c.run("new animation 9x9 discard").startsWith("ERROR"));
+        QVERIFY(c.run("open nothing.wpro discard").contains("no project"));
+        QVERIFY(c.run("open /etc/passwd discard").contains("no project"));
+    }
+
     void anotherProject()
     {
         Client c;

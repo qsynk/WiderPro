@@ -7,6 +7,7 @@
 #include "app/DropTarget.h"
 #include "app/PlaybackController.h"
 #include "app/Preferences.h"
+#include "app/shell/BarCustomiser.h"
 #include "app/shell/CanvasOnlyMode.h"
 #include "app/Theme.h"
 #include "app/shell/CanvasInteraction.h"
@@ -24,7 +25,9 @@
 #include "app/shell/ToolStrip.h"
 #include "app/shell/TopBar.h"
 #include "app/welcome/ScenePresets.h"
-#include "app/welcome/WelcomeDialog.h"
+#include "app/welcome/RecentList.h"
+#include "app/welcome/StartScreen.h"
+#include "io/import/ImageImport.h"
 #include "canvas/CanvasView.h"
 #include "widgets/kit/Kit.h"
 #include "render/gpu/Presentation.h"
@@ -56,6 +59,7 @@
 #include <QMimeData>
 #include <QStatusBar>
 #include <QScreen>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QThread>
 #include <QThreadPool>
@@ -63,9 +67,11 @@
 #include <QToolButton>
 #include <QUndoStack>
 #include <QHBoxLayout>
+#include <QImageReader>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <utility>
 
 namespace wp {
 
@@ -148,6 +154,8 @@ MainWindow::MainWindow(QWidget *parent)
     // A running autosave belongs to the scene that was just closed.
     m_saver = new ProjectSaver(this);
     connect(m_saver, &ProjectSaver::finished, this, &MainWindow::saveFinished);
+    // Whatever replaced the project, it is shown.
+    connect(m_doc, &Document::projectReplaced, this, &MainWindow::leaveStart);
     connect(m_doc, &Document::projectReplaced, this, [this] {
         m_saver->cancelAutosave();
         m_saver->setCache(std::make_shared<io::SaveCache>());
@@ -234,7 +242,17 @@ MainWindow::MainWindow(QWidget *parent)
     m_topBar->setPages(m_pages->pages());
     m_topBar->setPageManager(m_pages);
     connect(m_pages, &PageManager::pageChanged, m_topBar, &TopBar::setCurrentPage);
-    m_pages->activate(PageManager::storedCurrentPage(prefs->settings()));
+    m_pages->activate(m_pages->pageFor(m_doc->scene().kind));
+    // A project that is made or opened, or whose kind is changed, gets the
+    // interface of its kind.
+    connect(m_doc, &Document::projectKindChanged, this, [this]() {
+        leaveCanvasOnly();
+        m_pages->showKind(m_doc->scene().kind, !std::exchange(m_layoutUnseen, false),
+            std::exchange(m_wantsStudio, false) ? QStringLiteral("studio") : QString());
+        followInterface();
+    });
+    connect(m_pages, &PageManager::pageChanged, this, &MainWindow::followInterface);
+    followInterface();
     updateTitle();
     updateCutChip();
     m_canvas->setFocus();
@@ -246,7 +264,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (!m_doc->filePath().isEmpty() || m_doc->isModified())
             return;
         if (atStart() == AtStart::Screen)
-            showWelcome();
+            showStart(false);
         else if (atStart() == AtStart::LastFile) {
             const QStringList recent = Preferences::instance()->recentFiles();
             if (!recent.isEmpty() && QFileInfo::exists(recent.first()))
@@ -270,6 +288,40 @@ AppContext MainWindow::context() const
     ctx.playback = m_playback;
     ctx.window = const_cast<MainWindow *>(this);
     return ctx;
+}
+
+// The tool strip and quick bar show what fits the kind of project; each kind is
+// arranged by itself, and the Studio workspace hides nothing.
+void MainWindow::followInterface()
+{
+    struct Unfit {
+        QStringList strip, bar;
+    };
+    const QString mirror = QStringLiteral("actions/mirror"), upright = QStringLiteral("cspui/reset-rotation");
+    const ProjectKind kind = m_doc->scene().kind;
+    const bool studio = m_pages && m_pages->currentPage() == QLatin1String("studio");
+    Unfit unfit;
+    if (!studio) {
+        switch (kind) {
+        case ProjectKind::Illustration:
+            unfit = { { "lines", "text" }, { "panel:pages", "panel:onionskin", "panel:effects" } };
+            break;
+        case ProjectKind::Animation:
+            unfit = { { "text", "ruler", "warp" }, { "panel:pages", "panel:library", "panel:navigator" } };
+            break;
+        case ProjectKind::Webtoon:
+            unfit = { { "warp", "lines", "ruler" }, { "panel:onionskin", "panel:effects", mirror, upright } };
+            break;
+        case ProjectKind::Slides:
+            unfit = { { "fill", "warp", "lines", "ruler" },
+                { "panel:onionskin", "panel:effects", "panel:library", "panel:navigator", mirror, upright,
+                    "brushOpacity" } };
+            break;
+        }
+    }
+    const QString profile = studio ? QStringLiteral("studio") : projectKindId(kind);
+    m_strip->customiser()->setProfile(profile, unfit.strip);
+    m_quickBar->customiser()->setProfile(profile, unfit.bar);
 }
 
 void MainWindow::setupCanvas()
@@ -298,7 +350,9 @@ void MainWindow::setupCanvas()
     m_frame = new CanvasFrame(m_doc, m_canvas, surface, centre);
     row->addWidget(m_frame, 1);
     m_panels = new PanelHost(context(), centre, this);
-    setCentralWidget(m_panels);
+    m_stack = new QStackedWidget;
+    m_stack->addWidget(m_panels);
+    setCentralWidget(m_stack);
     connect(m_strip, &ToolStrip::colourRequested, this,
         [this]() { showPanel(QStringLiteral("colourwheel")); });
 }
@@ -400,9 +454,9 @@ void MainWindow::setupMenus()
 
     // The bar above the canvas: the panels that are not open by default, then
     // search, files, settings and full screen.
-    for (const char *id : { "layers", "library", "effects", "navigator" })
+    for (const char *id : { "pages", "layers", "onionskin", "library", "effects", "navigator" })
         if (QAction *a = m_panels->toggleAction(QString::fromLatin1(id)))
-            m_quickBar->addAction(a);
+            m_quickBar->addAction(a, QStringLiteral("panel:") + QString::fromLatin1(id));
     m_quickBar->addGap();
     auto command = [this](const char *id, const QString &iconName, const QString &tip) {
         auto *b = m_quickBar->addButton(iconName, tip);
@@ -465,6 +519,7 @@ void MainWindow::setupTopBar()
         if (m_frame && !message.isEmpty())
             m_frame->showMessage(message, 4000);
     });
+    connect(m_topBar, &TopBar::homeRequested, this, [this]() { showStart(); });
     connect(m_topBar, &TopBar::pageRequested, this, &MainWindow::switchPage);
     connect(m_topBar, &TopBar::pageSaveRequested, this, &MainWindow::savePageLayout);
     connect(m_topBar, &TopBar::pageResetRequested, this, &MainWindow::resetPage);
@@ -503,25 +558,102 @@ void MainWindow::updateAllMenuStates()
         updateMenuStates(menu);
 }
 
-void MainWindow::showWelcome()
+bool MainWindow::isStartShown() const
 {
-    WelcomeDialog dlg(this);
-    dlg.exec();
-    switch (dlg.action()) {
-    case WelcomeDialog::Action::NewScene:
-        newSceneFromPreset(dlg.preset());
-        break;
-    case WelcomeDialog::Action::OpenFile:
-        if (maybeSave())
-            openFile(dlg.path());
-        break;
-    case WelcomeDialog::Action::OpenDialog:
-        openDialog();
-        break;
-    case WelcomeDialog::Action::None:
-        break;
+    return m_start && m_stack->currentWidget() == m_start;
+}
+
+void MainWindow::showStart(bool canGoBack)
+{
+    if (isStartShown())
+        return;
+    leaveCanvasOnly();
+    m_playback->stop();
+    // Made when first needed.
+    if (!m_start) {
+        m_start = new StartScreen;
+        m_stack->addWidget(m_start);
+        connect(m_start, &StartScreen::createRequested, this, &MainWindow::newSceneFromPreset);
+        connect(m_start, &StartScreen::openRequested, this, &MainWindow::openFromStart);
+        connect(m_start, &StartScreen::recoverRequested, this, [this](const QString &autosave) {
+            if (maybeSave())
+                recoverUntitledAutosave(false, autosave);
+        });
+        connect(m_start, &StartScreen::browseRequested, this, &MainWindow::openDialog);
+        connect(m_start, &StartScreen::backRequested, this, &MainWindow::leaveStart);
+        connect(m_start, &StartScreen::filesDropped, this, &MainWindow::takeDroppedOnStart);
+        connect(m_start, &StartScreen::settingsRequested, this, [] {
+            if (QAction *a = ActionManager::instance()->action(QStringLiteral("edit.preferences")))
+                a->trigger();
+        });
     }
+    // While the panels are still in place. At the start nobody has seen them:
+    // the layout that follows is made for the window as it is then.
+    if (m_pages && m_panels->isVisible())
+        m_pages->saveCurrent();
+    else if (!canGoBack)
+        m_layoutUnseen = true;
+    m_panels->setPanelsHidden(true); // Floating ones too
+    // The hidden editor must not keep the window larger than this screen needs.
+    m_panels->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    m_stack->setCurrentWidget(m_start);
+    m_topBar->hide();
+    m_start->arrive(canGoBack);
+    m_start->setFocus();
+    updateTitle();
+}
+
+void MainWindow::leaveStart()
+{
+    if (!isStartShown())
+        return;
+    m_panels->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    m_stack->setCurrentWidget(m_panels);
+    m_panels->setGeometry(m_stack->rect());
+    m_topBar->show();
+    m_panels->setPanelsHidden(false);
     m_canvas->setFocus();
+    updateTitle();
+}
+
+void MainWindow::openFromStart(const QString &path)
+{
+    // The open project stays as it is.
+    if (!m_doc->filePath().isEmpty() && QFileInfo(path) == QFileInfo(m_doc->filePath())) {
+        leaveStart();
+        return;
+    }
+    if (maybeSave())
+        openFile(path);
+}
+
+void MainWindow::takeDroppedOnStart(const QStringList &files)
+{
+    QStringList pictures;
+    for (const QString &file : files) {
+        const QString suffix = QFileInfo(file).suffix().toLower();
+        if (suffix == QLatin1String("wpro") || suffix == QLatin1String("wpkg") || suffix == QLatin1String("clip")) {
+            openFromStart(file);
+            return;
+        }
+        if (io::isSupportedImageFile(file))
+            pictures << file;
+    }
+    if (pictures.isEmpty()) {
+        QMessageBox::information(this, tr("Open"), tr("Drop a project or a picture here."));
+        return;
+    }
+    // A picture starts an illustration of its size.
+    const QSize size = QImageReader(pictures.first()).size();
+    ScenePreset preset = scenePresets(ProjectKind::Illustration).first();
+    if (size.isValid()) {
+        preset.width = std::clamp(size.width(), 16, 16384);
+        preset.height = std::clamp(size.height(), 16, 16384);
+    }
+    preset.name = QFileInfo(pictures.first()).completeBaseName();
+    newSceneFromPreset(preset);
+    if (!isStartShown()) // Not cancelled
+        DropTarget::placeFiles(context(), pictures, DropTarget::Several::Layers);
 }
 
 void MainWindow::showCommandPalette()
@@ -657,7 +789,10 @@ void MainWindow::updateTitle()
     const auto &scene = m_doc->scene();
     const auto timeline = scene.otherTimelines.empty() ? QString()
         : QStringLiteral("  /  ") + scene.timelineName;
-    setWindowTitle(QStringLiteral("%1%2%3 — WiderPro").arg(name, m_doc->isModified() ? "*" : "", timeline));
+    if (isStartShown())
+        setWindowTitle(QStringLiteral("WiderPro"));
+    else
+        setWindowTitle(QStringLiteral("%1%2%3 — WiderPro").arg(name, m_doc->isModified() ? "*" : "", timeline));
 }
 
 void MainWindow::updateRecentMenu()
@@ -695,10 +830,17 @@ void MainWindow::newSceneFromPreset(const ScenePreset &preset)
     if (preset.vector)
         for (Layer *layer : scene->drawingLayers())
             layer->artMode.fill(ArtMode::Vector);
+    scene->kind = preset.kind;
+    m_wantsStudio = preset.everything;
+    // The first page is named as the pages that follow it.
+    if (preset.kind == ProjectKind::Webtoon)
+        scene->timelineName = Document::tr("Part %1").arg(1);
+    else if (preset.kind == ProjectKind::Slides)
+        scene->timelineName = Document::tr("Slide %1").arg(1);
     m_playback->stop();
     m_doc->resetScene(std::move(scene));
     m_canvas->resetView();
-    showStatus(tr("New scene: %1").arg(preset.name));
+    showStatus(tr("New project: %1").arg(preset.name));
 }
 
 void MainWindow::newScene()
@@ -807,6 +949,10 @@ bool MainWindow::openFile(const QString &path)
     Preferences::instance()->addRecentFile(path);
     Preferences::instance()->setLastDirectory(QFileInfo(path).absolutePath());
     showStatus(tr("Opened %1").arg(QFileInfo(path).fileName()));
+    // A picture for the start screen, if there is none of this state yet.
+    const QFileInfo shownAs(recent::thumbnailPath(path));
+    if (!shownAs.exists() || shownAs.lastModified() < QFileInfo(path).lastModified())
+        saveThumbnailLater(m_doc->currentFrame(), path);
     // On a worker: a slow or offline drive can block a file check for a long time.
     auto linked = std::make_shared<io::LinkedFiles>();
     auto *check = QThread::create(
@@ -838,12 +984,11 @@ bool MainWindow::openFile(const QString &path)
 
 void MainWindow::openDialog()
 {
-    if (!maybeSave())
-        return;
     const QString path = QFileDialog::getOpenFileName(this, tr("Open Scene"),
         Preferences::instance()->lastDirectory(),
         tr("WiderPro Scenes (*.%1 *.wpkg *.clip);;Clip Studio Documents (*.clip);;All Files (*)").arg(io::kProjectExtension));
-    if (!path.isEmpty())
+    // Asked only when something is really replaced.
+    if (!path.isEmpty() && maybeSave())
         openFile(path);
 }
 
@@ -928,7 +1073,7 @@ void MainWindow::saveFinished(const ProjectSaver::Result &result)
     std::shared_ptr<Scene> shown = request.scene->snapshotForFrame(frame);
     fillops::detachScenePaths(*shown);
     QThreadPool::globalInstance()->start([shown, frame, path = request.path] {
-        WelcomeDialog::saveThumbnail(*shown, frame, path);
+        recent::saveThumbnail(*shown, frame, path);
     });
     showStatus(tr("Saved %1").arg(info.fileName()));
     if (!current)
@@ -941,6 +1086,14 @@ void MainWindow::saveFinished(const ProjectSaver::Result &result)
         m_doc->markSaved();
     else
         m_doc->undoStack()->resetClean();
+}
+
+void MainWindow::saveThumbnailLater(int frame, const QString &path)
+{
+    frame = std::clamp(frame, 0, m_doc->scene().frameCount - 1);
+    std::shared_ptr<Scene> shown = m_doc->scene().snapshotForFrame(frame);
+    fillops::detachScenePaths(*shown);
+    QThreadPool::globalInstance()->start([shown, frame, path] { recent::saveThumbnail(*shown, frame, path); });
 }
 
 bool MainWindow::saveAs()
@@ -993,7 +1146,7 @@ QString MainWindow::claimUntitledAutosave()
     return m_untitledAutosave;
 }
 
-bool MainWindow::recoverUntitledAutosave(bool prompt)
+bool MainWindow::recoverUntitledAutosave(bool prompt, const QString &only)
 {
     const QDir dir = QFileInfo(untitledAutosavePath()).dir();
     const auto files = dir.entryInfoList(
@@ -1001,6 +1154,8 @@ bool MainWindow::recoverUntitledAutosave(bool prompt)
         QDir::Time);
     for (const QFileInfo &file : files) {
         const QString backup = file.filePath();
+        if (!only.isEmpty() && QFileInfo(only) != file)
+            continue;
         auto lock = std::make_unique<QLockFile>(backup + QStringLiteral(".lock"));
         lock->setStaleLockTime(0);
         if (!lock->tryLock(0))
@@ -1134,7 +1289,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
     m_tools->saveSettings();
     Preferences *prefs = Preferences::instance();
     prefs->setValue("window/geometry", saveGeometry());
-    m_pages->saveCurrent();
+    if (!isStartShown())
+        m_pages->saveCurrent();
     prefs->settings().sync();
     event->accept();
 }

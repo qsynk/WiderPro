@@ -30,6 +30,7 @@ public:
     void setDocument(const QString &name, bool modified, const QString &cut);
     QToolButton *documentButton() const { return m_document; }
     QToolButton *pageButton() const { return m_page; }
+    QToolButton *homeButton() const { return m_home; }
     // Something that is going on, such as a running export: shown at the right
     // until the widget is deleted.
     void addIndicator(QWidget *widget);
@@ -38,6 +39,7 @@ public:
     QSize sizeHint() const override;
 
 signals:
+    void homeRequested();
     void pageRequested(const QString &id);
     void pageSaveRequested();
     void pageResetRequested();
@@ -50,6 +52,7 @@ private:
     void showPages();
 
     QMenuBar *m_menuBar;
+    QToolButton *m_home;
     QToolButton *m_document;
     QToolButton *m_page;
     QVector<PageDef> m_pages;

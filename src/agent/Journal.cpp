@@ -151,7 +151,10 @@ Journal *Journal::active(Document *doc)
 }
 AgentScope::AgentScope(Document *d)
     : m_journal(Journal::active(d))
+    , m_doc(d)
 {
+    if (m_doc)
+        m_doc->noteAgentEdit();
     if (m_journal) {
         m_previous = m_journal->ai;
         m_journal->ai = true;
@@ -161,6 +164,8 @@ AgentScope::~AgentScope()
 {
     if (m_journal)
         m_journal->ai = m_previous;
+    if (m_doc)
+        m_doc->noteAgentEdit(); // The wait starts when the step ends
 }
 
 Journal::Journal(AppContext c, Sink sink, Executor run)

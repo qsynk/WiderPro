@@ -46,6 +46,7 @@ private:
     QJsonObject get(const QString &what);
     QJsonObject log(const QJsonObject &args) const;
     QString checkpoint(const QString &op, const QString &name, bool *error);
+    Reply project(const QString &op, QStringList words); // new, open
 
     AppContext m_ctx;
     bool m_initialized = false;

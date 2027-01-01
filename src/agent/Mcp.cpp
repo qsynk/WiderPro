@@ -6,12 +6,15 @@
 #include "agent/Objects.h"
 #include "agent/Windows.h"
 #include "agent/PageOps.h"
+#include "app/MainWindow.h"
 #include "app/PlaybackController.h"
 #include "core/Document.h"
 #include "core/DrawingDelta.h"
+#include "io/ProjectIO.h"
 #include "tools/ToolManager.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -45,7 +48,7 @@ namespace {
             return QJsonObject { { "name", name }, { "description", description }, { "inputSchema", schema } };
         };
         return { tool("wp_do",
-                     "Draw, edit, render or save: one operation a line, see wp_help. rev: only if the "
+                     "Draw, edit, render, save, make or open a project: one operation a line, see wp_help. rev: only if the "
                      "project is still at it. id: a repeated call with the same id is not done twice.",
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
@@ -289,6 +292,68 @@ QString McpSession::checkpoint(const QString &op, const QString &name, bool *err
     return QStringLiteral("ok back at %1").arg(name);
 }
 
+// new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48] [discard]
+// open NAME.wpro in the MCP folder, or a path
+Reply McpSession::project(const QString &op, QStringList words)
+{
+    Document &doc = *m_ctx.doc;
+    const auto bad = [](const QString &text) { return Reply { text, true }; };
+    bool discard = false;
+    QString path = words.value(0);
+    if (op == QLatin1String("open")) {
+        if (path.endsWith(QLatin1String(" discard"))) {
+            discard = true;
+            path.chop(8);
+        }
+    } else {
+        discard = words.removeAll(QStringLiteral("discard")) > 0;
+    }
+    if (doc.isModified() && !discard)
+        return bad(QStringLiteral("the open project has changes that are not saved. run file.save or save NAME first, or add discard at the end"));
+    if (op == QLatin1String("open")) {
+        QFileInfo file(path);
+        if (file.isRelative())
+            file = QFileInfo(QDir(filesFolder()).filePath(path));
+        auto *window = qobject_cast<MainWindow *>(m_ctx.window);
+        if (!file.isFile() || file.suffix().compare(QLatin1String(io::kProjectExtension), Qt::CaseInsensitive) != 0)
+            return bad(QStringLiteral("no project \"%1\". files lists the MCP folder").arg(path.left(200)));
+        if (!window || !window->openFile(file.absoluteFilePath()))
+            return bad(QStringLiteral("the project could not be opened. wp_do win shows a message, if there is one"));
+    } else {
+        const QStringList kinds { "animation", "illustration", "webtoon", "slides" };
+        const QString kind = words.isEmpty() ? QString() : words.takeFirst();
+        if (!kinds.contains(kind))
+            return bad(QStringLiteral("new %1 [WxH] [fps=24] [frames=48]").arg(kinds.join(QLatin1Char('|'))));
+        auto scene = Scene::createDefault();
+        scene->kind = projectKindFromId(kind);
+        const QSize usual = kind == QLatin1String("webtoon") ? QSize(800, 2400) : QSize(1920, 1080);
+        scene->width = usual.width();
+        scene->height = usual.height();
+        int frames = kind == QLatin1String("animation") ? 48 : 1;
+        static const QRegularExpression size(QStringLiteral("^(\\d+)x(\\d+)$"));
+        for (const QString &w : std::as_const(words)) {
+            bool ok = true;
+            if (const auto m = size.match(w); m.hasMatch()) {
+                scene->width = m.captured(1).toInt();
+                scene->height = m.captured(2).toInt();
+            } else if (w.startsWith(QLatin1String("fps="))) {
+                scene->fps = w.mid(4).toDouble(&ok);
+            } else if (w.startsWith(QLatin1String("frames="))) {
+                frames = w.mid(7).toInt(&ok);
+            } else {
+                ok = false;
+            }
+            if (!ok || scene->width < 16 || scene->height < 16 || scene->width > 16384 || scene->height > 16384
+                || !(scene->fps >= 1 && scene->fps <= 120) || frames < 1 || frames > 100000)
+                return bad(QStringLiteral("\"%1\": size 16x16..16384x16384, fps=1..120, frames=1..100000").arg(w.left(30)));
+        }
+        scene->setFrameCount(frames);
+        doc.resetScene(std::move(scene));
+    }
+    m_seenProject = m_project->number; // It knows, having asked for it
+    return { QStringLiteral("ok ") + text(get(QStringLiteral("scene"))) };
+}
+
 void McpSession::edit(const QJsonObject &args, bool wait, Done done)
 {
     Document &doc = *m_ctx.doc;
@@ -300,6 +365,14 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
     }
     if (const QString why = busyReason(); !why.isEmpty())
         return done(textResult(why, true));
+    const QString request = script.trimmed();
+    if (!request.contains(QLatin1Char('\n'))
+        && (request.startsWith(QLatin1String("new ")) || request.startsWith(QLatin1String("open ")))) {
+        QStringList words = request.simplified().split(QLatin1Char(' '));
+        const QString op = words.takeFirst();
+        const Reply r = project(op, op == QLatin1String("open") ? QStringList { request.section(QLatin1Char(' '), 1).trimmed() } : words);
+        return done(textResult(r.text, r.error));
+    }
     if (m_seenProject != m_project->number) {
         return done(textResult(QStringLiteral("the user has opened another project. Nothing was changed. "
                                               "Look at it first: ") + text(get(QStringLiteral("scene"))), true));

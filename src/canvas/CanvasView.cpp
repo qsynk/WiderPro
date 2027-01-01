@@ -61,6 +61,7 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     connect(&m_flipTimer, &QTimer::timeout, this, [this]() { flipAdvance(1); });
     connect(doc, &Document::currentFrameChanged, this, [this]() { stopFlip(); });
     connect(doc, &Document::currentLayerChanged, this, [this]() { stopFlip(); });
+    connect(doc, &Document::agentDrawingChanged, this, qOverload<>(&QWidget::update));
     connect(doc, &Document::documentReset, this, [this]() {
         stopFlip();
         Renderer::clearThreadCaches();
@@ -527,26 +528,29 @@ bool CanvasView::enterPage(const QPointF &viewPos)
 
 void CanvasView::paintPaper(QPainter &p, const Scene &scene, int frame) const
 {
-    Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
-        m_doc->viewOptions().checkView, scene.backgroundColor);
-    // After the edited paper, so that lines from its neighbours lie on it.
-    if (m_pages->isStrip()) {
-        p.save();
-        m_pages->paint(p, viewToStage().mapRect(QRectF(rect())), m_zoom * devicePixelRatioF());
-        p.restore();
-        if (m_rotation == 0 && m_doc->viewOptions().checkView == CheckView::None) {
-            // Only whole pixels of paper, or it would shine through as a hair
-            // line where one page follows the other.
-            const QTransform t = p.transform();
-            const QRectF r = t.mapRect(scene.cameraMatrixAt(frame).mapRect(scene.cameraRect()));
-            p.setTransform({});
-            p.fillRect(QRectF(QPointF(std::round(r.left()), std::ceil(r.top() - 0.01)),
-                           QPointF(std::round(r.right()), std::floor(r.bottom() + 0.01))),
-                scene.backgroundColor);
-            p.setTransform(t);
-            return;
-        }
-    }
+    const auto own = [&]() {
+        Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
+            m_doc->viewOptions().checkView, scene.backgroundColor);
+    };
+    if (!m_pages->isStrip())
+        return own();
+    // First all papers, then the art of the other pages, so that lines which
+    // run over an edge lie on the paper of the next page.
+    p.save();
+    m_pages->paint(p, viewToStage().mapRect(QRectF(rect())), m_zoom * devicePixelRatioF(), false, [&]() {
+        if (m_rotation != 0 || m_doc->viewOptions().checkView != CheckView::None)
+            return own();
+        // Only whole pixels of paper, or it would shine through as a hair line
+        // where one page follows the other.
+        const QTransform t = p.transform();
+        const QRectF r = t.mapRect(scene.cameraMatrixAt(frame).mapRect(scene.cameraRect()));
+        p.setTransform({});
+        p.fillRect(QRectF(QPointF(std::round(r.left()), std::ceil(r.top() - 0.01)),
+                       QPointF(std::round(r.right()), std::floor(r.bottom() + 0.01))),
+            scene.backgroundColor);
+        p.setTransform(t);
+    });
+    p.restore();
 }
 
 // ---------------------------------------------------------------------------

@@ -150,7 +150,8 @@ void PagePictures::trim()
     }
 }
 
-void PagePictures::paint(QPainter &p, const QRectF &view, double scale, bool withCurrent)
+void PagePictures::paint(QPainter &p, const QRectF &view, double scale, bool withCurrent,
+    const std::function<void()> &afterPapers)
 {
     const QVector<pages::Place> strip = pages::strip(m_doc->scene());
     const auto shown = [&](const pages::Place &place) {
@@ -159,6 +160,8 @@ void PagePictures::paint(QPainter &p, const QRectF &view, double scale, bool wit
     for (const pages::Place &place : strip)
         if (shown(place))
             p.fillRect(place.rect, place.scene->backgroundColor);
+    if (afterPapers)
+        afterPapers();
     for (const pages::Place &place : strip) {
         // A line may come over from a page that is just out of sight.
         const double reach = place.scene->height / 2.0;

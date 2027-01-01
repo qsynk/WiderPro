@@ -183,7 +183,10 @@ TimelineView::TimelineView(Document *doc, PlaybackController *playback, QWidget 
             ensureFrameVisible(f);
         update();
     });
-    connect(m_doc, &Document::currentLayerChanged, this, [this](Uid) { update(); });
+    connect(m_doc, &Document::currentLayerChanged, this, [this](Uid uid) {
+        ensureLayerVisible(uid);
+        update();
+    });
     connect(m_doc, &Document::cellSelectionChanged, this, [this]() { update(); });
     if (m_playback)
         connect(m_playback, &PlaybackController::settingsChanged, this, [this]() { update(); });
@@ -354,6 +357,19 @@ void TimelineView::ensureFrameVisible(int frame)
     const int x = frameX(frame);
     if (x < gv.left() || x + m_frameWidth > gv.right() + 1)
         m_hbar->setValue(frame * m_frameWidth - gv.width() / 4);
+}
+
+void TimelineView::ensureLayerVisible(Uid layer)
+{
+    const int row = rowOfLayer(layer);
+    const int height = gridViewport().height();
+    if (row < 0 || height <= 0)
+        return;
+    const int top = row * m_rowHeight;
+    if (top < m_vbar->value())
+        m_vbar->setValue(top);
+    else if (top + m_rowHeight > m_vbar->value() + height)
+        m_vbar->setValue(top + m_rowHeight - height);
 }
 
 void TimelineView::updateRow(Uid uid)

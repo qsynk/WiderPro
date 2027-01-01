@@ -68,7 +68,7 @@ public:
     ThinSlider *sizeSlider() const { return m_size; }
     ThinSlider *opacitySlider() const { return m_opacity; }
     // Buttons that show or hide a panel, or run a command; at the right part.
-    void addAction(QAction *action);
+    void addAction(QAction *action, const QString &id = {}); // `id` names it when arranged
     void addGap();
     kit::IconButton *addButton(const QString &iconName, const QString &tip);
     // Call when the last button is in: from then on the user can arrange them.

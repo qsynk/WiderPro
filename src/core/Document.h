@@ -13,6 +13,8 @@
 #include <memory>
 #include <optional>
 
+class QTimer;
+
 namespace wp {
 
 // Cells selected in the Timeline/Xsheet (layers x frame range).
@@ -264,6 +266,11 @@ public:
     void notifyGuidesChanged();
     void notifySceneSettingsChanged();
 
+    // A connected client is drawing. Said for each of its steps; it counts as
+    // over a few seconds after the last one.
+    void noteAgentEdit();
+    bool isAgentDrawing() const;
+
 signals:
     // Something visible changed: repaint.
     void sceneChanged();
@@ -299,8 +306,10 @@ signals:
     void onionSkinChanged();
     void cellSelectionChanged();
     void selectionChanged();
+    void agentDrawingChanged();
 
 private:
+    QTimer *m_agentTimer = nullptr;
     void bump();
     void activateTimeline(const QString &name);
     void setPageOrder(const QStringList &order, const QString &text);

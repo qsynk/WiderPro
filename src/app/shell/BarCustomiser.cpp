@@ -80,7 +80,8 @@ BarCustomiser::BarCustomiser(const QString &name, QWidget *bar, QBoxLayout *layo
 
 QString BarCustomiser::key(const char *what) const
 {
-    return QStringLiteral("interface/%1/%2").arg(m_name, QString::fromLatin1(what));
+    const QString bar = m_profile.isEmpty() ? m_name : m_name + QLatin1Char('/') + m_profile;
+    return QStringLiteral("interface/%1/%2").arg(bar, QString::fromLatin1(what));
 }
 
 void BarCustomiser::addItem(const QString &id, QWidget *widget)
@@ -113,6 +114,29 @@ int BarCustomiser::indexOf(const QObject *widget) const
     return -1;
 }
 
+void BarCustomiser::setProfile(const QString &profile, const QStringList &unfit)
+{
+    if (profile == m_profile)
+        return;
+    setEditing(false);
+    m_profile = profile;
+    m_unfit = unfit;
+    // Back to the built-in items in their usual order, then what was saved.
+    for (int i = int(m_items.size()) - 1; i >= 0; --i)
+        if (m_items[i].added) {
+            if (QWidget *w = m_items[i].widget) {
+                m_layout->removeWidget(w);
+                w->hide();
+                w->deleteLater();
+            }
+            m_items.removeAt(i);
+        }
+    std::stable_sort(m_items.begin(), m_items.end(),
+        [this](const Item &a, const Item &b) { return m_usual.indexOf(a.id) < m_usual.indexOf(b.id); });
+    load();
+    emit changed();
+}
+
 void BarCustomiser::load()
 {
     Preferences *prefs = Preferences::instance();
@@ -120,7 +144,9 @@ void BarCustomiser::load()
         if (indexOf(id) < 0)
             if (QWidget *w = makeButton(id))
                 m_items.append({ id, w, true, false });
-    const QStringList hidden = prefs->value(key("hidden")).toStringList();
+    const QStringList hidden = prefs->settings().contains(key("hidden"))
+        ? prefs->value(key("hidden")).toStringList()
+        : m_unfit;
     for (Item &item : m_items)
         item.hidden = hidden.contains(item.id);
     const QStringList order = prefs->value(key("order")).toStringList();
@@ -334,7 +360,7 @@ void BarCustomiser::reset()
         if (item.added)
             remove(item.id);
     for (Item &item : m_items)
-        item.hidden = false;
+        item.hidden = m_unfit.contains(item.id);
     std::stable_sort(m_items.begin(), m_items.end(),
         [this](const Item &a, const Item &b) { return m_usual.indexOf(a.id) < m_usual.indexOf(b.id); });
     apply();

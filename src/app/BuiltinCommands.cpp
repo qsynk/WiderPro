@@ -114,8 +114,8 @@ void moveLayerBy(const AppContext &ctx, int delta)
 } // namespace
 
 // ---- File -------------------------------------------------------------------
-WP_REGISTER_COMMAND({ "file.new", QT_TRANSLATE_NOOP("wp::Commands", "&New Scene"), "File", 100,
-    QKeySequence::New, [](const AppContext &c) { mw(c)->newScene(); } })
+WP_REGISTER_COMMAND({ "file.new", QT_TRANSLATE_NOOP("wp::Commands", "&New..."), "File", 100,
+    QKeySequence::New, [](const AppContext &c) { mw(c)->showStart(); } })
 WP_REGISTER_COMMAND({ "file.open", QT_TRANSLATE_NOOP("wp::Commands", "&Open..."), "File", 110,
     QKeySequence::Open, [](const AppContext &c) { mw(c)->openDialog(); } })
 WP_REGISTER_COMMAND({ "file.save", QT_TRANSLATE_NOOP("wp::Commands", "&Save"), "File", 200,

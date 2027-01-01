@@ -92,6 +92,9 @@ private:
     void openOptions(const QString &slotId);
     const ToolSlot *slotOf(const QString &toolId) const;
     void updateButton(const QString &slotId);
+    // The tools of a family that fit the kind of project.
+    QStringList offered(const ToolSlot &slot) const;
+    void followKind();
 
     Document *m_doc;
     ToolManager *m_tools;

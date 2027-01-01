@@ -7,6 +7,7 @@
 #include <QRectF>
 #include <QSet>
 
+#include <functional>
 #include <memory>
 
 class QPainter;
@@ -30,7 +31,9 @@ public:
     // Paints the pages that are seen in `view` (stage of the edited page) and
     // asks for pictures that are missing, old or too coarse. The edited page
     // itself only with `withCurrent`, for places the canvas has not drawn yet.
-    void paint(QPainter &p, const QRectF &view, double scale, bool withCurrent = false);
+    // `afterPapers` paints what lies between the papers and the art.
+    void paint(QPainter &p, const QRectF &view, double scale, bool withCurrent = false,
+        const std::function<void()> &afterPapers = {});
     // What the canvas showed of a page when the editing moved on to another one:
     // stands in until its picture is there. `rect` is of the page's own stage.
     void standIn(const QString &name, const QImage &image, const QRectF &rect);

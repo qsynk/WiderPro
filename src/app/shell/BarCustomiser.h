@@ -29,6 +29,9 @@ public:
     // other in the layout.
     void addItem(const QString &id, QWidget *widget);
     void load(); // Applies what was saved
+    // Each kind of project arranges the bar for itself: `unfit` are the items
+    // hidden there until the user shows them.
+    void setProfile(const QString &profile, const QStringList &unfit);
 
     void setEditing(bool on);
     bool editing() const { return m_editing; }
@@ -66,7 +69,8 @@ private:
     QString commandOf(const Item &item) const;
     QString key(const char *what) const;
 
-    QString m_name;
+    QString m_name, m_profile;
+    QStringList m_unfit;
     QWidget *m_bar;
     QBoxLayout *m_layout;
     QPointer<ToolManager> m_tools;
