@@ -162,6 +162,9 @@ BrushesPanel::BrushesPanel(const AppContext &ctx, QWidget *parent)
     root->addWidget(m_bar);
 
     m_chips = new kit::Chips(this);
+    m_chips->setFoldable(true, Preferences::instance()->value("brushes/allGroups", false).toBool());
+    connect(m_chips, &kit::Chips::unfolded, this,
+        [](bool on) { Preferences::instance()->setValue(QStringLiteral("brushes/allGroups"), on); });
     connect(m_chips, &kit::Chips::picked, this, [this](const QString &id) { setGroup(id); });
     connect(m_chips, &kit::Chips::menuRequested, this, [this](const QString &id, const QPoint &global) {
         std::unique_ptr<QMenu> menu(groupMenu(id));

@@ -179,6 +179,37 @@ private slots:
         QCOMPARE(picked.count(), 1); // Silent
     }
 
+    void chipsInOneLineScrollAndUnfold()
+    {
+        kit::Chips c;
+        c.setItems({ { "all", "All", {} }, { "pen", "Pen", {} }, { "pencil", "Pencil", {} },
+            { "water", "Watercolour", {} }, { "air", "Airbrush", {} }, { "last", "Nature", {} } });
+        c.setFoldable(true);
+        const int line = c.heightForWidth(2000);
+        QCOMPARE(c.heightForWidth(160), line);
+        c.resize(160, line);
+        QSignalSpy picked(&c, &kit::Chips::picked), unfolded(&c, &kit::Chips::unfolded);
+        QTest::mouseClick(&c, Qt::LeftButton, {}, QPoint(14, line / 2));
+        QCOMPARE(picked.value(0).value(0).toString(), QStringLiteral("all"));
+        // Dragging shows what comes after, and chooses nothing.
+        QTest::mousePress(&c, Qt::LeftButton, {}, QPoint(100, line / 2));
+        for (int x = 90; x >= -900; x -= 30)
+            QTest::mouseMove(&c, QPoint(x, line / 2));
+        QTest::mouseRelease(&c, Qt::LeftButton, {}, QPoint(100, line / 2));
+        QCOMPARE(picked.count(), 1);
+        QTest::mouseClick(&c, Qt::LeftButton, {}, QPoint(110, line / 2));
+        QCOMPARE(picked.value(1).value(0).toString(), QStringLiteral("last"));
+        // One that is chosen elsewhere comes into sight.
+        c.setCurrent(QStringLiteral("all"));
+        QTest::mouseClick(&c, Qt::LeftButton, {}, QPoint(14, line / 2));
+        QCOMPARE(picked.value(2).value(0).toString(), QStringLiteral("all"));
+        // The button at the end shows all lines.
+        QTest::mouseClick(&c, Qt::LeftButton, {}, QPoint(160 - 14, line / 2));
+        QCOMPARE(unfolded.count(), 1);
+        QVERIFY(c.isUnfolded());
+        QVERIFY(c.heightForWidth(160) > line);
+    }
+
     void barSearches()
     {
         kit::PanelBar bar;

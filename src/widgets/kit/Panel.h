@@ -52,7 +52,9 @@ private:
     IconButton *m_searchButton = nullptr;
 };
 
-// Small buttons that wrap into as many lines as they need, to choose a group.
+// Small buttons to choose a group. They wrap into as many lines as they need, or
+// stay folded in one line that can be dragged and scrolled, with a button at its
+// end that shows them all.
 class Chips : public QWidget {
     Q_OBJECT
 
@@ -68,6 +70,8 @@ public:
     const QVector<Item> &items() const { return m_items; }
     QString current() const { return m_current; }
     void setCurrent(const QString &id); // No signal
+    void setFoldable(bool on, bool unfolded = false);
+    bool isUnfolded() const { return !m_foldable || m_unfolded; }
 
     bool hasHeightForWidth() const override { return true; }
     int heightForWidth(int width) const override;
@@ -77,11 +81,15 @@ public:
 signals:
     void picked(const QString &id);
     void menuRequested(const QString &id, const QPoint &global); // Id empty: beside the chips
+    void unfolded(bool on);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void leaveEvent(QEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
     void changeEvent(QEvent *event) override;
@@ -89,10 +97,18 @@ protected:
 private:
     QVector<QRectF> cells(int width, int *height = nullptr) const;
     int at(const QPointF &pos) const;
+    bool overflows(int width) const; // More than one line, so the button is needed
+    QRectF foldButton(int width) const; // Null when it is not needed
+    void pick(int index);
+    void scrollTo(double x); // Of the folded line
+    void showCurrent();
 
     QVector<Item> m_items;
     QString m_current;
-    int m_hover = -1;
+    int m_hover = -1; // kFoldButton: the button at the end
+    bool m_foldable = false, m_unfolded = false, m_dragged = false;
+    double m_scroll = 0, m_dragScroll = 0;
+    QPointF m_pressed;
 };
 
 // A list that lies on its panel without a frame of its own.

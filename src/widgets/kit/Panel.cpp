@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -158,11 +159,16 @@ Chips::Chips(QWidget *parent)
     connect(KitNotifier::instance(), &KitNotifier::metricsChanged, this, &QWidget::updateGeometry);
 }
 
+namespace {
+    constexpr int kFoldButton = -2;
+}
+
 void Chips::setItems(const QVector<Item> &items)
 {
     m_items = items;
     m_hover = -1;
     updateGeometry();
+    showCurrent();
     update();
 }
 
@@ -171,14 +177,26 @@ void Chips::setCurrent(const QString &id)
     if (id == m_current)
         return;
     m_current = id;
+    showCurrent();
+    update();
+}
+
+void Chips::setFoldable(bool on, bool unfolded)
+{
+    m_foldable = on;
+    m_unfolded = unfolded;
+    updateGeometry();
+    showCurrent();
     update();
 }
 
 QVector<QRectF> Chips::cells(int width, int *height) const
 {
     const double h = px(touch() ? 28 : 22), gap = px(4);
-    const double left = px(6), right = std::max(left + 1.0, double(width - px(6)));
-    double x = left, y = px(2);
+    const bool oneLine = m_foldable && !m_unfolded && overflows(width);
+    const double left = px(6);
+    const double right = std::max(left + 1.0, double(width - px(6)) - (oneLine || overflows(width) ? h + gap : 0));
+    double x = left - (oneLine ? m_scroll : 0), y = px(2);
     const QFontMetricsF fm(font());
     QVector<QRectF> out;
     for (const Item &item : m_items) {
@@ -187,7 +205,7 @@ QVector<QRectF> Chips::cells(int width, int *height) const
         if (!item.iconName.isEmpty())
             w += item.text.isEmpty() ? px(10) : px(18);
         w = std::min(w, right - left);
-        if (x > left && x + w > right) {
+        if (!oneLine && x > left && x + w > right) {
             x = left;
             y += h + gap;
         }
@@ -197,6 +215,57 @@ QVector<QRectF> Chips::cells(int width, int *height) const
     if (height)
         *height = m_items.isEmpty() ? 0 : int(std::ceil(y + h + px(2)));
     return out;
+}
+
+bool Chips::overflows(int width) const
+{
+    if (!m_foldable)
+        return false;
+    const QFontMetricsF fm(font());
+    double all = 2 * px(6) - px(4);
+    for (const Item &item : m_items)
+        all += std::ceil(fm.horizontalAdvance(item.text)) + 1 + 2 * px(8) + px(4)
+            + (item.iconName.isEmpty() ? 0 : item.text.isEmpty() ? px(10) : px(18));
+    return all > width;
+}
+
+QRectF Chips::foldButton(int width) const
+{
+    if (!overflows(width))
+        return {};
+    const double h = px(touch() ? 28 : 22);
+    return QRectF(width - px(6) - h, px(2), h, h);
+}
+
+void Chips::scrollTo(double x)
+{
+    const double before = m_scroll;
+    m_scroll = 0;
+    if (m_foldable && !m_unfolded && overflows(width()) && !m_items.isEmpty()) {
+        const double end = cells(width()).last().right(), room = foldButton(width()).left() - px(4);
+        m_scroll = std::clamp(x, 0.0, std::max(0.0, end - room));
+    }
+    if (m_scroll != before)
+        update();
+}
+
+// The chosen one is seen, with a piece of its neighbours.
+void Chips::showCurrent()
+{
+    scrollTo(m_scroll);
+    if (!m_foldable || m_unfolded || !overflows(width()))
+        return;
+    const auto r = cells(width());
+    const double left = px(6), right = foldButton(width()).left() - px(4), more = px(24);
+    for (int i = 0; i < r.size(); ++i) {
+        if (m_items[i].id != m_current)
+            continue;
+        if (r[i].left() < left)
+            scrollTo(m_scroll - (left - r[i].left()) - more);
+        else if (r[i].right() > right)
+            scrollTo(m_scroll + (r[i].right() - right) + more);
+        return;
+    }
 }
 
 int Chips::heightForWidth(int width) const
@@ -219,7 +288,13 @@ QSize Chips::minimumSizeHint() const
 
 int Chips::at(const QPointF &pos) const
 {
+    const QRectF button = foldButton(width());
+    if (!button.isNull() && button.contains(pos))
+        return kFoldButton;
     const auto r = cells(width());
+    const bool cut = !button.isNull() && !m_unfolded;
+    if (cut && pos.x() > button.left() - px(4))
+        return -1;
     for (int i = 0; i < r.size(); ++i)
         if (r[i].contains(pos))
             return i;
@@ -232,6 +307,19 @@ void Chips::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::Antialiasing);
     const ThemeColors &c = Theme::colors();
     const auto r = cells(width());
+    const QRectF button = foldButton(width());
+    if (!button.isNull()) {
+        if (m_hover == kFoldButton) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(hover());
+            p.drawRoundedRect(button, button.height() / 2, button.height() / 2);
+        }
+        const double s = px(14);
+        wp::icon(m_unfolded ? QStringLiteral("actions/chevron-up") : QStringLiteral("actions/chevron-down"))
+            .paint(&p, QRectF(button.center() - QPointF(s / 2, s / 2), QSizeF(s, s)).toAlignedRect());
+        if (!m_unfolded)
+            p.setClipRect(QRectF(0, 0, button.left() - px(2), height()));
+    }
     for (int i = 0; i < r.size(); ++i) {
         const bool on = m_items[i].id == m_current;
         p.setPen(Qt::NoPen);
@@ -249,24 +337,76 @@ void Chips::paintEvent(QPaintEvent *)
     }
 }
 
+void Chips::pick(int index)
+{
+    if (index == kFoldButton) {
+        m_unfolded = !m_unfolded;
+        updateGeometry();
+        showCurrent();
+        update();
+        emit unfolded(m_unfolded);
+    } else if (index >= 0) {
+        const QString id = m_items[index].id;
+        setCurrent(id);
+        emit picked(id);
+    }
+}
+
 void Chips::mousePressEvent(QMouseEvent *event)
 {
-    const int i = at(event->position());
-    if (event->button() != Qt::LeftButton || i < 0)
+    if (event->button() != Qt::LeftButton)
         return;
-    const QString id = m_items[i].id;
-    setCurrent(id);
-    emit picked(id);
+    m_pressed = event->position();
+    m_dragged = false;
+    m_dragScroll = m_scroll;
+    // A folded line can also be dragged, so that one waits for the release.
+    if (isUnfolded() || !overflows(width()))
+        pick(at(event->position()));
+}
+
+void Chips::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton && !isUnfolded() && overflows(width()) && !m_dragged
+        && !m_pressed.isNull() && at(m_pressed) == at(event->position()))
+        pick(at(event->position()));
+    m_pressed = {};
+    m_dragged = false;
 }
 
 void Chips::mouseMoveEvent(QMouseEvent *event)
 {
+    if ((event->buttons() & Qt::LeftButton) && !m_pressed.isNull() && !isUnfolded()) {
+        const double by = event->position().x() - m_pressed.x();
+        m_dragged = m_dragged || std::abs(by) > px(6);
+        if (m_dragged)
+            scrollTo(m_dragScroll - by);
+        return;
+    }
     const int i = at(event->position());
     if (i == m_hover)
         return;
     m_hover = i;
-    setToolTip(i >= 0 && m_items[i].text.isEmpty() ? m_items[i].id : QString());
+    setToolTip(i == kFoldButton ? (m_unfolded ? tr("Show one line") : tr("Show all"))
+            : i >= 0 && m_items[i].text.isEmpty() ? m_items[i].id
+                                                  : QString());
     update();
+}
+
+void Chips::wheelEvent(QWheelEvent *event)
+{
+    if (isUnfolded() || !overflows(width())) {
+        event->ignore();
+        return;
+    }
+    const QPoint by = event->pixelDelta().isNull() ? event->angleDelta() / 2 : event->pixelDelta();
+    scrollTo(m_scroll - (by.x() ? by.x() : by.y()));
+    event->accept();
+}
+
+void Chips::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    showCurrent();
 }
 
 void Chips::leaveEvent(QEvent *)
@@ -278,6 +418,7 @@ void Chips::leaveEvent(QEvent *)
 void Chips::contextMenuEvent(QContextMenuEvent *event)
 {
     const int i = at(event->pos());
+    m_pressed = {}; // A long press of the pen is no choice
     emit menuRequested(i >= 0 ? m_items[i].id : QString(), event->globalPos());
 }
 
