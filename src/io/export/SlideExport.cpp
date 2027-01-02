@@ -1,4 +1,5 @@
 #include "io/export/SlideExport.h"
+#include "core/Symbols.h"
 
 #include "io/export/ExportWriters.h"
 #include "io/export/VideoEncoding.h"
@@ -25,6 +26,11 @@ bool slideMoves(const Scene &scene)
             return true;
     if (scene.cameraShake.enabled || scene.rig.anyFollow() || !scene.rig.cuts.isEmpty())
         return true;
+    for (const Layer *l : scene.layersInOrder()) {
+        if (l->type == LayerType::Instance
+            && (!l->transform.keyFrames().isEmpty() || !symbols::isStill(scene, l->instance)))
+            return true;
+    }
     for (const Layer *l : scene.drawingLayers()) {
         if (!l->transform.keyFrames().isEmpty())
             return true;

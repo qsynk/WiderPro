@@ -38,6 +38,8 @@ namespace {
             return QStringLiteral("layers/adjustment");
         case LayerType::Generator:
             return QStringLiteral("layers/generator");
+        case LayerType::Instance:
+            return QStringLiteral("symbols/symbol");
         }
         return QStringLiteral("actions/layer-drawing");
     }

@@ -3,11 +3,13 @@
 #include "core/Document.h"
 #include "core/Pages.h"
 #include "core/Scene.h"
+#include "core/Symbols.h"
 
 #include <QCoreApplication>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace wp::pageimport {
 
@@ -145,6 +147,11 @@ namespace {
 
 } // namespace
 
+void onFrames(Layer &layer, int from, int to, int total)
+{
+    place(layer, from, to, total);
+}
+
 void mergePalettes(PaletteList &into, const PaletteList &from)
 {
     for (const Palette &p : from.palettes) {
@@ -192,6 +199,25 @@ Result bring(Document &doc, const Scene &from, const Options &options)
     out.pages = int(pages.size());
     doc.beginMacro(out.pages == 1 ? tr("Bring In a Page") : tr("Bring In Pages"));
     doc.modifyPalettes(tr("Merge Palettes"), [&](PaletteList &list) { mergePalettes(list, from.palettes); });
+    // The symbols the pages show come along; ids change only when taken.
+    QHash<Uid, Uid> symbolIds;
+    for (const Page &page : std::as_const(pages))
+        page.scene->forEachLayer([&](Layer *l) {
+            const Uid id = l->instance.symbol;
+            if (l->type != LayerType::Instance || symbolIds.contains(id))
+                return;
+            const auto pack = symbols::package(from, id);
+            symbolIds.insert(id, pack ? symbols::bring(doc, *pack) : id);
+        });
+    const auto pointAt = [&symbolIds](Layer &group) {
+        std::function<void(Layer &)> walk = [&](Layer &l) {
+            if (l.type == LayerType::Instance)
+                l.instance.symbol = symbolIds.value(l.instance.symbol, l.instance.symbol);
+            for (const auto &child : l.children)
+                walk(*child);
+        };
+        walk(group);
+    };
 
     if (options.arrange == Arrange::Scenes) {
         QString first;
@@ -206,6 +232,7 @@ Result bring(Document &doc, const Scene &from, const Options &options)
                 scene->root->takeChild(0);
             scene->setFrameCount(page.to);
             auto group = groupOf(page, background, page.to);
+            pointAt(*group);
             group->expanded = true;
             out.groups << group->uid;
             scene->root->addChild(std::move(group));
@@ -282,6 +309,7 @@ Result bring(Document &doc, const Scene &from, const Options &options)
     }
     for (const Page &page : std::as_const(pages)) {
         auto group = groupOf(page, background, total);
+        pointAt(*group);
         group->name = doc.scene().uniqueLayerName(page.name);
         out.groups << group->uid;
         if (strip)

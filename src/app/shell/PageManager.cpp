@@ -78,6 +78,13 @@ QVector<PageDef> PageManager::builtinPages()
                 { "right", area({ colour, group({ "toolproperties", "brushes" }, 380),
                                group({ "layers", "layerproperties" }, 460) },
                                262) } } },
+        // Shots as cards at the left, the open one on the canvas.
+        { "storyboard", title(QT_TRANSLATE_NOOP("wp::Pages", "Storyboard")),
+            { { "left", area({ group({ "storyboard" }, 900) }, 340) },
+                { "right", area({ colour, group({ "brushes", "toolproperties" }, 380),
+                               group({ "layers", "layerproperties" }, 420) },
+                               262) },
+                { "bottom", timeline } } },
         // Everything at once, for who wants it all in one place.
         { "studio", title(QT_TRANSLATE_NOOP("wp::Pages", "Studio")),
             { { "left", area({ group({ "pages", "navigator" }, 420), group({ "onionskin" }, 380) }, 230) },

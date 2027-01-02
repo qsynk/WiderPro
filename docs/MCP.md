@@ -55,7 +55,7 @@ Several clients can be connected. Their scripts run one after the other.
 | Tool | Arguments and result |
 | --- | --- |
 | `wp_do` | `script`: one operation a line. `rev` (optional): only if the project is still at this revision. `id` (optional): a call that is repeated with the same id and script is not done twice, also after a new connection. Answers such as `ok 3 L2 vec F1 ids 4-6 box 100 90 400 300 rk3x.12`: marks, layer and its kind, frame, the numbers of the new objects, what they cover, revision. |
-| `wp_get` | `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `cam` (cameras, their keys, follow and switches), `caps` (limits as key=value), `mem` (undo memory). |
+| `wp_get` | `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `symbols` (name, length, uses, folder, and the built-in ones), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `cam` (cameras, their keys, follow and switches), `caps` (limits as key=value), `mem` (undo memory). |
 | `wp_see` | A picture. `frame`, `size` 64–2048, `count` 1–16 and `step` for several frames, `region` as `x y w h` of 1000 or in page pixels as `x y w h px`, `layer` alone on a clear ground, `grid`, and `ref` to compare with a picture: `NAME.png side`, `NAME.png over 40`, `NAME.png diff`. `strip` true: the webtoon parts around the current one. |
 | `wp_help` | The language. Topics: `layers brushes shading animation files desktop settings tools cmds panels brush fx gen`. |
 | `wp_log` | Scripts that were sent, for this connection (the last 32). |
@@ -150,6 +150,28 @@ D M200 300C400 200 600 200 800 300
 Speech balloons and text stay editable: `bal X1 Y1 X2 Y2 "TEXT"` and
 `txt X Y SIZE "TEXT"` on vec layers, `say ID "NEW TEXT"`, `wp_get texts all`.
 Their options are in `wp_help` topic `lettering`.
+
+## Symbols
+
+A symbol is a building block that is kept once: a butterfly's wing beat, a tree
+used twenty times, a set of mouths. `sym+ NAME` turns the current layer into one
+(`sym+ NAME of=L3,L4` several layers of one folder) and leaves an instance in
+their place. `sym NAME at X Y` places another instance with its middle at that
+point of the page; options are `scale=0.5`, `turn=15`, `flip`, `speed=2`,
+`from=3` (first frame), and `loop` (default), `once`, `swing` or `hold=F` (stand
+on one frame). The built-in ones (`blink mouths dust speed rain sparkle leaves`)
+can be placed by these names. Instances move with `key` like any layer, and
+`wp_get symbols` lists what there is. Both work inside scripts and are taken
+back with them.
+
+```text
+ly+ Wing vec
+D M480 450C430 360 380 370 400 440Z
+sym+ Butterfly
+sym Butterfly at 200 300 scale=.5 from=3
+key 48 x 900
+sym mouths at 500 500 hold=4
+```
 
 ## Files
 

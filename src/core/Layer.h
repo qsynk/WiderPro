@@ -2,6 +2,7 @@
 
 #include "core/Animation.h"
 #include "core/Drawing.h"
+#include "core/SymbolInstance.h"
 #include "core/Types.h"
 
 #include <QColor>
@@ -51,6 +52,7 @@ enum class LayerType {
     Group, // Folder that groups layers (also has a transform)
     Adjustment, // Applies its effects to everything below it in the same parent
     Generator, // Procedural content: para gradients, light leaks, particles...
+    Instance, // One of the project's symbols (core/Symbols.h). Saved as a number: append only
 };
 QString layerTypeName(LayerType type);
 
@@ -299,6 +301,7 @@ public:
     LayerTransform transform;
     QVector<LayerEffect> effects;
     GeneratorSettings generator; // Generator layers only
+    SymbolInstance instance; // Instance layers only
 
     // --- Clip Studio-style layer settings --------------------------------
     std::optional<LayerMask> mask;

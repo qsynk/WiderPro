@@ -4,6 +4,7 @@
 #include "render/gpu/Presentation.h"
 #include "canvas/CameraPath.h"
 #include "canvas/PagePictures.h"
+#include "tools/symbols/SymbolEditing.h"
 #include "canvas/StripControls.h"
 #include "canvas/gestures/TouchGestures.h"
 #include "tools/CelNavigation.h"
@@ -668,8 +669,12 @@ void CanvasView::paintPaper(QPainter &p, const Scene &scene, int frame) const
         Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
             m_doc->viewOptions().checkView, scene.backgroundColor);
     };
-    if (!m_pages->isStrip())
-        return own();
+    if (!m_pages->isStrip()) {
+        own();
+        if (scene.symbol)
+            SymbolEditing::of(*m_doc).paintContext(p);
+        return;
+    }
     // First all papers, then the art of the other pages, so that lines which
     // run over an edge lie on the paper of the next page.
     p.save();
@@ -2069,6 +2074,8 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
 
 void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::LeftButton && symbolDoubleClick(event->position()))
+        return;
     if (Tool *t = tool())
         wp::agent::Journal::dispatch(t, &Tool::doubleClick, stamped(
             makeEvent(event->position(), event->button(), event->buttons(), event->modifiers()),
@@ -2125,6 +2132,27 @@ void CanvasView::restoreTool()
     const QString id = std::exchange(m_borrowedFrom, QString());
     if (m_tools)
         m_tools->setCurrentTool(id);
+}
+
+// A double click goes into the symbol under the pen, or back out beside it. With
+// a drawing tool only when the instance is the current layer: it cannot be
+// drawn on, so nothing else is meant.
+bool CanvasView::symbolDoubleClick(const QPointF &view)
+{
+    SymbolEditing &editing = SymbolEditing::of(*m_doc);
+    const Tool *t = tool();
+    const bool picking = !t || t->category() == Tool::Category::Selection;
+    const Layer *current = m_doc->currentLayer();
+    const Uid hit = editing.instanceAt(viewToStage().map(view));
+    if (hit && (picking || (current && current->uid == hit))) {
+        m_toolPressed = false;
+        return editing.enter(hit);
+    }
+    if (!hit && picking && m_doc->scene().symbol) {
+        m_toolPressed = false;
+        return editing.leave();
+    }
+    return false;
 }
 
 void CanvasView::tabletEvent(QTabletEvent *event)

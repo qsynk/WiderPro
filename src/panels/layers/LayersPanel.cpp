@@ -61,6 +61,8 @@ namespace {
             return QStringLiteral("layers/adjustment");
         case LayerType::Generator:
             return QStringLiteral("layers/generator");
+        case LayerType::Instance:
+            return QStringLiteral("symbols/symbol");
         }
         return QStringLiteral("actions/layer-drawing");
     }
@@ -866,6 +868,11 @@ void LayersPanel::fillContextMenu(QMenu *menu, Uid uid)
         connect(a, &QAction::triggered, this, [this, uid, colour]() { setTagColor(uid, colour); });
     }
 
+    for (const char *id : { "symbol.make", "symbol.edit", "symbol.unique", "symbol.unpack" })
+        if (l->type == LayerType::Instance || QLatin1String(id) == QLatin1String("symbol.make"))
+            addCommand(menu, QString::fromLatin1(id));
+    for (const char *id : { "layer.copyLayers", "layer.pasteLayers" })
+        addCommand(menu, QString::fromLatin1(id));
     addCommand(menu, QStringLiteral("layer.duplicateEmpty"));
     for (const char *id : { "layer.mergeSelected", "layer.mergeFolder" })
         addCommand(menu, QString::fromLatin1(id));

@@ -94,7 +94,7 @@ PagePictures::~PagePictures()
 bool PagePictures::isStrip() const
 {
     const Scene &s = m_doc->scene();
-    return s.kind == ProjectKind::Webtoon && !s.otherTimelines.empty();
+    return s.kind == ProjectKind::Webtoon && !s.symbol && pages::names(s).size() > 1;
 }
 
 void PagePictures::want(const QString &name, const Scene &scene, double scale)

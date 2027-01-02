@@ -10,6 +10,7 @@
 #include <QVariantAnimation>
 #include <QWidget>
 
+#include <algorithm>
 #include <functional>
 
 class QPainter;
@@ -69,6 +70,7 @@ public:
 
     double value() const { return m_value; }
     void setValue(double value); // No signal
+    void setRange(double min, double max) { m_min = min, m_max = std::max(min, max); update(); }
     double minimum() const { return m_min; }
     double maximum() const { return m_max; }
     void setSuffix(const QString &suffix);

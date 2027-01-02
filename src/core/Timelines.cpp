@@ -1,5 +1,7 @@
 #include "core/Commands.h"
 #include "core/Document.h"
+#include "core/PageImport.h"
+#include "core/Symbols.h"
 
 namespace wp {
 namespace {
@@ -41,21 +43,35 @@ namespace {
 
 // Move entire trees instead of deserialising snapshots. Earlier undo commands
 // can still reference the exact same layer objects when we switch back.
-void Document::activateTimeline(const QString &name)
+bool Document::swapTimeline(const QString &name)
 {
     auto &others = m_scene->otherTimelines;
     auto node = others.extract(name);
     if (node.empty())
-        return;
+        return false;
     auto next = std::move(node.mapped());
     next->otherTimelines = std::move(others);
     others.clear();
     next->name = m_scene->name;
     next->kind = m_scene->kind;
     next->pageOrder = std::exchange(m_scene->pageOrder, {});
+    // A symbol has no colours of its own: going in and out takes them along.
+    if (next->symbol || m_scene->symbol) {
+        PaletteList colours = m_scene->palettes;
+        pageimport::mergePalettes(colours, next->palettes);
+        next->palettes = std::move(colours);
+    }
     const auto previous = m_scene->timelineName;
     next->otherTimelines.emplace(previous, std::move(m_scene));
     m_scene = std::move(next);
+    symbols::link(*m_scene);
+    return true;
+}
+
+void Document::activateTimeline(const QString &name)
+{
+    if (!swapTimeline(name))
+        return;
     const ColorId colour = m_color;
     resetEditingState();
     // Pages share their colours: what is in hand stays in hand.
@@ -66,6 +82,16 @@ void Document::activateTimeline(const QString &name)
     emit guidesChanged();
     emit colourModelChanged();
     emit cutInfoChanged();
+}
+
+void Document::leaveSymbolScene()
+{
+    for (const auto &[name, other] : m_scene->otherTimelines)
+        if (!other->symbol) {
+            const QString page = name;
+            swapTimeline(page);
+            return;
+        }
 }
 
 bool Document::switchTimeline(const QString &name)
@@ -105,6 +131,7 @@ bool Document::addTimeline(const QString &requested, bool duplicate)
             m_scene->otherTimelines.emplace(name, std::move(*created));
         else
             *created = std::move(m_scene->otherTimelines.extract(name).mapped());
+        symbols::link(*m_scene);
         notifySceneSettingsChanged();
     }));
     switchTimeline(name);
@@ -126,6 +153,7 @@ QString Document::addTimelineScene(const QString &requested, std::unique_ptr<Sce
             m_scene->otherTimelines.emplace(name, std::move(*held));
         else
             *held = std::move(m_scene->otherTimelines.extract(name).mapped());
+        symbols::link(*m_scene);
         notifySceneSettingsChanged();
     }));
     return name;
@@ -155,6 +183,7 @@ bool Document::removeTimeline(const QString &name)
                 *removed = std::move(m_scene->otherTimelines.extract(name).mapped());
             else
                 m_scene->otherTimelines.emplace(name, std::move(*removed));
+            symbols::link(*m_scene);
             notifySceneSettingsChanged();
         }));
     return true;

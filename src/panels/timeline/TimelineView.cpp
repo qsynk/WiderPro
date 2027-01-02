@@ -442,7 +442,7 @@ void TimelineView::paintEvent(QPaintEvent *)
     paintRuler(p);
     p.fillRect(QRect(0, 0, m_treeWidth, rulerHeight()), c.window);
     kit::drawLabel(p, QRectF(12, 0, m_treeWidth - 24, rulerHeight()),
-        m_doc->scene().otherTimelines.empty() ? tr("Layers") : m_doc->scene().timelineName, c.textDim);
+        m_doc->pages().size() < 2 && !m_doc->scene().symbol ? tr("Layers") : m_doc->scene().timelineName, c.textDim);
     // Where the scroll bars meet
     p.fillRect(QRect(0, height() - kScrollBar, m_treeWidth, kScrollBar), c.window);
     p.fillRect(QRect(width() - kScrollBar, height() - kScrollBar, kScrollBar, kScrollBar), c.window);
@@ -491,6 +491,8 @@ void TimelineView::paintTree(QPainter &p) const
             iconName = QStringLiteral("layers/adjustment");
         else if (l->type == LayerType::Generator)
             iconName = QStringLiteral("layers/generator");
+        else if (l->type == LayerType::Instance)
+            iconName = QStringLiteral("symbols/symbol");
         drawIcon(p, iconName, r.icon);
         if (!r.thumb.isNull()) {
             const QString name = l->drawingNameAt(m_doc->currentFrame());

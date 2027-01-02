@@ -368,6 +368,11 @@ QFont fontFor(const TextStyle &style, double pixelSize)
 QString missingGlyphs(const QString &text, const TextStyle &style)
 {
     const QFont font = fontFor(style, 64);
+    const auto shape = [&font](const QString &letter) {
+        QPainterPath path;
+        path.addText(QPointF(), font, letter);
+        return path;
+    };
     QString missing;
     QSet<uint> seen;
     const QList<uint> codes = shownText(text, style).toUcs4();
@@ -384,15 +389,19 @@ QString missingGlyphs(const QString &text, const TextStyle &style)
         layout.createLine();
         layout.endLayout();
         const auto runs = layout.glyphRuns();
-        bool drawn = !runs.isEmpty();
-        // Where no font has it, some systems draw a box of their own and call it a
-        // glyph like any other. That one comes from no font file.
-        for (const QGlyphRun &run : runs)
-            drawn = drawn && !run.glyphIndexes().contains(0) && !run.rawFont().fontTable("cmap").isEmpty();
+        bool drawn = !runs.isEmpty(), listed = true;
+        for (const QGlyphRun &run : runs) {
+            drawn = drawn && !run.glyphIndexes().contains(0);
+            listed = listed && !run.rawFont().fontTable("cmap").isEmpty();
+        }
         if (drawn) {
-            QPainterPath path;
-            path.addText(QPointF(), font, one);
+            const QPainterPath path = shape(one);
             drawn = !path.isEmpty(); // Pictures of a colour font cannot become shapes
+            // Where no font has it, some systems draw a box of their own and call
+            // it a glyph like any other. Old fonts without a list of their
+            // characters look the same from here, but for what they draw.
+            if (drawn && !listed)
+                drawn = path != shape(QString::fromUcs4(U"\U0010FFFD"));
         }
         if (!drawn)
             missing += one;

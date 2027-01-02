@@ -1,4 +1,5 @@
 #include "io/ProjectIO.h"
+#include "core/Symbols.h"
 #include "io/ProjectContainer.h"
 #include "io/ProjectHooks.h"
 #include <QScopedValueRollback>
@@ -769,6 +770,17 @@ QJsonObject layerToJson(const Layer &l)
             o["generator"] = QJsonObject { { "type", int(l.generator.type) },
                 { "params", paramsToJson(l.generator.params) } };
     }
+    if (l.type == LayerType::Instance) {
+        const SymbolInstance &i = l.instance;
+        QJsonObject shown { { "symbol", idToString(i.symbol) }, { "play", int(i.play) },
+            { "first", i.first }, { "speed", i.speed }, { "frame", i.frame } };
+        QJsonObject keys;
+        for (auto it = i.keys.cbegin(); it != i.keys.cend(); ++it)
+            keys[QString::number(it.key())] = it.value();
+        if (!keys.isEmpty())
+            shown["keys"] = keys;
+        o["instance"] = shown;
+    }
     if (l.tagColor.isValid())
         o["tag"] = colorToString(l.tagColor);
     // Clip Studio-style settings: written only when set, so older builds
@@ -882,7 +894,7 @@ namespace {
 std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
 {
     auto l = std::make_unique<Layer>(
-        LayerType(std::clamp(o.value("type").toInt(), 0, int(LayerType::Generator))),
+        LayerType(std::clamp(o.value("type").toInt(), 0, int(LayerType::Instance))),
         o.value("name").toString());
     if (const quint64 uid = idFromString(o.value("uid").toString()))
         l->uid = uid;
@@ -905,6 +917,19 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
         l->generator.params = paramsFromJson(go.value("params").toObject(), l->generator.params);
         if (go.value("kind").toString() == QLatin1String("3d"))
             l->generator = spaceFromJson(go);
+    }
+    if (l->type == LayerType::Instance) {
+        const QJsonObject shown = o.value("instance").toObject();
+        SymbolInstance &i = l->instance;
+        i.symbol = idFromString(shown.value("symbol").toString());
+        i.play = SymbolInstance::Play(
+            std::clamp(shown.value("play").toInt(1), 0, int(SymbolInstance::Play::Single)));
+        i.first = std::clamp(shown.value("first").toInt(), -100000, 100000);
+        i.speed = std::clamp(shown.value("speed").toDouble(1), 0.05, 20.0);
+        i.frame = std::clamp(shown.value("frame").toInt(), 0, 99999);
+        const QJsonObject keys = shown.value("keys").toObject();
+        for (auto it = keys.begin(); it != keys.end(); ++it)
+            i.keys.insert(std::clamp(it.key().toInt(), 0, 99999), std::clamp(it.value().toInt(), 0, 99999));
     }
     l->tagColor = colorFromString(o.value("tag").toString());
     l->clipToBelow = o.value("clipToBelow").toBool(false);
@@ -1213,10 +1238,19 @@ QJsonObject sceneToJson(const Scene &scene)
         sceneObj["kind"] = projectKindId(scene.kind);
     if (!scene.pageOrder.isEmpty())
         sceneObj["pageOrder"] = QJsonArray::fromStringList(scene.pageOrder);
+    if (scene.symbol) {
+        sceneObj["symbol"] = idToString(scene.symbolId);
+        if (!scene.symbolFolder.isEmpty())
+            sceneObj["symbolFolder"] = scene.symbolFolder;
+    }
     if (!scene.pageNotes.isEmpty())
         sceneObj["pageNotes"] = scene.pageNotes;
     if (scene.pageSeconds > 0)
         sceneObj["pageSeconds"] = scene.pageSeconds;
+    if (!scene.shotAction.isEmpty())
+        sceneObj["shotAction"] = scene.shotAction;
+    if (!scene.shotDialogue.isEmpty())
+        sceneObj["shotDialogue"] = scene.shotDialogue;
     QJsonArray timelines;
     for (const auto &[name, other] : scene.otherTimelines)
         timelines.append(sceneToJson(*other).value("scene"));
@@ -1267,6 +1301,8 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
         scene->pageOrder << v.toString();
     scene->pageNotes = s.value("pageNotes").toString();
     scene->pageSeconds = std::clamp(s.value("pageSeconds").toDouble(), 0.0, 600.0);
+    scene->shotAction = s.value("shotAction").toString().left(20000);
+    scene->shotDialogue = s.value("shotDialogue").toString().left(20000);
     scene->name = s.value("name").toString(scene->name);
     scene->width = std::clamp(s.value("width").toInt(1920), 16, 16384);
     scene->height = std::clamp(s.value("height").toInt(1080), 16, 16384);
@@ -1355,6 +1391,10 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     for (const QJsonValue &v : s.value("layers").toArray())
         scene->root->addChild(layerFromJson(v.toObject()));
     scene->setFrameCount(scene->frameCount);
+    scene->symbol = s.contains("symbol");
+    scene->symbolId = idFromString(s.value("symbol").toString());
+    scene->symbolFolder = s.value("symbolFolder").toString().left(200);
+    symbols::link(*scene);
     return scene;
 }
 

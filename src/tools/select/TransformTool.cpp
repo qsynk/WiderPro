@@ -17,6 +17,9 @@
 #include <QPainter>
 
 #include <algorithm>
+#include "core/Symbols.h"
+#include "tools/symbols/SymbolEditing.h"
+
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -111,6 +114,9 @@ QRectF TransformTool::localBounds() const
         if (l->isDrawingLayer()) {
             if (const Drawing *d = l->drawingAt(frame); d && !d->isEmpty())
                 r = d->bounds();
+        } else if (l->type == LayerType::Instance) {
+            if (const Scene *sym = symbols::find(document()->scene(), l->instance.symbol))
+                r = symbols::bounds(document()->scene(), *sym);
         } else {
             bool any = false;
             bool ok = false;
@@ -234,6 +240,17 @@ void TransformTool::press(const ToolEvent &e)
             showMessage(tr("The layer is locked."));
             return;
         }
+    }
+    // A click on another instance takes that one.
+    if (!m_settings.camera && !m_settings.pegMode) {
+        const Uid hit = SymbolEditing::of(*document()).instanceAt(e.stagePos);
+        const Layer *l = document()->currentLayer();
+        const BoxGizmo now = currentGizmo();
+        if (hit && hit != document()->currentLayerUid()
+            && (!now.isValid() || !canvas()
+                || now.hit(e.viewPos, canvas()->stageToView()) == BoxGizmo::None
+                || (l && l->type == LayerType::Instance)))
+            document()->setCurrentLayer(hit);
     }
     const BoxGizmo g = currentGizmo();
     if (!g.isValid())

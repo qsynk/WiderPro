@@ -403,7 +403,7 @@ private slots:
         QCOMPARE(pages.currentPage(), QStringLiteral("composite"));
         pages.switchTo("animate");
         pages.saveCurrent();
-        QCOMPARE(pages.pages().size(), 9);
+        QCOMPARE(pages.pages().size(), 10);
         for (auto area : { PanelHost::Area::Left, PanelHost::Area::Right, PanelHost::Area::Bottom })
             QVERIFY(host.groups(area).isEmpty());
     }

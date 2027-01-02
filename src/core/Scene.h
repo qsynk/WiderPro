@@ -123,6 +123,17 @@ public:
     QStringList pageOrder;
     QString pageNotes; // What is said or explained on this page
     double pageSeconds = 0; // How long a slide stays in a video; 0: as chosen at export
+    // Of a shot on the storyboard (core/Storyboard.h).
+    QString shotAction;
+    QString shotDialogue;
+
+    // Symbols (core/Symbols.h): a timeline that is no page but a building block
+    // which instance layers show. `book` is the scene that holds the symbols,
+    // null when this one does.
+    bool symbol = false;
+    Uid symbolId = 0;
+    QString symbolFolder; // Where the Library files it
+    const Scene *book = nullptr;
 
     // Camera transform at `frame` (camera-local -> stage): the camera that is
     // on at that frame, with its follow rig and the camera shake.

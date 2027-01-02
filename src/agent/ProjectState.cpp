@@ -340,6 +340,22 @@ std::unique_ptr<Scene> ProjectState::scene(int frame) const
             return;
         layer->drawings[it->first.name] = *it->second.read;
     });
+    // Instances count their own frames: symbols are read whole.
+    for (const auto &[name, symbol] : scene->otherTimelines) {
+        if (!symbol->symbol)
+            continue;
+        symbol->forEachLayer([&](Layer *layer) {
+            for (const QString &cel : std::as_const(layer->exposure)) {
+                const auto it = m_drawings.find({ name, layer->uid, cel });
+                if (it == m_drawings.end() || layer->drawings.contains(cel))
+                    continue;
+                if (!it->second.read)
+                    it->second.read = std::make_shared<const Drawing>(
+                        io::drawingFromFragment(it->second.text, decoded(it->second)));
+                layer->drawings[cel] = *it->second.read;
+            }
+        });
+    }
     return scene;
 }
 

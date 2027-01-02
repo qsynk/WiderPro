@@ -5,6 +5,7 @@
 #include "panels/layers/BlendChoice.h"
 #include "panels/layers/SwatchRow.h"
 #include "widgets/OptionsForm.h"
+#include "tools/symbols/InstanceForm.h"
 
 #include <QCheckBox>
 #include <QHBoxLayout>
@@ -52,6 +53,8 @@ LayerForm::LayerForm(Document *doc, CanvasView *canvas, QWidget *parent)
         });
     });
     m_form->addFullWidthWidget(m_blend);
+
+    m_form->addFullWidthWidget(new InstanceForm(doc, m_form)); // Seen for instances only
 
     auto *opacityRow = new QWidget(m_form);
     auto *ol = new QHBoxLayout(opacityRow);

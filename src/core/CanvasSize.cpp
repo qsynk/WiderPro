@@ -107,7 +107,19 @@ namespace {
             if (factor == 1 && (delta.isNull() || (!top && !stageMask && !stageFilter && !l->selectionStore)))
                 continue;
             Change c { l->uid, l->transform, l->mask, l->effects, { } };
-            transform(c.transform, factor, top && !l->selectionStore ? delta : QPointF());
+            if (l->type == LayerType::Instance && factor != 1) {
+                // Its symbol's art is not resampled: the instance is sized instead,
+                // about the pivot, which stays a point of the symbol.
+                const double px = c.transform.channel(Channel::PivotX).valueAt(0);
+                const double py = c.transform.channel(Channel::PivotY).valueAt(0);
+                const QPointF shift = top ? delta : QPointF();
+                c.transform.channel(Channel::PosX).mapValues(factor, shift.x() + (factor - 1) * px);
+                c.transform.channel(Channel::PosY).mapValues(factor, shift.y() + (factor - 1) * py);
+                c.transform.channel(Channel::ScaleX).mapValues(factor, 0);
+                c.transform.channel(Channel::ScaleY).mapValues(factor, 0);
+            } else {
+                transform(c.transform, factor, top && !l->selectionStore ? delta : QPointF());
+            }
             if (c.mask && !scaleArt(c.mask->art, factor, stageMask ? delta : QPointF(), budget))
                 return tooLarge;
             for (auto &e : c.effects) {

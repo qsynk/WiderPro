@@ -197,7 +197,7 @@ QVector<ToolSlot> ToolStrip::defaultSlots()
             "speedlines" } },
         { "dropper", { "dropper" } },
         { "warp", { "liquify", "mesh-transform", "puppet-warp", "perspective" } },
-        { "lines", { "contour-editor", "adjust-line-width", "smooth-editor", "cutter", "redraw" } },
+        { "lines", { "contour-editor", "adjust-line-width", "smooth-editor", "cutter", "redraw", "inbetween" } },
         { "ruler", { "guide", "ruler-pen" } },
         { "text", { "text", "annotate" } },
         { "balloon", { "balloon" } },

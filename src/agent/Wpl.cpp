@@ -7,6 +7,7 @@
 #include "agent/CameraOps.h"
 #include "agent/LetterOps.h"
 #include "agent/PageOps.h"
+#include "agent/SymbolAgent.h"
 #include "agent/PathText.h"
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
@@ -789,10 +790,14 @@ QString Script::read(const QString &text)
             m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0,
                 m_style.ink };
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-        } else if (isObjectOperation(op) || isScriptControl(op)) {
+        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op)) {
             m_steps << Step { m_line, {}, line, 0 };
             // It works on what is current then.
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
+            if (isSymbolOperation(op)) { // The layers change: what follows takes the current one
+                m_layer = 0;
+                m_newLayer = -1;
+            }
         } else {
             why = QStringLiteral("unknown verb \"%1\". wp_help lists them").arg(op.left(20));
         }
@@ -964,7 +969,8 @@ bool Script::step(int ms)
             const bool page = isPageOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool camera = isCameraOperation(s.operation);
             const bool letters = isLetterOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page || camera || letters)
+            const bool symbol = isSymbolOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page || camera || letters || symbol)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -977,6 +983,8 @@ bool Script::step(int ms)
                 r = cameraOperation(m_ctx, s.operation, where.frame);
             else if (letters)
                 r = letterOperation(m_ctx, s.operation, m_grid, s.ink, &m_made);
+            else if (symbol)
+                r = symbolOperation(m_ctx, s.operation, where.frame, m_grid);
             else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
                 r = editObjects(m_ctx, s.operation, m_grid, *m_memory, &m_made);
             else
@@ -1258,7 +1266,8 @@ QString syntaxMore(const QString &topic)
             QStringLiteral(
                 "> dx dy repeats the frame's marks on the next, moved (or one pair a point); * N dx dy N times; "
                 "@ dx dy (point dx dy)+ with single points moved more; T dx dy channels : samples, e.g. T 1 0 y y2,5 "
-                ": 0 3 1 -3. def NAME, then marks: a pose; vary NAME BASE y1,3=2; use NAME dx dy [%]; cycle A,B "
+                ": 0 3 1 -3. Used again and again (a wing beat, a tree): sym+ NAME turns the current layer into a "
+                "symbol, sym NAME at X Y scale=.5 loop|once|hold=F places it; wp_get symbols. def NAME, then marks: a pose; vary NAME BASE y1,3=2; use NAME dx dy [%]; cycle A,B "
                 "frames x y dx dy; tween A B frames x y dx dy; seq NAME A,B. hold END keeps a drawing. key FRAME "
                 "x|y|rot|sx|sy|opacity VALUE moves the layer, cam the camera. Camera: cam look X Y ZOOM% keys "
                 "this frame; cam follow ID|off close= dead= border=bg from= to=; cam preset push-in|pan-right|"

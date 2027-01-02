@@ -9,6 +9,7 @@
 namespace wp {
 
 class Document;
+class Layer;
 class PaletteList;
 class Scene;
 
@@ -46,6 +47,10 @@ namespace pageimport {
 
     // One undo step. `from` may be a copy of what `doc` shows.
     Result bring(Document &doc, const Scene &from, const Options &options);
+
+    // Puts a layer (and its children) on the frames [from, to) of a timeline of
+    // `total` frames: what it showed from its start, and nothing outside.
+    void onFrames(Layer &layer, int from, int to, int total);
 
     // Adds the palettes and swatches that `into` does not have.
     void mergePalettes(PaletteList &into, const PaletteList &from);

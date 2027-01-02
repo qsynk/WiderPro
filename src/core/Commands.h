@@ -73,6 +73,7 @@ struct LayerProps {
     LayerTransform transform;
     QVector<LayerEffect> effects;
     GeneratorSettings generator;
+    SymbolInstance instance;
     std::array<ArtMode, kArtLayerCount> artMode {};
     QVector<SubLayerDef> subLayers;
     QMap<int, QString> cellNotes;

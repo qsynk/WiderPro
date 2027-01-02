@@ -8,6 +8,7 @@
 #include "agent/Windows.h"
 #include "agent/LetterOps.h"
 #include "agent/PageOps.h"
+#include "agent/SymbolAgent.h"
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
 #include "core/Document.h"
@@ -56,7 +57,7 @@ namespace {
                      "project is still at it. id: a repeated call with the same id is not done twice.",
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
-                "scene (default), pages, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
+                "scene (default), pages, symbols, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
                 "tool, cam, caps, mem, texts [PAGE|all].",
                 { { "what", text } }),
             tool("wp_see",
@@ -541,6 +542,10 @@ QJsonObject McpSession::get(const QString &what)
     }
     if (op == QLatin1String("cam"))
         return textResult(describeCamera(doc).text);
+    if (op == QLatin1String("symbols")) {
+        const Reply r = listSymbols(doc, words.value(0).remove(QLatin1Char('@')).toInt());
+        return textResult(r.text, r.error);
+    }
     if (op == QLatin1String("pages")) {
         const Reply r = listPages(doc, words.value(0).remove(QLatin1Char('@')).toInt());
         return textResult(r.text, r.error);

@@ -790,7 +790,7 @@ void MainWindow::updateTitle()
     const QString path = m_doc->filePath();
     const QString name = path.isEmpty() ? tr("Untitled") : QFileInfo(path).completeBaseName();
     const auto &scene = m_doc->scene();
-    const auto timeline = scene.otherTimelines.empty() ? QString()
+    const auto timeline = m_doc->pages().size() < 2 && !scene.symbol ? QString()
         : QStringLiteral("  /  ") + scene.timelineName;
     if (isStartShown())
         setWindowTitle(QStringLiteral("WiderPro"));

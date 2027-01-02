@@ -1,5 +1,6 @@
 #include "render/LayerBlend.h"
 #include "canvas/LayerRunCache.h"
+#include "core/Symbols.h"
 
 #include "render/MachineMemory.h"
 #include "core/Document.h"
@@ -54,13 +55,20 @@ namespace {
         // The layer's own effects apply to its own pixels before it is
         // composited, so a run holding it still equals drawing it directly,
         // as long as no effect changes with the frame.
-        if (leaf.type != LayerType::Drawing || leaf.blend != BlendMode::Normal
+        if ((leaf.type != LayerType::Drawing && leaf.type != LayerType::Instance) || leaf.blend != BlendMode::Normal
             || leaf.transform.isAnimated()
             || leaf.transform.channel(Channel::PosZ).baseValue() != 0) // Moves with the camera
             return false;
         for (const LayerEffect &e : leaf.effects)
             if (e.enabled && effectChangesOverTime(e))
                 return false;
+        if (leaf.type == LayerType::Instance) {
+            const Layer *root = &leaf;
+            while (root->parent)
+                root = root->parent;
+            holdable = root->stage && symbols::isStill(*root->stage, leaf.instance);
+            return holdable;
+        }
         // A held cel can animate internally without changing its exposure.
         auto animated = [](const ArtContent &art) {
             return std::any_of(art.strokes.cbegin(), art.strokes.cend(),

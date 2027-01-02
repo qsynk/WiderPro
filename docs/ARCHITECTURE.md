@@ -243,6 +243,21 @@ Overlay (`ArtLayer` enum). Each art layer of a layer is `ArtMode::Vector` or
 (`StrokeType::Brush/Pencil/Invisible`) + `fills` (`FillRegion` paths). Bitmap art =
 `bitmap` (`BitmapCanvas`, grows with `ensureCovers`).
 
+## Symbols, library, storyboard
+
+A **symbol** is a timeline that is no page (`Scene::symbol`, `core/Symbols`),
+kept in `otherTimelines`, so saving, undo, snapshots and recordings treat it like
+any timeline; `pages::names` leaves it out. A layer of `LayerType::Instance`
+shows one by id (`Layer::instance`, `core/SymbolInstance.h`). `Scene::book` on an
+inactive timeline points to the scene that holds the symbols: call
+`symbols::link` after adding, removing or swapping timelines. Instances are
+drawn from the symbol's own art; `render/SymbolPictures` shares one rendered
+picture among the instances of a folder for one pass only. Code that walks
+`drawingLayers()` does not see instances. `tools/symbols` has entering and
+leaving (`SymbolEditing`), `panels/library` the panel and the built-in symbols,
+`geom/ShapeInbetween` the shape in-betweens, `core/Storyboard` the shots (each a
+page).
+
 ## Canvas render caches (read before touching rendering or `Document`)
 
 The canvas stays interactive on 1000+ layer cuts through caches that all rely

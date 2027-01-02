@@ -1,4 +1,5 @@
 #include "app/DropTarget.h"
+#include "panels/library/LibraryStore.h"
 
 #include "app/Theme.h"
 #include "app/pageimport/PageImportCard.h"
@@ -101,7 +102,7 @@ bool DropTarget::takes(const QMimeData *mime)
     for (const QString &f : localFiles(mime))
         if (isProject(f) || isBrush(f) || isSoundFile(f) || io::isSupportedImageFile(f))
             return true;
-    return mime->hasImage(); // From a browser
+    return library::takesDrag(mime) || mime->hasImage(); // From a browser
 }
 
 void DropTarget::showHint(bool on)
@@ -150,6 +151,16 @@ bool DropTarget::eventFilter(QObject *watched, QEvent *event)
 bool DropTarget::drop(const QMimeData *mime, QWidget *on, const QPoint &pos)
 {
     QStringList pictures, brushes;
+    // A symbol or template from the Library, or its file: where it is dropped.
+    if (library::takesDrag(mime) && m_ctx.doc) {
+        const bool onCanvas = m_ctx.canvas && on == m_ctx.canvas;
+        const QPointF stage = onCanvas ? m_ctx.canvas->mapToStage(pos)
+                                       : m_ctx.doc->scene().cameraMatrixAt(m_ctx.doc->currentFrame()).map(QPointF());
+        QString error;
+        if (!library::drop(*m_ctx.doc, mime, stage, &error) && !error.isEmpty() && m_ctx.tools)
+            emit m_ctx.tools->message(error, 4000);
+        return true;
+    }
     for (const QString &f : localFiles(mime)) {
         if (isProject(f)) {
             // The drag has to end before a question may open.

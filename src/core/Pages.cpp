@@ -42,13 +42,13 @@ namespace pages {
     {
         QStringList out;
         for (const QString &name : scene.pageOrder)
-            if ((name == scene.timelineName || scene.otherTimelines.contains(name)) && !out.contains(name))
+            if (const Scene *page = find(scene, name); page && !page->symbol && !out.contains(name))
                 out << name;
         // Pages from files and commands that know no order.
-        if (!out.contains(scene.timelineName))
+        if (!scene.symbol && !out.contains(scene.timelineName))
             out << scene.timelineName;
         for (const auto &[name, other] : scene.otherTimelines)
-            if (!out.contains(name))
+            if (!other->symbol && !out.contains(name))
                 out << name;
         return out;
     }
@@ -64,6 +64,8 @@ namespace pages {
     QVector<Place> strip(const Scene &scene)
     {
         QVector<Place> out;
+        if (scene.symbol)
+            return out;
         double y = 0;
         int current = 0;
         for (const QString &name : names(scene)) {

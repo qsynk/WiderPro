@@ -19,6 +19,11 @@ foreach(src IN LISTS test_sources)
     if(WIDERPRO_PCH)
         target_precompile_headers(${name} REUSE_FROM widerpro_test_pch)
     endif()
+    if(UNIX AND NOT APPLE AND CMAKE_BUILD_TYPE STREQUAL "Release")
+        # The library's line numbers take 30 MB in each of the many tests: the
+        # CI machines ran out of space. Function names stay.
+        target_link_options(${name} PRIVATE -Wl,--strip-debug)
+    endif()
     if(WIN32)
         # Without a console the results are not seen anywhere: keep them in a
         # file, which the CI prints when a test fails.

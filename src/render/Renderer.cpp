@@ -13,6 +13,8 @@
 #include "render/Effects.h"
 #include "render/fx/FxUtil.h"
 #include "render/Generators.h"
+#include "render/SymbolPictures.h"
+#include "core/Symbols.h"
 #include "render/Slate.h"
 
 #include <QCache>
@@ -925,6 +927,11 @@ namespace {
         return false;
     }
 
+    const PaletteList &palettesOf(const Scene &scene, const Renderer::Options &o)
+    {
+        return o.palettes ? *o.palettes : scene.palettes;
+    }
+
 } // namespace
 
 QImage Renderer::renderIsolated(
@@ -988,7 +995,7 @@ QImage Renderer::renderIsolated(
                 style.tint = layer.correction->color;
             ColorOverrideMap overrides;
             if (options.applyEffects) {
-                overrides = ColorOverrideMap::of(layer, scene.palettes);
+                overrides = ColorOverrideMap::of(layer, palettesOf(scene, options));
                 if (!overrides.isEmpty())
                     style.colorOverride = &overrides;
             }
@@ -996,9 +1003,9 @@ QImage Renderer::renderIsolated(
             if (layer.wrapAround && !options.output)
                 style.wrapTile = wrap::tileRect(layer, scene);
             if (isCheckDrawingMode(options.checkView))
-                drawCheckCel(lp, layer, *drawing, scene.palettes, options.checkView);
+                drawCheckCel(lp, layer, *drawing, palettesOf(scene, options), options.checkView);
             else
-                drawCel(lp, layer, *drawing, scene.palettes, style, options.output,
+                drawCel(lp, layer, *drawing, palettesOf(scene, options), style, options.output,
                     options.includeRoughs,
                     isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
         }
@@ -1006,6 +1013,21 @@ QImage Renderer::renderIsolated(
             thresholdMonochrome(img);
         if (options.checkView == CheckView::Gap)
             markEnclosedGaps(img, true);
+        if (options.applyEffects) {
+            const double ppu = transformScale(layerToDevice) * dpr;
+            applyLayerEffects(img, layer, scene, frame, options, stageToDevice, p.renderHints(), ppu);
+        }
+    } else if (layer.type == LayerType::Instance) {
+        if (options.filter && !options.filter(layer))
+            return {};
+        img = blankLike(device);
+        const QTransform layerToDevice = layer.worldTransform(frame) * stageToDevice;
+        {
+            QPainter sp(&img);
+            sp.setRenderHints(p.renderHints());
+            sp.setTransform(layerToDevice);
+            drawSymbol(sp, scene, layer, frame, options);
+        }
         if (options.applyEffects) {
             const double ppu = transformScale(layerToDevice) * dpr;
             applyLayerEffects(img, layer, scene, frame, options, stageToDevice, p.renderHints(), ppu);
@@ -1036,7 +1058,8 @@ void Renderer::applyLayerEffects(QImage &image, const Layer &owner, const Scene 
     const QTransform stageToPixel = stageToDevice * QTransform::fromScale(dpr, dpr);
     // A layer's or folder's own effects stay on its art; adjustment and
     // generator layers cover the whole frame.
-    const bool keepAlpha = owner.type == LayerType::Drawing || owner.isContainer();
+    const bool keepAlpha = owner.type == LayerType::Drawing || owner.type == LayerType::Instance
+        || owner.isContainer();
     // Matte layers being rendered right now: a matte that reads itself (directly
     // or through another matte) is skipped instead of recursing.
     thread_local std::vector<Uid> active;
@@ -1182,6 +1205,13 @@ void Renderer::drawClipGroup(QPainter &p, const Scene &scene, const Layer &paren
 void Renderer::drawChildren(QPainter &p, const Scene &scene, const Layer &parent, int frame,
     const Options &options, double opacityFactor, QImage *accumulator)
 {
+    if (!options.pictures && SymbolPictures::worthIt(parent)) {
+        SymbolPictures pictures;
+        Options shared = options;
+        shared.pictures = &pictures;
+        drawChildren(p, scene, parent, frame, shared, opacityFactor, accumulator);
+        return;
+    }
     // Children are stored front to back; draw back to front.
     for (size_t i = parent.children.size(); i-- > 0;) {
         const Layer &child = *parent.children[i];
@@ -1242,6 +1272,115 @@ void Renderer::drawGenerator(QPainter &p, const Scene &scene, const Layer &layer
     p.setOpacity(p.opacity() * opacity);
     compositeLayer(p, std::move(img), layer.blend);
     p.restore();
+}
+
+void Renderer::drawSymbol(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+    const Options &options)
+{
+    const Scene *sym = symbols::find(scene, layer.instance.symbol);
+    // A file could name a symbol inside itself; the depth is the guard.
+    thread_local int depth = 0;
+    if (!sym || depth >= symbols::kMostNested)
+        return;
+    // What chooses among the layers of the picture does not reach into a symbol.
+    Options inner = options;
+    inner.filter = nullptr;
+    inner.lit = nullptr;
+    inner.focusLayer = 0;
+    inner.focusArtLayer.reset();
+    inner.frameOverrideLayer = 0;
+    inner.ignoreVisibility = false;
+    inner.palettes = &palettesOf(scene, options);
+    ++depth;
+    const int local = layer.instance.localFrame(frame, sym->frameCount);
+    const auto draw = [&](QPainter &painter) {
+        drawLayer(painter, *sym, *sym->root, local, inner);
+    };
+    inner.pictures = nullptr;
+    if (!options.pictures || options.checkView != CheckView::None || !canComposite(p.device())
+        || !options.pictures->paint(p, scene, *sym, local, draw))
+        draw(p);
+    --depth;
+}
+
+void Renderer::drawInstance(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+    const Options &options, double opacityFactor)
+{
+    if (options.filter && !options.filter(layer))
+        return;
+    const double opacity = layer.worldOpacity(frame) * opacityFactor * focusFactor(layer, options);
+    if (opacity <= 0.001)
+        return;
+    // Seen as one thing: whatever covers itself inside is put together first.
+    const bool offscreen = canComposite(p.device())
+        && (opacity < 0.999 || hasEnabledEffects(layer) || layer.blend != BlendMode::Normal
+            || layer.hasActiveMask());
+    if (!offscreen) {
+        p.save();
+        p.setTransform(layer.worldTransform(frame) * p.transform());
+        p.setOpacity(p.opacity() * opacity);
+        drawSymbol(p, scene, layer, frame, options);
+        p.restore();
+        return;
+    }
+    QImage img = renderIsolated(p, scene, layer, frame, options);
+    if (img.isNull())
+        return;
+    p.save();
+    p.resetTransform();
+    p.setOpacity(p.opacity() * opacity);
+    compositeLayer(p, std::move(img), layer.blend);
+    p.restore();
+}
+
+void Renderer::drawInstanceSkins(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+    const OnionSkinSettings &s)
+{
+    const Scene *sym = symbols::find(scene, layer.instance.symbol);
+    if (!sym || !p.device())
+        return;
+    // Skins are the neighbouring frames in which the instance looks or stands different.
+    const auto differs = [&](int a, int b) {
+        return layer.instance.localFrame(a, sym->frameCount) != layer.instance.localFrame(b, sym->frameCount)
+            || layer.worldTransform(a) != layer.worldTransform(b);
+    };
+    for (const int direction : { -1, 1 }) {
+        const int wanted = direction < 0 ? s.previous : s.next;
+        int at = frame, found = 0;
+        for (int f = frame + direction; found < wanted && f >= 0 && f < scene.frameCount; f += direction) {
+            if (!differs(f, at))
+                continue;
+            at = f;
+            const QVector<double> &strengths = direction < 0 ? s.previousOpacities : s.nextOpacities;
+            const double strength = found < strengths.size() ? strengths[found] : 0.25;
+            ++found;
+            QImage img(p.device()->width() * p.device()->devicePixelRatio(),
+                p.device()->height() * p.device()->devicePixelRatio(), QImage::Format_ARGB32_Premultiplied);
+            if (img.isNull())
+                return;
+            img.setDevicePixelRatio(p.device()->devicePixelRatio());
+            img.fill(Qt::transparent);
+            {
+                QPainter sp(&img);
+                sp.setRenderHints(p.renderHints());
+                sp.setTransform(layer.worldTransform(f) * p.transform());
+                Options options;
+                options.output = true;
+                options.includeRoughs = true;
+                drawSymbol(sp, scene, layer, f, options);
+                if (s.mode != OnionSkinSettings::Mode::Original) {
+                    sp.resetTransform();
+                    sp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                    sp.fillRect(img.rect(), direction < 0 ? s.previousColor : s.nextColor);
+                }
+            }
+            p.save();
+            p.resetTransform();
+            p.setOpacity(p.opacity() * strength);
+            p.drawImage(QPointF(), img);
+            p.restore();
+        }
+    }
 }
 
 void Renderer::drawContainer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
@@ -1334,6 +1473,10 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
         drawGenerator(p, scene, layer, frame, options, opacityFactor);
         return;
     }
+    if (layer.type == LayerType::Instance) {
+        drawInstance(p, scene, layer, frame, options, opacityFactor);
+        return;
+    }
     if (options.filter && !options.filter(layer))
         return;
     const int source = options.frameOverrideLayer == layer.uid && options.frameOverride >= 0
@@ -1371,7 +1514,7 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
             style.tint = layer.correction->color;
         ColorOverrideMap overrides;
         if (options.applyEffects) {
-            overrides = ColorOverrideMap::of(layer, scene.palettes);
+            overrides = ColorOverrideMap::of(layer, palettesOf(scene, options));
             if (!overrides.isEmpty())
                 style.colorOverride = &overrides;
         }
@@ -1381,7 +1524,7 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
         p.save();
         p.setTransform(layer.worldTransform(frame) * p.transform());
         p.setOpacity(p.opacity() * opacity);
-        drawCel(p, layer, *drawing, scene.palettes, style, options.output, options.includeRoughs,
+        drawCel(p, layer, *drawing, palettesOf(scene, options), style, options.output, options.includeRoughs,
             isFocus ? options.focusArtLayer : std::optional<ArtLayer>());
         p.restore();
         return;
@@ -1414,6 +1557,10 @@ void Renderer::drawStage(QPainter &p, const Scene &scene, int frame, const Optio
 void Renderer::drawOnionSkins(
     QPainter &p, const Scene &scene, const Layer &layer, int frame, const OnionSkinSettings &s)
 {
+    if (layer.type == LayerType::Instance) {
+        drawInstanceSkins(p, scene, layer, frame, s);
+        return;
+    }
     const auto skins = onionskin::visibleSkins(layer, frame, s);
     if (skins.isEmpty())
         return;

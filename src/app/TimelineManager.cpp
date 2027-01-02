@@ -72,7 +72,8 @@ namespace {
             };
             add(doc.scene(), true);
             for (const auto &[key, s] : doc.scene().otherTimelines)
-                add(*s, false);
+                if (!s->symbol)
+                    add(*s, false);
             list->setCurrentRow(0);
         };
         QObject::connect(list, &QListWidget::currentRowChanged, &dlg, [&](int row) {

@@ -330,6 +330,8 @@ private:
     QTimer *m_agentTimer = nullptr;
     void bump();
     void activateTimeline(const QString &name);
+    bool swapTimeline(const QString &name); // Without telling anyone
+    void leaveSymbolScene();
     void setPageOrder(const QStringList &order, const QString &text);
     QString freePageName() const;
     static QString pageWord(ProjectKind kind); // "Slide %1"

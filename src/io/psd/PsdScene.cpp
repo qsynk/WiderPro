@@ -534,7 +534,7 @@ void emitLayer(const Scene &scene, const Layer &layer, int frame, double scale,
         out->push_back(g);
         return;
     }
-    if (!layer.isDrawingLayer())
+    if (!layer.isDrawingLayer() && layer.type != LayerType::Instance)
         return;
     psd::PsdLayer l;
     l.name = layer.name;
@@ -542,7 +542,27 @@ void emitLayer(const Scene &scene, const Layer &layer, int frame, double scale,
     l.opacity = opacityByte(layer.transform.opacityAt(frame));
     l.blendKey = psdKeyFromBlendMode(layer.blend);
     l.clipping = layer.clipToBelow;
-    if (const Drawing *d = layer.drawingAt(frame)) {
+    // A symbol's instance goes out as the picture it shows.
+    if (layer.type == LayerType::Instance) {
+        QImage img(std::max(1, int(std::lround(scene.width * scale))),
+            std::max(1, int(std::lround(scene.height * scale))), QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        p.setTransform(scene.cameraToOutput(frame, scale));
+        Renderer::Options options;
+        options.output = true;
+        options.ignoreVisibility = true;
+        const QImage content = Renderer::renderIsolated(p, scene, layer, frame, options);
+        QPoint tl;
+        const QImage cropped = content.isNull() ? QImage()
+            : cropToAlpha(content.convertToFormat(QImage::Format_RGBA64), &tl);
+        if (!cropped.isNull()) {
+            l.image = cropped;
+            l.pos = tl;
+        }
+    } else if (const Drawing *d = layer.drawingAt(frame)) {
         const QSize size(std::max(1, int(std::lround(scene.width * scale))),
             std::max(1, int(std::lround(scene.height * scale))));
         QImage img(size, QImage::Format_RGBA64_Premultiplied);

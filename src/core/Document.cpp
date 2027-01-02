@@ -2,6 +2,7 @@
 #include "core/Document.h"
 
 #include "core/Commands.h"
+#include "core/Symbols.h"
 #include "core/DrawingDelta.h"
 
 #include <QTimer>
@@ -106,6 +107,10 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
     m_batch.reset();
     m_undo.clear();
     m_scene = std::move(scene);
+    // Saved while a symbol was open: the project opens on its first page.
+    if (m_scene->symbol)
+        leaveSymbolScene();
+    symbols::link(*m_scene);
     if (m_scene->kind != ProjectKind::Animation && m_scene->otherTimelines.empty()
         && m_scene->timelineName == QLatin1String("Timeline 1"))
         m_scene->timelineName = pageWord(m_scene->kind).arg(1);
@@ -515,6 +520,8 @@ bool Document::canEditCurrentLayer(QString *why) const
     if (!l)
         return fail(tr("Select a layer first."));
     // A mask can be edited on any layer type (Group, Peg, Generator, Adjustment).
+    if (l->type == LayerType::Instance && !editingMask())
+        return fail(tr("This is a symbol. Double click it to draw in it."));
     if (!l->isDrawingLayer() && !editingMask())
         return fail(tr("The current layer is not a drawing layer."));
     if (!editingMask() && l->isDrawingLayer() && l->playback.mode != CelPlayback::Mode::Normal)
@@ -1082,6 +1089,9 @@ Layer *Document::addLayer(LayerType type, const QString &name, Uid parentUid, in
             break;
         case LayerType::Generator:
             base = tr("Generator");
+            break;
+        case LayerType::Instance:
+            base = tr("Symbol");
             break;
         }
     }

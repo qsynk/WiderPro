@@ -210,6 +210,7 @@ private:
     void viewMoved();
     void fitCamera();
     void paintPaper(QPainter &p, const Scene &scene, int frame) const;
+    bool symbolDoubleClick(const QPointF &view);
     void pageSwitched(); // Keeps what is on screen in its place
     void placePages();
     // Before a tool gets a press: goes to the page there. True when the press

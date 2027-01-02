@@ -1,4 +1,5 @@
 #include "core/Scene.h"
+#include "core/Symbols.h"
 
 #include <QCoreApplication>
 #include <QSet>
@@ -199,11 +200,29 @@ std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame, bool ot
     c->kind = src.kind;
     c->pageNotes = src.pageNotes;
     c->pageSeconds = src.pageSeconds;
-    if (!others)
+    c->shotAction = src.shotAction;
+    c->shotDialogue = src.shotDialogue;
+    c->symbol = src.symbol;
+    c->symbolId = src.symbolId;
+    c->symbolFolder = src.symbolFolder;
+    if (!others) {
+        if (src.symbol)
+            return c;
+        // One page still needs what its instances show, whole: they count their
+        // own frames.
+        const Scene &book = src.book ? *src.book : src;
+        for (const auto &[name, other] : book.otherTimelines)
+            if (other->symbol && other.get() != &src)
+                c->otherTimelines.emplace(name, copyScene(*other, nullptr, false));
+        for (auto &[name, other] : c->otherTimelines)
+            other->otherTimelines.clear();
+        symbols::link(*c);
         return c;
+    }
     c->pageOrder = src.pageOrder;
     for (const auto &[name, other] : src.otherTimelines)
-        c->otherTimelines.emplace(name, copyScene(*other, onlyFrame));
+        c->otherTimelines.emplace(name, copyScene(*other, other->symbol ? nullptr : onlyFrame));
+    symbols::link(*c);
     return c;
 }
 } // namespace

@@ -1,4 +1,5 @@
 #include "app/shell/CanvasFrame.h"
+#include "tools/symbols/SymbolBar.h"
 
 #include "app/Theme.h"
 #include "canvas/CanvasView.h"
@@ -246,6 +247,7 @@ CanvasFrame::CanvasFrame(Document *doc, CanvasView *canvas, QWidget *surface, QW
     connect(&m_toastTimer, &QTimer::timeout, m_toast, &QWidget::hide);
     m_pill->installEventFilter(this);
     m_pill->raise();
+    new SymbolBar(*doc, this);
 }
 
 void CanvasFrame::showMessage(const QString &text, int timeoutMs)

@@ -104,6 +104,8 @@ QString layerTypeName(LayerType type)
         return QCoreApplication::translate("wp", "Adjustment");
     case LayerType::Generator:
         return QCoreApplication::translate("wp", "Generator");
+    case LayerType::Instance:
+        return QCoreApplication::translate("wp", "Symbol");
     }
     return {};
 }
@@ -607,6 +609,7 @@ std::unique_ptr<Layer> cloneTree(
     c->transform = src.transform;
     c->effects = src.effects;
     c->generator = src.generator;
+    c->instance = src.instance;
     c->artMode = src.artMode;
     c->mask = src.mask;
     c->clipToBelow = src.clipToBelow;

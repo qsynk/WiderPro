@@ -2,6 +2,7 @@
 
 #include "core/Pages.h"
 #include "render/Renderer.h"
+#include "core/Symbols.h"
 #include "tools/inkpaint/FillOps.h"
 
 #include <QDir>
@@ -109,6 +110,12 @@ StripPicture::StripPicture(QVector<std::shared_ptr<Scene>> pages, double scale)
                 continue;
             if (const Drawing *d = l->drawingAt(l->sourceFrame(0)))
                 art |= l->worldTransform(0).mapRect(d->bounds());
+        }
+        for (const Layer *l : scene->layersInOrder()) {
+            if (l->type != LayerType::Instance || !l->isEffectivelyVisible())
+                continue;
+            if (const Scene *sym = symbols::find(*scene, l->instance.symbol))
+                art |= l->worldTransform(0).mapRect(symbols::bounds(*scene, *sym));
         }
         const double more = scene->height / 2.0; // Further out is out of place
         art &= paper.adjusted(0, -more, 0, more);

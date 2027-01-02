@@ -14,6 +14,7 @@
 namespace wp {
 
 struct ColorOverrideMap;
+class SymbolPictures;
 
 // How to draw one drawing (normal, onion skin, light table...).
 struct DrawingStyle {
@@ -72,6 +73,10 @@ public:
         // Paint check view (G123); the drawing modes make drawLayer draw drawing
         // layers through the check path (no effects, blend modes or masks).
         CheckView checkView = CheckView::None;
+        // Inside a symbol: the colours of the picture it stands in.
+        const PaletteList *palettes = nullptr;
+        // Set while a folder with many instances is drawn (render/SymbolPictures.h).
+        SymbolPictures *pictures = nullptr;
     };
 
     // The colour of the Ink check view's lines, and of the Gap check's highlight.
@@ -184,6 +189,13 @@ private:
         const Options &options, double opacityFactor, QImage *accumulator);
     static void drawContainer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
         const Options &options, double opacityFactor);
+    // What an instance shows, in the painter's coordinates as its symbol's own.
+    static void drawSymbol(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+        const Options &options);
+    static void drawInstance(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+        const Options &options, double opacityFactor);
+    static void drawInstanceSkins(QPainter &p, const Scene &scene, const Layer &layer, int frame,
+        const OnionSkinSettings &settings);
     static void drawGenerator(QPainter &p, const Scene &scene, const Layer &layer, int frame,
         const Options &options, double opacityFactor);
 };
