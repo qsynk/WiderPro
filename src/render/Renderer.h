@@ -40,6 +40,7 @@ struct DrawingStyle {
     // For animated line modifiers. Standalone thumbnails show the finished line.
     const Layer *timingLayer = nullptr;
     int frame = -1;
+    int rigFrame = -1;
 };
 
 class Renderer {
@@ -153,7 +154,7 @@ public:
     // visible sub-layers of `layer` in the same order as the canvas (drawCel).
     static QImage renderThumbnail(const Layer &layer, const Drawing &drawing,
         const PaletteList &palettes,
-        const QSize &size, const QColor &background = Qt::white);
+        const QSize &size, const QColor &background = Qt::white, int frame = 0);
 
     // Applies a layer effect to an image (premultiplied ARGB, device pixels).
     // `pixelsPerUnit` converts effect sizes from scene units to pixels.

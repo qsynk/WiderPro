@@ -34,6 +34,11 @@ CelThumbs::CelThumbs(Document *doc, QObject *parent)
         for (Entry &e : m_entries)
             e.stale = true;
     };
+    connect(doc, &Document::layerChanged, this, [this](Uid uid) {
+        for (auto it = m_entries.begin(); it != m_entries.end(); ++it)
+            if (it.key().layer == uid)
+                it->stale = true;
+    });
     connect(doc, &Document::paletteChanged, this, all);
     connect(doc, &Document::documentReset, this, [this]() {
         m_entries.clear();
@@ -47,7 +52,8 @@ QPixmap CelThumbs::get(const Layer *layer, const QString &drawing, const QSize &
         return {};
     const Key key { layer->uid, drawing };
     Entry &e = m_entries[key];
-    if (e.stale || e.size != size) {
+    if (e.stale || e.size != size || (layer->rig && e.rigFrame != m_doc->currentFrame())) {
+        e.rigFrame = m_doc->currentFrame();
         e.size = size;
         const int at = int(m_queue.indexOf(key));
         if (at >= 0)
@@ -82,7 +88,7 @@ void CelThumbs::work()
         }
         const double dpr = std::max(1.0, qGuiApp->devicePixelRatio());
         QImage img = Renderer::renderThumbnail(
-            *l, *d, m_doc->scene().palettes, it->size * dpr, QColor(250, 250, 249));
+            *l, *d, m_doc->scene().palettes, it->size * dpr, QColor(250, 250, 249), it->rigFrame);
         img.setDevicePixelRatio(dpr);
         it->pixmap = QPixmap::fromImage(img);
         it->stale = false;

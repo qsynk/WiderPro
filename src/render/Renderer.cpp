@@ -1,3 +1,5 @@
+#include "core/rig/Bend.h"
+#include "core/rig/Rig.h"
 #include "render/LayerBlend.h"
 #include "render/Renderer.h"
 
@@ -662,10 +664,19 @@ void Renderer::drawDrawing(
             drawArt(p, drawing.art[size_t(i)], palettes, style);
 }
 
-void Renderer::drawCel(QPainter &p, const Layer &layer, const Drawing &drawing,
+void Renderer::drawCel(QPainter &p, const Layer &layer, const Drawing &sourceDrawing,
     const PaletteList &palettes, const DrawingStyle &style, bool output, bool includeRoughs,
     std::optional<ArtLayer> focusArt)
 {
+    const int at = style.rigFrame >= 0 ? style.rigFrame : style.frame;
+    std::optional<Drawing> posed;
+    if (at >= 0 && (layer.rig || (layer.parent && layer.parent->rig))) {
+        QRectF clip;
+        if (style.wrapTile.isNull())
+            clip = p.combinedTransform().inverted().mapRect(QRectF(0, 0, p.device()->width(), p.device()->height()));
+        posed = rig::bend(layer, sourceDrawing, at, clip);
+    }
+    const Drawing &drawing = posed ? *posed : sourceDrawing;
     if (!style.wrapTile.isNull() && !output && style.wrapTile.width() > 0
         && style.wrapTile.height() > 0) {
         const QRectF tile = style.wrapTile;
@@ -691,7 +702,7 @@ void Renderer::drawCel(QPainter &p, const Layer &layer, const Drawing &drawing,
                     p.save();
                     p.translate(i * tile.width(), j * tile.height());
                     p.setClipRect(tile, Qt::IntersectClip);
-                    drawCel(p, layer, drawing, palettes, plain, output, includeRoughs, focusArt);
+                    drawCel(p, layer, sourceDrawing, palettes, plain, output, includeRoughs, focusArt);
                     p.restore();
                 }
             }
@@ -990,6 +1001,7 @@ QImage Renderer::renderIsolated(
             lp.setTransform(layerToDevice);
             DrawingStyle style;
             style.frame = source;
+            style.rigFrame = frame;
             style.showInvisible = options.showInvisible;
             if (layer.correction && !options.output)
                 style.tint = layer.correction->color;
@@ -1213,7 +1225,9 @@ void Renderer::drawChildren(QPainter &p, const Scene &scene, const Layer &parent
         return;
     }
     // Children are stored front to back; draw back to front.
-    for (size_t i = parent.children.size(); i-- > 0;) {
+    const auto order = rig::order(parent, frame);
+    for (size_t pos = parent.children.size(); pos-- > 0;) {
+        const size_t i = order.isEmpty() ? pos : size_t(order[qsizetype(pos)]);
         const Layer &child = *parent.children[i];
         if (isClipped(child))
             continue; // Drawn with its base
@@ -1509,6 +1523,7 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     if (!needsOffscreen || !canComposite(p.device())) {
         DrawingStyle style;
         style.frame = source;
+        style.rigFrame = frame;
         style.showInvisible = options.showInvisible;
         if (layer.correction && !options.output)
             style.tint = layer.correction->color;
@@ -1590,6 +1605,7 @@ void Renderer::drawOnionSkins(
         style.outlineOnly = s.mode == OnionSkinSettings::Mode::Outline;
         p.save();
         style.frame = source;
+        style.rigFrame = skin.frame;
         p.setTransform(layer.worldTransform(s.registered ? frame : skin.frame)
             * QTransform::fromTranslate(skin.shift.x(), skin.shift.y()) * stage);
         // Notes never show in onion skins; roughs do.
@@ -1608,6 +1624,8 @@ namespace {
             return true;
         if (layer.selectionStore || (options.output && (layer.draft || (layer.correction && !options.includeCorrections))))
             return true; // Not drawn
+        if (layer.rig)
+            return false; // The mesh rasteriser already divides its work into bands.
         // Masks and clip groups composite through offscreen images.
         if (layer.hasActiveMask() || layer.clipToBelow || layer.isClipBase())
             return false;
@@ -1782,9 +1800,11 @@ QImage Renderer::renderFrame(const Scene &scene, int frame, double scale, bool t
     return img;
 }
 
-QImage Renderer::renderThumbnail(const Layer &layer, const Drawing &drawing, const PaletteList &palettes,
-    const QSize &size, const QColor &background)
+QImage Renderer::renderThumbnail(const Layer &layer, const Drawing &sourceDrawing, const PaletteList &palettes,
+    const QSize &size, const QColor &background, int frame)
 {
+    auto posed = rig::bend(layer, sourceDrawing, frame);
+    const Drawing &drawing = posed ? *posed : sourceDrawing;
     QImage img(size, QImage::Format_ARGB32_Premultiplied);
     img.fill(background);
     QRectF b = drawing.bounds();

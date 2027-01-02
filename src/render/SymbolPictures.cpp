@@ -20,7 +20,7 @@ namespace {
             return true;
         const bool blends = layer.blend != BlendMode::Normal
             && !(layer.isContainer() && layer.blend == BlendMode::PassThrough);
-        if (blends || layer.type == LayerType::Generator || layer.type == LayerType::Adjustment
+        if (layer.rig || blends || layer.type == LayerType::Generator || layer.type == LayerType::Adjustment
             || layer.clipToBelow || layer.hasActiveMask() || !layer.shownEffects().isEmpty())
             return false;
         if (layer.type == LayerType::Instance) {

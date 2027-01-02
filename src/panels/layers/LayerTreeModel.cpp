@@ -440,7 +440,8 @@ QPixmap LayerTreeModel::thumbnail(const Layer *layer)
         return {};
     const QString drawing = layer->drawingNameAt(m_doc->currentFrame());
     Thumb &t = m_thumbs[layer->uid];
-    const bool fresh = t.valid && t.drawing == drawing && t.revision == revisionOf(layer->uid)
+    const bool fresh = (!layer->rig || t.rigFrame == m_doc->currentFrame())
+        && t.valid && t.drawing == drawing && t.revision == revisionOf(layer->uid)
         && t.generation == m_generation;
     if (!fresh && !m_busy.contains(layer->uid) && !m_pending.contains(layer->uid)) {
         m_pending.push_back(layer->uid);
@@ -484,6 +485,7 @@ void LayerTreeModel::renderThumb(Node *node)
         m_thumbs.clear();
     Thumb stamp;
     stamp.drawing = layer->drawingNameAt(m_doc->currentFrame());
+    stamp.rigFrame = m_doc->currentFrame();
     stamp.revision = revisionOf(layer->uid);
     stamp.generation = m_generation;
     stamp.valid = true;
@@ -508,6 +510,7 @@ void LayerTreeModel::renderThumb(Node *node)
     };
     auto job = std::make_shared<Job>();
     job->layer = std::make_unique<Layer>(LayerType::Drawing, layer->name);
+    job->layer->rig = layer->rig;
     job->layer->subLayers = layer->subLayers;
     job->layer->artMode = layer->artMode;
     job->layer->monochrome = layer->monochrome;
@@ -517,7 +520,7 @@ void LayerTreeModel::renderThumb(Node *node)
     m_busy.insert(uid);
     m_pool.start([this, job, stamp, uid, size, dpr]() {
         QImage image = Renderer::renderThumbnail(
-            *job->layer, job->drawing, job->palettes, size, QColor(250, 250, 248));
+            *job->layer, job->drawing, job->palettes, size, QColor(250, 250, 248), stamp.rigFrame);
         image.setDevicePixelRatio(dpr);
         QMetaObject::invokeMethod(
             this, [this, uid, stamp, image]() { storeThumb(uid, stamp, image); },

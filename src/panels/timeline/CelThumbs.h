@@ -41,6 +41,7 @@ private:
         QPixmap pixmap;
         QSize size;
         bool stale = true;
+        int rigFrame = -1;
     };
     void work();
 
