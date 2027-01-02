@@ -13,6 +13,7 @@ wp-3d = { path = "crates/wp-3d" }
 wp-brush = { path = "crates/wp-brush" }
 wp-trace = { path = "crates/wp-trace" }
 wp-sound = { path = "crates/wp-sound" }
+wp-rig = { path = "crates/wp-rig" }
 wp-fx = { path = "crates/wp-fx" }
 wp-undo = { path = "crates/wp-undo" }
 wp-project = { path = "crates/wp-project" }

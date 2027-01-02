@@ -783,6 +783,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wp-rig"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rayon",
+]
+
+[[package]]
 name = "wp-sound"
 version = "0.1.0"
 dependencies = [
