@@ -31,10 +31,18 @@ impl Channel for u16 {
     }
 }
 fn sample<T: Channel, const PRE: bool>(src: &[[T; 4]], r: Raster, x: f64, y: f64) -> [T; 4] {
-    let u = libm::round((x - 0.5) * 256.) as i64;
-    let v = libm::round((y - 0.5) * 256.) as i64;
-    let a = (u >> 8) as i32;
-    let b = (v >> 8) as i32;
+    let fixed = |v: f64| {
+        let d = (v - 0.5) * 256.;
+        (d + libm::copysign(0.5, d)) as i64
+    };
+    let u = fixed(x);
+    let v = fixed(y);
+    let a = u >> 8;
+    let b = v >> 8;
+    if a < -1 || b < -1 || a >= i64::from(r.width) || b >= i64::from(r.height) {
+        return [T::default(); 4];
+    }
+    let (a, b) = (a as i32, b as i32);
     let at = |x: i32, y: i32| {
         if x >= 0 && y >= 0 && x < r.width && y < r.height {
             src[(y * r.width + x) as usize]
@@ -42,13 +50,18 @@ fn sample<T: Channel, const PRE: bool>(src: &[[T; 4]], r: Raster, x: f64, y: f64
             [T::default(); 4]
         }
     };
-    let s = at(a, b);
     let fx = (u & 255) as u64;
     let fy = (v & 255) as u64;
     if fx == 0 && fy == 0 {
-        return s;
+        return at(a, b);
     }
-    let pixels = [s, at(a + 1, b), at(a, b + 1), at(a + 1, b + 1)];
+    let pixels = if a >= 0 && b >= 0 && a + 1 < r.width && b + 1 < r.height {
+        let i = (b * r.width + a) as usize;
+        let j = i + r.width as usize;
+        [src[i], src[i + 1], src[j], src[j + 1]]
+    } else {
+        [at(a, b), at(a + 1, b), at(a, b + 1), at(a + 1, b + 1)]
+    };
     let weights = [(256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy];
     if PRE {
         return std::array::from_fn(|k| {
@@ -110,11 +123,25 @@ pub fn warp_pixels<T: Channel, const PRE: bool>(
     let cols = output.width as usize;
     let mut bins = vec![Vec::new(); (output.height as usize).div_ceil(BAND)];
     let mut entries = 0usize;
-    for i in 0..nodes.len() - w {
-        if i % w == w - 1 {
+    // Adjacent stationary cells on a row have exactly the same inverse map.
+    // Join their spans before binning, preserving row order across folds.
+    let fixed = |i: usize| {
+        let d = nodes[i] - g.point(i);
+        d.x.abs() < 1e-10 && d.y.abs() < 1e-10
+    };
+    let mut next = 0;
+    while next < nodes.len() - w {
+        let i = next;
+        next += 1;
+        if next % w == 0 {
             continue;
         }
-        for ids in [[i, i + 1, i + w + 1], [i, i + w + 1, i + w]] {
+        if fixed(i) && fixed(i + w) && fixed(next) && fixed(next + w) {
+            while (next + 1) % w != 0 && fixed(next + 1) && fixed(next + 1 + w) {
+                next += 1;
+            }
+        }
+        for ids in [[i, next, next + w], [i, next + w, i + w]] {
             let [a, b, c] = ids.map(|k| nodes[k] - origin);
             if a.x.min(b.x).min(c.x) >= f64::from(output.width) || a.x.max(b.x).max(c.x) <= 0. {
                 continue;

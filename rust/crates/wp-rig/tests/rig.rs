@@ -82,3 +82,23 @@ fn seam_and_crop() {
     warp(&src, a, &mut tile, Raster { width: 2, height: 2, x: 3, y: 4 }, g, &nodes).unwrap();
     assert_eq!(tile, [dst[35], dst[36], dst[43], dst[44]]);
 }
+
+#[test]
+fn stationary_runs_and_soft_edges() {
+    let g = Grid { origin: p(0., 0.), dx: 1., dy: 1., width: 17, height: 5 };
+    let mut nodes: Vec<_> = (0..85).map(|i| g.point(i)).collect();
+    let r = Raster { width: 16, height: 4, x: 0, y: 0 };
+    let mut src: Vec<_> = (0..64).map(|k| [255u8, k, 0, 255]).collect();
+    src[0] = [0, 255, 0, 0];
+    let mut dst = vec![[0; 4]; 64];
+    warp(&src, r, &mut dst, r, g, &nodes).unwrap();
+    assert_eq!(src, dst);
+    nodes[35].x += 0.25;
+    warp(&src, r, &mut dst, r, g, &nodes).unwrap();
+    assert_eq!(&dst[35..48], &src[35..48]);
+    for node in &mut nodes {
+        node.x += 0.5;
+    }
+    warp(&src, r, &mut dst, r, g, &nodes).unwrap();
+    assert_eq!(dst[1], [255, 1, 0, 128]);
+}
