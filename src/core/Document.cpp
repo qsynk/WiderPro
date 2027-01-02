@@ -49,6 +49,9 @@ Document::Document(QObject *parent)
 
 Document::~Document()
 {
+    // Clearing a dirty stack emits cleanChanged. Its window may already
+    // be tearing down, so do not forward it as a document edit.
+    disconnect(&m_undo, nullptr, this, nullptr);
     // Commands may reference the scene; clear them first.
     m_undo.clear();
 }
