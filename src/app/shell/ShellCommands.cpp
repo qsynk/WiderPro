@@ -53,7 +53,7 @@ WP_REGISTER_COMMAND({ "shell.page.timesheet", QT_TRANSLATE_NOOP("wp::Commands", 
     [](const wp::AppContext &c) { mw(c)->switchPage("timesheet"); } })
 WP_REGISTER_COMMAND({ "shell.page.paint", QT_TRANSLATE_NOOP("wp::Commands", "Paint Page"),
     "Window/Pages", 103, "Ctrl+4", [](const wp::AppContext &c) { mw(c)->switchPage("paint"); } })
-WP_REGISTER_COMMAND({ "shell.page.composite", QT_TRANSLATE_NOOP("wp::Commands", "Composite Page"),
+WP_REGISTER_COMMAND({ "shell.page.composite", QT_TRANSLATE_NOOP("wp::Commands", "Compositing Page"),
     "Window/Pages", 104, "Ctrl+5",
     [](const wp::AppContext &c) { mw(c)->switchPage("composite"); } })
 WP_REGISTER_COMMAND({ "shell.page.export", QT_TRANSLATE_NOOP("wp::Commands", "Export Page"),

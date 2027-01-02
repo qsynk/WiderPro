@@ -1,3 +1,4 @@
+#include "io/export/NodePasses.h"
 #include "io/export/MovieSound.h"
 #include "io/export/QtVideo.h"
 #include "VideoEncoding.h"
@@ -306,7 +307,8 @@ ExportOutcome runChunkedExport(const Scene &scene, const ExportSettings &s, int 
         } else {
             const QString file = sequenceFileName(s.path, f, ext);
             ok = writeFileAtomic(file,
-                [&](const QString &tmp) { return writeSequenceFrame(scene, s, f, tmp, &err); });
+                [&](const QString &tmp) { return writeSequenceFrame(scene, s, f, tmp, &err); })
+                && writeNodePasses(scene, s, f, file, &err);
             if (!ok && err.isEmpty())
                 err = tr("Could not write %1").arg(QDir::toNativeSeparators(file));
         }

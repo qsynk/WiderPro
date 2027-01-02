@@ -15,6 +15,9 @@ namespace wp {
 
 struct ColorOverrideMap;
 class SymbolPictures;
+namespace nodes {
+    class Cache;
+}
 
 // How to draw one drawing (normal, onion skin, light table...).
 struct DrawingStyle {
@@ -78,6 +81,12 @@ public:
         const PaletteList *palettes = nullptr;
         // Set while a folder with many instances is drawn (render/SymbolPictures.h).
         SymbolPictures *pictures = nullptr;
+        // The scene's node graph takes the place of the layer stack (render/nodes).
+        bool nodes = true;
+        // Canvas only: pictures kept between paints, with the layers' change stamps.
+        nodes::Cache *nodeCache = nullptr;
+        std::function<quint64(Uid)> layerStamp;
+        int viewNode = 0; // Canvas only: show this node's picture
     };
 
     // The colour of the Ink check view's lines, and of the Gap check's highlight.
@@ -114,6 +123,19 @@ public:
     static void drawLayer(QPainter &p, const Scene &scene, const Layer &layer, int frame,
         const Options &options, double opacityFactor = 1.0);
 
+    // One turn of the loop that draws a folder: `parent`'s child at `index`
+    // laid onto what the painter holds, with its clip group. An adjustment
+    // layer changes `accumulator`, the image the painter paints on.
+    static void drawChild(QPainter &p, const Scene &scene, const Layer &parent, size_t index,
+        int frame, const Options &options, double opacityFactor, QImage *accumulator);
+    // Runs the enabled effects of `owner` over an image, as a layer's own.
+    static void applyEffectsOf(QImage &image, const Layer &owner, const Scene &scene, int frame,
+        const Options &options, const QTransform &stageToDevice, QPainter::RenderHints hints,
+        double pixelsPerUnit)
+    {
+        applyLayerEffects(image, owner, scene, frame, options, stageToDevice, hints, pixelsPerUnit);
+    }
+
     // Onion skins of `layer` around `frame` (stage coordinates).
     static void drawOnionSkins(QPainter &p, const Scene &scene, const Layer &layer, int frame,
         const OnionSkinSettings &settings);
@@ -131,6 +153,8 @@ public:
     static void applyLayerMask(QImage &img, const Layer &layer, int frame,
         const QTransform &stageToDevice);
     static bool canRenderInBands(const Scene &scene, const Options &options);
+    // The same for what lies under one layer.
+    static bool canRenderInBands(const Layer &layer, const Options &options);
 
     // Fills `image` by calling `paint` once per horizontal band on the render
     // thread pool, each with a painter clipped to its band; the bands split

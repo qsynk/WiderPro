@@ -11,6 +11,7 @@
 #include "agent/PageOps.h"
 #include "agent/SoundOps.h"
 #include "agent/SymbolAgent.h"
+#include "agent/NodeOps.h"
 #include "agent/PathText.h"
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
@@ -802,6 +803,10 @@ QString Script::read(const QString &text)
             m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0,
                 m_style.ink };
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
+        } else if (isNodeOperation(op)) {
+            // As written: names may have spaces.
+            m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0 };
+            m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
         } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op) || isSoundOperation(op) || isRigOperation(op)) {
             m_steps << Step { m_line, {}, line, 0 };
             // It works on what is current then.
@@ -985,7 +990,8 @@ bool Script::step(int ms)
             const bool comics = isComicOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool sound = isSoundOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool rig = isRigOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page || camera || letters || symbol || comics || sound || rig)
+            const bool node = isNodeOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page || camera || letters || symbol || comics || sound || rig || node)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -1004,6 +1010,8 @@ bool Script::step(int ms)
                 r = soundOperation(m_ctx, s.operation);
             else if (rig)
                 r = rigOperation(m_doc, s.operation, where.frame, m_grid);
+            else if (node)
+                r = nodeOperation(m_ctx, s.operation, where.frame);
             else if (symbol)
                 r = symbolOperation(m_ctx, s.operation, where.frame, m_grid);
             else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
@@ -1256,7 +1264,7 @@ QString syntax()
         "MARK; z IDS top|bottom|up|down; cp IDS dx dy; rm IDS.\n"
         "Comics: panel X1 Y1 X2 Y2, tone, lines focus|speed (wp_help comic).\n"
         "Also: fx+ ID key=v, mask hide|show ... mask end, check (only test), live.\n"
-        "More: wp_help layers|brushes|shading|animation|rig|lettering|files|desktop.");
+        "More: wp_help layers|brushes|shading|animation|rig|lettering|nodes|files|desktop.");
 }
 
 QString syntaxMore(const QString &topic)
@@ -1309,6 +1317,19 @@ QString syntaxMore(const QString &topic)
                 "shows the current layer as a screen (paint it in grey; darker is denser); tone off. Effect lines, on an "
                 "adjustable layer of their own, in col: lines focus X Y RX RY [count= length= vary= width= taper= "
                 "bundle= style=flash shape=box]; lines speed X1 Y1 X2 Y2 [half=px bend=px style=rain gap=].") },
+        { "nodes",
+            QStringLiteral(
+                "Compositing with nodes, for finishing a shot; layers stay the normal way. nodes make builds the graph "
+                "that gives the layers' picture; nodes look NAME adds a finished look (softGlow window dusk rain memory "
+                "neon oldFilm focus); nodes tidy, nodes remove. wp_get nodes lists ids (n3...). node+ TYPE [NAME] "
+                "[key=value]: layer layer=L3, blend mode=screen strength=60, matte from=0 grow=4 soften=8 invert=on, "
+                "colour fill=1 colour=#ffd090 colour2=#00000000 angle=40, move x= y= turn= size=, time mode=0 shift=-2, "
+                "switch which=2, output NAME (a further pass in exports), group of=n2,n3, or any effect id (glow "
+                "radius=30). Lines in the same breath: below= above= mask= picture=nID; into=nID puts it into the line "
+                "before that node (into= the output changes the whole picture). link FROM TO [input]; unlink TO "
+                "[input]; node ID key=value [@FRAME] off on delete. See one node: wp_see node=nID. A glow from one "
+                "layer only, nT being what feeds the output: node+ layer layer=L3 (n11); node+ glow picture=n11 "
+                "(n12); node+ blend mode=screen below=nT above=n12 into=nOUT.") },
         { "lettering",
             QStringLiteral(
                 "On vec layers. Speech balloon: bal X1 Y1 X2 Y2 \"TEXT\" [shape=oval|round|box|cloud|burst|wavy|"

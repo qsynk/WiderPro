@@ -55,6 +55,9 @@ QJsonObject replayCheckpoint(const Scene &scene); // Full coordinate precision
 QJsonObject sceneToJson(const Scene &scene);
 std::unique_ptr<Scene> sceneFromJson(const QJsonObject &obj, QString *error = nullptr);
 
+// One effect with its keys, as the project file keeps it.
+QJsonObject effectJson(const LayerEffect &effect);
+LayerEffect effectFromJsonObject(const QJsonObject &obj);
 QJsonObject layerToJson(const Layer &layer);
 std::unique_ptr<Layer> layerFromJson(const QJsonObject &obj);
 QJsonObject drawingToJson(const Drawing &drawing);

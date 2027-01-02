@@ -1,5 +1,6 @@
 #include "core/rig/Rig.h"
 #include "io/ProjectIO.h"
+#include "io/NodeJson.h"
 #include "core/Symbols.h"
 #include "io/ProjectContainer.h"
 #include "io/ProjectHooks.h"
@@ -579,6 +580,16 @@ namespace {
     }
 
 } // namespace
+
+QJsonObject effectJson(const LayerEffect &effect)
+{
+    return effectToJson(effect);
+}
+
+LayerEffect effectFromJsonObject(const QJsonObject &obj)
+{
+    return effectFromJson(obj);
+}
 
 namespace detail {
 
@@ -1226,6 +1237,8 @@ QJsonObject sceneToJson(const Scene &scene)
             }
             sceneObj["layerSets"] = sets;
         }
+        if (!scene.nodes.isEmpty())
+            sceneObj["nodes"] = nodesToJson(scene.nodes);
         const CutInfo &c = scene.cut;
         sceneObj["cut"] = QJsonObject { { "title", c.title }, { "episode", c.episode },
             { "part", c.part }, { "scene", c.scene }, { "cut", c.cut }, { "artist", c.artist },
@@ -1399,6 +1412,7 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
         }
         scene->layerSets.push_back(set);
     }
+    scene->nodes = nodesFromJson(s.value("nodes").toObject());
     for (const QJsonValue &v : s.value("layers").toArray())
         scene->root->addChild(layerFromJson(v.toObject()));
     if (!rig::validTree(*scene->root)) {

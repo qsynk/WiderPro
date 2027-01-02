@@ -83,7 +83,8 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     canvases().append(this);
     m_prefetchPool.setMaxThreadCount(1);
     const int frameMiB = gpu::Options::load().frameMiB;
-    m_frames.setBudget(qsizetype(frameMiB ? frameMiB : machine::frameCacheMiB()) << 20);
+    m_frameMemory = qsizetype(frameMiB ? frameMiB : machine::frameCacheMiB()) << 20;
+    m_frames.setBudget(m_frameMemory);
     setObjectName(QStringLiteral("canvas"));
     setMouseTracking(true);
     setTabletTracking(true);
@@ -101,6 +102,14 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     connect(doc, &Document::documentReset, this, [this]() {
         stopFlip();
         Renderer::clearThreadCaches();
+        m_nodeCache.clear();
+    });
+    connect(doc, &Document::nodesChanged, this, [this]() {
+        // The pictures of the graph take half of the frames' memory.
+        const bool graph = !m_doc->scene().nodes.isEmpty();
+        m_frames.setBudget(graph ? m_frameMemory / 2 : m_frameMemory);
+        if (!graph)
+            m_nodeCache.clear();
     });
 
     connect(doc, &Document::sceneChanged, this, &CanvasView::clearBlendPreview);
@@ -267,6 +276,7 @@ void CanvasView::clearFrameCache()
 void CanvasView::setFrameCacheBudget(qsizetype bytes)
 {
     clearFrameCache();
+    m_frameMemory = bytes;
     m_frames.setBudget(bytes);
 }
 
@@ -681,6 +691,23 @@ bool CanvasView::enterPage(const QPointF &viewPos)
 void CanvasView::paintPaper(QPainter &p, const Scene &scene, int frame) const
 {
     const auto own = [&]() {
+        // One node shown alone lies on dark squares: what is clear can be told
+        // from what is white, and light shows.
+        const Node *looked = scene.nodes.node(m_doc->viewOptions().viewNode);
+        if (looked && looked != scene.nodes.mainOutput()) {
+            QImage tile(16, 16, QImage::Format_RGB32);
+            for (int y = 0; y < 16; ++y)
+                for (int x = 0; x < 16; ++x)
+                    tile.setPixel(x, y, ((x / 8 + y / 8) % 2) ? qRgb(52, 54, 60) : qRgb(74, 76, 84));
+            QBrush squares(tile);
+            squares.setTransform(p.transform().inverted());
+            p.save();
+            p.setPen(Qt::NoPen);
+            p.setBrush(squares);
+            p.drawPolygon(scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())));
+            p.restore();
+            return;
+        }
         Renderer::paintCheckBackground(p, scene.cameraMatrixAt(frame).map(QPolygonF(scene.cameraRect())),
             m_doc->viewOptions().checkView, scene.backgroundColor);
     };
@@ -805,6 +832,10 @@ std::optional<int> CanvasView::partSpill() const
         spill = layerSpill(*l, frame, pixels * std::max(1.0, own));
     } else {
         spill = sceneSpill(m_doc->scene(), frame, pixels);
+    }
+    if (spill && !m_doc->scene().nodes.isEmpty()) {
+        const auto graph = nodes::spill(m_doc->scene(), frame, pixels);
+        spill = graph ? std::optional<double>(*spill + *graph) : std::nullopt;
     }
     if (!spill || *spill > 4096)
         return std::nullopt;
@@ -957,6 +988,7 @@ Renderer::Options CanvasView::renderOptions() const
     base.drawBackground = false;
     base.showInvisible = view.showInvisibleStrokes;
     base.checkView = view.checkView;
+    base.viewNode = view.viewNode;
     if (view.checkView == CheckView::Gap || view.checkView == CheckView::Fill
         || view.checkView == CheckView::Ink || view.checkView == CheckView::Paint) {
         base.applyEffects = false; // Check views show the art as drawn
@@ -1051,6 +1083,16 @@ std::function<bool(const Layer &)> CanvasView::soloShows() const
 std::function<bool(const Layer &)> CanvasView::soloFilter() const
 {
     return m_doc->viewOptions().soloDim > 0 ? std::function<bool(const Layer &)>() : soloShows();
+}
+
+void CanvasView::cacheNodes(Renderer::Options &options) const
+{
+    if (m_doc->scene().nodes.isEmpty())
+        return;
+    m_nodeCache.setBudget(m_frameMemory / 2);
+    options.nodeCache = &m_nodeCache;
+    Document *doc = m_doc;
+    options.layerStamp = [doc](Uid uid) { return doc->layerGeneration(uid); };
 }
 
 QImage CanvasView::renderDirect() const
@@ -1176,6 +1218,8 @@ QImage CanvasView::renderPreview(double scale) const
     };
     Renderer::Options opt = renderOptions();
     opt.filter = soloFilter();
+    if (&scene == &m_doc->scene())
+        cacheNodes(opt);
     auto paint = [&](QPainter &p) {
         prepare(p);
         Renderer::drawLayer(p, scene, *scene.root, frame, opt);
@@ -1350,6 +1394,34 @@ void CanvasView::renderScene()
             drawOnion(p, scene, frame, current);
         p.end();
         m_dirtyCurrent = false;
+        return;
+    }
+
+    // A node graph puts the picture together itself and keeps its own.
+    if (nodes::drawsThrough(scene, [&]() {
+            Renderer::Options o = base;
+            o.filter = soloFilter;
+            return o;
+        }())) {
+        ensure(m_current);
+        m_current.fill(Theme::colors().pasteboard);
+        Renderer::Options opt = base;
+        cacheNodes(opt);
+        QPainter p;
+        begin(m_current, p);
+        drawBackground(p);
+        const bool behind = m_doc->onionSkin().behind;
+        if (behind)
+            drawOnion(p, scene, frame, current);
+        Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+        if (!behind)
+            drawOnion(p, scene, frame, current);
+        p.end();
+        m_below = QImage();
+        m_above = QImage();
+        m_split = false;
+        m_splitLayer = 0;
+        m_dirty = m_dirtyCurrent = false;
         return;
     }
 

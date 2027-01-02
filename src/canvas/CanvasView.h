@@ -5,6 +5,7 @@
 #include "canvas/LayerRunCache.h"
 #include "core/Pages.h"
 #include "core/FlipSequence.h"
+#include "render/nodes/NodeRender.h"
 #include "render/Renderer.h"
 #include "tools/Tool.h"
 
@@ -113,6 +114,7 @@ public:
     // The frames held ready at the current view, unsorted.
     QList<int> cachedFrames() const { return m_frames.frames(); }
     qsizetype cachedFrameBytes() const { return m_frames.bytes(); }
+    const nodes::Cache &nodeCache() const { return m_nodeCache; }
     void setFrameCacheBudget(qsizetype bytes);
     // The frame cache (tests and debugging; also WIDERPRO_NO_FRAME_CACHE=1).
     static void setFrameCacheEnabled(bool enabled);
@@ -289,6 +291,10 @@ private:
     int m_overrideFrame = -1;
     std::pair<Uid, int> m_renderedOverride { 0, -1 }; // Override in the cached images
     LayerRunCache m_runCache; // Runs of layers that are the same on every frame
+    // Pictures of the node graph (docs/NODES.md); shares the frames' memory.
+    mutable nodes::Cache m_nodeCache;
+    qsizetype m_frameMemory = 0;
+    void cacheNodes(Renderer::Options &options) const;
     bool m_dirty = true; // Re-render all three
     bool m_dirtyCurrent = false; // Re-render the current layer only
     QRect m_dirtyRect; // ... and only there (view pixels); empty: all of it

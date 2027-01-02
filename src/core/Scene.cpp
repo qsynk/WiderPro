@@ -195,6 +195,7 @@ std::unique_ptr<Scene> copyScene(const Scene &src, const int *onlyFrame, bool ot
     c->layerSets = src.layerSets;
     c->colourModel = src.colourModel;
     c->marks = src.marks;
+    c->nodes = src.nodes;
     c->timelineName = src.timelineName;
     c->root = onlyFrame ? src.root->cloneForFrame(*onlyFrame) : src.root->clone(false);
     c->root->stage = c.get();

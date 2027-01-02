@@ -34,6 +34,7 @@ namespace {
             copy->sound = s.sound;
             copy->marks = s.marks;
             copy->colourModel = s.colourModel;
+            copy->nodes = s.nodes; // The layers keep their numbers
         }
         copy->setFrameCount(s.frameCount);
         return copy;

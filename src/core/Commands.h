@@ -23,6 +23,7 @@ enum CommandId {
     CmdTimesheet,
     CmdFlags,
     CmdCameraState,
+    CmdNodes,
 };
 
 // Stores a before/after copy of some state and re-applies it on undo/redo.

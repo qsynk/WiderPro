@@ -11,6 +11,7 @@
 #include "agent/PageOps.h"
 #include "agent/SoundOps.h"
 #include "agent/SymbolAgent.h"
+#include "agent/NodeOps.h"
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
 #include "app/tabs/ProjectTabs.h"
@@ -60,15 +61,15 @@ namespace {
                      "project is still at it. id: a repeated call with the same id is not done twice.",
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
-                "scene (default), projects, pages, shots, sound, symbols, rig, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
+                "scene (default), projects, pages, shots, sound, symbols, rig, nodes, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
                 "tool, cam, caps, mem, texts [PAGE|all].",
                 { { "what", text } }),
             tool("wp_see",
                 "Picture of a frame. size 64..2048, count and step for more frames, region \"x y w h\" of 1000 "
-                "or \"... px\", layer ID alone, grid divisions, ref \"NAME.png side|over 40|diff\", strip: a webtoon "
+                "or \"... px\", layer ID or node nID alone, grid divisions, ref \"NAME.png side|over 40|diff\", strip: a webtoon "
                 "around this part.",
                 { { "frame", number }, { "size", number }, { "count", number }, { "step", number },
-                    { "region", text }, { "layer", text }, { "grid", number }, { "ref", text },
+                    { "region", text }, { "layer", text }, { "node", text }, { "grid", number }, { "ref", text },
                     { "strip", QJsonObject { { "type", "boolean" } } } }),
             tool("wp_help",
                 "The language. Topics: layers brushes shading animation rig lettering files desktop settings tools cmds "
@@ -634,6 +635,10 @@ QJsonObject McpSession::get(const QString &what)
     if (op == QLatin1String("sound") || op == QLatin1String("shots")) {
         const Reply r = op == QLatin1String("sound")
             ? listSound(doc) : listShots(doc, words.value(0).remove(QLatin1Char('@')).toInt());
+        return textResult(r.text, r.error);
+    }
+    if (op == QLatin1String("nodes")) {
+        const Reply r = listNodes(doc, words.value(0).remove(QLatin1Char('@')).toInt());
         return textResult(r.text, r.error);
     }
     if (op == QLatin1String("pages")) {

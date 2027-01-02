@@ -3,6 +3,7 @@
 #include "VideoEncoding.h"
 #include <QElapsedTimer>
 #include "io/export/ExportWriters.h"
+#include "io/export/NodePasses.h"
 
 #include "app/Preferences.h"
 #include "io/exr/ExrWriter.h"
@@ -654,7 +655,8 @@ bool exportScene(const Scene &scene, const ExportSettings &s, const ProgressFn &
             const QString file = sequenceFileName(s.path, f, ext);
             QString err;
             const bool ok = writeFileAtomic(file,
-                [&](const QString &tmp) { return writeSequenceFrame(scene, s, f, tmp, &err); });
+                [&](const QString &tmp) { return writeSequenceFrame(scene, s, f, tmp, &err); })
+                && writeNodePasses(scene, s, f, file, &err);
             if (!ok)
                 return fail(err.isEmpty()
                         ? tr("Could not write %1").arg(QDir::toNativeSeparators(file))

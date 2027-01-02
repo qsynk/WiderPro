@@ -81,6 +81,7 @@ enum class CheckView {
 };
 
 struct ViewOptions {
+    int viewNode = 0; // The canvas shows this node's picture (core/nodes)
     enum class GridType {
         Square,
         Field12, // Classic 12-field chart

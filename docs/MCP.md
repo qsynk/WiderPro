@@ -196,6 +196,28 @@ does|says|note N TEXT` writes on the card (without N: on the open one). Sound go
 along. `wp_get shots` lists them. All of these work inside scripts, but `snd+` and
 `mouths` stand alone.
 
+## Nodes
+
+A shot can be finished with a node graph (`docs/NODES.md`). `nodes make` builds
+the graph that gives exactly the layers' picture, `nodes look softGlow` adds a
+ready treatment, `wp_get nodes` lists every node with its id and what feeds it,
+and `wp_help` topic `nodes` has the settings. `node+`, `node`, `link` and
+`unlink` change it; all of them work inside scripts and are taken back with
+them. Further outputs (`node+ output Eyes`) are written as passes beside
+exported picture sequences.
+
+```text
+nodes make
+node+ layer layer=L3
+node+ glow picture=n10 radius=30
+node+ blend mode=screen below=n7 above=n11 into=n8
+```
+
+`node+` answers with the new id. A node can be wired in the same line
+(`below=`, `above=`, `mask=`, `picture=`, and `into=nID` to put it into the
+line before a node), a setting keyed with `node n11 radius=0 @24`, and one
+node looked at with `wp_see node=n11`.
+
 ## Files
 
 `render NAME.png [FRAME|A-B] [x2|3840x2160] [alpha] [layer=ID]` writes pictures at full

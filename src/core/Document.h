@@ -244,6 +244,9 @@ public:
     void modifyTimesheet(const QString &text, const std::function<void(Timesheet &)> &fn,
         const QString &mergeKey = {});
     void setCutInfo(const CutInfo &info);
+    // The shot's node graph. A drag passes a merge key and is one step.
+    void modifyNodes(const QString &text, const std::function<void(NodeGraph &)> &fn,
+        const QString &mergeKey = {});
     void modifyLayerSets(const QString &text, const std::function<void(QVector<LayerSet> &)> &fn);
     bool addTimeline(const QString &name, bool duplicate);
     // One that was made elsewhere, without going there. Returns its name, which
@@ -327,6 +330,7 @@ signals:
     void timesheetChanged();
     void soundChanged();
     void layerSetsChanged();
+    void nodesChanged();
     void cutInfoChanged();
     void colourModelChanged();
     void currentColorChanged(wp::ColorId color);

@@ -78,6 +78,7 @@ namespace {
         bool clear = false; // No background
         Uid only = 0; // Just this layer
         int grid = 0;
+        int node = 0; // Just this node of the shot's graph
     };
 
     Renderer::Options optionsFor(const Scene &scene, const View &view)
@@ -107,7 +108,7 @@ namespace {
     {
         const QSizeF page(scene.width, scene.height);
         const bool whole = view.part == QRectF(0, 0, 1, 1);
-        if (whole && !view.only)
+        if (whole && !view.only && !view.node)
             return Renderer::renderFrame(scene, frame, view.scale, view.clear);
         const QSize size(std::max(1, qRound(page.width() * view.part.width() * view.scale)),
             std::max(1, qRound(page.height() * view.part.height() * view.scale)));
@@ -120,7 +121,9 @@ namespace {
         p.setTransform(scene.cameraToOutput(frame, view.scale)
             * QTransform::fromTranslate(-view.part.x() * page.width() * view.scale,
                 -view.part.y() * page.height() * view.scale));
-        Renderer::drawLayer(p, scene, *scene.root, frame, optionsFor(scene, view));
+        Renderer::Options options = optionsFor(scene, view);
+        options.viewNode = view.node;
+        Renderer::drawLayer(p, scene, *scene.root, frame, options);
         return out;
     }
 
@@ -378,6 +381,13 @@ std::unique_ptr<Job> see(Document &doc, const QJsonObject &args, const QString &
         if (!doc.layer(view.only))
             return wrong(QStringLiteral("no layer \"%1\". wp_get layers lists them").arg(layer.left(20)));
         view.clear = true;
+    }
+    if (const QString node = args.value("node").toString(); !node.isEmpty()) {
+        const Node *n = scene.nodes.node(node.mid(1).toInt());
+        if (!node.startsWith(QLatin1Char('n')) || !n || view.only)
+            return wrong(QStringLiteral("node \"nID\" (not with layer). wp_get nodes lists them"));
+        view.node = n->id;
+        view.clear = n->kind != NodeKind::Output || !n->name.isEmpty();
     }
     const QSizeF part(scene.width * view.part.width(), scene.height * view.part.height());
     view.scale = size / std::max(part.width(), part.height());

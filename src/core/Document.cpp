@@ -1544,6 +1544,24 @@ void Document::modifyTimesheet(
         text, before, m_scene->timesheet, apply, CmdTimesheet, mergeKey));
 }
 
+void Document::modifyNodes(
+    const QString &text, const std::function<void(NodeGraph &)> &fn, const QString &mergeKey)
+{
+    const NodeGraph before = m_scene->nodes;
+    NodeGraph after = before;
+    fn(after);
+    auto apply = [this](const NodeGraph &state) {
+        m_scene->nodes = state;
+        // Not a change of the whole scene: the layers' cached pictures stay
+        // good. No layer has this number.
+        m_changeScope = ~Uid(0);
+        bump();
+        m_changeScope = 0;
+        emit nodesChanged();
+    };
+    m_undo->push(new SnapshotCommand<NodeGraph>(text, before, after, apply, CmdNodes, mergeKey));
+}
+
 void Document::modifyLayerSets(
     const QString &text, const std::function<void(QVector<LayerSet> &)> &fn)
 {

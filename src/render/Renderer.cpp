@@ -18,6 +18,7 @@
 #include "render/fx/FxUtil.h"
 #include "render/Generators.h"
 #include "render/SymbolPictures.h"
+#include "render/nodes/NodeRender.h"
 #include "core/Symbols.h"
 #include "render/Slate.h"
 
@@ -1235,35 +1236,41 @@ void Renderer::drawChildren(QPainter &p, const Scene &scene, const Layer &parent
     const auto order = rig::order(parent, frame);
     for (size_t pos = parent.children.size(); pos-- > 0;) {
         const size_t i = order.isEmpty() ? pos : size_t(order[qsizetype(pos)]);
-        const Layer &child = *parent.children[i];
-        if (isClipped(child))
-            continue; // Drawn with its base
-        if (child.isClipBase()) {
-            drawClipGroup(p, scene, parent, i, frame, options, opacityFactor);
-            continue;
-        }
-        if (child.type != LayerType::Adjustment || !(child.visible || options.ignoreVisibility)
-            || !accumulator) {
-            drawLayer(p, scene, child, frame, options, opacityFactor);
-            continue;
-        }
-        // Adjustment layer: its effects apply to everything drawn so far.
-        if (!options.applyEffects || !hasEnabledEffects(child))
-            continue;
-        if (options.filter && !options.filter(child))
-            continue; // Another range applies it (once)
-        const QTransform t = p.transform();
-        const QPainter::RenderHints hints = p.renderHints();
-        p.end();
-        QImage &acc = *accumulator;
-        const QImage before = acc;
-        const double ppu = std::sqrt(std::abs(t.determinant())) * acc.devicePixelRatio();
-        applyLayerEffects(acc, child, scene, frame, options, t, hints, ppu);
-        mixAdjusted(acc, before, child.worldOpacity(frame) * opacityFactor, child, frame, t);
-        p.begin(&acc);
-        p.setRenderHints(hints);
-        p.setTransform(t);
+        drawChild(p, scene, parent, i, frame, options, opacityFactor, accumulator);
     }
+}
+
+void Renderer::drawChild(QPainter &p, const Scene &scene, const Layer &parent, size_t i, int frame,
+    const Options &options, double opacityFactor, QImage *accumulator)
+{
+    const Layer &child = *parent.children[i];
+    if (isClipped(child))
+        return; // Drawn with its base
+    if (child.isClipBase()) {
+        drawClipGroup(p, scene, parent, i, frame, options, opacityFactor);
+        return;
+    }
+    if (child.type != LayerType::Adjustment || !(child.visible || options.ignoreVisibility)
+        || !accumulator) {
+        drawLayer(p, scene, child, frame, options, opacityFactor);
+        return;
+    }
+    // Adjustment layer: its effects apply to everything drawn so far.
+    if (!options.applyEffects || !hasEnabledEffects(child))
+        return;
+    if (options.filter && !options.filter(child))
+        return; // Another range applies it (once)
+    const QTransform t = p.transform();
+    const QPainter::RenderHints hints = p.renderHints();
+    p.end();
+    QImage &acc = *accumulator;
+    const QImage before = acc;
+    const double ppu = std::sqrt(std::abs(t.determinant())) * acc.devicePixelRatio();
+    applyLayerEffects(acc, child, scene, frame, options, t, hints, ppu);
+    mixAdjusted(acc, before, child.worldOpacity(frame) * opacityFactor, child, frame, t);
+    p.begin(&acc);
+    p.setRenderHints(hints);
+    p.setTransform(t);
 }
 
 void Renderer::drawGenerator(QPainter &p, const Scene &scene, const Layer &layer, int frame,
@@ -1312,6 +1319,7 @@ void Renderer::drawSymbol(QPainter &p, const Scene &scene, const Layer &layer, i
     inner.frameOverrideLayer = 0;
     inner.ignoreVisibility = false;
     inner.palettes = &palettesOf(scene, options);
+    inner.nodes = false; // A symbol shows its layers
     ++depth;
     const int local = layer.instance.localFrame(frame, sym->frameCount);
     const auto draw = [&](QPainter &painter) {
@@ -1483,6 +1491,11 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
     if (!(layer.visible || options.ignoreVisibility)
         || (skippedInOutput(layer, options) && !options.ignoreVisibility))
         return;
+
+    if (options.nodes && &layer == scene.root.get() && nodes::drawsThrough(scene, options)) {
+        nodes::render(p, scene, frame, options);
+        return;
+    }
 
     if (layer.isContainer()) {
         drawContainer(p, scene, layer, frame, options, opacityFactor);
@@ -1672,11 +1685,17 @@ namespace {
 
 } // namespace
 
+bool Renderer::canRenderInBands(const Layer &layer, const Options &options)
+{
+    return options.checkView == CheckView::None && bandSafe(layer, options);
+}
+
 bool Renderer::canRenderInBands(const Scene &scene, const Options &options)
 {
     // Check views flatten each layer through an offscreen image (the gap check
     // reads whole images), so they keep the serial path.
-    if (options.checkView != CheckView::None)
+    if (options.checkView != CheckView::None
+        || (options.nodes && nodes::drawsThrough(scene, options)))
         return false;
     return scene.root && bandSafe(*scene.root, options);
 }

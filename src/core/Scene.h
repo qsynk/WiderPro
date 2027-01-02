@@ -5,6 +5,7 @@
 #include "core/Animation.h"
 #include "core/Guide.h"
 #include "core/Layer.h"
+#include "core/nodes/NodeGraph.h"
 #include "core/Palette.h"
 #include "core/Timesheet.h"
 #include "core/SoundTrack.h"
@@ -110,6 +111,7 @@ public:
     QVector<LayerSet> layerSets;
     ColourModel colourModel;
     TimelineMarks marks;
+    NodeGraph nodes; // Compositing (docs/NODES.md); empty: only the layers
     // The last frame that shows a drawing or a key; -1 when nothing does.
     int contentEnd() const;
 
