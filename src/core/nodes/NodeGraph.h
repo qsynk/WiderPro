@@ -17,7 +17,8 @@ namespace wp {
 
 class Scene;
 
-enum class NodeKind { Layer, Rest, Effect, Blend, Matte, Move, Colour, Time, Switch, Group, Output };
+// Appended only: files name them, the editor counts them.
+enum class NodeKind { Layer, Rest, Effect, Blend, Matte, Move, Colour, Time, Switch, Group, Output, Pass, Tones, InFront };
 
 struct Node {
     int id = 0;

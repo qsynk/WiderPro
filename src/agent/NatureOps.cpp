@@ -1,5 +1,6 @@
 #include "agent/NatureOps.h"
 
+#include "agent/HybridOps.h"
 #include "agent/Ids.h"
 #include "agent/Mcp.h"
 #include "app/NatureCommands.h"
@@ -23,7 +24,7 @@ QString natureHelp()
         names << QLatin1String(k.id);
     return QStringLiteral("Drawn rain, fire, smoke and water. A layer of its own, moved and keyed by its transform.\n"
                           "nature NAME [amount=1 size=1 speed=1 wind=-1..1 height=0..1 tones=2..4 col=#rrggbb col2= col3= "
-                          "outline=0|1 step=1..3 seed=1]\n"
+                          "outline=0|1 step=1..3 seed=1] [behind]\n"
                           "NAME: %1\n"
                           "height: where the base, ground or water lies, from the top. step: frames a drawing is held.\n"
                           "Change one later: ly ID, then set gen.amount 2. nature draw A-B: those frames of the current "
@@ -70,7 +71,12 @@ Reply natureOperation(const AppContext &ctx, const QString &line)
         { "wind", "wind" }, { "height", "height" }, { "tones", "tones" }, { "col", "color1" }, { "col2", "color2" },
         { "col3", "color3" }, { "outline", "outline" }, { "step", "step" }, { "seed", "seed" } };
     QVariantMap set;
+    bool behind = false;
     for (const QString &w : words.mid(2)) {
+        if (w == QLatin1String("behind")) {
+            behind = true; // Behind the character of a hybrid scene
+            continue;
+        }
         const QString key = keys.value(w.section(QLatin1Char('='), 0, 0)), value = w.section(QLatin1Char('='), 1);
         bool ok = false;
         if (key.startsWith(QLatin1String("color"))) {
@@ -95,6 +101,7 @@ Reply natureOperation(const AppContext &ctx, const QString &line)
             for (auto it = set.cbegin(); it != set.cend(); ++it)
                 l.generator.params.insert(it.key(), it.value());
         });
+    hybridTake(ctx, uid, behind);
     return { QStringLiteral("ok ") + ids::layer(doc, uid), false };
 }
 

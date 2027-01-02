@@ -123,6 +123,47 @@ QImage renderSpace3D(
     return image;
 }
 
+std::shared_ptr<const Space3DPasses> space3dPasses(
+    const GeneratorSettings &settings, int frame, const QSize &size, double lineScale)
+{
+    if (!settings.space || size.isEmpty())
+        return {};
+    WpSpaceView view = space3dView(size);
+    view.line_scale = lineScale;
+    const QString values = space3dValues(settings, frame);
+    const QByteArray key = keyOf(settings.space->revision(), view, values);
+    static QMutex mutex;
+    static QVector<QPair<QByteArray, std::shared_ptr<const Space3DPasses>>> kept;
+    {
+        const QMutexLocker lock(&mutex);
+        for (const auto &k : std::as_const(kept))
+            if (k.first == key)
+                return k.second;
+    }
+    auto out = std::make_shared<Space3DPasses>();
+    WpSpaceImages images {};
+    const auto buffer = [&](QImage &image) {
+        image = QImage(size, QImage::Format_ARGB32_Premultiplied);
+        return image.isNull() ? nullptr : reinterpret_cast<uint32_t *>(image.bits());
+    };
+    images.color = buffer(out->colour);
+    images.flat = buffer(out->flat);
+    images.shade = buffer(out->shade);
+    images.lines = buffer(out->lines);
+    out->depth.resize(qsizetype(size.width()) * size.height());
+    out->ids.resize(out->depth.size());
+    images.depth = out->depth.data();
+    images.ids = out->ids.data();
+    WpError why {};
+    if (!images.color || !images.flat || !images.shade || !images.lines
+        || !wp_space_render(settings.space->handle(), &view, values.toUtf8().constData(), &images, &why))
+        return {};
+    const QMutexLocker lock(&mutex);
+    kept.prepend({ key, out });
+    kept.resize(std::min<qsizetype>(kept.size(), 2));
+    return out;
+}
+
 QString space3dValues(const GeneratorSettings &settings, double frame)
 {
     QString out;

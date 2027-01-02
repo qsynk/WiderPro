@@ -269,6 +269,10 @@ blizzard, torch, campfire, blaze, chimney, steam, dust, ripples, sea, waterfall,
 puddle. It is moved, sized and keyed by its layer transform; `set gen.KEY v`
 changes it; `nature draw A-B` turns those frames into ordinary drawings.
 
+`hybrid day|evening|night|comic` sets a whole shot up: a 3D set, the layers
+"Character" (current) and "Effects", and the node graph that joins them
+(docs/NODES.md).
+
 ## Symbols
 
 A symbol is a building block that is kept once: a butterfly's wing beat, a tree

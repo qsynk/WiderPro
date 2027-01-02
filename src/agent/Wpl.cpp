@@ -1,3 +1,4 @@
+#include "agent/HybridOps.h"
 #include "agent/NatureOps.h"
 #include "agent/RigAgent.h"
 #include "agent/Wpl.h"
@@ -103,6 +104,9 @@ namespace {
             { WP_VERBS(isNodeOperation), [](const OpContext &c) { return nodeOperation(c.ctx, c.line, c.frame); },
                 true, true },
             { WP_VERBS(isSoundOperation), [](const OpContext &c) { return soundOperation(c.ctx, c.line); }, true },
+            { WP_VERBS(isHybridOperation),
+                [](const OpContext &c) { return hybridOperation(c.ctx, c.line, c.frame); }, true, true,
+                Read::MayMakeLayers },
             { WP_VERBS(isNatureOperation),
                 [](const OpContext &c) { return natureOperation(c.ctx, c.line); }, true, true },
             { WP_VERBS(isRigOperation),

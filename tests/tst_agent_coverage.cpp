@@ -110,6 +110,7 @@ const QHash<QString, QString> &sameAsCommand()
         { "file.open", "open pages.wpro" },
         { "file.openPackage", "import pack.wpkg" },
         { "file.saveAs", "save copy.wpro replace" },
+        { "insert.hybridScene", "hybrid day" },
         { "nature.draw", "nature rain\nnature draw 1-1" },
         { "file.savePackage", "render pack2.wpkg" },
         { "insert.3d.file", "help:3d" },

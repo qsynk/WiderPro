@@ -90,3 +90,28 @@ Left to right. `NodeEditor` paints the graph itself and only the nodes in view;
 small pictures are made one at a time when the program is idle.
 "Node settings" is a panel of its own. Looking at one node's picture is a view
 option (`ViewOptions::viewNode`), not part of the document.
+
+## Hybrid scenes
+
+Insert > 3D > Hybrid Scene (`hybrid day|evening|night|comic` for connected
+apps) makes one shot out of a 3D set and drawings. Without a 3D layer it adds a
+street. Above it come an empty vector layer "Character", which is the current
+one, and "Effects"; and this graph: sky gradient, the set's colours under a
+Tones node fed by its shade pass, ink lines, a haze in the sky colour by
+distance, the character (through "In front", tinted a little, with an edge of
+the scene's light and a flat shadow), a colour mood, the drawn effects, and a
+light finish (bloom, vignette). Everything stays a layer or a node: draw on
+"Character" and the composed picture is there at once. Running it again with
+another mood replaces the graph and sets the sun; drawings stay.
+
+Three kinds of node serve this:
+
+| Kind | Inputs | Gives |
+|---|---|---|
+| 3D pass | - | one pass of a 3D layer: finished picture, colours, shade, lines, depth (white far off, between `near` and `far`), chosen objects |
+| Tones | shade, colour | the shade in 2 to 4 steps with a colour each, soft or hard, plain, dotted or hatched, over the colours |
+| In front | picture | the picture with what the set hides cut away: nearer than `distance`, or behind a named `object`; without a picture the matte itself |
+
+To let the character walk behind a tree, set "In front" to the tree's name or to
+a distance in metres. `nature NAME` adds its layer over the drawn effects,
+`nature NAME ... behind` under the character.

@@ -93,6 +93,21 @@ namespace {
             c.setAlpha(alpha);
             return c;
         }
+        if (now.typeId() == QMetaType::QString && n.kind != NodeKind::Effect)
+            return text;
+        const auto named = [&](std::initializer_list<const char *> names) {
+            int i = 0;
+            for (const char *name : names) {
+                if (text == QLatin1String(name) || text == QString::number(i))
+                    return QVariant(i);
+                ++i;
+            }
+            return QVariant();
+        };
+        if (n.kind == NodeKind::Pass && key == QLatin1String("pass"))
+            return named({ "picture", "colour", "shade", "lines", "depth", "objects" });
+        if (n.kind == NodeKind::Tones && key == QLatin1String("pattern"))
+            return named({ "none", "dots", "hatch" });
         if (now.typeId() == QMetaType::Bool) {
             if (text == QLatin1String("on") || text == QLatin1String("1") || text == QLatin1String("true"))
                 return true;
@@ -232,8 +247,8 @@ namespace {
             if (const QString why = apply(doc, n, rest, -1); !why.isEmpty())
                 return bad(why);
             Q_UNUSED(frame);
-            if (n.kind == NodeKind::Layer && !n.layer)
-                return bad(QStringLiteral("node+ layer layer=ID"));
+            if ((n.kind == NodeKind::Layer || n.kind == NodeKind::Pass || n.kind == NodeKind::InFront) && !n.layer)
+                return bad(QStringLiteral("node+ %1 layer=ID").arg(NodeGraph::kindId(n.kind)));
             if (n.kind == NodeKind::Output && n.name.isEmpty())
                 return bad(QStringLiteral("node+ output NAME (the picture is there already)"));
             placeNear(g, n);

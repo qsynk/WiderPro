@@ -84,6 +84,7 @@ QVector<NodeChoice> nodeChoices(const Document &doc)
         NodeGraph::make(NodeKind::Matte));
     add(NodeEditor::tr("Colour"), basic, NodeEditor::tr("fill gradient solid light"),
         NodeGraph::make(NodeKind::Colour));
+    add(NodeEditor::tr("Tones"), basic, NodeEditor::tr("toon shade dots hatching steps"), NodeGraph::make(NodeKind::Tones));
     add(NodeEditor::tr("Move"), basic, NodeEditor::tr("place turn size transform"),
         NodeGraph::make(NodeKind::Move));
     add(NodeEditor::tr("Time"), basic, NodeEditor::tr("hold shift delay frame"),
@@ -102,6 +103,14 @@ QVector<NodeChoice> nodeChoices(const Document &doc)
             Node n = NodeGraph::make(NodeKind::Layer);
             n.layer = l->uid;
             add(l->name, NodeEditor::tr("Layer"), NodeEditor::tr("layer"), n);
+            if (l->type == LayerType::Generator && l->generator.type == GeneratorSettings::Type::Space3D) {
+                Node pass = NodeGraph::make(NodeKind::Pass);
+                pass.layer = l->uid;
+                add(NodeEditor::tr("3D pass of %1").arg(l->name), NodeEditor::tr("3D"), NodeEditor::tr("shade lines depth"), pass);
+                Node front = NodeGraph::make(NodeKind::InFront);
+                front.layer = l->uid;
+                add(NodeEditor::tr("In front in %1").arg(l->name), NodeEditor::tr("3D"), NodeEditor::tr("depth matte behind"), front);
+            }
             walk(*l);
         }
     };
@@ -369,6 +378,11 @@ QColor NodeEditor::kindColour(NodeKind kind) const
         return QColor(30, 160, 150);
     case NodeKind::Colour:
         return QColor(220, 145, 40);
+    case NodeKind::Pass:
+    case NodeKind::InFront:
+        return QColor(90, 120, 220);
+    case NodeKind::Tones:
+        return QColor(190, 90, 170);
     case NodeKind::Output:
         return QColor(60, 160, 80);
     default:

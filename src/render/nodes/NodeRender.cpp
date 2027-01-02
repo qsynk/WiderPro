@@ -5,10 +5,15 @@
 #include "render/EffectSpill.h"
 #include "render/Effects.h"
 #include "render/LayerBlend.h"
+#include "render/Space3D.h"
 #include "render/SymbolPictures.h"
 #include "render/fx/FxUtil.h"
 
+#include "core/Scene3D.h"
+
 #include <QDataStream>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QIODevice>
 #include <QPainter>
 #include <QSet>
@@ -705,9 +710,215 @@ namespace {
                 return matte(n, view, image(m_graph.source(n.id, 0), view, depth + 1).image);
             case NodeKind::Colour:
                 return colour(n, view);
+            case NodeKind::Pass:
+                return pass(n, view);
+            case NodeKind::Tones:
+                return tones(n, view, image(m_graph.source(n.id, 0), view, depth + 1).image,
+                    image(m_graph.source(n.id, 1), view, depth + 1).image);
+            case NodeKind::InFront:
+                return inFront(n, view, image(m_graph.source(n.id, 0), view, depth + 1).image);
             default:
                 return {};
             }
+        }
+
+        // The passes of the node's 3D layer as large as they are shown, and
+        // where they go.
+        std::shared_ptr<const Space3DPasses> passesOf(const Node &n, const View &view, QTransform &place, QRectF &box) const
+        {
+            const wp::Layer *l = m_scene.findLayer(n.layer);
+            if (!l || l->type != LayerType::Generator || l->generator.type != GeneratorSettings::Type::Space3D)
+                return {};
+            place = l->worldTransform(view.frame) * m_scene.cameraMatrixAt(view.frame) * view.xf;
+            const QSize camera(m_scene.width, m_scene.height);
+            box = QRectF(-camera.width() / 2.0, -camera.height() / 2.0, camera.width(), camera.height());
+            const double shown = std::sqrt(std::abs(place.determinant())) * m_dpr;
+            const double scale = std::clamp(std::isfinite(shown) ? shown : 1.0, 1.0 / 64,
+                4096.0 / std::max(camera.width(), camera.height()));
+            const QSize size(std::max(1, qRound(camera.width() * scale)), std::max(1, qRound(camera.height() * scale)));
+            return space3dPasses(l->generator, view.frame, size, scale);
+        }
+
+        QImage placed(const QImage &part, const QTransform &place, const QRectF &box) const
+        {
+            QImage img = blank();
+            QPainter p(&img);
+            p.setRenderHints(m_hints | QPainter::SmoothPixmapTransform);
+            p.setTransform(place);
+            p.drawImage(box, part);
+            return img;
+        }
+
+        // The numbers of the named objects and of what hangs on them.
+        static QSet<uint32_t> objectIds(const GeneratorSettings &g, const QString &names)
+        {
+            QSet<uint32_t> out;
+            if (!g.space || names.isEmpty())
+                return out;
+            const QStringList wanted = names.split(QLatin1Char(','), Qt::SkipEmptyParts);
+            const QJsonArray objects = g.space->query(QStringLiteral("outline")).value(QLatin1String("objects")).toArray();
+            for (bool more = true; more;) {
+                more = false;
+                for (const QJsonValue &v : objects) {
+                    const QJsonObject o = v.toObject();
+                    const uint32_t id = uint32_t(o.value(QLatin1String("id")).toInt());
+                    const QString name = o.value(QLatin1String("name")).toString();
+                    const bool asked = wanted.contains(name, Qt::CaseInsensitive) || wanted.contains(QString::number(id))
+                        || out.contains(uint32_t(o.value(QLatin1String("parent")).toInt()));
+                    if (asked && !out.contains(id)) {
+                        out.insert(id);
+                        more = true;
+                    }
+                }
+            }
+            return out;
+        }
+
+        QImage pass(const Node &n, const View &view)
+        {
+            QTransform place;
+            QRectF box;
+            const auto passes = passesOf(n, view, place, box);
+            if (!passes)
+                return {};
+            const QVariantMap p = n.fx.paramsAt(view.frame);
+            QImage part;
+            switch (p.value(QStringLiteral("pass")).toInt()) {
+            case 1: part = passes->flat; break;
+            case 2: part = passes->shade; break;
+            case 3: part = passes->lines; break;
+            case 4: { // How far off: white at `far` and beyond, nothing in the sky
+                const double from = p.value(QStringLiteral("near")).toDouble();
+                const double span = std::max(0.1, p.value(QStringLiteral("far")).toDouble() - from);
+                part = QImage(passes->colour.size(), QImage::Format_ARGB32_Premultiplied);
+                for (int y = 0; y < part.height(); ++y) {
+                    auto *row = reinterpret_cast<QRgb *>(part.scanLine(y));
+                    const float *d = passes->depth.constData() + qsizetype(y) * part.width();
+                    for (int x = 0; x < part.width(); ++x) {
+                        const int v = std::isfinite(d[x]) ? int(std::clamp((d[x] - from) / span, 0.0, 1.0) * 255) : 0;
+                        row[x] = qRgba(v, v, v, v);
+                    }
+                }
+                break;
+            }
+            case 5: {
+                const QSet<uint32_t> ids = objectIds(m_scene.findLayer(n.layer)->generator,
+                    p.value(QStringLiteral("objects")).toString());
+                part = passes->colour.copy();
+                for (int y = 0; y < part.height(); ++y) {
+                    auto *row = reinterpret_cast<QRgb *>(part.scanLine(y));
+                    const uint32_t *id = passes->ids.constData() + qsizetype(y) * part.width();
+                    for (int x = 0; x < part.width(); ++x)
+                        if (!ids.contains(id[x]))
+                            row[x] = 0;
+                }
+                break;
+            }
+            default: part = passes->colour; break;
+            }
+            return placed(part, place, box);
+        }
+
+        // A grey shade picture in two to four steps with a colour each, over
+        // the colours; the darker steps in dots or hatching if wished.
+        QImage tones(const Node &n, const View &view, const QImage &shade, const QImage &colour)
+        {
+            const QVariantMap p = n.fx.paramsAt(view.frame);
+            const int steps = std::clamp(p.value(QStringLiteral("steps")).toInt(), 2, 4);
+            const double soft = std::clamp(p.value(QStringLiteral("soft")).toDouble() / 100, 0.0, 1.0);
+            const int pattern = p.value(QStringLiteral("pattern")).toInt();
+            const double dot = std::max(3.0, p.value(QStringLiteral("dot")).toDouble()) * std::max(0.1, ppu(view));
+            const QColor dark = p.value(QStringLiteral("dark")).value<QColor>(),
+                         mid = p.value(QStringLiteral("mid")).value<QColor>(),
+                         light = p.value(QStringLiteral("light")).value<QColor>();
+            const auto between = [](const QColor &a, const QColor &b, double t) {
+                return QColor(qRound(a.red() + (b.red() - a.red()) * t), qRound(a.green() + (b.green() - a.green()) * t),
+                    qRound(a.blue() + (b.blue() - a.blue()) * t));
+            };
+            QRgb step[4];
+            for (int i = 0; i < steps; ++i) {
+                const double at = steps > 1 ? double(i) / (steps - 1) : 1;
+                step[i] = (at < 0.5 ? between(dark, mid, at * 2) : between(mid, light, at * 2 - 1)).rgb();
+            }
+            if (shade.isNull())
+                return colour;
+            QImage img = blank();
+            const bool over = !colour.isNull();
+            fx::parallelRows(img.height(), [&](int y0, int y1) {
+                for (int y = y0; y < y1; ++y) {
+                    const auto *s = reinterpret_cast<const QRgb *>(shade.constScanLine(y));
+                    const auto *c = over ? reinterpret_cast<const QRgb *>(colour.constScanLine(y)) : nullptr;
+                    auto *out = reinterpret_cast<QRgb *>(img.scanLine(y));
+                    for (int x = 0; x < img.width(); ++x) {
+                        const int a = qAlpha(over ? c[x] : s[x]);
+                        if (!a)
+                            continue;
+                        const int sa = qAlpha(s[x]);
+                        const double grey = sa ? double(qGray(s[x])) / sa : 1.0;
+                        // From the usual shade (0.7) to full light.
+                        const double at = std::clamp((grey - 0.68) / 0.3, 0.0, 1.0) * (steps - 1);
+                        const int low = std::min(int(at), steps - 2);
+                        double t = at - low;
+                        t = soft > 0 ? std::clamp((t - 0.5) / soft + 0.5, 0.0, 1.0) : t < 0.5 ? 0.0 : 1.0;
+                        int r = qRound(qRed(step[low]) + (qRed(step[low + 1]) - qRed(step[low])) * t);
+                        int g = qRound(qGreen(step[low]) + (qGreen(step[low + 1]) - qGreen(step[low])) * t);
+                        int b = qRound(qBlue(step[low]) + (qBlue(step[low + 1]) - qBlue(step[low])) * t);
+                        if (pattern && at < steps - 1.5) {
+                            bool mark = false;
+                            if (pattern == 1) {
+                                const double u = std::fmod((x + y) * 0.7071 / dot, 1.0) - 0.5;
+                                const double v = std::fmod((x - y + 65536) * 0.7071 / dot, 1.0) - 0.5;
+                                mark = u * u + v * v < 0.1;
+                            } else {
+                                mark = std::fmod((x + y) / dot, 1.0) < 0.28;
+                            }
+                            if (mark) {
+                                r = r * 3 / 5;
+                                g = g * 3 / 5;
+                                b = b * 3 / 5;
+                            }
+                        }
+                        const QRgb base = over ? c[x] : qRgba(a, a, a, a);
+                        out[x] = qRgba(qRed(base) * r / 255, qGreen(base) * g / 255, qBlue(base) * b / 255, a);
+                    }
+                }
+            });
+            return img;
+        }
+
+        // What of the set lies nearer than the distance, or is the object named:
+        // cut out of the picture, or alone as a matte when there is none.
+        QImage inFront(const Node &n, const View &view, const QImage &in)
+        {
+            QTransform place;
+            QRectF box;
+            const auto passes = passesOf(n, view, place, box);
+            if (!passes)
+                return in;
+            const QVariantMap p = n.fx.paramsAt(view.frame);
+            const double distance = p.value(QStringLiteral("distance")).toDouble();
+            const QString object = p.value(QStringLiteral("object")).toString();
+            const QSet<uint32_t> ids = objectIds(m_scene.findLayer(n.layer)->generator, object);
+            QImage part(passes->colour.size(), QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < part.height(); ++y) {
+                auto *row = reinterpret_cast<QRgb *>(part.scanLine(y));
+                const qsizetype at = qsizetype(y) * part.width();
+                for (int x = 0; x < part.width(); ++x) {
+                    const bool nearer = object.isEmpty() ? passes->depth[at + x] < distance : ids.contains(passes->ids[at + x]);
+                    // The edge of the matte follows the smooth edge of the picture.
+                    const int v = nearer ? qAlpha(passes->colour.pixel(x, y)) : 0;
+                    row[x] = qRgba(v, v, v, v);
+                }
+            }
+            const QImage matte = placed(part, place, box);
+            if (!m_graph.source(n.id, 0))
+                return matte;
+            QImage out = in.isNull() ? blank() : in.copy();
+            QPainter c(&out);
+            c.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+            c.drawImage(QPointF(), matte);
+            c.end();
+            return out;
         }
 
         // An effect that looks at all of the picture (vignette, grain) works on
@@ -930,6 +1141,16 @@ namespace {
                     break;
                 case NodeKind::Colour:
                     d << m_scene.cameraMatrixAt(view.frame) << m_scene.cameraRect();
+                    break;
+                case NodeKind::Pass:
+                case NodeKind::InFront:
+                    d << view.frame << m_scene.cameraMatrixAt(view.frame);
+                    if (const wp::Layer *l = m_scene.findLayer(n->layer)) {
+                        layerState(d, *l, view.frame);
+                        if (l->generator.space)
+                            d << quint64(l->generator.space->revision());
+                        d << l->worldTransform(view.frame);
+                    }
                     break;
                 default:
                     break;

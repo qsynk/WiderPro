@@ -31,6 +31,9 @@ namespace {
         { "switch", QT_TRANSLATE_NOOP("wp::Nodes", "Switch") },
         { "group", QT_TRANSLATE_NOOP("wp::Nodes", "Group") },
         { "output", QT_TRANSLATE_NOOP("wp::Nodes", "Output") },
+        { "pass", QT_TRANSLATE_NOOP("wp::Nodes", "3D pass") },
+        { "tones", QT_TRANSLATE_NOOP("wp::Nodes", "Tones") },
+        { "infront", QT_TRANSLATE_NOOP("wp::Nodes", "In front") },
     };
 
 } // namespace
@@ -87,7 +90,10 @@ QStringList NodeGraph::inputNames(NodeKind kind)
     case NodeKind::Move:
     case NodeKind::Time:
     case NodeKind::Output:
+    case NodeKind::InFront:
         return { QStringLiteral("picture") };
+    case NodeKind::Tones:
+        return { QStringLiteral("shade"), QStringLiteral("colour") };
     case NodeKind::Switch:
         return { QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3"), QStringLiteral("4") };
     default:
@@ -146,6 +152,17 @@ Node NodeGraph::make(NodeKind kind)
         break;
     case NodeKind::Switch:
         p = { { "which", 1.0 } };
+        break;
+    case NodeKind::Pass:
+        // pass: picture, colour, shade, lines, depth (white far off), objects
+        p = { { "pass", 0 }, { "near", 6.0 }, { "far", 40.0 }, { "objects", QString() } };
+        break;
+    case NodeKind::Tones:
+        p = { { "steps", 3 }, { "dark", QColor(150, 150, 190) }, { "mid", QColor(214, 208, 222) },
+            { "light", QColor(255, 255, 255) }, { "soft", 10.0 }, { "pattern", 0 }, { "dot", 9.0 } };
+        break;
+    case NodeKind::InFront:
+        p = { { "distance", 5.0 }, { "object", QString() } };
         break;
     case NodeKind::Group:
         p = { { "shift", 0.0 } }; // Room made while it is open

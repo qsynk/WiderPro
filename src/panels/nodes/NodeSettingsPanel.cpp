@@ -95,6 +95,15 @@ namespace {
             key_(slider, n, key);
         }
 
+        // Words: the names of objects, with commas between.
+        void name(OptionsForm *form, const Node &n, const QString &key, const QString &label)
+        {
+            const int id = n.id;
+            auto *edit = new QLineEdit(n.fx.params.value(key).toString());
+            connect(edit, &QLineEdit::editingFinished, this, [this, edit, id, key]() { set(id, key, edit->text()); });
+            form->addWidget(label, edit);
+        }
+
         void key_(kit::SliderBar *slider, const Node &n, const QString &key)
         {
             const int id = n.id, frame = m_doc->currentFrame();
@@ -199,6 +208,38 @@ namespace {
                     [this, id](bool on) { set(id, QStringLiteral("invert"), on); });
                 number(form, n, QStringLiteral("grow"), tr("Grow or shrink"), -60, 60, 0);
                 number(form, n, QStringLiteral("soften"), tr("Soften"), 0, 100, 0);
+                break;
+            }
+            case NodeKind::Pass: {
+                form->addCombo(tr("Pass"), { tr("Finished picture"), tr("Colours"), tr("Shade"), tr("Lines"), tr("Depth"),
+                                   tr("Chosen objects") },
+                    p.value(QStringLiteral("pass")).toInt(), [this, id](int i) {
+                        set(id, QStringLiteral("pass"), i);
+                        schedule();
+                    });
+                if (p.value(QStringLiteral("pass")).toInt() == 4) {
+                    number(form, n, QStringLiteral("near"), tr("Near"), 0, 100, 1, QStringLiteral(" m"));
+                    number(form, n, QStringLiteral("far"), tr("Far"), 1, 400, 1, QStringLiteral(" m"));
+                }
+                if (p.value(QStringLiteral("pass")).toInt() == 5)
+                    name(form, n, QStringLiteral("objects"), tr("Objects"));
+                break;
+            }
+            case NodeKind::Tones: {
+                number(form, n, QStringLiteral("steps"), tr("Steps"), 2, 4, 0);
+                for (const auto &[key, label] : { std::pair<QString, QString> { QStringLiteral("light"), tr("Light") },
+                         { QStringLiteral("mid"), tr("Middle") }, { QStringLiteral("dark"), tr("Dark") } })
+                    form->addColor(label, p.value(key).value<QColor>(),
+                        [this, id, key](const QColor &c) { set(id, key, c); });
+                number(form, n, QStringLiteral("soft"), tr("Soft edge"), 0, 100, 0, QStringLiteral(" %"));
+                form->addButtonRow(tr("In the shade"), { tr("Plain"), tr("Dots"), tr("Hatching") },
+                    p.value(QStringLiteral("pattern")).toInt(), [this, id](int i) { set(id, QStringLiteral("pattern"), i); });
+                number(form, n, QStringLiteral("dot"), tr("Pattern size"), 3, 60, 0);
+                break;
+            }
+            case NodeKind::InFront: {
+                number(form, n, QStringLiteral("distance"), tr("Nearer than"), 0, 100, 2, QStringLiteral(" m"));
+                name(form, n, QStringLiteral("object"), tr("Or this object"));
                 break;
             }
             case NodeKind::Move: {

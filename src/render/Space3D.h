@@ -8,12 +8,24 @@
 #include "widerpro_rs.h"
 
 #include <QImage>
+#include <QVector>
+
+#include <memory>
 #include <QPainter>
 
 namespace wp {
 
 // A view of `size` with the camera of the scene, lines as set there.
 WpSpaceView space3dView(const QSize &size);
+
+// The separate passes of one picture, for the node graph (docs/3D.md).
+struct Space3DPasses {
+    QImage colour, flat, shade, lines; // Premultiplied; clear where nothing is
+    QVector<float> depth; // Metres; infinity where nothing is
+    QVector<uint32_t> ids; // Object numbers
+};
+// Null when it cannot be drawn. The last two are kept.
+std::shared_ptr<const Space3DPasses> space3dPasses(const GeneratorSettings &settings, int frame, const QSize &size, double lineScale);
 
 // The finished picture; transparent where nothing is. Null when it cannot be
 // drawn (`error` says why). Kept for the next call with the same arguments.
