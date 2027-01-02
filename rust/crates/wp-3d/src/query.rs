@@ -11,6 +11,7 @@ fn object(space: &Space, id: u32) -> Value {
         "parent": o.parent,
         "visible": o.visible,
         "locked": o.locked,
+        "lines": o.lines,
         "pos": o.pos,
         "rot": o.rot,
         "scl": o.scl,

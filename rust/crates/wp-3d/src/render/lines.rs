@@ -47,8 +47,9 @@ fn edges_of(space: &Space, item: &Item, lens: &Lens, out: &mut Vec<Segment>) {
         .filter_map(|e| {
             let (ff, gf) = (front(e.f[0]), front(e.f[1]));
             let border = e.flags & super::geo::BORDER != 0;
-            // Nothing of a closed shape is seen from behind.
-            if geo.closed && !ff && !gf {
+            // Nothing of a closed shape is seen from behind (but it is drawn
+            // when hidden lines are).
+            if geo.closed && !ff && !gf && !style.hidden {
                 return None;
             }
             let kind = if border {
@@ -160,11 +161,14 @@ fn intersections(items: &[Item], out: &mut Vec<Segment>) {
     }
 }
 
-/// The visible runs of a segment on the screen, with distances.
-fn visible(s: &Segment, lens: &Lens, far: &[f32]) -> Vec<[(V2, f64); 2]> {
+/// The visible runs of a segment on the screen, with distances. With `hidden`
+/// also the rest of it.
+type Runs = Vec<[(V2, f64); 2]>;
+
+fn visible(s: &Segment, lens: &Lens, far: &[f32], hidden: bool) -> (Runs, Runs) {
     let (mut a, mut b) = (lens.view(s.a), lens.view(s.b));
     if a[2] < lens.near && b[2] < lens.near {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     if a[2] < lens.near {
         a = lerp(a, b, (lens.near - a[2]) / (b[2] - a[2]));
@@ -180,7 +184,7 @@ fn visible(s: &Segment, lens: &Lens, far: &[f32]) -> Vec<[(V2, f64); 2]> {
         let d = to - from;
         if d.abs() < 1e-12 {
             if from < -8.0 || from > limit + 8.0 {
-                return Vec::new();
+                return (Vec::new(), Vec::new());
             }
         } else {
             let (u, v) = ((-8.0 - from) / d, (limit + 8.0 - from) / d);
@@ -189,7 +193,7 @@ fn visible(s: &Segment, lens: &Lens, far: &[f32]) -> Vec<[(V2, f64); 2]> {
         }
     }
     if t0 >= t1 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let length = (q[0] - p[0]).hypot(q[1] - p[1]) * (t1 - t0);
     let steps = ((length / 1.5).ceil() as usize).clamp(1, 20_000);
@@ -237,7 +241,31 @@ fn visible(s: &Segment, lens: &Lens, far: &[f32]) -> Vec<[(V2, f64); 2]> {
     {
         runs.push([at(s), at(last)]);
     }
-    runs
+    let mut behind = Vec::new();
+    if hidden {
+        // Dashes of a fixed length on the picture, where it is not seen.
+        let (dash, gap) = (7.0, 5.0);
+        let pieces = ((length / 2.0).ceil() as usize).clamp(1, 10_000);
+        let along = |t: f64| (t - t0) / (t1 - t0) * length;
+        let mut open: Option<f64> = None;
+        for i in 0..=pieces {
+            let t = t0 + (t1 - t0) * i as f64 / pieces as f64;
+            if along(t) % (dash + gap) < dash && !seen(t) {
+                open.get_or_insert(t);
+                last = t;
+            } else if let Some(s) = open.take()
+                && last > s
+            {
+                behind.push([at(s), at(last)]);
+            }
+        }
+        if let Some(s) = open
+            && last > s
+        {
+            behind.push([at(s), at(last)]);
+        }
+    }
+    (runs, behind)
 }
 
 /// A small fixed noise for wobble and breaks.
@@ -354,8 +382,11 @@ pub fn find(space: &Space, items: &[Item], lens: &Lens, far: &[f32], scale: f64)
     if style.intersect {
         intersections(items, &mut segments);
     }
-    let runs: Vec<Vec<[(V2, f64); 2]>> =
-        segments.par_iter().with_min_len(256).map(|s| visible(s, lens, far)).collect();
+    let runs: Vec<(Runs, Runs)> = segments
+        .par_iter()
+        .with_min_len(256)
+        .map(|s| visible(s, lens, far, style.hidden))
+        .collect();
     // Grouped by object and kind, so that paths join only with their own.
     let mut groups: BTreeMap<(u32, u8), Vec<Run>> = BTreeMap::new();
     let reference = len(sub(space.state.camera.target, space.state.camera.eye)).max(0.1);
@@ -367,7 +398,16 @@ pub fn find(space: &Space, items: &[Item], lens: &Lens, far: &[f32], scale: f64)
         };
         (style.width * scale * k) as f32
     };
-    for (s, runs) in segments.iter().zip(runs) {
+    let mut dashes = Vec::new();
+    for (s, (runs, behind)) in segments.iter().zip(runs) {
+        for r in behind {
+            dashes.push(Line {
+                points: r.iter().map(|p| [p.0[0] as f32, p.0[1] as f32]).collect(),
+                widths: r.iter().map(|p| width(p.1) * 0.6).collect(),
+                kind: s.kind,
+                object: s.object,
+            });
+        }
         // The outline a little heavier than the lines inside, as drawn.
         let weight = if s.kind == SILHOUETTE || s.kind == OPEN { 1.15 } else { 0.85 };
         for r in runs {
@@ -377,7 +417,7 @@ pub fn find(space: &Space, items: &[Item], lens: &Lens, far: &[f32], scale: f64)
             groups.entry((s.object, s.kind)).or_default().push((points, widths));
         }
     }
-    let mut out = Vec::new();
+    let mut out = dashes;
     for ((object, kind), runs) in groups {
         for (points, widths) in chain(runs) {
             let line = Line { points, widths, kind, object };

@@ -8,7 +8,11 @@
 
 #include <QColor>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QPainter>
+#include <QTemporaryDir>
 #include <QUndoStack>
 
 #include <optional>
@@ -422,44 +426,154 @@ int turnDrawing(Document &doc, QString *error)
     });
 }
 
+namespace {
+
+    struct Painting {
+        Uid from = 0, layer = 0;
+        quint64 revision = 0;
+        int frame = 0;
+        QImage picture; // Of the drawing, in the camera's frame
+        std::shared_ptr<Scene3D> next; // A copy that takes the paint
+        int painted = -1;
+        QString error;
+    };
+
+    std::shared_ptr<Painting> preparePainting(Document &doc, QString *error)
+    {
+        const auto fail = [&](const QString &why) {
+            if (error)
+                *error = why;
+            return nullptr;
+        };
+        const Layer *current = doc.currentLayer();
+        if (!current || !current->isDrawingLayer() || !doc.currentDrawing())
+            return fail(say("Paint on a drawing layer over the model first."));
+        const Layer *model = doc.scene().findLayer(activeLayer(doc));
+        if (!isSpaceLayer(model))
+            return fail(say("There is no 3D model to paint on."));
+        auto p = std::make_shared<Painting>();
+        p->from = current->uid;
+        p->layer = model->uid;
+        p->revision = model->generator.space->revision();
+        p->frame = doc.currentFrame();
+        double scale = 1;
+        p->picture = drawingOf(doc, p->from, &scale, 4096);
+        p->next = posed(*model, p->frame)->clone();
+        return p;
+    }
+
+    // The layer's place and the camera of the page are left out: the painting
+    // is already in the camera's frame. May run on a thread of its own.
+    void runPainting(Painting &p) { p.painted = p.next->paintOnto(p.picture, kTexture, &p.error); }
+
+    int finishPainting(Document &doc, Painting &p, QString *error)
+    {
+        const auto fail = [&](const QString &why) {
+            if (error)
+                *error = why;
+            return 0;
+        };
+        if (p.painted < 0)
+            return fail(p.error);
+        if (!p.painted)
+            return fail(say("Nothing of the drawing lies over a model."));
+        // Neither the model nor the drawing may have moved on: its strokes are
+        // cleared below.
+        const Layer *model = doc.scene().findLayer(p.layer);
+        double scale = 1;
+        if (!isSpaceLayer(model) || model->generator.space->revision() != p.revision
+            || doc.currentFrame() != p.frame || doc.currentLayerUid() != p.from || !doc.currentDrawing()
+            || drawingOf(doc, p.from, &scale, 4096) != p.picture)
+            return fail(say("The drawing or the model changed meanwhile. Try again."));
+        const QString text = say("Paint onto Model");
+        doc.beginMacro(text);
+        commit(doc, p.layer, std::move(p.next), text);
+        // The paint is on the model now, so the drawing is free for more.
+        Drawing *drawing = doc.currentDrawing();
+        const std::optional<Drawing> before = *drawing;
+        for (int i = 0; i < kArtLayerCount; ++i)
+            drawing->layer(ArtLayer(i)).clear();
+        for (auto &[uid, art] : drawing->subArt)
+            art.clear();
+        doc.commitDrawing(p.from, drawing->name, before, text);
+        doc.endMacro();
+        return p.painted;
+    }
+
+} // namespace
+
 int paintDrawing(Document &doc, QString *error)
 {
-    const auto fail = [&](const QString &why) {
-        if (error)
-            *error = why;
+    const auto p = preparePainting(doc, error);
+    if (!p)
         return 0;
+    runPainting(*p);
+    return finishPainting(doc, *p, error);
+}
+
+Cancel paintDrawingLater(const AppContext &ctx, std::function<void(int painted, const QString &error)> done)
+{
+    QString error;
+    const auto p = ctx.doc ? preparePainting(*ctx.doc, &error) : nullptr;
+    const auto finish = [ctx, done](int painted, const QString &why) {
+        tell(ctx, painted ? say("Painted onto the model. Turn it to see the paint stay.") : why);
+        if (done)
+            done(painted, why);
     };
-    const Layer *current = doc.currentLayer();
-    Drawing *drawing = doc.currentDrawing();
-    if (!current || !current->isDrawingLayer() || !drawing)
-        return fail(say("Paint on a drawing layer over the model first."));
-    const Uid from = current->uid;
-    const Uid layer = activeLayer(doc);
-    const Layer *model = doc.scene().findLayer(layer);
-    if (!isSpaceLayer(model))
-        return fail(say("There is no 3D model to paint on."));
-    double scale = 1;
-    const QImage painting = drawingOf(doc, from, &scale, 4096);
-    auto next = posed(*model, doc.currentFrame())->clone();
-    // The layer's place and the camera of the page are left out: the painting
-    // is already in the camera's frame.
-    const int painted = next->paintOnto(painting, kTexture, error);
-    if (painted < 0)
-        return 0;
-    if (!painted)
-        return fail(say("Nothing of the drawing lies over a model."));
-    const QString text = say("Paint onto Model");
-    doc.beginMacro(text);
-    commit(doc, layer, std::move(next), text);
-    // The paint is on the model now, so the drawing is free for more.
-    const std::optional<Drawing> before = *drawing;
-    for (int i = 0; i < kArtLayerCount; ++i)
-        drawing->layer(ArtLayer(i)).clear();
-    for (auto &[uid, art] : drawing->subArt)
-        art.clear();
-    doc.commitDrawing(from, drawing->name, before, text);
-    doc.endMacro();
-    return painted;
+    if (!p) {
+        finish(0, error);
+        return {};
+    }
+    Document *doc = ctx.doc;
+    return beside(
+        ctx, say("Painting onto the model"), [p] { runPainting(*p); },
+        [doc, p, finish](bool cancelled) {
+            QString why;
+            const int painted = cancelled ? 0 : finishPainting(*doc, *p, &why);
+            finish(painted, cancelled ? say("Cancelled. Nothing was changed.") : why);
+        });
+}
+
+// Written into a folder beside the file and moved into place at the end, so
+// that a cancelled export leaves nothing behind and an old file as it was.
+Cancel exportModelLater(const AppContext &ctx, const QString &path, const QString &options,
+    std::function<void(const QString &error)> done)
+{
+    const auto finish = [ctx, path, done](const QString &error) {
+        tell(ctx, error.isEmpty() ? say("Written: %1").arg(QFileInfo(path).fileName()) : error);
+        if (done)
+            done(error);
+    };
+    const Layer *l = ctx.doc ? ctx.doc->scene().findLayer(activeLayer(*ctx.doc)) : nullptr;
+    if (!l) {
+        finish(say("There is no 3D layer to write."));
+        return {};
+    }
+    const auto scene = posed(*l, ctx.doc->currentFrame());
+    auto folder = std::make_shared<QTemporaryDir>(QFileInfo(path).absolutePath() + QStringLiteral("/.export-XXXXXX"));
+    auto error = std::make_shared<QString>();
+    if (!folder->isValid()) {
+        finish(say("Nothing can be written in that folder."));
+        return {};
+    }
+    return beside(
+        ctx, say("Writing %1").arg(QFileInfo(path).fileName()),
+        [scene, folder, path, options, error] {
+            scene->exportModel(folder->filePath(QFileInfo(path).fileName()), options, nullptr, error.get());
+        },
+        [folder, path, error, finish](bool cancelled) {
+            if (cancelled)
+                return finish(say("Cancelled. Nothing was written."));
+            if (!error->isEmpty())
+                return finish(*error);
+            const QDir to(QFileInfo(path).absolutePath());
+            for (const QString &name : QDir(folder->path()).entryList(QDir::Files)) {
+                QFile::remove(to.filePath(name));
+                if (!QFile::rename(folder->filePath(name), to.filePath(name)))
+                    return finish(say("%1 could not be written.").arg(name));
+            }
+            finish({});
+        });
 }
 
 } // namespace wp::space

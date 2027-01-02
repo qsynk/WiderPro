@@ -22,6 +22,10 @@ pub enum ShadeMode {
     Flat,
     /// Soft light.
     Smooth,
+    /// Drawn metal: a bright band of sky, a dark one of the horizon, a glint.
+    Metal,
+    /// Drawn glass: seen through, brighter at the rim, with two streaks.
+    Glass,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -91,6 +95,16 @@ pub struct Light {
     pub color: Rgb,
     pub strength: f64,
     pub shadow: bool,
+    /// A lamp aimed at `aim`: the whole angle of its cone in degrees; 0: none.
+    pub cone: f64,
+    pub aim: V3,
+    /// The glow of a window: width and height in metres of a lit rectangle at
+    /// `pos` that faces `az`, `el`; 0: none.
+    pub window: V2,
+    /// The objects it lights; empty: all. Not for the sun.
+    pub only: Vec<u32>,
+    /// The colour of the side turned away from it.
+    pub dark: Option<Rgb>,
 }
 
 impl Default for Light {
@@ -105,6 +119,11 @@ impl Default for Light {
             color: 0xffffff,
             strength: 1.0,
             shadow: true,
+            cone: 0.0,
+            aim: [0.0; 3],
+            window: [0.0; 2],
+            only: Vec::new(),
+            dark: None,
         }
     }
 }
@@ -168,6 +187,8 @@ pub struct LineStyle {
     pub jitter: f64,
     /// 0 to 1: how much of the lines is left out in short breaks.
     pub breaks: f64,
+    /// Edges behind something are drawn too, dashed.
+    pub hidden: bool,
 }
 
 impl Default for LineStyle {
@@ -185,6 +206,7 @@ impl Default for LineStyle {
             thin: 0.35,
             jitter: 0.0,
             breaks: 0.0,
+            hidden: false,
         }
     }
 }
@@ -208,6 +230,11 @@ pub struct Env {
     pub ao_strength: f64,
     /// Metres.
     pub ao_radius: f64,
+    /// A line of light where a surface turns away from the eye: how strong
+    /// (0: none), how wide (0 to 1) and its colour.
+    pub rim: f64,
+    pub rim_width: f64,
+    pub rim_color: Rgb,
     pub line: LineStyle,
 }
 
@@ -226,6 +253,9 @@ impl Default for Env {
             ao: false,
             ao_strength: 0.6,
             ao_radius: 0.3,
+            rim: 0.0,
+            rim_width: 0.35,
+            rim_color: 0xfff4d6,
             line: LineStyle::default(),
         }
     }

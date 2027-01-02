@@ -5,18 +5,14 @@
 #include "app/space/SpaceFromDrawing.h"
 #include "app/space/SpaceInsert.h"
 #include "core/Document.h"
-#include "core/Scene.h"
 #include "tools/ToolManager.h"
 
-#include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QMainWindow>
-#include <QPointer>
-#include <QThread>
 #include <QSettings>
 
 namespace wp {
@@ -66,10 +62,8 @@ namespace {
     // other programs read. Written on a thread: pictures take a while.
     void exportModel(const AppContext &ctx)
     {
-        const Layer *l = ctx.doc->scene().findLayer(space::activeLayer(*ctx.doc));
-        if (!l)
+        if (!space::activeLayer(*ctx.doc))
             return;
-        const auto scene = space::posed(*l, ctx.doc->currentFrame());
         QSettings settings;
         const QString folder = settings.value(QStringLiteral("space/modelFolder")).toString();
         QString filter;
@@ -83,15 +77,7 @@ namespace {
         if (QFileInfo(path).suffix().isEmpty())
             path += filter == obj ? QStringLiteral(".obj") : filter == stl ? QStringLiteral(".stl") : QStringLiteral(".glb");
         settings.setValue(QStringLiteral("space/modelFolder"), QFileInfo(path).absolutePath());
-        const QPointer<ToolManager> tools = ctx.tools;
-        auto error = std::make_shared<QString>();
-        QThread *thread = QThread::create([scene, path, error] { scene->exportModel(path, {}, nullptr, error.get()); });
-        QObject::connect(thread, &QThread::finished, qApp, [thread, tools, path, error] {
-            thread->deleteLater();
-            if (tools)
-                emit tools->message(error->isEmpty() ? tr3d("Written: %1").arg(QFileInfo(path).fileName()) : *error, 5000);
-        });
-        thread->start();
+        space::exportModelLater(ctx, path);
     }
 
     void fromDrawing(const AppContext &ctx, bool round)
@@ -104,13 +90,7 @@ namespace {
             emit ctx.tools->message(made ? tr3d("The drawing is hidden; the solid stands where it was.") : error, 5000);
     }
 
-    void paintOnto(const AppContext &ctx)
-    {
-        QString error;
-        const int painted = space::paintDrawing(*ctx.doc, &error);
-        if (ctx.tools)
-            emit ctx.tools->message(painted ? tr3d("Painted onto the model. Turn it to see the paint stay.") : error, 5000);
-    }
+    void paintOnto(const AppContext &ctx) { space::paintDrawingLater(ctx); }
 
     bool hasSpace(const AppContext &ctx) { return space::activeLayer(*ctx.doc) != 0; }
 

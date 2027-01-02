@@ -63,6 +63,9 @@ SpaceForm *poseForm(const AppContext &ctx, SpaceTool &tool, QWidget *parent);
 SpaceForm *shapeForm(const AppContext &ctx, SpaceTool &tool, QWidget *parent);
 SpaceForm *lookForm(const AppContext &ctx, SpaceTool &tool, QWidget *parent);
 
+// What the lights of the look page are there for.
+QString lookSignature(const SceneView &scene);
+
 // The figure the pose page is about: the chosen one, else the only or first.
 int poseFigure(const SceneView &scene, int chosen);
 

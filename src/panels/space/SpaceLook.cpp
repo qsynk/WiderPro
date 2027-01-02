@@ -19,6 +19,9 @@ namespace wp::space {
 
 namespace {
 
+    // The light the controls are about: its place in the list.
+    int s_light = 0;
+
     QString tr3d(const char *text) { return QCoreApplication::translate("wp::Space", text); }
 
     QString hex(const QColor &c) { return c.name(QColor::HexRgb); }
@@ -39,7 +42,8 @@ namespace {
             }
             colours();
             lines();
-            light();
+            lights();
+            shadows();
             camera();
         }
 
@@ -80,7 +84,7 @@ namespace {
                 } else {
                     const QString name = QStringLiteral("Look%1-%2").arg(id).arg(list.size());
                     const QJsonValue shade = own.value(QLatin1String("shade"));
-                    script = QStringLiteral("mat + %1 color=%2 shade=%3 steps=%4 soft=%5 bias=%6 line=%7 picture=%8\n"
+                    script = QStringLiteral("mat + %1 color=%2 shade=%3 steps=%4 soft=%5 bias=%6 line=%7 picture=%8 mode=%11\n"
                                             "mat %1 %9\nobj sel %10\nsel none\nmat use %1")
                                  .arg(name, hex(colourOf(own.value(QLatin1String("color")))),
                                      shade.isNull() ? QStringLiteral("auto") : hex(colourOf(shade)))
@@ -90,7 +94,8 @@ namespace {
                                  .arg(own.value(QLatin1String("line")).toBool() ? 1 : 0)
                                  .arg(own.value(QLatin1String("picture")).toInt())
                                  .arg(settings)
-                                 .arg(id);
+                                 .arg(id)
+                                 .arg(own.value(QLatin1String("mode")).toString(QStringLiteral("toon")).toLower());
                 }
             }
             act(script, text);
@@ -130,6 +135,17 @@ namespace {
                     paint(i == 0 ? QStringLiteral("mode=flat") : QStringLiteral("mode=toon steps=%1").arg(i + 1), tr3d("Shade Steps"));
                 });
             onUpdate([pills, steps] { pills->setCurrent(steps()); });
+            const auto kind = [this] {
+                const QString mode = material().value(QLatin1String("mode")).toString();
+                return mode == QLatin1String("Metal") ? 1 : mode == QLatin1String("Glass") ? 2 : 0;
+            };
+            auto *made = addButtonRow(tr3d("Made of"), { tr3d("Paint"), tr3d("Metal"), tr3d("Glass") }, kind(),
+                [this](int i) {
+                    paint(i == 1 ? QStringLiteral("mode=metal")
+                                 : i == 2 ? QStringLiteral("mode=glass") : QStringLiteral("mode=toon"),
+                        tr3d("Material"));
+                });
+            onUpdate([made, kind] { made->setCurrent(kind()); });
             const auto value = [this](const char *key) { return material().value(QLatin1String(key)).toDouble(); };
             materialNumber(tr3d("Amount of shade"), -100, 100, "bias", value);
             materialNumber(tr3d("Soft edge"), 0, 100, "soft", value);
@@ -191,6 +207,8 @@ namespace {
                 return [key](bool v) { return QStringLiteral("line %1=%2").arg(QLatin1String(key)).arg(v ? 1 : 0); };
             };
             flag(tr3d("Lines"), on("on"), set("on"));
+            flag(tr3d("Hidden edges, dashed"), on("hidden"), set("hidden"),
+                tr3d("As in a technical drawing: what is behind shows as broken lines"));
             number(tr3d("Width"), 0.5, 12, 1, [this] { return line().value(QLatin1String("width")).toDouble(); },
                 [](double v) { return QStringLiteral("line width=%1").arg(v); }, tr3d(" px"));
             colour(tr3d("Line colour"), [this] { return colourOf(line().value(QLatin1String("color"))); },
@@ -209,25 +227,73 @@ namespace {
                 [](double v) { return QStringLiteral("line jitter=%1").arg(v); });
         }
 
-        QJsonObject sun() const
+        QJsonArray lightList() const { return all().value(QLatin1String("lights")).toArray(); }
+        QJsonObject chosenLight() const
         {
-            for (const QJsonValue &l : all().value(QLatin1String("lights")).toArray())
-                if (l.toObject().value(QLatin1String("sun")).toBool())
-                    return l.toObject();
-            return {};
+            const QJsonArray list = lightList();
+            return list.isEmpty() ? QJsonObject()
+                                  : list.at(std::clamp(s_light, 0, int(list.size()) - 1)).toObject();
+        }
+        double lightValue(const char *key) const { return chosenLight().value(QLatin1String(key)).toDouble(); }
+
+        void addLight(const char *kind)
+        {
+            s_light = int(lightList().size());
+            act(QStringLiteral("lt + %1").arg(QLatin1String(kind)), tr3d("Add Light"));
         }
 
-        void light()
+        void lightNumber(const QString &label, double low, double high, int decimals, const char *key,
+            const QString &name, int id, const QString &suffix)
         {
-            addSection(tr3d("Sun and shadow"));
-            const int id = sun().value(QLatin1String("id")).toInt();
-            if (id) {
+            number(label, low, high, decimals, [this, key] { return lightValue(key); },
+                [id, name](double v) { return QStringLiteral("lt %1 %2=%3").arg(id).arg(name).arg(v); }, suffix);
+        }
+
+        void lightVector(const QString &label, const char *key, int id)
+        {
+            static const char *const axis[3] = { "X", "Y", "Z" };
+            for (int i = 0; i < 3; ++i) {
+                number(label + QLatin1Char(' ') + QLatin1String(axis[i]), -20, 20, 2,
+                    [this, key, i] { return chosenLight().value(QLatin1String(key)).toArray().at(i).toDouble(); },
+                    [this, key, i, id](double v) {
+                        QJsonArray p = chosenLight().value(QLatin1String(key)).toArray();
+                        p[i] = v;
+                        return QStringLiteral("lt %1 %2=%3,%4,%5").arg(id).arg(QLatin1String(key))
+                            .arg(p.at(0).toDouble()).arg(p.at(1).toDouble()).arg(p.at(2).toDouble());
+                    },
+                    tr3d(" m"));
+            }
+        }
+
+        void lights()
+        {
+            addSection(tr3d("Lights"));
+            buttons({ { tr3d("Add sun"), {}, {}, [this] { addLight("sun"); } },
+                { tr3d("Add lamp"), {}, {}, [this] { addLight("point"); } },
+                { tr3d("Add spot"), {}, {}, [this] { addLight("spot"); } },
+                { tr3d("Add window light"), {}, tr3d("A lit rectangle, as the glow of a window"),
+                    [this] { addLight("window"); } } });
+            const QJsonArray list = lightList();
+            if (list.isEmpty())
+                return;
+            s_light = std::clamp(s_light, 0, int(list.size()) - 1);
+            QStringList names;
+            for (int i = 0; i < list.size(); ++i)
+                names << QStringLiteral("%1. %2").arg(i + 1).arg(list.at(i).toObject().value(QLatin1String("name")).toString());
+            addCombo(tr3d("Light"), names, s_light, [this](int i) {
+                s_light = i;
+                emit m_tool.sceneShownChanged();
+            });
+            const QJsonObject l = chosenLight();
+            const int id = l.value(QLatin1String("id")).toInt();
+            const bool sun = l.value(QLatin1String("sun")).toBool();
+            const bool window = l.value(QLatin1String("window")).toArray().at(0).toDouble() > 0;
+            const bool spot = l.value(QLatin1String("cone")).toDouble() > 0;
+            if (sun || window) {
                 auto *ball = new SunBall(this);
                 const auto read = [this, ball] {
-                    const QJsonObject s = sun();
                     const Camera &c = scene().camera();
-                    ball->set(s.value(QLatin1String("az")).toDouble(), s.value(QLatin1String("el")).toDouble(),
-                        c.azimuth(), c.elevation());
+                    ball->set(lightValue("az"), lightValue("el"), c.azimuth(), c.elevation());
                 };
                 read();
                 onUpdate([read, ball] {
@@ -235,13 +301,56 @@ namespace {
                         read();
                 });
                 connect(ball, &SunBall::moved, this, [this, id](double az, double el) {
-                    m_tool.preview(QStringLiteral("lt %1 az=%2 el=%3").arg(id).arg(az).arg(el), tr3d("Move the Sun"));
+                    m_tool.preview(QStringLiteral("lt %1 az=%2 el=%3").arg(id).arg(az).arg(el), tr3d("Turn the Light"));
                 });
                 connect(ball, &SunBall::released, this, [this] { m_tool.commitPreview(); });
                 addFullWidthWidget(ball);
-                number(tr3d("Brightness"), 0, 200, 0, [this] { return sun().value(QLatin1String("strength")).toDouble() * 100; },
-                    [id](double v) { return QStringLiteral("lt %1 strength=%2").arg(id).arg(v / 100); }, QStringLiteral("%"));
             }
+            colour(tr3d("Light colour"), [this] { return colourOf(chosenLight().value(QLatin1String("color"))); },
+                [this, id](const QColor &c) { act(QStringLiteral("lt %1 color=%2").arg(id).arg(hex(c)), tr3d("Light Colour")); });
+            number(tr3d("Brightness"), 0, 300, 0, [this] { return lightValue("strength") * 100; },
+                [id](double v) { return QStringLiteral("lt %1 strength=%2").arg(id).arg(v / 100); }, QStringLiteral("%"));
+            colour(tr3d("Dark side colour"), [this] {
+                const QJsonValue v = chosenLight().value(QLatin1String("dark"));
+                return v.isNull() ? QColor(Qt::gray) : colourOf(v);
+            }, [this, id](const QColor &c) { act(QStringLiteral("lt %1 dark=%2").arg(id).arg(hex(c)), tr3d("Dark Side Colour")); });
+            if (!sun) {
+                lightNumber(tr3d("Reach"), 0.5, 40, 1, "range", QStringLiteral("range"), id, tr3d(" m"));
+                if (spot)
+                    lightNumber(tr3d("Cone"), 5, 170, 0, "cone", QStringLiteral("cone"), id, QStringLiteral("°"));
+                if (window)
+                    for (int i = 0; i < 2; ++i)
+                        number(i ? tr3d("Window height") : tr3d("Window width"), 0.2, 10, 2,
+                            [this, i] { return chosenLight().value(QLatin1String("window")).toArray().at(i).toDouble(); },
+                            [id, i](double v) {
+                                return QStringLiteral("lt %1 %2=%3").arg(id).arg(i ? QStringLiteral("h") : QStringLiteral("w")).arg(v);
+                            },
+                            tr3d(" m"));
+                lightVector(tr3d("Place"), "pos", id);
+                if (spot)
+                    lightVector(tr3d("Aim"), "aim", id);
+                buttons({ { tr3d("Only this object"), {}, tr3d("The light reaches the chosen object alone"),
+                              [this, id] {
+                                  if (const int o = m_tool.chosen())
+                                      act(QStringLiteral("lt %1 only=%2").arg(id).arg(o), tr3d("Light One Object"));
+                                  else
+                                      say(tr3d("Choose an object first."));
+                              } },
+                    { tr3d("Everything"), {}, {}, [this, id] { act(QStringLiteral("lt %1 only=all").arg(id), tr3d("Light Everything")); } } });
+            }
+            buttons({ { tr3d("Remove light"), {}, {}, [this, id] { act(QStringLiteral("lt - %1").arg(id), tr3d("Remove Light")); } } }, 1);
+            addSection(tr3d("Rim light"), true);
+            number(tr3d("Strength"), 0, 100, 0, [this] { return env().value(QLatin1String("rim")).toDouble() * 100; },
+                [](double v) { return QStringLiteral("env rim=%1").arg(v / 100); }, QStringLiteral("%"));
+            number(tr3d("Width"), 2, 90, 0, [this] { return env().value(QLatin1String("rim_width")).toDouble() * 100; },
+                [](double v) { return QStringLiteral("env rim_width=%1").arg(v / 100); }, QStringLiteral("%"));
+            colour(tr3d("Colour"), [this] { return colourOf(env().value(QLatin1String("rim_color"))); },
+                [this](const QColor &c) { act("env rim_color=" + hex(c), tr3d("Rim Colour")); });
+        }
+
+        void shadows()
+        {
+            addSection(tr3d("Shadow and sky light"));
             const auto on = [this](const char *key) {
                 return [this, key] { return env().value(QLatin1String(key)).toBool(); };
             };
@@ -294,6 +403,17 @@ namespace {
     };
 
 } // namespace
+
+QString lookSignature(const SceneView &scene)
+{
+    QString out = QString::number(s_light);
+    if (scene.space())
+        for (const QJsonValue &v : outline(*scene.space()).value(QLatin1String("lights")).toArray()) {
+            const QJsonObject l = v.toObject();
+            out += QStringLiteral(",%1%2").arg(l.value(QLatin1String("id")).toInt()).arg(l.value(QLatin1String("name")).toString());
+        }
+    return out;
+}
 
 SpaceForm *lookForm(const AppContext &ctx, SpaceTool &tool, QWidget *parent)
 {

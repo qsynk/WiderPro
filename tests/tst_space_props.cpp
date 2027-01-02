@@ -10,6 +10,8 @@
 #include "core/Scene.h"
 #include "render/Space3D.h"
 
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -206,6 +208,53 @@ private slots:
         doc.undoStack()->redo();
         QVERIFY(!space::paintDrawing(doc, &error));
         QVERIFY(!error.isEmpty());
+    }
+
+    // What takes longer is done beside the window: a cancel leaves the project
+    // and the disk as they were, and an export arrives whole.
+    void longWorkCanBeCancelled()
+    {
+        Document doc;
+        const Uid drawing = doc.currentLayerUid();
+        QVERIFY(space::insertShape(doc, "cube"));
+        doc.setCurrentLayer(drawing);
+        const AppContext ctx { &doc };
+        agent::McpSession session(ctx);
+        session.call("wp_do", { { "script", "col #ff0000\nR 400 400 200 200" } });
+        const int steps = doc.undoStack()->index();
+        bool done = false;
+        QString why;
+        int painted = -1;
+        space::Cancel stop = space::paintDrawingLater(ctx, [&](int n, const QString &w) { done = true, painted = n, why = w; });
+        QVERIFY(stop);
+        *stop = true;
+        QTRY_VERIFY(done);
+        QCOMPARE(painted, 0);
+        QVERIFY(!why.isEmpty());
+        QCOMPARE(doc.undoStack()->index(), steps);
+
+        QTemporaryDir folder;
+        const QString path = folder.filePath("scene.obj");
+        done = false;
+        stop = space::exportModelLater(ctx, path, {}, [&](const QString &w) { done = true, why = w; });
+        *stop = true;
+        QTRY_VERIFY(done);
+        QVERIFY(!QFile::exists(path));
+        done = false;
+        space::exportModelLater(ctx, path, {}, [&](const QString &w) { done = true, why = w; });
+        QTRY_VERIFY(done);
+        QVERIFY2(why.isEmpty(), qPrintable(why));
+        QVERIFY(QFile::exists(path));
+        QVERIFY(QFile::exists(folder.filePath("scene.mtl")));
+        QCOMPARE(QDir(folder.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden).size(), 0);
+
+        // The same through one line of a connected app.
+        const QJsonObject said = session.call("wp_do", { { "script", "3d paint" } });
+        QVERIFY(!said.value("isError").toBool());
+        QVERIFY(said.value("content").toArray().at(0).toObject().value("text").toString().contains("1 painted"));
+        const QJsonObject drawn = session.call("wp_do", { { "script", "3d draw" } });
+        QVERIFY(!drawn.value("isError").toBool());
+        QVERIFY(!space::activeLayer(doc));
     }
 
     void onesOwnObjectIsKeptForEveryProject()

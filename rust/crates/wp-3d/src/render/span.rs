@@ -54,7 +54,7 @@ impl Scene<'_> {
     #[inline(always)]
     fn point(&self, c: &Context, x: f32, y: f32) -> ([f32; 3], f32) {
         let paint = c.paint;
-        if !self.lamps.is_empty() || self.lens.ortho || paint.picture.is_some() {
+        if !self.lamps.is_empty() || self.lens.ortho || paint.picture.is_some() || paint.special {
             let f = self.surface(c, x, y);
             return (f.color, f.distance);
         }
@@ -125,7 +125,7 @@ impl Scene<'_> {
         far: &mut [f32],
     ) {
         let n = color.len();
-        if !self.lamps.is_empty() {
+        if !self.lamps.is_empty() || c.paint.special {
             for i in 0..n {
                 let f = self.surface(c, (x0 + i) as f32 + spot[0], y as f32 + spot[1]);
                 color[i] = solid(f.color);

@@ -4,6 +4,8 @@
 // into depth, or turned round their upright middle (a vase, a lamp, a cup).
 // The solid stands where the drawing was, and the drawing is hidden.
 
+#include "app/space/SpaceBeside.h"
+
 #include <QImage>
 #include <QString>
 #include <QVector>
@@ -30,5 +32,10 @@ int turnDrawing(Document &doc, QString *error = nullptr);
 // Puts what the current drawing layer shows onto the textures of the models
 // under it, and clears the drawing. Objects painted, 0 with `error`.
 int paintDrawing(Document &doc, QString *error = nullptr);
+// The same, and writing the 3D scene of the active layer to a model file, on a
+// thread of their own with Cancel.
+Cancel paintDrawingLater(const AppContext &ctx, std::function<void(int painted, const QString &error)> done = {});
+Cancel exportModelLater(const AppContext &ctx, const QString &path, const QString &options = {},
+    std::function<void(const QString &error)> done = {});
 
 } // namespace wp::space

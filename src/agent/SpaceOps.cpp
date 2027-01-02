@@ -1,5 +1,6 @@
 #include "agent/SpaceOps.h"
 
+#include "app/space/SpaceBeside.h"
 #include "app/space/SpaceDoc.h"
 #include "app/space/SpaceDraw.h"
 #include "app/space/SpaceFromDrawing.h"
@@ -81,6 +82,24 @@ namespace {
 
     const char *const kKinds[] = { "mannequin", "hand", "cube", "sphere", "cylinder", "cone", "plane",
         "torus", "capsule", "stairs", "arch" };
+
+    // The file a name stands for in the MCP folder, made if need be; empty
+    // with `why`.
+    QString exportPath(const QString &file, QString *why)
+    {
+        const QString folder = filesFolder();
+        if (folder.isEmpty()) {
+            *why = QStringLiteral("files are off: the user chooses an MCP folder in the settings");
+            return {};
+        }
+        // A name only: nothing is written outside the chosen folder.
+        if (file.isEmpty() || file != QFileInfo(file).fileName() || file.startsWith(QLatin1Char('.'))
+            || file.contains(QLatin1Char('\\')) || !QDir().mkpath(folder)) {
+            *why = QStringLiteral("3d export NAME.glb|obj|stl [selected]");
+            return {};
+        }
+        return QDir(folder).filePath(file);
+    }
 
     Reply run(const AppContext &ctx, Document &doc, const QStringList &w, const QString &rest)
     {
@@ -186,19 +205,15 @@ namespace {
             return { QStringLiteral("ok %1 painted").arg(painted) };
         }
         if (verb == "export") {
-            const QString folder = filesFolder();
-            const QString file = w.value(1);
-            if (folder.isEmpty())
-                return bad(QStringLiteral("files are off: the user chooses an MCP folder in the settings"));
-            // A name only: nothing is written outside the chosen folder.
-            if (file.isEmpty() || file != QFileInfo(file).fileName() || file.startsWith(QLatin1Char('.'))
-                || file.contains(QLatin1Char('\\')) || !QDir().mkpath(folder))
-                return bad(QStringLiteral("3d export NAME.glb|obj|stl [selected]"));
+            QString why;
+            const QString path = exportPath(w.value(1), &why);
+            if (path.isEmpty())
+                return bad(why);
             QByteArray report;
             const QString options = w.value(2) == "selected" ? QStringLiteral("selected=1") : QString();
-            if (!now->exportModel(QDir(folder).filePath(file), options, &report, &error))
+            if (!now->exportModel(path, options, &report, &error))
                 return bad(error);
-            return { QStringLiteral("ok %1").arg(file) };
+            return { QStringLiteral("ok %1").arg(w.value(1)) };
         }
         if (verb == "draw") {
             if (!space::turnIntoDrawing(doc, layer, &error))
@@ -356,19 +371,77 @@ QString spaceHelp()
         "pose [NAME] sit (wp_get 3d poses); savepose [NAME] AS; pose NAME mirror|reset; pose NAME head 0 30 0\n"
         "grab NAME rightHand|leftFoot|hips|head|chest X Y Z; hand NAME L|R fist|open|point|grip; figure NAME heads=5\n"
         "xf NAME pos= rot= scl=; obj -|dup|name|parent|hide NAME\n"
-        "look front|top|AZ EL; frame [NAME]; cam az= el= dist= lens=; lt 2 az= el=; mat NAME color=#rrggbb steps=3; "
-        "line width=3; env ground=1 sky=1\n"
+        "look front|top|AZ EL; frame [NAME]; cam az= el= dist= lens=; mat NAME color=#rrggbb steps=3 mode=toon|metal|glass; "
+        "line width=3 hidden=1; env ground=1 sky=1 rim=.6\n"
+        "lt + point|spot|window|sun pos= aim= color= strength= range= cone= dark= only=A,B; lt 2 az= el= (2: the sun)\n"
         "clip NAME CLIP start=FRAME speed=1 loop=1 from=S to=S step=2 (runs on the timeline; time=S still; none); "
         "clip NAME copy OTHER; expr NAME happy 1; shape NAME smile .5\n"
-        "pull [DEPTH] / turn: the closed shapes of the current drawing layer made solid / turned round\n"
-        "paint: what is drawn on the current layer over a model goes onto its texture\n"
+        "pull [DEPTH] / turn: current drawing's closed shapes made solid / turned\n"
+        "paint: drawing over a model goes onto its texture\n"
         "export NAME.glb|obj|stl [selected] (into the MCP folder)\n"
-        "key [NAME]; key camera (at two frames: a walk, after cam eye= target=); turntable; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
+        "key [NAME]; key camera (2 frames: a walk); turntable; draw (drawing layers); guides; match 16 numbers\n"
         "model: obj sel NAME; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "
-        "All engine operations work. wp_get 3d [NAME]; check with wp_see. Tool: set tool.grid|snap|drag.");
+        "All engine operations work. wp_get 3d; wp_see. set tool.grid|snap|drag.");
 }
 
 namespace {
+
+    // A single line that takes a while: the window goes on meanwhile, and the
+    // person or the caller can cancel.
+    class BesideJob : public Job {
+    public:
+        struct State {
+            bool done = false;
+            QString said;
+            bool error = false;
+        };
+        std::shared_ptr<State> state = std::make_shared<State>();
+        space::Cancel stop;
+        bool edits = true;
+        bool step(int ms) override
+        {
+            if (ms < 0)
+                while (!state->done)
+                    QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+            return state->done;
+        }
+        QJsonObject result() override { return textResult(state->said, state->error); }
+        void cancel(const QString &) override
+        {
+            if (stop)
+                *stop = true;
+        }
+        bool editsScene() const override { return edits; }
+    };
+
+    std::unique_ptr<Job> besideJob(const AppContext &ctx, const QStringList &w, QString *error)
+    {
+        const QString verb = w.value(1);
+        auto job = std::make_unique<BesideJob>();
+        const auto answer = [state = job->state](const QString &why, const QString &good) {
+            state->done = true;
+            state->error = !why.isEmpty();
+            state->said = why.isEmpty() ? good : why;
+        };
+        if (verb == QLatin1String("paint")) {
+            job->stop = space::paintDrawingLater(ctx, [answer](int painted, const QString &why) {
+                answer(why, QStringLiteral("ok %1 painted").arg(painted));
+            });
+        } else if (verb == QLatin1String("draw")) {
+            job->stop = space::turnIntoDrawingLater(ctx, [answer](const QString &why) { answer(why, QStringLiteral("ok")); });
+        } else if (verb == QLatin1String("export")) {
+            const QString path = exportPath(w.value(2), error);
+            if (path.isEmpty())
+                return nullptr;
+            job->edits = false;
+            const QString options = w.value(3) == QLatin1String("selected") ? QStringLiteral("selected=1") : QString();
+            job->stop = space::exportModelLater(ctx, path, options,
+                [answer, name = w.value(2)](const QString &why) { answer(why, QStringLiteral("ok %1").arg(name)); });
+        } else {
+            return nullptr;
+        }
+        return job;
+    }
 
     class LoadJob : public Job {
     public:
@@ -418,8 +491,10 @@ std::unique_ptr<Job> spaceLoadJob(const AppContext &ctx, const QString &script, 
     if (line.contains(QLatin1Char('\n')))
         return nullptr;
     const QStringList w = words(line);
-    if (w.value(0) != QLatin1String("3d") || w.value(1) != QLatin1String("load"))
+    if (w.value(0) != QLatin1String("3d"))
         return nullptr;
+    if (w.value(1) != QLatin1String("load"))
+        return besideJob(ctx, w, error);
     const QString folder = filesFolder();
     const QString name = line.section(QLatin1Char(' '), 2).remove(QLatin1Char('"')).trimmed();
     if (folder.isEmpty()) {

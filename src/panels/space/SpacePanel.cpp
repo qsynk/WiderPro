@@ -104,6 +104,8 @@ namespace {
                     for (const QJsonValue &m : object(*m_tool->scene().space(), m_tool->chosen()).value(QLatin1String("modifiers")).toArray())
                         out += m.toObject().value(QLatin1String("kind")).toString() + (m.toObject().value(QLatin1String("on")).toBool() ? "+" : "-");
             }
+            if (tab == QLatin1String("look"))
+                out += lookSignature(scene);
             if (tab == QLatin1String("pose")) {
                 out += m_tool->chosenBone() + QString::number(int(m_ctx.doc->scene().kind));
                 // Animations that are there or run change what the page holds.

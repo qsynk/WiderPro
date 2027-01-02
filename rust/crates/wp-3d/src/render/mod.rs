@@ -12,7 +12,7 @@ pub use geo::{Cached, Geo, geometry};
 pub use lines::Line;
 
 use crate::math::*;
-use crate::model::{Camera, Material, Picture, ShadeMode, Space};
+use crate::model::{Camera, Light, Material, Picture, Rgb, ShadeMode, Space};
 use raster::{SAMPLES, STri, TILE, Tile};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
@@ -132,13 +132,15 @@ struct Paint {
     picture: Option<Arc<Picture>>,
     /// Drawn after the solid ones, mixed with what is behind.
     through: bool,
+    /// Its colour depends on more than the sun: every pixel is worked out.
+    special: bool,
 }
 
 pub(crate) fn rgb(c: u32) -> [f32; 3] {
     [(c >> 16) & 255, (c >> 8) & 255, c & 255].map(|v| v as f32 / 255.0)
 }
 
-fn paint(space: &Space, m: &Material) -> Paint {
+fn paint(space: &Space, m: &Material, sun_dark: Option<Rgb>) -> Paint {
     let base = rgb(m.color);
     // The usual shade: darker and a little towards blue.
     let shade = match m.shade {
@@ -146,7 +148,8 @@ fn paint(space: &Space, m: &Material) -> Paint {
             let s = rgb(s);
             std::array::from_fn(|i| s[i] / base[i].max(1.0 / 255.0))
         }
-        None => [0.70, 0.67, 0.79],
+        // The sun may give the shaded side a colour of its own.
+        None => sun_dark.map_or([0.70, 0.67, 0.79], rgb),
     };
     let picture = space.pictures.get(&m.picture).cloned();
     let holes = picture.as_ref().is_some_and(|p| p.px.iter().any(|&p| p >> 24 != 255));
@@ -159,7 +162,8 @@ fn paint(space: &Space, m: &Material) -> Paint {
         soft: m.soft as f32,
         bias: m.bias as f32,
         emit: m.emit,
-        through: holes || m.alpha < 0.999,
+        through: holes || m.alpha < 0.999 || m.mode == ShadeMode::Glass,
+        special: space.state.env.rim > 0.0 || matches!(m.mode, ShadeMode::Metal | ShadeMode::Glass),
         picture,
     }
 }
@@ -438,6 +442,87 @@ struct Lamp {
     pos: V3,
     range: f64,
     color: [f32; 3],
+    /// Of a spot: where it looks, and the cosines of the outer and inner edge.
+    spot: Option<(V3, f32, f32)>,
+    /// Of a window: across, up, the way it faces, and half its size.
+    window: Option<(V3, V3, V3, f64, f64)>,
+    only: Vec<u32>,
+    dark: Option<[f32; 3]>,
+}
+
+impl Lamp {
+    fn new(l: &Light) -> Lamp {
+        let k = l.strength as f32;
+        let spot = (l.cone > 0.0).then(|| {
+            let half = rad(l.cone * 0.5);
+            (norm(sub(l.aim, l.pos)), cos(half) as f32, cos(half * 0.75) as f32)
+        });
+        let window = (l.window[0] > 0.0 && l.window[1] > 0.0).then(|| {
+            let face = l.towards();
+            let flat = [face[0], 0.0, face[2]];
+            let across =
+                if len(flat) > 1e-6 { norm(cross([0.0, 1.0, 0.0], flat)) } else { [1.0, 0.0, 0.0] };
+            (across, cross(face, across), face, l.window[0] * 0.5, l.window[1] * 0.5)
+        });
+        Lamp {
+            pos: l.pos,
+            range: l.range,
+            color: rgb(l.color).map(|v| v * k),
+            spot,
+            window,
+            only: l.only.clone(),
+            dark: l.dark.map(rgb),
+        }
+    }
+
+    /// Adds this light to a surface of colour `flat` at `p` with normal `n`.
+    fn shine(&self, color: &mut [f32; 3], flat: [f32; 3], n: V3, p: V3, paint: &Paint) {
+        // A window shines from its nearest point, and only forwards.
+        let from = match self.window {
+            Some((across, up, face, w, h)) => {
+                let d = sub(p, self.pos);
+                if dot(d, face) <= 0.0 {
+                    return;
+                }
+                let x = dot(d, across).clamp(-w, w);
+                let y = dot(d, up).clamp(-h, h);
+                add(self.pos, add(mul(across, x), mul(up, y)))
+            }
+            None => self.pos,
+        };
+        let to = sub(from, p);
+        let d = len(to);
+        if d >= self.range {
+            return;
+        }
+        let way = norm(to);
+        let mut beam = 1.0;
+        if let Some((look, outer, inner)) = self.spot {
+            beam = smoothstep(outer, inner, -dot(way, look) as f32);
+            if beam <= 0.0 {
+                return;
+            }
+        }
+        let mut k = dot(n, way) as f32;
+        // A wide light reaches a little round a form.
+        if self.window.is_some() {
+            k = (k + 0.3) / 1.3;
+        }
+        k = k.max(0.0);
+        if paint.mode == ShadeMode::Toon {
+            k = smoothstep(0.05 - paint.soft, 0.05 + paint.soft.max(0.004), k);
+        }
+        let fade = (1.0 - (d / self.range) * (d / self.range)) as f32;
+        if let Some(dark) = self.dark {
+            let away = (1.0 - k) * fade * beam;
+            for i in 0..3 {
+                color[i] += (color[i] * dark[i] - color[i]) * away;
+            }
+        }
+        for i in 0..3 {
+            color[i] += flat[i] * self.color[i] * k * fade * beam;
+        }
+    }
 }
 
 struct Scene<'a> {
@@ -451,6 +536,7 @@ struct Scene<'a> {
     ambient: f32,
     soft: f32,
     strength: f32,
+    rim: (f32, f32, [f32; 3]),
 }
 
 /// What a surface looks like at a point.
@@ -545,7 +631,7 @@ impl<'a> Scene<'a> {
             flat: None,
         };
         let even = tri.n[0] == tri.n[1] && tri.n[1] == tri.n[2];
-        if even && paint.picture.is_none() && self.lamps.is_empty() {
+        if even && paint.picture.is_none() && self.lamps.is_empty() && !paint.special {
             let mut n = norm(f64s(tri.n[0]));
             if back {
                 n = mul(n, -1.0);
@@ -576,6 +662,10 @@ impl<'a> Scene<'a> {
         match paint.mode {
             ShadeMode::Flat => 1.0,
             ShadeMode::Smooth => ndl.max(0.0),
+            ShadeMode::Metal | ShadeMode::Glass => {
+                let x = ndl - paint.bias * 0.9;
+                smoothstep(0.05, 0.11, x)
+            }
             ShadeMode::Toon => {
                 let steps = paint.steps.clamp(1, 4);
                 if steps == 1 {
@@ -594,6 +684,60 @@ impl<'a> Scene<'a> {
         }
     }
 
+    /// Bands as drawn on metal, from the way the eye's ray is thrown back: sky
+    /// above, a dark horizon, a little light from below, and the sun's glint.
+    fn metal(
+        &self,
+        flat: [f32; 3],
+        dark: [f32; 3],
+        n: V3,
+        to_eye: V3,
+        light: [f32; 3],
+        cast: f32,
+    ) -> [f32; 3] {
+        let back = sub(mul(n, 2.0 * dot(n, to_eye)), to_eye);
+        let t = back[1] as f32;
+        let sky = smoothstep(0.38, 0.44, t);
+        let horizon = smoothstep(-0.28, -0.22, t) * (1.0 - smoothstep(-0.01, 0.05, t));
+        let glint =
+            self.sun.map_or(0.0, |(dir, ..)| smoothstep(0.93, 0.95, dot(back, dir) as f32) * cast);
+        std::array::from_fn(|i| {
+            let mut v = flat[i] * light[i];
+            v += (1.0 - v) * 0.5 * sky;
+            v += (dark[i] * 0.6 - v) * horizon;
+            v += (dark[i] - v) * (1.0 - cast);
+            v + (1.0 - v) * glint
+        })
+    }
+
+    /// Glass as drawn: nearly clear in the middle, stronger towards the rim,
+    /// with two slanting streaks and the sun's glint.
+    fn glass(
+        &self,
+        flat: [f32; 3],
+        alpha: f32,
+        n: V3,
+        p: V3,
+        to_eye: V3,
+        facing: f32,
+    ) -> ([f32; 3], f32) {
+        let lens = &self.lens;
+        let turned = 1.0 - facing.abs().min(1.0);
+        let across = (dot(p, lens.right) + dot(p, lens.up)) as f32 * 1.1;
+        let at = across - across.floor();
+        let band =
+            |a: f32, b: f32| smoothstep(a - 0.01, a, at) * (1.0 - smoothstep(b, b + 0.01, at));
+        let back = sub(mul(n, 2.0 * dot(n, to_eye)), to_eye);
+        let glint = self.sun.map_or(0.0, |(dir, ..)| smoothstep(0.93, 0.95, dot(back, dir) as f32));
+        let shine = (band(0.10, 0.22) * 0.7 + band(0.28, 0.32) * 0.7).max(glint);
+        let color = std::array::from_fn(|i| {
+            let v = flat[i] + (1.0 - flat[i]) * 0.35;
+            v + (1.0 - v) * shine
+        });
+        let see = 0.18 + 0.65 * turned * turned;
+        (color, alpha * (see + (0.85 - see).max(0.0) * shine))
+    }
+
     /// The surface for a light level and a cast shadow (1: none). `p`: for the
     /// lamps.
     #[allow(clippy::too_many_arguments)]
@@ -603,18 +747,21 @@ impl<'a> Scene<'a> {
         n: V3,
         p: Option<V3>,
         flat: [f32; 3],
-        alpha: f32,
+        mut alpha: f32,
         mut lit: f32,
         mut cast: f32,
     ) -> Surface {
         let paint = c.paint;
-        let shade_color: [f32; 3] = std::array::from_fn(|i| (flat[i] * paint.shade[i]).min(1.0));
         let mut light = self.sun.map_or([1.0; 3], |s| s.1);
         if paint.emit || paint.mode == ShadeMode::Flat {
             lit = 1.0;
             cast = 1.0;
             light = [1.0; 3];
         }
+        // Under a dim sun the shaded side is no brighter than the lit one.
+        let dim = light[0].max(light[1]).max(light[2]).min(1.0);
+        let shade_color: [f32; 3] =
+            std::array::from_fn(|i| (flat[i] * paint.shade[i]).min(1.0) * dim);
         let mut color: [f32; 3] = match paint.mode {
             ShadeMode::Smooth if !paint.emit => {
                 let k = self.ambient + (1.0 - self.ambient) * lit * cast;
@@ -628,18 +775,28 @@ impl<'a> Scene<'a> {
             }
         };
         if let Some(p) = p.filter(|_| !paint.emit) {
+            let lens = &self.lens;
+            let to_eye = if lens.ortho { mul(lens.ahead, -1.0) } else { norm(sub(lens.eye, p)) };
+            let facing = dot(n, to_eye) as f32;
+            match paint.mode {
+                ShadeMode::Metal => {
+                    color = self.metal(flat, shade_color, n, to_eye, light, cast);
+                }
+                ShadeMode::Glass => {
+                    (color, alpha) = self.glass(flat, alpha, n, p, to_eye, facing);
+                }
+                _ => {}
+            }
             for lamp in &self.lamps {
-                let to = sub(lamp.pos, p);
-                let d = len(to);
-                if d < lamp.range {
-                    let mut k = (dot(n, norm(to)) as f32).max(0.0);
-                    if paint.mode == ShadeMode::Toon {
-                        k = smoothstep(0.05 - paint.soft, 0.05 + paint.soft.max(0.004), k);
-                    }
-                    let fade = (1.0 - (d / lamp.range) * (d / lamp.range)) as f32;
-                    for i in 0..3 {
-                        color[i] += flat[i] * lamp.color[i] * k * fade;
-                    }
+                if lamp.only.is_empty() || lamp.only.contains(&c.object) {
+                    lamp.shine(&mut color, flat, n, p, paint);
+                }
+            }
+            let (rim, width, tint) = self.rim;
+            if rim > 0.0 && paint.mode != ShadeMode::Glass {
+                let edge = rim * (1.0 - smoothstep(width - 0.03, width + 0.03, facing.abs()));
+                for i in 0..3 {
+                    color[i] += (tint[i] - color[i]) * edge;
                 }
             }
         }
@@ -1199,21 +1356,21 @@ pub fn render(space: &Space, view: &View, want: u32) -> Result<Frame, String> {
     let colour_of = |c: u32, k: f64| rgb(c).map(|v| v * k as f32);
     let scene = Scene {
         items: &items,
-        paints: space.state.materials.iter().map(|(&id, m)| (id, paint(space, m))).collect(),
-        plain: paint(space, &Material::default()),
+        paints: space
+            .state
+            .materials
+            .iter()
+            .map(|(&id, m)| (id, paint(space, m, sun.and_then(|l| l.dark))))
+            .collect(),
+        plain: paint(space, &Material::default(), sun.and_then(|l| l.dark)),
         lens,
         sun: sun.map(|l| (l.towards(), colour_of(l.color, l.strength), l.shadow && shadows_on)),
-        lamps: space
-            .state
-            .lights
-            .values()
-            .filter(|l| !l.sun)
-            .map(|l| Lamp { pos: l.pos, range: l.range, color: colour_of(l.color, l.strength) })
-            .collect(),
+        lamps: space.state.lights.values().filter(|l| !l.sun).map(Lamp::new).collect(),
         shadows,
         ambient: env.ambient as f32,
         soft: env.shadow_soft as f32,
         strength: env.shadow_strength as f32,
+        rim: (env.rim as f32, env.rim_width as f32, rgb(env.rim_color)),
     };
 
     let (across, down) = (w.div_ceil(TILE), h.div_ceil(TILE));
