@@ -82,6 +82,11 @@ bool keyObject(Document &doc, Uid layer, int object);
 bool removeKeys(Document &doc, Uid layer, int object);
 bool hasKeys(const Layer &layer, const Scene3D &space, int object);
 
+// Keys for the camera (place, what it looks at, lens) at the current frame:
+// two of them are a walk through the scene.
+bool keyCamera(Document &doc, Uid layer);
+// Keys that take the camera once round what it looks at, over all frames.
+bool turntable(Document &doc, Uid layer);
 // The keys of the 3D values of a layer, for the timeline.
 QList<int> keyFrames(const Layer &layer);
 bool hasKeyAt(const Layer &layer, int frame);

@@ -360,6 +360,63 @@ bool keyObject(Document &doc, Uid layer, int id)
     return true;
 }
 
+namespace {
+
+    const char *const kCameraPaths[] = { "cam/eye/x", "cam/eye/y", "cam/eye/z", "cam/target/x", "cam/target/y",
+        "cam/target/z", "cam/lens" };
+
+} // namespace
+
+bool keyCamera(Document &doc, Uid layer)
+{
+    const Layer *l = doc.scene().findLayer(layer);
+    if (!isSpaceLayer(l))
+        return false;
+    const int frame = doc.currentFrame();
+    const QMap<QString, double> all = values(*posed(*l, frame));
+    QMap<QString, AnimatedValue> tracks = l->generator.tracks;
+    for (const char *path : kCameraPaths) {
+        const QString name = QLatin1String(path);
+        auto track = tracks.find(name);
+        if (track == tracks.end())
+            track = tracks.insert(name, AnimatedValue(all.value(name)));
+        track->setKey(frame, all.value(name));
+    }
+    doc.modifyLayer(layer, QCoreApplication::translate("wp::Space", "Key View"),
+        [&](Layer &x) { x.generator.tracks = tracks; });
+    return true;
+}
+
+bool turntable(Document &doc, Uid layer)
+{
+    const Layer *l = doc.scene().findLayer(layer);
+    const int frames = doc.scene().frameCount;
+    if (!isSpaceLayer(l) || frames < 2)
+        return false;
+    const QMap<QString, double> all = values(*posed(*l, doc.currentFrame()));
+    const double x = all.value(QStringLiteral("cam/eye/x")) - all.value(QStringLiteral("cam/target/x"));
+    const double z = all.value(QStringLiteral("cam/eye/z")) - all.value(QStringLiteral("cam/target/z"));
+    QMap<QString, AnimatedValue> tracks = l->generator.tracks;
+    // Height, target and lens stay as they are now.
+    for (const char *path : kCameraPaths)
+        tracks.insert(QLatin1String(path), AnimatedValue(all.value(QLatin1String(path))));
+    // A key about every other frame of a short turn keeps the circle round.
+    const int steps = std::min(frames, 48);
+    AnimatedValue ex(all.value(QStringLiteral("cam/eye/x"))), ez(all.value(QStringLiteral("cam/eye/z")));
+    for (int i = 0; i < steps; ++i) {
+        const int at = int(std::lround(double(i) * frames / steps));
+        // The frame after the last would be the first again.
+        const double a = 2 * 3.14159265358979323846 * at / frames;
+        ex.setKey(at, all.value(QStringLiteral("cam/target/x")) + x * std::cos(a) + z * std::sin(a));
+        ez.setKey(at, all.value(QStringLiteral("cam/target/z")) - x * std::sin(a) + z * std::cos(a));
+    }
+    tracks.insert(QStringLiteral("cam/eye/x"), ex);
+    tracks.insert(QStringLiteral("cam/eye/z"), ez);
+    doc.modifyLayer(layer, QCoreApplication::translate("wp::Space", "Turntable"),
+        [&](Layer &x2) { x2.generator.tracks = tracks; });
+    return true;
+}
+
 bool removeKeys(Document &doc, Uid layer, int id)
 {
     const Layer *l = doc.scene().findLayer(layer);

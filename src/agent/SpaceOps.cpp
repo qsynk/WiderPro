@@ -155,6 +155,11 @@ namespace {
             if (wanted != "reset" && wanted != "mirror")
                 return bad(QStringLiteral("no pose \"%1\". wp_get 3d poses").arg(wanted.left(30)));
         }
+        if (verb == "turntable" || (verb == "key" && w.value(1) == "camera")) {
+            if (verb == "turntable" ? !space::turntable(doc, layer) : !space::keyCamera(doc, layer))
+                return bad(QStringLiteral("this needs an animation with frames"));
+            return { QStringLiteral("ok") };
+        }
         if (verb == "savepose" || verb == "key" || verb == "unkey") {
             const bool save = verb == "savepose";
             const QString name = save ? (w.size() > 2 ? w[1] : QString()) : w.value(1);
@@ -358,7 +363,7 @@ QString spaceHelp()
         "pull [DEPTH] / turn: the closed shapes of the current drawing layer made solid / turned round\n"
         "paint: what is drawn on the current layer over a model goes onto its texture\n"
         "export NAME.glb|obj|stl [selected] (into the MCP folder)\n"
-        "key [NAME]; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
+        "key [NAME]; key camera (at two frames: a walk, after cam eye= target=); turntable; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
         "model: obj sel NAME; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "
         "All engine operations work. wp_get 3d [NAME]; check with wp_see. Tool: set tool.grid|snap|drag.");
 }

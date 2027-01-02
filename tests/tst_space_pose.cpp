@@ -217,6 +217,34 @@ private slots:
         QVERIFY(clips);
     }
 
+    // Two keyed views are a walk; a turntable comes round over the frames.
+    void theCameraMovesByKeys()
+    {
+        Desk d;
+        d.doc.setProjectKind(ProjectKind::Animation);
+        d.doc.setSceneSettings(640, 360, 24, 24, Qt::white);
+        space::insertShape(d.doc, "cube");
+        const Uid layer = d.tool->layer();
+        const auto eye = [&](int frame) {
+            const auto now = space::posed(*d.doc.layer(layer), frame);
+            return space::vecOf(space::outline(*now).value("camera").toObject().value("eye"));
+        };
+        QVERIFY(space::keyCamera(d.doc, layer));
+        d.doc.setCurrentFrame(20);
+        QVERIFY(space::edit(d.doc, layer, "cam eye=0,1,10 target=0,0,0", "Walk"));
+        QVERIFY(apart(eye(20), { 0, 1, 10 }) < 1e-6);
+        QVERIFY(apart(eye(10), eye(0)) > 0.5 && apart(eye(10), eye(20)) > 0.5);
+
+        d.doc.setCurrentFrame(0);
+        const space::Vec start = eye(0);
+        QVERIFY(space::turntable(d.doc, layer));
+        QVERIFY(apart(eye(0), start) < 1e-6);
+        const space::Vec half = eye(12);
+        QVERIFY(std::abs(half[0] + start[0]) < 0.05 && std::abs(half[2] + start[2]) < 0.05);
+        d.doc.undoStack()->undo();
+        QVERIFY(apart(eye(20), { 0, 1, 10 }) < 1e-6);
+    }
+
     void onesOwnPoseIsKeptForEveryProject()
     {
         QTemporaryDir folder;
