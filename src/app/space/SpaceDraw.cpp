@@ -1,8 +1,6 @@
 #include "app/space/SpaceDraw.h"
 
 #include "app/CommandRegistry.h"
-#include "app/MainWindow.h"
-#include "app/StatusTask.h"
 #include "app/space/SpaceDoc.h"
 #include "core/Document.h"
 #include "core/Scene.h"
@@ -10,8 +8,6 @@
 
 #include <QCoreApplication>
 #include <QPainter>
-#include <QPointer>
-#include <QThread>
 
 #include <algorithm>
 #include <array>
@@ -356,41 +352,37 @@ Uid turnIntoDrawing(Document &doc, Uid layer, QString *error)
     return put(doc, layer, compute(*posed(*l, doc.currentFrame()), { doc.scene().width, doc.scene().height }), error);
 }
 
-void turnIntoDrawingLater(const AppContext &ctx)
+Cancel turnIntoDrawingLater(const AppContext &ctx, std::function<void(const QString &error)> done)
 {
     Document *doc = ctx.doc;
     const Uid layer = doc ? activeLayer(*doc) : 0;
     const Layer *l = doc ? doc->scene().findLayer(layer) : nullptr;
-    const QPointer<ToolManager> tools = ctx.tools;
+    const auto finish = [ctx, done](const QString &error, const QString &said) {
+        tell(ctx, error.isEmpty() ? said : error);
+        if (done)
+            done(error);
+    };
     if (!isSpaceLayer(l)) {
-        if (tools)
-            emit tools->message(say("There is no 3D layer to draw."), 4000);
-        return;
+        finish(say("There is no 3D layer to draw."), {});
+        return {};
     }
     const auto scene = posed(*l, doc->currentFrame());
     const QSize frame(doc->scene().width, doc->scene().height);
     const quint64 revision = l->generator.space->revision();
     auto passes = std::make_shared<Passes>();
-    QPointer<StatusTask> status;
-    if (auto *window = qobject_cast<MainWindow *>(ctx.window))
-        status = new StatusTask(window, say("Drawing the 3D scene"), [] {});
-    QThread *thread = QThread::create([scene, frame, passes] { *passes = compute(*scene, frame); });
-    QObject::connect(thread, &QThread::finished, doc, [=] {
-        thread->deleteLater();
-        if (status)
-            status->deleteLater();
-        const Layer *now = doc->scene().findLayer(layer);
-        QString error;
-        if (!isSpaceLayer(now) || now->generator.space->revision() != revision)
-            error = say("The 3D scene changed meanwhile. Try again.");
-        else if (put(*doc, layer, *passes, &error) && tools) {
-            tools->setCurrentTool(QStringLiteral("brush"));
-            emit tools->message(say("Lines, colours and shade are on layers of their own. The 3D layer is hidden."), 6000);
-        }
-        if (!error.isEmpty() && tools)
-            emit tools->message(error, 5000);
-    });
-    thread->start();
+    return beside(
+        ctx, say("Drawing the 3D scene"), [scene, frame, passes] { *passes = compute(*scene, frame); },
+        [=](bool cancelled) {
+            const Layer *now = doc->scene().findLayer(layer);
+            QString error;
+            if (cancelled)
+                error = say("Cancelled. Nothing was changed.");
+            else if (!isSpaceLayer(now) || now->generator.space->revision() != revision)
+                error = say("The 3D scene changed meanwhile. Try again.");
+            else if (put(*doc, layer, *passes, &error) && ctx.tools)
+                ctx.tools->setCurrentTool(QStringLiteral("brush"));
+            finish(error, say("Lines, colours and shade are on layers of their own. The 3D layer is hidden."));
+        });
 }
 
 bool perspectiveGuides(Document &doc, Uid layer, QString *error)
