@@ -23,6 +23,7 @@ pub mod poly;
 pub mod prim;
 pub mod query;
 pub mod render;
+pub mod retarget;
 pub mod rig;
 pub mod save;
 pub mod sculpt;

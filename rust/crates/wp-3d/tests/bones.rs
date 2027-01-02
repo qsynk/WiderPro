@@ -175,3 +175,98 @@ fn a_posed_figure_stands_on_the_ground() {
     let (head, foot) = (joint(&s, "head"), joint(&s, "leftFoot"));
     assert!(head[1] < 0.4 && foot[1] < 0.4, "{head:?} {foot:?}");
 }
+
+/// A mannequin with a one second clip that lifts its left arm and crouches.
+fn with_a_clip(space: &mut Space) {
+    use wp_3d::model::*;
+    let id = space.state.sel.obj;
+    let skel = space.object(id).unwrap().skel.clone().unwrap();
+    let find = |h: &str| skel.bones.iter().position(|b| b.human == h).unwrap();
+    let (arm, hips) = (find("leftUpperArm"), find("hips"));
+    let rest = wp_3d::rig::rest_world(&skel);
+    let above = rest[skel.bones[arm].parent as usize].rotation();
+    let turn = above.conj().after(Quat::axis([0.0, 0.0, 1.0], 60.0)).after(rest[arm].rotation());
+    let down: Vec<f32> = [skel.bones[hips].pos, sub(skel.bones[hips].pos, [0.0, 0.3, 0.0])]
+        .iter()
+        .flatten()
+        .map(|&v| v as f32)
+        .collect();
+    let turns: Vec<f32> =
+        [skel.bones[arm].rot, turn].iter().flat_map(|q| q.0).map(|v| v as f32).collect();
+    let track = |bone: usize, channel, values| Track {
+        bone: Some(bone as u32),
+        channel,
+        times: vec![0.0, 1.0],
+        values,
+    };
+    space.object_mut(id).unwrap().clips = std::sync::Arc::new(vec![Clip {
+        name: "wave".into(),
+        length: 1.0,
+        tracks: vec![track(arm, Channel::Turn, turns), track(hips, Channel::Move, down)],
+    }]);
+}
+
+#[test]
+fn a_clip_runs_with_the_frames_trimmed_looped_and_held() {
+    let mut s = make("obj + mannequin name=a pose=0");
+    with_a_clip(&mut s);
+    let low = joint(&s, "leftHand")[1] - joint(&s, "hips")[1];
+    run(&mut s, "clip a wave start=10 speed=1 fps=24 step=2 loop=1");
+    let at = |s: &mut Space, frame: u32| {
+        run(s, &format!("set frame {frame}"));
+        joint(s, "leftHand")[1] - joint(s, "hips")[1]
+    };
+    assert!((at(&mut s, 0) - low).abs() < 1e-6, "before its start it waits");
+    let half = at(&mut s, 22);
+    assert!(half > low + 0.05);
+    assert_eq!(at(&mut s, 23), half, "on twos");
+    assert!(at(&mut s, 32) > half);
+    assert!((at(&mut s, 34) - low).abs() < 1e-6, "round again after one second");
+    run(&mut s, "clip a wave loop=0 speed=2 to=0.5");
+    assert_eq!(at(&mut s, 60), half, "stops at the end of the part");
+    // Kept in the file, and the same from a saved copy.
+    let mut back = wp_3d::save::load(&wp_3d::save::save(&s)).unwrap();
+    assert_eq!(at(&mut back, 60), half);
+}
+
+#[test]
+fn another_figure_plays_the_clip() {
+    let mut s = make("obj + mannequin name=a pose=0");
+    with_a_clip(&mut s);
+    // Taller, and made with its arms out instead of hanging.
+    run(&mut s, "obj + mannequin name=b height=2.2 at=3,0,0");
+    run(&mut s, "clip b copy a\nclip a wave time=1\nclip b wave time=1");
+    let bone = |s: &Space, name: &str, human: &str| {
+        let id = s.state.objects.iter().find(|(_, o)| o.name == name).map(|(&i, _)| i).unwrap();
+        let skel = s.object(id).unwrap().skel.clone().unwrap();
+        let i = skel.bones.iter().position(|b| b.human == human).unwrap();
+        s.world(id).point(wp_3d::rig::bone_world(s, id)[i].t)
+    };
+    let arm = |s: &Space, who: &str| {
+        norm(sub(bone(s, who, "leftLowerArm"), bone(s, who, "leftUpperArm")))
+    };
+    assert!(dot(arm(&s, "a"), arm(&s, "b")) > 0.999, "{:?} {:?}", arm(&s, "a"), arm(&s, "b"));
+    let dropped = |s: &Space, who: &str| bone(s, who, "hips")[1];
+    let (a, b) = (dropped(&s, "a"), dropped(&s, "b"));
+    run(&mut s, "clip a none\nclip b none");
+    let ratio = (dropped(&s, "b") - b) / (dropped(&s, "a") - a);
+    assert!(ratio > 1.2 && ratio < 1.5, "a taller figure crouches further: {ratio}");
+}
+
+#[test]
+fn bones_of_files_are_known_by_their_names() {
+    use wp_3d::retarget::part_of;
+    let part =
+        |name: &str| part_of(&wp_3d::model::Bone { name: name.into(), ..Default::default() });
+    for (name, is) in [
+        ("mixamorig:LeftForeArm", "leftLowerArm"),
+        ("upper_arm.R", "rightUpperArm"),
+        ("Right_Thigh", "rightUpperLeg"),
+        ("Shin.L", "leftLowerLeg"),
+        ("Pelvis", "hips"),
+        ("Spine1", "chest"),
+    ] {
+        assert_eq!(part(name).as_deref(), Some(is), "{name}");
+    }
+    assert_eq!(part("LeftHandIndex1"), None);
+}

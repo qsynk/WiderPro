@@ -46,6 +46,14 @@ fn object(space: &Space, id: u32) -> Value {
                 .collect::<Vec<_>>()
         );
         v["expressions"] = json!(s.expressions.keys().collect::<Vec<_>>());
+        v["expression_shapes"] = json!(s.expressions);
+    }
+    let weights = crate::rig::shape_weights(space, id);
+    if !weights.is_empty() {
+        v["weights"] = json!(weights);
+    }
+    if let Some(p) = &o.playing {
+        v["playing"] = serde_json::to_value(p).unwrap_or_default();
     }
     if !o.clips.is_empty() {
         v["clips"] = json!(

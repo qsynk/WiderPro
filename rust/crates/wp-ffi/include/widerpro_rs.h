@@ -252,6 +252,9 @@ int32_t wp_space_apply(WpSpace *space, const char *script, WpError *error);
 uint64_t wp_space_revision(const WpSpace *space);
 // From the contents: equal scenes have equal hashes on every system.
 uint64_t wp_space_hash(const WpSpace *space);
+// 1 when a clip runs with the timeline: pictures then take "frame N" among
+// their values.
+int32_t wp_space_runs(const WpSpace *space);
 // JSON, UTF-8 without a closing 0. `what`: "outline", "bones <id or name>",
 // "object <id or name>",
 // "mesh <id or name>", "selection".

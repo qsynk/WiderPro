@@ -13,7 +13,10 @@
 #include "widgets/kit/Kit.h"
 #include "widgets/kit/Panel.h"
 
+#include <QComboBox>
+#include <QFile>
 #include <QJsonArray>
+#include <QLabel>
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QUndoStack>
@@ -73,6 +76,54 @@ namespace {
 
     double apart(const space::Vec &a, const space::Vec &b) { return space::length(a - b); }
 
+    // A VRM made here: two bones, a triangle that follows them, a face shape
+    // with an expression, and a clip that moves the head sideways.
+    void writeFigureFile(const QString &path)
+    {
+        QByteArray bin;
+        QStringList views;
+        const auto add = [&](const QByteArray &data) {
+            views << QStringLiteral("{\"buffer\":0,\"byteOffset\":%1,\"byteLength\":%2}").arg(bin.size()).arg(data.size());
+            bin += data;
+        };
+        const auto floats = [&](const std::initializer_list<float> &v) {
+            add(QByteArray(reinterpret_cast<const char *>(v.begin()), qsizetype(v.size() * sizeof(float))));
+        };
+        floats({ -0.5f, 0, 0, 0.5f, 0, 0, 0, 1, 0 });
+        add(QByteArray("\0\0\0\0\0\0\0\0\1\0\0\0", 12));
+        floats({ 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 });
+        floats({ 0, 0, 0, 0, 0, 0, 0, 0.5f, 0 });
+        floats({ 0, 1 });
+        floats({ 0, 0.5f, 0, 1, 0.5f, 0 });
+        const char *json = R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":%1}],"bufferViews":[%2],
+"accessors":[{"bufferView":0,"type":"VEC3","count":3,"componentType":5126,"min":[-0.5,0,0],"max":[0.5,1,0]},
+{"bufferView":1,"type":"VEC4","count":3,"componentType":5121},{"bufferView":2,"type":"VEC4","count":3,"componentType":5126},
+{"bufferView":3,"type":"VEC3","count":3,"componentType":5126},{"bufferView":4,"type":"SCALAR","count":2,"componentType":5126},
+{"bufferView":5,"type":"VEC3","count":2,"componentType":5126}],
+"scenes":[{"nodes":[0,2]}],"nodes":[{"name":"hips","children":[1]},{"name":"head","translation":[0,0.5,0]},{"name":"body","mesh":0,"skin":0}],
+"skins":[{"joints":[0,1]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"targets":[{"POSITION":3}]}],
+"extras":{"targetNames":["stretch"]}}],
+"animations":[{"name":"step","samplers":[{"input":4,"output":5}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}],
+"extensionsUsed":["VRMC_vrm"],"extensions":{"VRMC_vrm":{"specVersion":"1.0",
+"humanoid":{"humanBones":{"hips":{"node":0},"head":{"node":1}}},
+"expressions":{"preset":{"happy":{"morphTargetBinds":[{"node":2,"index":0,"weight":1.0}]}}}}}})";
+        QByteArray head = QString::fromLatin1(json).arg(bin.size()).arg(views.join(QLatin1Char(','))).toUtf8();
+        head.append((4 - head.size() % 4) % 4, ' ');
+        bin.append((4 - bin.size() % 4) % 4, '\0');
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto word = [&](quint32 v) { file.write(reinterpret_cast<const char *>(&v), 4); };
+        file.write("glTF");
+        word(2);
+        word(quint32(28 + head.size() + bin.size()));
+        word(quint32(head.size()));
+        file.write("JSON");
+        file.write(head);
+        word(quint32(bin.size()));
+        file.write("BIN\0", 4);
+        file.write(bin);
+    }
+
 } // namespace
 
 class TestSpacePose : public QObject {
@@ -101,6 +152,69 @@ private slots:
         QVERIFY(d.joint("rightHand")[1] > d.joint("head")[1] + 0.2);
         d.pose("lie");
         QVERIFY(d.joint("head")[1] < 0.4);
+    }
+
+    // A figure from a file: its clip runs on the timeline, its face has
+    // sliders, and what one sets there is kept by keys.
+    void aModelFilesAnimationRunsAndItsFaceIsKeyed()
+    {
+        QTemporaryDir folder;
+        const QString path = folder.filePath("tiny.vrm");
+        writeFigureFile(path);
+        Desk d;
+        d.doc.setProjectKind(ProjectKind::Animation);
+        d.doc.setSceneSettings(640, 360, 24, 48, Qt::white);
+        const Uid layer = space::ensureLayer(d.doc);
+        auto scene = d.doc.layer(layer)->generator.space->clone();
+        QString error;
+        QVERIFY2(scene->importModel(path, {}, nullptr, &error), qPrintable(error));
+        space::commit(d.doc, layer, std::move(scene), "Add");
+        const auto figureIn = [&](int frame) {
+            const auto now = space::posed(*d.doc.layer(layer), frame);
+            for (const QJsonValue &v : space::objects(*now))
+                if (space::isFigure(v.toObject()))
+                    return std::pair(now, v.toObject());
+            return std::pair(now, QJsonObject());
+        };
+        const int figure = figureIn(0).second.value("id").toInt();
+        QVERIFY(figure);
+        const auto head = [&](int frame) {
+            const auto now = space::posed(*d.doc.layer(layer), frame);
+            return space::vecOf(space::bones(*now, figure).at(1).toObject().value("head"))[0];
+        };
+        QVERIFY(space::edit(d.doc, layer, QStringLiteral("clip %1 step start=0 fps=24 step=3").arg(figure), "Play", &error));
+        QVERIFY(d.doc.layer(layer)->generator.space->runs());
+        QVERIFY(head(12) - head(0) > 0.3);
+        QCOMPARE(head(13), head(12)); // On threes
+        QVERIFY(space::keyFrames(*d.doc.layer(layer)).isEmpty());
+
+        // The expression at two frames, with keys between.
+        const auto weight = [&](int frame) {
+            return figureIn(frame).second.value("weights").toObject().value("stretch").toDouble();
+        };
+        QVERIFY(space::keyObject(d.doc, layer, figure));
+        d.doc.setCurrentFrame(20);
+        QVERIFY(space::edit(d.doc, layer, QStringLiteral("expr %1 happy 1").arg(figure), "Face", &error));
+        QCOMPARE(weight(20), 1.0);
+        QCOMPARE(weight(0), 0.0);
+        QVERIFY(weight(10) > 0.2 && weight(10) < 0.8);
+
+        // The panel offers the clip and the expression.
+        std::unique_ptr<QWidget> panel;
+        for (const PanelInfo &info : PanelRegistry::panels())
+            if (info.id == QLatin1String("space3d"))
+                panel.reset(info.create({ &d.doc, &d.tools, &d.canvas, nullptr, nullptr }, nullptr));
+        QVERIFY(panel);
+        panel->resize(300, 900);
+        panel->show();
+        panel->findChild<kit::Chips *>()->picked(QStringLiteral("pose"));
+        QStringList labels;
+        for (const QLabel *l : panel->findChildren<QLabel *>())
+            labels << l->text();
+        bool clips = false;
+        for (const QComboBox *box : panel->findChildren<QComboBox *>())
+            clips = clips || box->findText(QStringLiteral("step")) >= 0;
+        QVERIFY(clips);
     }
 
     void onesOwnPoseIsKeptForEveryProject()

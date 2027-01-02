@@ -44,6 +44,7 @@ public:
 
     quint64 revision() const; // Different after every change
     quint64 hash() const; // From the contents
+    bool runs() const; // A clip runs with the timeline ("set frame N")
     // "outline", "object <id or name>", "mesh <id or name>", "selection".
     QJsonObject query(const QString &what, QString *error = nullptr) const;
 

@@ -18,6 +18,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QMap>
+#include <QRegularExpression>
 
 #include <cmath>
 
@@ -211,6 +212,10 @@ namespace {
             const int id = w.size() > 1 ? find(*now, w[1], false).value("id").toInt() : 0;
             return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), id, nullptr, nullptr, 0.86, space::targetArea(doc, layer)));
         }
+        // A clip that runs goes by the frames of this project.
+        if (verb == "clip" && rest.contains(QRegularExpression(QStringLiteral(" (start|speed|loop|from|to|step)=")))
+            && !rest.contains(QLatin1String(" fps=")))
+            return apply(rest + QStringLiteral(" fps=%1").arg(doc.scene().fps));
         return apply(rest);
     }
 
@@ -268,6 +273,13 @@ Reply describeSpace(Document &doc, const QString &what)
                 joints << b.value("name").toString() + QLatin1Char(' ') + three(space::vecOf(b.value("head")));
             }
             out << QStringLiteral("joints (world metres): ") + joints.join("; ");
+            QStringList clips;
+            for (const QJsonValue &v : o.value("clips").toArray())
+                clips << QStringLiteral("\"%1\" %2s").arg(v.toObject().value("name").toString(), n2(v.toObject().value("length").toDouble()));
+            if (!clips.isEmpty())
+                out << QStringLiteral("clips: ") + clips.join(", ");
+            if (const QStringList faces = o.value("expression_shapes").toObject().keys(); !faces.isEmpty())
+                out << QStringLiteral("expressions: ") + faces.join(' ');
         } else {
             out << QStringLiteral("points %1 faces %2").arg(o.value("points").toInt()).arg(o.value("faces").toInt());
             int i = 0;
@@ -309,6 +321,8 @@ QString spaceHelp()
         "xf NAME pos= rot= scl=; obj -|dup|name|parent|hide NAME\n"
         "look front|top|AZ EL; frame [NAME]; cam az= el= dist= lens=; lt 2 az= el=; mat NAME color=#rrggbb steps=3; "
         "line width=3; env ground=1 sky=1\n"
+        "clip NAME CLIP start=FRAME speed=1 loop=1 from=S to=S step=2 (runs on the timeline; time=S still; none); "
+        "clip NAME copy OTHER; expr NAME happy 1; shape NAME smile .5\n"
         "key [NAME]; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
         "model: obj sel NAME; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "
         "All engine operations work. wp_get 3d [NAME]; check with wp_see. Tool: set tool.grid|snap|drag.");

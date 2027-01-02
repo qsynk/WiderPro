@@ -87,6 +87,8 @@ namespace {
         {
             m_figure = poseFigure(scene(), tool.chosen());
             if (!m_figure) {
+                if (face(tool.chosen()))
+                    return;
                 addNote(tr3d("There is no figure to pose."));
                 buttons({ { tr3d("Mannequin"), "space/figure", {}, [] {
                                 if (QAction *a = ActionManager::instance()->action("insert.3d.mannequin"))
@@ -95,8 +97,10 @@ namespace {
                     1);
                 return;
             }
+            animation(); // First where there is one: it is what a loaded figure has
             library();
             keys();
+            face(m_figure);
             joint();
             hands();
             body();
@@ -202,6 +206,140 @@ namespace {
                         ? tr3d("Posing at another frame makes a key there.")
                         : tr3d("Key a pose, go to a later frame and pose again."));
             });
+        }
+
+        QJsonObject figure() const { return object(*scene().space(), m_figure); }
+
+        // A setting of the clip that is chosen, written as a whole line.
+        QString clipLine(const QString &settings) const
+        {
+            const QString name = figure().value(QLatin1String("playing")).toObject().value(QLatin1String("name")).toString();
+            return QStringLiteral("clip %1 %2 %3").arg(m_figure).arg(quoted(name), settings);
+        }
+
+        // Animations from model files: which one, and how it runs.
+        void animation()
+        {
+            const QJsonObject now = figure();
+            const QJsonArray clips = now.value(QLatin1String("clips")).toArray();
+            QVector<Button> take;
+            for (const Item &other : scene().items()) {
+                if (other.id == m_figure || !other.figure
+                    || object(*scene().space(), other.id).value(QLatin1String("clips")).toArray().isEmpty())
+                    continue;
+                take.push_back({ tr3d("Take from %1").arg(other.name), {}, tr3d("Copy its animations onto this figure"),
+                    [this, id = other.id] {
+                        act(QStringLiteral("clip %1 copy %2").arg(m_figure).arg(id), tr3d("Copy Animations"));
+                    } });
+            }
+            if (clips.isEmpty() && take.isEmpty())
+                return;
+            addSection(tr3d("Animation"));
+            const bool moving = document().scene().kind == ProjectKind::Animation;
+            const double fps = document().scene().fps;
+            if (!clips.isEmpty()) {
+                QStringList names { tr3d("None") };
+                for (const QJsonValue &c : clips)
+                    names << c.toObject().value(QLatin1String("name")).toString();
+                const QString playing = now.value(QLatin1String("playing")).toObject().value(QLatin1String("name")).toString();
+                addCombo(tr3d("Clip"), names, std::max(0, int(names.indexOf(playing))),
+                    [this, names, moving, fps](int i) {
+                        if (i == 0) {
+                            act(QStringLiteral("clip %1 none").arg(m_figure), tr3d("No Animation"));
+                            return;
+                        }
+                        const QString settings = moving
+                            ? QStringLiteral("start=%1 fps=%2 from=0 to=1e9").arg(document().currentFrame()).arg(fps)
+                            : QStringLiteral("time=0");
+                        act(QStringLiteral("clip %1 %2 %3").arg(m_figure).arg(quoted(names[i]), settings),
+                            tr3d("Animation: %1").arg(names[i]));
+                    });
+                const QJsonObject chosen = now.value(QLatin1String("playing")).toObject();
+                double length = 0;
+                for (const QJsonValue &c : clips)
+                    if (c.toObject().value(QLatin1String("name")).toString() == playing)
+                        length = c.toObject().value(QLatin1String("length")).toDouble();
+                if (length > 0 && !chosen.value(QLatin1String("run")).isObject())
+                    // A still picture: the moment of the clip that is shown.
+                    number(tr3d("Moment"), 0, length, 2,
+                        [this] { return figure().value(QLatin1String("playing")).toObject().value(QLatin1String("time")).toDouble(); },
+                        [this](double v) { return clipLine(QStringLiteral("time=%1").arg(v)); }, tr3d(" s"));
+                if (length > 0 && moving && !chosen.value(QLatin1String("run")).isObject())
+                    buttons({ { tr3d("Play from this frame"), {}, {}, [this, fps] {
+                                   act(clipLine(QStringLiteral("start=%1 fps=%2").arg(document().currentFrame()).arg(fps)),
+                                       tr3d("Play Animation"));
+                               } } },
+                        1);
+                if (chosen.value(QLatin1String("run")).isObject())
+                    running(length);
+            }
+            if (!take.isEmpty())
+                buttons(take, 1);
+        }
+
+        void running(double length)
+        {
+            const auto run = [this](const char *key) {
+                return figure().value(QLatin1String("playing")).toObject().value(QLatin1String("run")).toObject().value(QLatin1String(key));
+            };
+            const auto slider = [this, run](const QString &label, const char *key, double low, double high,
+                                    int decimals, double shift, const QString &suffix) {
+                number(label, low, high, decimals, [run, key, shift] { return run(key).toDouble() + shift; },
+                    [this, key, shift](double v) {
+                        return clipLine(QStringLiteral("%1=%2").arg(QLatin1String(key)).arg(v - shift));
+                    },
+                    suffix);
+            };
+            // Frames are counted from 1 where they are shown.
+            slider(tr3d("Begins at frame"), "start", 1, std::max(2, document().scene().frameCount), 0, 1, {});
+            slider(tr3d("Speed"), "speed", 0.1, 4, 2, 0, QStringLiteral("x"));
+            slider(tr3d("Trim start"), "from", 0, length, 2, 0, tr3d(" s"));
+            slider(tr3d("Trim end"), "to", 0, length, 2, 0, tr3d(" s"));
+            addButtonRow(tr3d("Drawn on"), { tr3d("1s"), tr3d("2s"), tr3d("3s") },
+                std::clamp(run("step").toInt() - 1, 0, 2), [this](int i) {
+                    act(clipLine(QStringLiteral("step=%1").arg(i + 1)), tr3d("Drawn on %1s").arg(i + 1));
+                });
+            flag(tr3d("Loop"), [run] { return run("looping").toBool(); },
+                [this](bool on) { return clipLine(QStringLiteral("loop=%1").arg(on ? 1 : 0)); });
+        }
+
+        // Expressions of a VRM figure, else the shapes of the mesh itself. In
+        // an animation "Key face" keeps them at a frame.
+        bool face(int id)
+        {
+            if (!id || !scene().space())
+                return false;
+            const QJsonObject o = object(*scene().space(), id);
+            const QJsonObject expressions = o.value(QLatin1String("expression_shapes")).toObject();
+            const QJsonArray shapes = o.value(QLatin1String("shapes")).toArray();
+            if (expressions.isEmpty() && shapes.isEmpty())
+                return false;
+            addSection(tr3d("Face and shapes"));
+            const auto weight = [this, id](const QString &shape) {
+                return object(*scene().space(), id).value(QLatin1String("weights")).toObject().value(shape).toDouble();
+            };
+            for (auto it = expressions.begin(); it != expressions.end(); ++it) {
+                const QJsonArray first = it.value().toArray().at(0).toArray();
+                const QString shape = first.at(0).toString(), name = it.key();
+                const double full = first.at(1).toDouble();
+                if (full <= 0)
+                    continue;
+                number(name, 0, 100, 0, [weight, shape, full] { return std::clamp(weight(shape) / full * 100, 0.0, 100.0); },
+                    [id, name](double v) { return QStringLiteral("expr %1 %2 %3").arg(id).arg(quoted(name)).arg(v / 100); },
+                    QStringLiteral("%"));
+            }
+            if (expressions.isEmpty())
+                for (const QJsonValue &v : shapes) {
+                    const QString name = v.toString();
+                    number(name, 0, 100, 0, [weight, name] { return weight(name) * 100; },
+                        [id, name](double x) { return QStringLiteral("shape %1 %2 %3").arg(id).arg(quoted(name)).arg(x / 100); },
+                        QStringLiteral("%"));
+                }
+            if (document().scene().kind == ProjectKind::Animation)
+                buttons({ { tr3d("Key face"), "space/key", tr3d("Keeps these shapes at this frame"),
+                              [this, id] { keyObject(document(), m_tool.layer(), id); } } },
+                    1);
+            return true;
         }
 
         void joint()

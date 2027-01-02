@@ -285,7 +285,7 @@ pub fn set(space: &mut Space, path: &str, value: &str) -> Result<(), String> {
                     match (&mut o.playing, first) {
                         (Some(p), _) => p.time = t,
                         (None, Some(name)) => {
-                            o.playing = Some(Playing { name, time: t, mix: None });
+                            o.playing = Some(Playing { name, time: t, mix: None, run: None });
                         }
                         _ => return Err(format!("{name} has no animation")),
                     }
@@ -331,6 +331,17 @@ pub fn set(space: &mut Space, path: &str, value: &str) -> Result<(), String> {
             m.alpha = v()?.clamp(0.0, 1.0);
         }
         ["env", "ambient"] => space.state.env.ambient = v()?.clamp(0.0, 1.0),
+        // The frame of the timeline: clips that run with it move on.
+        ["frame"] => {
+            let frame = v()?;
+            for o in space.state.objects.values_mut() {
+                if let Some(run) = o.playing.as_ref().and_then(|p| p.run)
+                    && let Some(p) = &mut std::sync::Arc::make_mut(o).playing
+                {
+                    p.time = run.time(frame);
+                }
+            }
+        }
         _ => return Err(unknown()),
     }
     Ok(())

@@ -122,10 +122,10 @@ Uid addSpaceLayer(Document &doc)
 std::shared_ptr<const Scene3D> posed(const Layer &layer, double frame)
 {
     const GeneratorSettings &g = layer.generator;
-    if (!g.space || g.tracks.isEmpty())
+    if (!g.space || (g.tracks.isEmpty() && !g.space->runs()))
         return g.space;
     auto copy = g.space->clone();
-    QString all;
+    QString all = QStringLiteral("set frame %1\n").arg(frame);
     for (auto it = g.tracks.cbegin(); it != g.tracks.cend(); ++it)
         all += QStringLiteral("set %1 %2\n").arg(quoted(it.key()), num(it->valueAt(frame)));
     // All at once; where something no longer exists, one by one.
@@ -187,6 +187,15 @@ namespace {
                     out.insert(base + QLatin1String(what) + QLatin1Char('/') + QLatin1Char(axis[i]), n[i]);
             }
             out.insert(base + QStringLiteral("visible"), o.value(QLatin1String("visible")).toBool() ? 1 : 0);
+            // Faces: every shape there is to move, so that it can be keyed.
+            const QJsonObject weights = o.value(QLatin1String("weights")).toObject();
+            for (const QJsonValue &s : o.value(QLatin1String("shapes")).toArray())
+                out.insert(base + QStringLiteral("shape/") + s.toString(), weights.value(s.toString()).toDouble());
+            for (const QJsonValue &list : o.value(QLatin1String("expression_shapes")).toObject())
+                for (const QJsonValue &s : list.toArray()) {
+                    const QString shape = s.toArray().at(0).toString();
+                    out.insert(base + QStringLiteral("shape/") + shape, weights.value(shape).toDouble());
+                }
             if (!isFigure(o))
                 continue;
             for (const QJsonValue &bv : bones(space, o.value(QLatin1String("id")).toInt())) {

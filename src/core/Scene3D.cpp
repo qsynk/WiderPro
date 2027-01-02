@@ -112,6 +112,11 @@ quint64 Scene3D::revision() const
     return wp_space_revision(m_space);
 }
 
+bool Scene3D::runs() const
+{
+    return wp_space_runs(m_space) != 0;
+}
+
 quint64 Scene3D::hash() const
 {
     return wp_space_hash(m_space);

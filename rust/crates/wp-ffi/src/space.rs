@@ -219,6 +219,20 @@ pub unsafe extern "C" fn wp_space_revision(space: *const Space) -> u64 {
     unsafe { get(space) }.map_or(0, |s| s.revision)
 }
 
+/// Whether any clip runs with the timeline: its pictures then need the line
+/// `frame N` among their values.
+///
+/// # Safety
+/// `space` is a live space or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_space_runs(space: *const Space) -> i32 {
+    // SAFETY: promised by the caller.
+    let space = unsafe { get(space) };
+    i32::from(space.is_ok_and(|s| {
+        s.state.objects.values().any(|o| o.playing.as_ref().is_some_and(|p| p.run.is_some()))
+    }))
+}
+
 /// # Safety
 /// `space` is a live space or null.
 #[unsafe(no_mangle)]

@@ -395,6 +395,40 @@ pub struct Playing {
     pub time: f64,
     /// A second clip mixed in: name, time, weight.
     pub mix: Option<(String, f64, f64)>,
+    /// Set when the clip runs with the timeline: `time` then follows the frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Run>,
+}
+
+/// How a clip runs on the timeline.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    /// The frame it begins at.
+    pub start: f64,
+    pub speed: f64,
+    pub looping: bool,
+    /// The part of the clip that is played, seconds.
+    pub from: f64,
+    pub to: f64,
+    /// Frames each picture is held for: 1, 2 or 3.
+    pub step: u32,
+    pub fps: f64,
+}
+
+impl Run {
+    /// The moment of the clip that is shown at `frame`.
+    pub fn time(&self, frame: f64) -> f64 {
+        let step = f64::from(self.step.max(1));
+        let held = ((frame - self.start) / step + 1e-6).floor().max(0.0) * step;
+        let t = held / self.fps.max(1.0) * self.speed;
+        let length = (self.to - self.from).max(0.0);
+        if length <= 0.0 {
+            return self.from;
+        }
+        // A loop comes back to the start; the end itself is not shown twice.
+        let t = if self.looping { t - (t / length + 1e-9).floor() * length } else { t.min(length) };
+        self.from + t.max(0.0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
