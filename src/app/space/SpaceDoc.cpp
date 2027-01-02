@@ -387,6 +387,27 @@ bool keyCamera(Document &doc, Uid layer)
     return true;
 }
 
+bool keyValues(Document &doc, Uid layer, const QStringList &paths)
+{
+    const Layer *l = doc.scene().findLayer(layer);
+    if (!isSpaceLayer(l))
+        return false;
+    const int frame = doc.currentFrame();
+    const QMap<QString, double> all = values(*posed(*l, frame));
+    QMap<QString, AnimatedValue> tracks = l->generator.tracks;
+    for (const QString &name : paths) {
+        if (!all.contains(name))
+            return false;
+        auto track = tracks.find(name);
+        if (track == tracks.end())
+            track = tracks.insert(name, AnimatedValue(all.value(name)));
+        track->setKey(frame, all.value(name));
+    }
+    doc.modifyLayer(layer, QCoreApplication::translate("wp::Space", "Key Light"),
+        [&](Layer &x) { x.generator.tracks = tracks; });
+    return true;
+}
+
 bool turntable(Document &doc, Uid layer)
 {
     const Layer *l = doc.scene().findLayer(layer);

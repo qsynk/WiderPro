@@ -395,6 +395,17 @@ of 200 marks from 4 clients at once, 0.9 s, none refused; 60,000 marks in one
 script 0.7 s, of which reading it holds the window 0.25 s and one later pause
 0.1 s.
 
+## A whole shot by script
+
+`wp_help production` is one six second shot: hybrid night scene, drawn
+character, moon in the sky (`3d sky day|morning|evening|night [az= el=] [moon]`,
+the light comes from it; `3d key light` keys it), a box built by code, a lamp,
+rain, a camera move, save and render. `tst_agent_production` runs exactly that
+text. Measured on a shared machine without a screen: each editing call answers
+in 0 to 5 ms, save in 5 ms, rendering 72 frames of 640 x 360 takes 6 to 7 s
+(beside the window for a connected app); 618 characters sent and 343 received in
+six calls; the program grew by 40 MB.
+
 ## Reproduce the line test
 
 Run `ctest --test-dir build -R '^tst_agent_' --output-on-failure`, then

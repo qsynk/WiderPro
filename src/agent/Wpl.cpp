@@ -1341,7 +1341,7 @@ QString syntax()
         "Also: fx+ ID key=v, mask hide|show ... mask end, live; get WHAT; check (alone: faults of the picture; "
         "among lines: only test); workspace NAME.\n"
         "Selection area: sel rect|poly|lasso X Y ... [add|sub|and], sel fill|clear|copy|invert|none|grow|feather N.\n"
-        "More: wp_help art|cut|layers|brushes|selection|shading|animation|rig|lettering|3d|nodes|files|desktop.");
+        "More: wp_help art|cut|layers|brushes|selection|shading|animation|rig|lettering|3d|nodes|nature|production|files|desktop.");
 }
 
 QString syntaxMore(const QString &topic)

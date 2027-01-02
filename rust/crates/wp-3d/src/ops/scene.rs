@@ -125,6 +125,11 @@ fn surroundings(e: &mut Env, a: &Args) -> Result<(), String> {
     if let Some(c) = a.get("rim_color") {
         e.rim_color = colour(c)?;
     }
+    e.disc = a.f("disc", e.disc)?.clamp(0.0, 20.0);
+    e.moon = a.b("moon", e.moon)?;
+    if let Some(c) = a.get("disc_color") {
+        e.disc_color = colour(c)?;
+    }
     Ok(())
 }
 

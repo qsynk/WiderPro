@@ -178,7 +178,15 @@ namespace {
             if (!l)
                 return 0;
             const Uid uid = l->uid;
-            doc.modifyLayer(uid, trh("Hybrid Scene"), [](Layer &x) { x.artMode.fill(ArtMode::Vector); });
+            const int frames = doc.scene().frameCount;
+            doc.modifyLayer(uid, trh("Hybrid Scene"), [frames](Layer &x) {
+                x.artMode.fill(ArtMode::Vector);
+                // One drawing that stands for the whole shot, until more are made.
+                Drawing d;
+                d.name = QStringLiteral("1");
+                x.drawings = { { d.name, d } };
+                x.exposure.fill(d.name, frames);
+            });
             return uid;
         };
         const Uid character = drawing(trh("Character"));

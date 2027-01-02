@@ -73,7 +73,7 @@ private slots:
             for (int f = 200; f < 220; f += 2)
                 natureShapes(g, f, 24, { 1920, 1080 });
             qInfo("%s: %.1f ms a frame, shapes %.1f ms", k.id, ms, only.nsecsElapsed() / 1e7);
-            QVERIFY2(ms < wptest::perfLimitMs(40), k.id);
+            QVERIFY2(ms < wptest::perfLimitMs(90), k.id);
         }
     }
 

@@ -179,6 +179,59 @@ namespace {
                 return bad(QStringLiteral("this needs an animation with frames"));
             return { QStringLiteral("ok") };
         }
+        if (verb == "key" && w.value(1) == "light") {
+            const QString n = w.size() > 2 ? w[2] : QStringLiteral("2");
+            const QStringList paths { "light/" + n + "/az", "light/" + n + "/el", "light/" + n + "/strength" };
+            return space::keyValues(doc, layer, paths) ? Reply { QStringLiteral("ok") } : bad(QStringLiteral("no such light"));
+        }
+        if (verb == "sky") {
+            // The sky, the sun or moon in it, and the light that comes from there.
+            struct Sky {
+                const char *id, *top, *low, *light, *disc;
+                double az, el, strength, ambient;
+            };
+            static const Sky skies[] = {
+                { "day", "#6fb0ee", "#e2f1ff", "#fff3dc", "#fff6c8", 150, 16, 1.0, 0.4 },
+                { "morning", "#8fb4e8", "#ffd9b0", "#ffd8a8", "#fff0b8", 190, 9, 0.9, 0.38 },
+                { "evening", "#4a4a90", "#ffaa68", "#ffa860", "#ffd080", 160, 8, 1.0, 0.35 },
+                { "night", "#0b1230", "#324478", "#93aaff", "#e8eeff", 165, 14, 0.65, 0.22 },
+            };
+            const Sky *sky = nullptr;
+            for (const Sky &k : skies)
+                if (w.value(1) == QLatin1String(k.id))
+                    sky = &k;
+            if (!sky)
+                return bad(QStringLiteral("3d sky day|morning|evening|night [az=] [el=] [moon] [disc=2.2]"));
+            double az = sky->az, el = sky->el, disc = 2.2;
+            bool moon = false;
+            for (const QString &word : w.mid(2)) {
+                const QString key = word.section(QLatin1Char('='), 0, 0);
+                bool ok = true;
+                const double v = word.section(QLatin1Char('='), 1).toDouble(&ok);
+                if (word == QLatin1String("moon"))
+                    moon = true;
+                else if (ok && key == QLatin1String("az"))
+                    az = v;
+                else if (ok && key == QLatin1String("el"))
+                    el = v;
+                else if (ok && key == QLatin1String("disc"))
+                    disc = v;
+                else
+                    return bad(QStringLiteral("3d sky: not \"%1\"").arg(word.left(20)));
+            }
+            const QString script = QStringLiteral("env sky=1 top=%1 low=%2 ambient=%3 disc=%4 moon=%5 disc_color=%6\n"
+                                                  "lt 2 az=%7 el=%8 color=%9 strength=%10")
+                                       .arg(QLatin1String(sky->top), QLatin1String(sky->low))
+                                       .arg(sky->ambient)
+                                       .arg(disc)
+                                       .arg(moon ? 1 : 0)
+                                       .arg(QLatin1String(sky->disc))
+                                       .arg(az)
+                                       .arg(el)
+                                       .arg(QLatin1String(sky->light))
+                                       .arg(sky->strength);
+            return apply(script);
+        }
         if (verb == "savepose" || verb == "key" || verb == "unkey") {
             const bool save = verb == "savepose";
             const QString name = save ? (w.size() > 2 ? w[1] : QString()) : w.value(1);
@@ -365,22 +418,23 @@ Reply describeSpace(Document &doc, const QString &what)
 QString spaceHelp()
 {
     return QStringLiteral(
-        "3D, metres, y up, figures face +z. wp_do lines, each starting 3d:\n"
+        "Metres, y up, figures face +z. Lines start 3d:\n"
         "add mannequin|hand|cube|sphere|cylinder|cone|plane|torus|capsule|stairs|arch|room|window|door|desk|chair|"
-        "staircase|street|tree|fence [at X Y Z]; text \"WORD\"; load FILE (MCP folder, alone); keep NAME AS -> add own:AS\n"
-        "pose [NAME] sit (wp_get 3d poses); savepose [NAME] AS; pose NAME mirror|reset; pose NAME head 0 30 0\n"
+        "staircase|street|tree|fence [at X Y Z]; text \"WORD\"; load FILE (alone); keep NAME AS -> add own:AS\n"
+        "pose [NAME] sit (wp_get 3d poses); savepose [NAME] AS; pose NAME mirror|reset|head 0 30 0\n"
         "grab NAME rightHand|leftFoot|hips|head|chest X Y Z; hand NAME L|R fist|open|point|grip; figure NAME heads=5\n"
         "xf NAME pos= rot= scl=; obj -|dup|name|parent|hide NAME\n"
         "look front|top|AZ EL; frame [NAME]; cam az= el= dist= lens=; mat NAME color=#rrggbb steps=3 mode=toon|metal|glass; "
         "line width=3 hidden=1; env ground=1 sky=1 rim=.6\n"
         "lt + point|spot|window|sun pos= aim= color= strength= range= cone= dark= only=A,B; lt 2 az= el= (2: the sun)\n"
-        "clip NAME CLIP start=FRAME speed=1 loop=1 from=S to=S step=2 (runs on the timeline; time=S still; none); "
+        "sky day|morning|evening|night [az= el= moon]: sun/moon seen, lights; key light [N]\n"
+        "clip NAME CLIP start=FRAME speed=1 loop=1 from=S to=S step=2 (time=S still; none); "
         "clip NAME copy OTHER; expr NAME happy 1; shape NAME smile .5\n"
         "pull [DEPTH] / turn: current drawing's closed shapes made solid / turned\n"
         "paint: drawing over a model goes onto its texture\n"
-        "export NAME.glb|obj|stl [selected] (into the MCP folder)\n"
+        "export NAME.glb|obj|stl [selected] \n"
         "key [NAME]; key camera (2 frames: a walk); turntable; draw (drawing layers); guides; match 16 numbers\n"
-        "model: obj sel NAME; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "
+        "model: obj + cube name=A at=0,0,0; obj sel A; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "
         "All engine operations work. wp_get 3d; wp_see. set tool.grid|snap|drag.");
 }
 

@@ -74,11 +74,12 @@ fn sea(p: &Params, t: f64, out: &mut Vec<Shape>) {
             points.push([x as f32, wave(x) as f32]);
             x += step;
         }
+        let crest = points.clone();
         points.push([(p.width + step) as f32, p.height as f32 + 10.0]);
         points.push([-step as f32, p.height as f32 + 10.0]);
-        let mut s = Shape::fill((b % 2) as u8, 1.0, points);
-        s.outline = true;
-        out.push(s);
+        out.push(Shape::fill((b % 2) as u8, 1.0, points));
+        // The line along the crests, drawn alone: quicker than round the band.
+        out.push(Shape::line(((b + 1) % 2) as u8, 1.0, (2.5 * unit) as f32, crest));
         // Foam: short strokes along some crests, coming and going.
         let spots = (p.width / long * 1.6) as u32 + 2;
         for i in 0..spots {

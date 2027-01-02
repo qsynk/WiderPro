@@ -221,6 +221,31 @@ McpSession::~McpSession()
     qApp->removeEventFilter(this);
 }
 
+// One whole shot. tst_agent_production runs exactly these lines.
+static QString productionHelp()
+{
+    return QStringLiteral("# A six second shot. Each block (up to an empty line) is one wp_do.\n"
+                          "new animation 640x360 fps=12 frames=72 discard\n"
+                          "\n"
+                          "hybrid night\n"
+                          "\n"
+                          "held\nout #231a2a 4\n"
+                          "col #c4473f\nD M 585 560 C 600 520 660 520 678 560 L 702 700 L 565 700 Z\n"
+                          "col #f1c39a\nO 597 430 668 525\n"
+                          "col #34405e\nF 590 700 625 700 615 900 570 900\nF 645 700 682 700 712 900 662 900\n"
+                          "\n"
+                          "3d sky night az=168 el=13 moon\n"
+                          "3d obj + cube w=.9 h=.9 d=.9 at=2.4,.45,1.5 rot=0,30,0 name=Crate color=#8a5a33\n"
+                          "3d lt + point pos=-2,2.6,2 color=#ffb050 strength=1.1 range=7\n"
+                          "fr 1\n3d cam eye=0,1.7,9 target=0,1.9,0 lens=35\n3d key camera\n"
+                          "fr 72\n3d cam eye=.8,1.6,7 target=0,1.9,0\n3d key camera\n"
+                          "nature rain amount=.6 wind=.3\n"
+                          "\n"
+                          "save shot.wpro replace\n"
+                          "\n"
+                          "render shot.mp4 1-72\n");
+}
+
 bool McpSession::mayUseAnyPlace() const
 {
     return !m_remote && Preferences::instance()->value(QStringLiteral("mcp/anywhere"), true).toBool();
@@ -1014,6 +1039,8 @@ void McpSession::run(const QString &name, const QJsonObject &args, bool wait, Do
             return done(textResult(syntax()));
         if (topic == QLatin1String("3d"))
             return done(textResult(spaceHelp()));
+        if (topic == QLatin1String("production"))
+            return done(textResult(productionHelp()));
         if (topic == QLatin1String("nature"))
             return done(textResult(natureHelp()));
         if (const QString more = syntaxMore(topic); !more.isEmpty())

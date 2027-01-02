@@ -235,6 +235,11 @@ pub struct Env {
     pub rim: f64,
     pub rim_width: f64,
     pub rim_color: Rgb,
+    /// The sun or the moon in the sky, where the sun's light comes from: its
+    /// radius in degrees (0: none), colour, and whether it is a crescent.
+    pub disc: f64,
+    pub disc_color: Rgb,
+    pub moon: bool,
     pub line: LineStyle,
 }
 
@@ -256,6 +261,9 @@ impl Default for Env {
             rim: 0.0,
             rim_width: 0.35,
             rim_color: 0xfff4d6,
+            disc: 0.0,
+            disc_color: 0xfff2c0,
+            moon: false,
             line: LineStyle::default(),
         }
     }

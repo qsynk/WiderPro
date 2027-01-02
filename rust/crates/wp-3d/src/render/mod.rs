@@ -1486,6 +1486,15 @@ pub fn render(space: &Space, view: &View, want: u32) -> Result<Frame, String> {
     let sky = env.sky && view.flags & NO_SKY == 0;
     let grid = env.grid || view.flags & GRID != 0;
     let ground = env.ground_shadow && scene.shadows.is_some();
+    // The disc goes under what is there, and the sky under the disc.
+    if env.disc > 0.0 {
+        if want & COLOR != 0 {
+            disc(&scene, env, &mut color, w);
+        }
+        if want & FLAT != 0 && !frame.flat.is_empty() {
+            disc(&scene, env, &mut frame.flat, w);
+        }
+    }
     if want & COLOR != 0 && (sky || grid || ground) {
         background(&scene, env, &mut color, w, sky, grid, ground);
     }
@@ -1515,6 +1524,32 @@ pub fn render(space: &Space, view: &View, want: u32) -> Result<Frame, String> {
         frame.depth = near;
     }
     Ok(frame)
+}
+
+/// The sun or the moon, behind everything that is there.
+fn disc(scene: &Scene, env: &crate::model::Env, color: &mut [u32], w: usize) {
+    let Some((sun, ..)) = scene.sun else { return };
+    let lens = &scene.lens;
+    let tone = rgb(env.disc_color);
+    let radius = rad(env.disc) as f32;
+    // The crescent: what a second circle, up and to the right, leaves.
+    let shade = norm(add(sun, mul(add(lens.right, lens.up), rad(env.disc) * 0.5)));
+    color.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, c) in row.iter_mut().enumerate() {
+            let (_, dir) = lens.ray(x as f64 + 0.5, y as f64 + 0.5);
+            let far = |to| (dot(dir, to).clamp(-1.0, 1.0) as f32).acos();
+            let edge = radius * 0.04;
+            let mut cover = 1.0 - smoothstep(radius - edge, radius + edge, far(sun));
+            if env.moon {
+                cover *= smoothstep(radius - edge, radius + edge, far(shade));
+            }
+            if cover <= 0.0 {
+                continue;
+            }
+            let lit = [tone[0] * cover, tone[1] * cover, tone[2] * cover, cover];
+            *c = pack(over(unpack(*c), lit));
+        }
+    });
 }
 
 /// Darkening where surfaces come close together: for each pixel, how much of
