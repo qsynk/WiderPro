@@ -69,6 +69,45 @@ pub fn perlin(x: f32, y: f32, z: f32, seed: u32) -> f32 {
     if w == 0.0 { near } else { lerp(near, plane(1), w) }
 }
 
+/// [`perlin`] on the plane `z` = a whole number, for many places near each
+/// other: the gradients at the corners of the last lattice square are kept, so
+/// that neighbours share them. The same values.
+#[derive(Clone, Copy)]
+pub struct Square {
+    at: (i32, i32),
+    /// For each corner what x and y count in its slope.
+    g: [(f32, f32); 4],
+}
+
+impl Default for Square {
+    fn default() -> Square {
+        Square { at: (i32::MIN, i32::MIN), g: [(0.0, 0.0); 4] }
+    }
+}
+
+impl Square {
+    #[inline]
+    pub fn perlin(&mut self, x: f32, y: f32, z: i32, seed: u32) -> f32 {
+        let (x, y) = (x.clamp(-1e6, 1e6), y.clamp(-1e6, 1e6));
+        let (fx, fy) = (x.floor(), y.floor());
+        let (ix, iy) = (fx as i32, fy as i32);
+        if self.at != (ix, iy) {
+            self.at = (ix, iy);
+            self.g = std::array::from_fn(|i| {
+                let h = hash3(ix + (i as i32 & 1), iy + (i as i32 >> 1), z, seed);
+                (slope(h, 1.0, 0.0, 0.0), slope(h, 0.0, 1.0, 0.0))
+            });
+        }
+        let (dx, dy) = (x - fx, y - fy);
+        let (u, v) = (fade(dx), fade(dy));
+        let dot = |i: usize, x: f32, y: f32| self.g[i].0 * x + self.g[i].1 * y;
+        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let top = lerp(dot(0, dx, dy), dot(1, dx - 1.0, dy), u);
+        let below = lerp(dot(2, dx, dy - 1.0), dot(3, dx - 1.0, dy - 1.0), u);
+        lerp(top, below, v)
+    }
+}
+
 /// Several sizes of [`perlin`] on top of each other, still in about -1..1.
 /// `rough` is the weight of each finer size, 0..1.
 pub fn fractal(x: f32, y: f32, z: f32, octaves: u32, rough: f32, seed: u32) -> f32 {
@@ -85,6 +124,16 @@ pub fn fractal(x: f32, y: f32, z: f32, octaves: u32, rough: f32, seed: u32) -> f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_square_gives_the_same_noise() {
+        let mut square = Square::default();
+        for i in 0..20_000 {
+            let (x, y) = ((i % 200) as f32 * 0.137 - 9.0, (i / 200) as f32 * 0.171 - 7.0);
+            let z = i / 7000;
+            assert_eq!(square.perlin(x, y, z, 9), perlin(x, y, z as f32, 9), "{x} {y} {z}");
+        }
+    }
 
     #[test]
     fn noise_is_smooth_even_and_repeatable() {

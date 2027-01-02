@@ -25,6 +25,7 @@ public:
     // Appearance
     QString theme() const; // "dark", "light", "midnight"
     void setTheme(const QString &theme);
+    bool touchControls() const; // Larger controls for pen and finger
     double uiScale() const; // Size of the interface (1.0 = default)
     void setUiScale(double scale);
 
@@ -106,6 +107,8 @@ signals:
     void changed(const QString &key);
 
 private:
+    mutable double m_uiScale = 0; // 0: not read yet
+    mutable int m_touch = -1;
     Preferences();
     void set(const QString &key, const QVariant &value);
     void cachePressure() const;

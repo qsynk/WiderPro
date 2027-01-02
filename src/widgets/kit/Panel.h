@@ -96,6 +96,8 @@ protected:
 
 private:
     QVector<QRectF> cells(int width, int *height = nullptr) const;
+    const QVector<double> &textWidths() const;
+    mutable QVector<double> m_widths;
     int at(const QPointF &pos) const;
     bool overflows(int width) const; // More than one line, so the button is needed
     QRectF foldButton(int width) const; // Null when it is not needed

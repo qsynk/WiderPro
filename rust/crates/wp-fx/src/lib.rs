@@ -8,6 +8,7 @@
 pub mod blurs;
 pub mod boxblur;
 pub mod catalog;
+pub mod centre;
 pub mod colour;
 pub mod detail;
 pub mod distort;
@@ -15,8 +16,11 @@ pub mod light;
 pub mod noise;
 pub mod picture;
 pub mod stylize;
+#[cfg(test)]
+mod timing;
 
 pub use catalog::{Fx, Group, ParamKind, ParamSpec, Reach, Values, all, find};
+pub use centre::centre_blur;
 pub use picture::{Edge, Field, Picture, Plane, View};
 
 /// Applies one effect to a premultiplied picture. False when this library does

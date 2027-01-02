@@ -167,6 +167,7 @@ namespace {
 void Chips::setItems(const QVector<Item> &items)
 {
     m_items = items;
+    m_widths.clear();
     m_hover = -1;
     updateGeometry();
     showCurrent();
@@ -198,11 +199,11 @@ QVector<QRectF> Chips::cells(int width, int *height) const
     const double left = px(6);
     const double right = std::max(left + 1.0, double(width - px(6)) - (oneLine || overflows(width) ? h + gap : 0));
     double x = left - (oneLine ? m_scroll : 0), y = px(2);
-    const QFontMetricsF fm(font());
+    const QVector<double> &widths = textWidths();
     QVector<QRectF> out;
-    for (const Item &item : m_items) {
-        // Rounded up: a width that is a fraction short cuts the text off.
-        double w = std::ceil(fm.horizontalAdvance(item.text)) + 1 + 2 * px(8);
+    for (int i = 0; i < m_items.size(); ++i) {
+        const Item &item = m_items[i];
+        double w = widths[i] + 1 + 2 * px(8);
         if (!item.iconName.isEmpty())
             w += item.text.isEmpty() ? px(10) : px(18);
         w = std::min(w, right - left);
@@ -218,15 +219,28 @@ QVector<QRectF> Chips::cells(int width, int *height) const
     return out;
 }
 
+// Measuring text means shaping it, and a layout asks again and again: once for
+// each font. Rounded up: a width that is a fraction short cuts the text off.
+const QVector<double> &Chips::textWidths() const
+{
+    if (m_widths.size() != m_items.size()) {
+        const QFontMetricsF fm(font());
+        m_widths.clear();
+        for (const Item &item : m_items)
+            m_widths << std::ceil(fm.horizontalAdvance(item.text));
+    }
+    return m_widths;
+}
+
 bool Chips::overflows(int width) const
 {
     if (!m_foldable)
         return false;
-    const QFontMetricsF fm(font());
+    const QVector<double> &widths = textWidths();
     double all = 2 * px(6) - px(4);
-    for (const Item &item : m_items)
-        all += std::ceil(fm.horizontalAdvance(item.text)) + 1 + 2 * px(8) + px(4)
-            + (item.iconName.isEmpty() ? 0 : item.text.isEmpty() ? px(10) : px(18));
+    for (int i = 0; i < m_items.size(); ++i)
+        all += widths[i] + 1 + 2 * px(8) + px(4)
+            + (m_items[i].iconName.isEmpty() ? 0 : m_items[i].text.isEmpty() ? px(10) : px(18));
     return all > width;
 }
 
@@ -443,8 +457,10 @@ void Chips::contextMenuEvent(QContextMenuEvent *event)
 
 void Chips::changeEvent(QEvent *event)
 {
-    if (event->type() == QEvent::FontChange)
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
+        m_widths.clear();
         updateGeometry();
+    }
     QWidget::changeEvent(event);
 }
 

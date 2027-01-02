@@ -7,30 +7,68 @@
 #include "core/EffectCatalog.h"
 #include "render/Renderer.h"
 
+#include <QElapsedTimer>
 #include <QPainter>
 #include <QTest>
 
 #include <algorithm>
+#include <ctime>
 
 using namespace wp;
+
+// A 1080p picture full of art.
+static QImage busyArt()
+{
+    QImage art(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+    art.fill(Qt::transparent);
+    QPainter p(&art);
+    p.setRenderHint(QPainter::Antialiasing);
+    for (int i = 0; i < 40; ++i) {
+        p.setPen(QPen(Qt::black, 4));
+        p.setBrush(QColor(6 * i, 255 - 5 * i, 100 + 3 * i));
+        p.drawEllipse(QPointF(90 + (i * 373) % 1740, 90 + (i * 211) % 900), 80 + i, 60 + i % 30);
+    }
+    return art;
+}
 
 class TestEffectSpeed : public QObject {
     Q_OBJECT
 
 private slots:
+    // The slowest ones, in processor time too: other programs share the cores.
+    void slowOnes_data()
+    {
+        QTest::addColumn<int>("type");
+        for (const char *id : { "spinBlur", "radialBlur", "painting", "pencil", "roughEdges" })
+            QTest::addRow("%s", id) << int(effectInfo(QString::fromLatin1(id))->type);
+    }
+    void slowOnes()
+    {
+        QFETCH(int, type);
+        const QImage art = busyArt();
+        const LayerEffect effect = LayerEffect::create(LayerEffect::Type(type));
+        QImage out;
+        double wall = 1e9, cpu = 1e9;
+        for (int i = 0; i < 5; ++i) {
+            QImage img = art.copy();
+            const std::clock_t before = std::clock();
+            QElapsedTimer t;
+            t.start();
+            Renderer::applyEffect(img, effect, 1.0);
+            wall = std::min(wall, t.nsecsElapsed() / 1e6);
+            cpu = std::min(cpu, (std::clock() - before) * 1000.0 / CLOCKS_PER_SEC);
+            out = img;
+        }
+        qInfo("%.0f ms, %.0f ms of processor time", wall, cpu);
+        if (const QString to = qEnvironmentVariable("WP_EFFECT_DUMP"); !to.isEmpty())
+            out.save(to + u'/' + QString::fromLatin1(QTest::currentDataTag()) + QStringLiteral(".png"));
+        // The aim is 60 ms on four free cores; this only catches a return to the old ways.
+        QVERIFY2(cpu < wptest::perfLimitMs(800), "an effect has become slow");
+    }
+
     void everyEffectAt1080p()
     {
-        QImage art(1920, 1080, QImage::Format_ARGB32_Premultiplied);
-        art.fill(Qt::transparent);
-        {
-            QPainter p(&art);
-            p.setRenderHint(QPainter::Antialiasing);
-            for (int i = 0; i < 40; ++i) {
-                p.setPen(QPen(Qt::black, 4));
-                p.setBrush(QColor(6 * i, 255 - 5 * i, 100 + 3 * i));
-                p.drawEllipse(QPointF(90 + (i * 373) % 1740, 90 + (i * 211) % 900), 80 + i, 60 + i % 30);
-            }
-        }
+        const QImage art = busyArt();
         QVector<std::pair<double, QString>> times;
         for (const EffectInfo &info : effectCatalog()) {
             const LayerEffect effect = LayerEffect::create(info.type);
@@ -52,8 +90,8 @@ private slots:
         QVERIFY2(times.first().first < wptest::perfLimitMs(3000), qPrintable(times.first().second));
     }
 
-    // Zoom and spin blur skip what lies clear of the art. The same pixels as
-    // sampling everything, which a far speck in each corner forces.
+    // What lies clear of the art costs little in a zoom or spin blur and comes
+    // out clear: faint specks far away change nothing else.
     void centreBlursSkipOnlyWhatIsClear_data()
     {
         QTest::addColumn<int>("type");

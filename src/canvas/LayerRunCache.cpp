@@ -219,7 +219,11 @@ void LayerRunCache::compose(QImage &target, const QVector<Leaf> &leaves, int fro
     to = std::min(to, int(leaves.size()));
     if (from >= to)
         return;
-    if (!isEnabled()) {
+    // Short of memory, what is held goes and nothing new is kept.
+    const bool low = machine::isLow();
+    if (low)
+        m_runs.clear();
+    if (!isEnabled() || low) {
         render(target, from, to);
         return;
     }

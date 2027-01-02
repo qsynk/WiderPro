@@ -61,7 +61,7 @@ namespace {
 
 bool touch()
 {
-    return Preferences::instance()->value("interface/touch", false).toBool();
+    return Preferences::instance()->touchControls();
 }
 
 void setTouch(bool on)

@@ -3,10 +3,10 @@
 use crate::catalog::{
     BLACK, Fx, Group, Reach, SEED, Values, choice, col, flag, never, num, on_the_spot,
 };
-use crate::noise::{fractal, hash, hash2, unit};
+use crate::noise::{Square, hash, hash2, unit};
 use crate::picture::{
-    Affine, Cell, Edge, Field, Picture, Plane, Rgba, View, luma, mix, pack, premultiply, rows,
-    smoothstep, straight, unpack,
+    Affine, CALM, Cell, Edge, Field, Picture, Plane, Rgba, View, luma, mix, pack, premultiply,
+    rows, smoothstep, straight, unpack, widest,
 };
 
 pub const EFFECTS: &[Fx] = &[
@@ -252,12 +252,20 @@ impl<T: Cell> Half<T> {
     }
 
     fn new(full: &Field<T>, view: &View) -> Half<T> {
+        Half::of(full.w, full.h, view, |x, y| full.data[y * full.w + x])
+    }
+
+    /// Of a picture `w` by `h` whose value at a place is `value(x, y)`.
+    fn of(w: usize, h: usize, view: &View, value: impl Fn(usize, usize) -> T + Sync) -> Half<T> {
         let shift = Half::<T>::shift(view);
-        let w = (full.w + shift.0 as usize).div_ceil(2);
-        let h = (full.h + shift.1 as usize).div_ceil(2);
+        let (full_w, full_h) = (w as i32, h as i32);
+        let w = (w + shift.0 as usize).div_ceil(2);
+        let h = (h + shift.1 as usize).div_ceil(2);
         let field = Field::from_fn(w, h, |x, y| {
             let (x, y) = (2 * x as i32 - shift.0, 2 * y as i32 - shift.1);
-            let at = |i: i32, j: i32| full.at(x + i, y + j, Edge::Clamp);
+            let at = |i: i32, j: i32| {
+                value((x + i).clamp(0, full_w - 1) as usize, (y + j).clamp(0, full_h - 1) as usize)
+            };
             at(0, 0).add(at(1, 0)).add(at(0, 1)).add(at(1, 1)).mul(0.25)
         });
         Half { field, shift }
@@ -784,13 +792,14 @@ fn pencil_reach(v: &Values, view: &View) -> Reach {
 
 /// Straight colour with alpha, smoothed where it varies little (a guided
 /// filter). Coloured pencils fill areas evenly but stop at clear borders.
-fn soft_colour(pic: &Picture, view: &View, sigma: f32) -> Field<Rgba> {
-    let full: Field<Stats> = pic.map(|c| {
-        let [r, g, b, a] = unpack(c).map(|v| v / 255.0);
+fn soft_colour(pic: &Picture, view: &View, sigma: f32) -> Half<Stats> {
+    // Made at half size straight from the pixels: a full-size table of these
+    // would be 64 MB at 1080p.
+    let half = Half::of(pic.w, pic.h, view, |x, y| {
+        let [r, g, b, a] = unpack(pic.px[y * pic.w + x]).map(|v| v / 255.0);
         let k = if a > 0.0 { 1.0 / a } else { 0.0 };
         Stats([r, g, b, a, r * r * k, g * g * k, b * b * k, 0.0])
     });
-    let half = Half::new(&full, view);
     let (mut stats, shift, k) = (half.field, half.shift, 0.5);
     stats.blur(sigma * k, Edge::Clamp);
     // Each window says: keep this share of the pixel, and add this much.
@@ -804,17 +813,16 @@ fn soft_colour(pic: &Picture, view: &View, sigma: f32) -> Field<Rgba> {
         Stats([mean[0] * add, mean[1] * add, mean[2] * add, own * s[3], s[3], 0.0, 0.0, 0.0])
     });
     fit.blur(sigma * k, Edge::Clamp);
-    let fit = Half { field: fit, shift };
-    Field::from_fn(pic.w, pic.h, |x, y| {
-        let c = straight(pic.px[y * pic.w + x]);
-        if c[3] <= 0.0 {
-            return [0.0; 4];
-        }
-        let f = fit.sample(x as f32 + 0.5, y as f32 + 0.5).0;
-        let a = f[4].max(1e-5);
-        let tone = |i: usize| (f[i] + f[3] * c[i]) / a;
-        [tone(0), tone(1), tone(2), c[3]]
-    })
+    Half { field: fit, shift }
+}
+
+/// The softened colour of the visible pixel `c` (straight) at `(x, y)`.
+#[inline]
+fn softened(fit: &Half<Stats>, c: Rgba, x: usize, y: usize) -> Rgba {
+    let f = fit.sample(x as f32 + 0.5, y as f32 + 0.5).0;
+    let a = f[4].max(1e-5);
+    let tone = |i: usize| (f[i] + f[3] * c[i]) / a;
+    [tone(0), tone(1), tone(2), c[3]]
 }
 
 /// Parallel pencil strokes at a stage place: 1 on a stroke. Each stroke wavers
@@ -879,7 +887,7 @@ fn pencil(pic: &mut Picture, v: &Values, view: &View) {
             }
             let i = y * w + x;
             let src = straight(*p);
-            let c = colour.as_ref().map_or(src, |f| f.data[i]);
+            let c = colour.as_ref().map_or(src, |f| softened(f, src, x, y));
             let (sx, sy) = to.map(x as f32 + 0.5, y as f32 + 0.5);
             let paper = if grain > 0.0 { tooth(table, sx, sy) } else { 0.0 };
             let dark = 1.0 - luma(c[0], c[1], c[2]);
@@ -979,6 +987,12 @@ fn painting(pic: &mut Picture, v: &Values, view: &View) {
     let mut src = pic.to_field();
     src.blur((radius / 9.0 - 0.3).max(0.0), Edge::Clamp);
 
+    // A square with nothing but its own colour around it is flat; without
+    // colour steps it stays as it is.
+    let around = 3.0 * (radius / 9.0 - 0.3).max(0.0) + radius + 3.0;
+    let calm = (steps < 1.0).then(|| pic.calm(around as usize));
+    let across = w.div_ceil(CALM);
+
     // The structure tensor tells which way the forms run.
     let light = Half::new(&on_paper(pic), view);
     let shift = light.shift;
@@ -1015,7 +1029,7 @@ fn painting(pic: &mut Picture, v: &Values, view: &View) {
         j * w + i
     };
     pic.each(|x, y, p| {
-        if p >> 24 == 0 {
+        if p >> 24 == 0 || calm.as_ref().is_some_and(|c| c[y / CALM * across + x / CALM]) {
             return p;
         }
         let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -1046,14 +1060,17 @@ fn painting(pic: &mut Picture, v: &Values, view: &View) {
             let sin = (0.5 * (1.0 - cos2)).max(0.0).sqrt().copysign(sin2);
             let long = radius * (1.0 + 0.6 * strong);
             let short = radius / (1.0 + 0.6 * strong);
-            let mut sums = [Stats::default(); 8];
-            for tap in &taps {
-                let (u, v) = (tap.x * long, tap.y * short);
-                let add = adds.data[at(x, y, u * cos - v * sin, u * sin + v * cos)];
-                for (&k, &share) in tap.sector.iter().zip(&tap.share) {
-                    sums[k] = sums[k].add(add.mul(share));
+            let sums = widest(|| {
+                let mut sums = [Stats::default(); 8];
+                for tap in &taps {
+                    let (u, v) = (tap.x * long, tap.y * short);
+                    let add = adds.data[at(x, y, u * cos - v * sin, u * sin + v * cos)];
+                    for (&k, &share) in tap.sector.iter().zip(&tap.share) {
+                        sums[k & 7] = sums[k & 7].add(add.mul(share));
+                    }
                 }
-            }
+                sums
+            });
             let mut seen = [([0.0f32; 3], f32::MAX); 8];
             let mut calm = f32::MAX;
             for (slot, &Stats(s)) in seen.iter_mut().zip(&sums) {
@@ -1167,6 +1184,24 @@ fn rough_moves(v: &Values) -> bool {
     v.num("rate") >= 0.5 && v.num("amount") > 0.0
 }
 
+/// `Field::sample` with the edge repeated, read from the pixels themselves.
+#[inline]
+fn bilinear(px: &[u32], w: usize, h: usize, x: f32, y: f32) -> Rgba {
+    if !(x.abs() < 1e7 && y.abs() < 1e7) {
+        return [0.0; 4];
+    }
+    let (x, y) = (x - 0.5, y - 0.5);
+    let (fx, fy) = (x.floor(), y.floor());
+    let (tx, ty) = (x - fx, y - fy);
+    let (ix, iy) = (fx as i32, fy as i32);
+    let at = |i: i32, j: i32| {
+        unpack(px[j.clamp(0, h as i32 - 1) as usize * w + i.clamp(0, w as i32 - 1) as usize])
+    };
+    let top = at(ix, iy).mul(1.0 - tx).add(at(ix + 1, iy).mul(tx));
+    let below = at(ix, iy + 1).mul(1.0 - tx).add(at(ix + 1, iy + 1).mul(tx));
+    top.mul(1.0 - ty).add(below.mul(ty))
+}
+
 /// Shakes the art with noise fixed to the stage. With a rate the noise is
 /// drawn anew a few times a second, the "boil" of hand-drawn animation.
 fn rough_edges(pic: &mut Picture, v: &Values, view: &View) {
@@ -1181,21 +1216,67 @@ fn rough_edges(pic: &mut Picture, v: &Values, view: &View) {
     let fine = 1.0 / (view.ppu as f32).max(1e-3);
     let step = (scale / 10.0).max(fine);
     let Some(grid) = Lattice::new(&to, pic.w, pic.h, step, step) else { return };
-    let offsets: Field<Rgba> = Field::from_fn(grid.w, grid.h, |i, j| {
-        let x = (grid.x0 + i as i32) as f32 * step / scale;
-        let y = (grid.y0 + j as i32) as f32 * step / scale;
-        let n = |s: u32| fractal(x, y, drawing % 9973.0, 3, 0.55, seed.wrapping_add(s));
-        [n(0) * amount * 1.7, n(7919) * amount * 1.7, 0.0, 0.0]
-    });
     let m = view.to_pixel.map(|v| v as f32);
     let limit = amount * 1.7;
-    pic.warp(Edge::Clamp, |px, py| {
+    // No pixel is moved further than this, and a pixel whose surroundings are
+    // all its own colour looks the same wherever it is read from: nothing has
+    // to be worked out there.
+    let reach = (limit * (m[0].abs() + m[2].abs()).max(m[1].abs() + m[3].abs())).min(1e5);
+    let calm = pic.calm(reach.ceil() as usize + 2);
+    let (w, h, across) = (pic.w, pic.h, pic.w.div_ceil(CALM));
+    // The grid places that some other pixel reads.
+    let mut wanted = vec![false; grid.w * grid.h];
+    for (i, _) in calm.iter().enumerate().filter(|(_, calm)| !**calm) {
+        let (x, y) = ((i % across) * CALM, (i / across) * CALM);
+        let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (px, py) in [(x, y), (x + CALM, y), (x, y + CALM), (x + CALM, y + CALM)] {
+            let (sx, sy) = to.map(px.min(w) as f32, py.min(h) as f32);
+            let (gx, gy) = (sx / step - grid.x0 as f32, sy / step - grid.y0 as f32);
+            b = [b[0].min(gx), b[1].min(gy), b[2].max(gx), b[3].max(gy)];
+        }
+        let from = |v: f32| (v.floor() - 1.0).max(0.0) as usize;
+        let until = |v: f32, n: usize| ((v.floor() + 3.0).max(0.0) as usize).min(n);
+        for gy in from(b[1])..until(b[3], grid.h) {
+            wanted[gy * grid.w + from(b[0])..gy * grid.w + until(b[2], grid.w)].fill(true);
+        }
+    }
+    // Three sizes of noise on top of each other (as `fractal`), for each of the
+    // two directions, along the rows of the grid.
+    let z = (drawing % 9973.0) as i32;
+    let mut offsets: Field<Rgba> = Field::new(grid.w, grid.h);
+    rows(&mut offsets.data, grid.w, |j, row| {
+        let y = (grid.y0 + j as i32) as f32 * step / scale;
+        let mut squares = [[Square::default(); 3]; 2];
+        for (i, out) in row.iter_mut().enumerate() {
+            if !wanted[j * grid.w + i] {
+                continue;
+            }
+            let x = (grid.x0 + i as i32) as f32 * step / scale;
+            for (k, part) in [0u32, 7919].into_iter().enumerate() {
+                let (mut sum, mut weight, mut total, mut size) = (0.0, 1.0, 0.0, 1.0);
+                for (o, square) in squares[k].iter_mut().enumerate() {
+                    let s = seed.wrapping_add(part).wrapping_add(o as u32 * 1013);
+                    sum += weight * square.perlin(x * size, y * size, z, s);
+                    total += weight;
+                    weight *= 0.55;
+                    size *= 2.0;
+                }
+                out[k] = sum / total * amount * 1.7;
+            }
+        }
+    });
+    let src = pic.px.to_vec();
+    pic.each(|x, y, p| {
+        if calm[y / CALM * across + x / CALM] {
+            return p;
+        }
+        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
         let (sx, sy) = to.map(px, py);
         let gx = sx / step - grid.x0 as f32 + 0.5;
         let gy = sy / step - grid.y0 as f32 + 0.5;
         let d = offsets.sample(gx, gy, Edge::Clamp);
         let (dx, dy) = (d[0].clamp(-limit, limit), d[1].clamp(-limit, limit));
-        (px + m[0] * dx + m[2] * dy, py + m[1] * dx + m[3] * dy)
+        pack(bilinear(&src, w, h, px + m[0] * dx + m[2] * dy, py + m[1] * dx + m[3] * dy))
     });
 }
 

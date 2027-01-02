@@ -38,13 +38,33 @@ Memory of typical projects (`tst_memory`, without the graphics driver):
 | Animation, 500 bitmap cels | 806 MB | 1082 MB | below 600: **not met** |
 | Chapter of `tst_long_chapter` (a quarter built, vector), after drawing on | about 160 MB | none | below 600 |
 
-Slowest effects of the library at 1080p, full of art, default settings (ms):
-spin blur 500, zoom blur 470, painting 220, pencil 190, rough edges 170, polar
-110, extract lines 110, rim light 90, surface blur 90, watercolour edge 90.
+Slowest effects of the library at 1080p, full of art, default settings, in
+processor time (milliseconds of one core; four cores take about a third):
+
+| Effect | Before | After | How |
+|---|---|---|---|
+| Spin blur | 1100 | 75 | two passes of a few places each, AVX2 |
+| Zoom blur | 1000 | 45 | the same |
+| Rough edges | 460 | 110 | flat places passed over, noise corners shared |
+| Painting | 490 | 270 | one pass for a tiny blur, flat places, AVX2 |
+| Pencil | 350 | 260 | smaller tables, one pass for a tiny blur, AVX2 |
+
+Zoom and spin blur are as close to a smooth blur as reading every place was
+(`wp-fx`, `centre.rs`); their faint stripes lie elsewhere. Painting, pencil and
+rough edges differ by a level or two in a handful of pixels at most. Painting
+and pencil are still above the aim of 60 ms on four cores.
+
+Going to another workspace with 300 layers takes a quarter fewer instructions
+(icons and the colour ring are kept, text is measured once, the interface size
+is read once); what is left is mostly Qt laying out and showing widgets, and
+each icon drawn for the first time. Caches let go when the computer runs low on
+memory (on macOS this is left to the system).
 
 Still to do: pack drawings that are far from the playhead (the animation row);
-bitmaps in tiles, so that growing under the pen (10 ms a step at 4K here) and a
-shared picture cost nothing; AVX2 and tiles for the effects above.
+bitmaps in tiles, so that growing under the pen (10 to 30 ms a step at 4K here,
+by the load) and a shared picture cost nothing. Both change how every part of
+the program reaches the pixels, and want a time when nobody else edits those
+files.
 
 Drawing on a mixed layer renders a window around the pen with the reach of the
 effects (`render/EffectSpill.h`). Effects whose picture depends on all of it

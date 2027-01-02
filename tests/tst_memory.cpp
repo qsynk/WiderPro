@@ -4,6 +4,7 @@
 // was once used is not all given back.
 
 #include "app/MainWindow.h"
+#include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "core/DrawingDelta.h"
 #include "core/Scene.h"
@@ -98,6 +99,35 @@ private slots:
         // Beyond the drawings themselves, a project may take only so much.
         QVERIFY2(now - empty - pictures < qint64(220) << 20, "caches have grown");
         doc.undoStack()->setClean();
+    }
+
+    // Short of memory, frames held ready are let go and no more are made, and
+    // the canvas still shows the same.
+    void cachesGiveWayWhenMemoryRunsLow()
+    {
+        Document doc;
+        paint(doc, 640, 480, 6, 4, QSize(200, 200));
+        CanvasView canvas(&doc);
+        canvas.resize(320, 240);
+        canvas.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+        const auto visit = [&] {
+            for (int f = 1; f < 4; ++f) {
+                doc.setCurrentFrame(f);
+                canvas.repaint();
+            }
+        };
+        qputenv("WIDERPRO_LOW_MEMORY", "0");
+        visit();
+        QVERIFY(!canvas.cachedFrames().isEmpty());
+        qputenv("WIDERPRO_LOW_MEMORY", "1");
+        const int before = CanvasView::cacheMismatches();
+        CanvasView::setCacheVerification(true);
+        visit();
+        CanvasView::setCacheVerification(false);
+        QCOMPARE(CanvasView::cacheMismatches(), before);
+        QVERIFY(canvas.cachedFrames().isEmpty());
+        qunsetenv("WIDERPRO_LOW_MEMORY");
     }
 
     void framesAndCachesFollowTheComputer()

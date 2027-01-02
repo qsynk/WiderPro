@@ -1,6 +1,7 @@
 #include "render/MachineMemory.h"
 
 #include <QByteArrayList>
+#include <QElapsedTimer>
 #include <QFile>
 
 #include <algorithm>
@@ -58,6 +59,45 @@ qint64 usedBytes()
         return 0;
     return f.readAll().split(' ').value(1).toLongLong() * sysconf(_SC_PAGE_SIZE);
 #endif
+}
+
+namespace {
+// Memory that can still be had without pushing things to disk; -1 unknown.
+qint64 freeBytes()
+{
+#if defined(Q_OS_WIN)
+    MEMORYSTATUSEX state;
+    state.dwLength = sizeof state;
+    return GlobalMemoryStatusEx(&state) ? qint64(state.ullAvailPhys) : -1;
+#elif defined(Q_OS_MACOS)
+    // Pressure is not told as a number here: the system compresses far pages
+    // by itself.
+    return -1;
+#else
+    QFile f(QStringLiteral("/proc/meminfo"));
+    if (!f.open(QIODevice::ReadOnly))
+        return -1;
+    for (const QByteArray &line : f.readAll().split('\n'))
+        if (line.startsWith("MemAvailable:"))
+            return line.mid(13).trimmed().split(' ').first().toLongLong() * 1024;
+    return -1;
+#endif
+}
+} // namespace
+
+bool isLow()
+{
+    if (qEnvironmentVariableIsSet("WIDERPRO_LOW_MEMORY"))
+        return qEnvironmentVariableIntValue("WIDERPRO_LOW_MEMORY") != 0;
+    // Asked for every frame that would be kept: once a second is enough.
+    static QElapsedTimer since;
+    static bool low = false;
+    if (!since.isValid() || since.elapsed() > 1000) {
+        since.start();
+        const qint64 free = freeBytes();
+        low = free >= 0 && free < std::max(memoryBytes() / 10, qint64(400) << 20);
+    }
+    return low;
 }
 
 int frameCacheMiB()

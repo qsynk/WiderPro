@@ -47,6 +47,13 @@ const char *wp_fx_catalog(void);
 int32_t wp_fx_apply(int32_t kind, uint32_t *pixels, int32_t width, int32_t height,
     const double *values, int32_t count, const WpFxView *view);
 
+// Zoom or spin blur of `pixels` around (cx, cy) in pixels: with `spin`,
+// `extent` is the angle of the arc in radians, otherwise the share of the
+// distance to the centre that is covered. At least `samples` places for each
+// pixel. Returns 1, or -1 when the call is wrong.
+int32_t wp_fx_centre_blur(uint32_t *pixels, int32_t width, int32_t height, double cx, double cy,
+    int32_t spin, double extent, int32_t samples);
+
 // How many pixels the effect can carry colour away from the art, or -1 when
 // it needs the complete picture.
 double wp_fx_reach(int32_t kind, const double *values, int32_t count, const WpFxView *view);

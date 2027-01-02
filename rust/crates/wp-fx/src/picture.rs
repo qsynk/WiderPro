@@ -288,16 +288,26 @@ impl<T: Cell> Field<T> {
             return;
         }
         let mut tmp = Field::new(self.w, self.h);
-        for _ in 0..3 {
-            if let Some(b) = BoxPass::new(sigma_x) {
-                b.horizontal(self, &mut tmp, edge);
+        if let Some(b) = BoxPass::new(sigma_x) {
+            if b.r == 0 {
+                Small::of(&b).horizontal(self, &mut tmp, edge);
                 std::mem::swap(self, &mut tmp);
+            } else {
+                for _ in 0..3 {
+                    b.horizontal(self, &mut tmp, edge);
+                    std::mem::swap(self, &mut tmp);
+                }
             }
         }
-        for _ in 0..3 {
-            if let Some(b) = BoxPass::new(sigma_y) {
-                b.vertical(self, &mut tmp, edge);
+        if let Some(b) = BoxPass::new(sigma_y) {
+            if b.r == 0 {
+                Small::of(&b).vertical(self, &mut tmp, edge);
                 std::mem::swap(self, &mut tmp);
+            } else {
+                for _ in 0..3 {
+                    b.vertical(self, &mut tmp, edge);
+                    std::mem::swap(self, &mut tmp);
+                }
             }
         }
     }
@@ -388,7 +398,89 @@ impl BoxPass {
     }
 }
 
+/// The three passes of a very small blur, each of three samples, as one pass
+/// of seven: the same weights for a third of the memory traffic. (Only within
+/// three pixels of the border does the edge rule act once and not three times.)
+struct Small {
+    /// Weights of the samples 0, 1, 2 and 3 away.
+    k: [f32; 4],
+}
+
+impl Small {
+    fn of(b: &BoxPass) -> Small {
+        let (a, o) = (b.k, b.outer * b.k);
+        Small {
+            k: [
+                a * a * a + 6.0 * a * o * o,
+                3.0 * a * a * o + 3.0 * o * o * o,
+                3.0 * a * o * o,
+                o * o * o,
+            ],
+        }
+    }
+
+    #[inline(always)]
+    fn sum<T: Cell>(&self, at: impl Fn(i32) -> T) -> T {
+        at(0)
+            .mul(self.k[0])
+            .add(at(-1).add(at(1)).mul(self.k[1]))
+            .add(at(-2).add(at(2)).mul(self.k[2]))
+            .add(at(-3).add(at(3)).mul(self.k[3]))
+    }
+
+    fn horizontal<T: Cell>(&self, src: &Field<T>, dst: &mut Field<T>, edge: Edge) {
+        rows(&mut dst.data, src.w, |y, out| {
+            let row = src.row(y);
+            let w = row.len();
+            let near = |x: usize| {
+                self.sum(|i| edge.index(x as i32 + i, w).map_or(T::default(), |i| row[i]))
+            };
+            if w < 7 {
+                out.iter_mut().enumerate().for_each(|(x, v)| *v = near(x));
+                return;
+            }
+            for x in 0..3 {
+                out[x] = near(x);
+                out[w - 1 - x] = near(w - 1 - x);
+            }
+            for (v, part) in out[3..w - 3].iter_mut().zip(row.windows(7)) {
+                *v = self.sum(|i| part[(3 + i) as usize]);
+            }
+        });
+    }
+
+    fn vertical<T: Cell>(&self, src: &Field<T>, dst: &mut Field<T>, edge: Edge) {
+        let h = src.h;
+        let none = vec![T::default(); src.w];
+        rows(&mut dst.data, src.w, |y, out| {
+            let line: [&[T]; 7] = std::array::from_fn(|i| {
+                edge.index(y as i32 + i as i32 - 3, h).map_or(&none[..], |y| src.row(y))
+            });
+            for (x, v) in out.iter_mut().enumerate() {
+                *v = self.sum(|i| line[(3 + i) as usize][x]);
+            }
+        });
+    }
+}
+
 // ---- Rows ------------------------------------------------------------------------
+
+/// Runs `f` compiled for the widest vectors this processor has. Loops that are
+/// inlined into it are turned into AVX2 where the compiler can; nothing is
+/// fused or reordered, so every processor gets the same numbers.
+#[inline(always)]
+pub fn widest<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        #[target_feature(enable = "avx2")]
+        unsafe fn run<R>(f: impl FnOnce() -> R) -> R {
+            f()
+        }
+        // SAFETY: the processor has AVX2.
+        return unsafe { run(f) };
+    }
+    f()
+}
 
 /// Calls `f(y, row)` for all rows, in parallel.
 pub fn rows<T: Send>(data: &mut [T], w: usize, f: impl Fn(usize, &mut [T]) + Sync) {
@@ -397,11 +489,14 @@ pub fn rows<T: Send>(data: &mut [T], w: usize, f: impl Fn(usize, &mut [T]) + Syn
     }
     // Small pictures are done before other threads wake up.
     if data.len() < 1 << 14 {
-        data.chunks_exact_mut(w).enumerate().for_each(|(y, row)| f(y, row));
+        widest(|| data.chunks_exact_mut(w).enumerate().for_each(|(y, row)| f(y, row)));
         return;
     }
     let at_least = (1usize << 13).div_ceil(w);
-    data.par_chunks_exact_mut(w).with_min_len(at_least).enumerate().for_each(|(y, row)| f(y, row));
+    data.par_chunks_exact_mut(w)
+        .with_min_len(at_least)
+        .enumerate()
+        .for_each(|(y, row)| widest(|| f(y, row)));
 }
 
 impl Picture<'_> {
@@ -447,6 +542,44 @@ impl Picture<'_> {
             let (sx, sy) = from(x as f32 + 0.5, y as f32 + 0.5);
             pack(src.sample(sx, sy, edge))
         });
+    }
+}
+
+// ---- Flat places ---------------------------------------------------------------
+
+/// The side of the squares in which [`Picture::calm`] answers.
+pub const CALM: usize = 16;
+
+impl Picture<'_> {
+    /// For each square of [`CALM`] pixels, row by row: true when all pixels in
+    /// it and within `reach` of it are one and the same. An effect that only
+    /// moves or averages colour within that reach leaves such a square as it
+    /// is. Most of a drawing is flat, so most of it can be passed over.
+    pub fn calm(&self, reach: usize) -> Vec<bool> {
+        let (w, h) = (self.w, self.h);
+        let (tw, th) = (w.div_ceil(CALM), h.div_ceil(CALM));
+        // The one colour of each square, if it has one.
+        let mut one: Vec<Option<u32>> = vec![None; tw * th];
+        rows(&mut one, tw.max(1), |ty, out| {
+            for (tx, v) in out.iter_mut().enumerate() {
+                let x = tx * CALM..(tx * CALM + CALM).min(w);
+                let first = self.px[ty * CALM * w + x.start];
+                let same = (ty * CALM..(ty * CALM + CALM).min(h))
+                    .all(|y| self.px[y * w + x.start..y * w + x.end].iter().all(|&p| p == first));
+                *v = same.then_some(first);
+            }
+        });
+        let around = reach.div_ceil(CALM).min(tw.max(th));
+        (0..tw * th)
+            .map(|i| {
+                let (tx, ty) = (i % tw, i / tw);
+                let Some(colour) = one[i] else { return false };
+                (ty.saturating_sub(around)..(ty + around + 1).min(th)).all(|y| {
+                    (tx.saturating_sub(around)..(tx + around + 1).min(tw))
+                        .all(|x| one[y * tw + x] == Some(colour))
+                })
+            })
+            .collect()
     }
 }
 

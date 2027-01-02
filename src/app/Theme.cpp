@@ -2,6 +2,7 @@
 
 #include "app/Preferences.h"
 
+#include <cmath>
 #include <algorithm>
 #include <memory>
 #include <QApplication>
@@ -237,6 +238,21 @@ QListView#paletteList { background: transparent; border: none; border-radius: 0p
         }
         void paint(QPainter *p, const QRect &rect, QIcon::Mode mode, QIcon::State state) override
         {
+            // An icon is painted again and again at one size and on whole
+            // pixels: kept as a picture then, which takes a tenth of the time.
+            const double dpr = p->device()->devicePixelRatioF();
+            const QPointF at = (p->transform().map(QPointF(rect.topLeft()))) * dpr;
+            if (p->transform().type() <= QTransform::TxTranslate && !rect.isEmpty() && rect.width() <= 128
+                && std::abs(at.x() - std::round(at.x())) < 1e-3 && std::abs(at.y() - std::round(at.y())) < 1e-3
+                && std::abs(dpr - std::round(dpr)) < 1e-3) {
+                const int v = variantFor(mode, state);
+                Kept &kept = m_kept[v];
+                if (kept.size != rect.size() || kept.dpr != dpr) {
+                    kept = { rect.size(), dpr, renderSvg(svgFor(mode, state), rect.size(), dpr) };
+                }
+                p->drawPixmap(rect.topLeft(), kept.picture);
+                return;
+            }
             rendererFor(mode, state).render(p, rect);
         }
         QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
@@ -275,6 +291,12 @@ QListView#paletteList { background: transparent; border: none; border-radius: 0p
                 m_renderers[v] = std::make_unique<QSvgRenderer>(svgFor(mode, state));
             return *m_renderers[v];
         }
+        struct Kept {
+            QSize size;
+            double dpr = 0;
+            QPixmap picture;
+        };
+        Kept m_kept[3];
         QByteArray m_normal, m_active, m_disabled;
         std::unique_ptr<QSvgRenderer> m_renderers[3];
     };

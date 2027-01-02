@@ -284,6 +284,10 @@ void CanvasView::storeFrame(int frame)
 {
     if (!frameCacheFlag() || m_current.isNull())
         return;
+    if (machine::isLow()) { // Held pictures give way
+        clearFrameCache();
+        return;
+    }
     QImage picture = m_below.isNull() ? m_current : m_below.copy();
     if (!m_below.isNull()) {
         QPainter p(&picture);
@@ -310,7 +314,7 @@ void CanvasView::setPlaying(bool playing, int first, int last)
 void CanvasView::prefetch()
 {
     if (!m_playing || m_prefetching || !frameCacheFlag() || m_viewMoved || m_current.isNull()
-        || QThread::idealThreadCount() < 2)
+        || QThread::idealThreadCount() < 2 || machine::isLow())
         return;
     const ViewOptions &view = m_doc->viewOptions();
     // What depends on the interface thread is left to it.
@@ -1654,6 +1658,8 @@ void CanvasView::paintEvent(QPaintEvent *event)
         = !scenePreview && m_viewMoved && !m_dirty && !m_dirtyCurrent && !m_current.isNull();
     // A frame shown before, with nothing changed since: one blit. The split
     // caches stay outdated (m_dirty stays set) until a real render.
+    if (!m_frames.isEmpty() && machine::isLow())
+        clearFrameCache();
     QImage held;
     const QImage *cachedFrame = nullptr;
     if (!preview && !scenePreview && !overridden && m_dirty && !m_dirtyCurrent

@@ -148,6 +148,15 @@ private:
     QSize m_ringCacheSize;
     GamutMask m_ringCacheGamut = GamutMask::None;
     double m_ringCacheGamutRot = -1.0;
+    // Rings drawn for other sizes: workspaces give the wheel different room,
+    // and going back and forth need not draw them again.
+    struct Ring {
+        QSize size;
+        GamutMask gamut;
+        double rotation;
+        QImage picture;
+    };
+    QVector<Ring> m_rings; // Newest first, a few
 
     QImage m_innerCache;
     QSize m_innerCacheSize;

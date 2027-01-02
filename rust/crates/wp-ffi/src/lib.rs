@@ -168,6 +168,35 @@ pub unsafe extern "C" fn wp_fx_apply(
 }
 
 /// # Safety
+/// `pixels` points to `width * height` pixels that nobody else uses during the
+/// call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_fx_centre_blur(
+    pixels: *mut u32,
+    width: i32,
+    height: i32,
+    cx: f64,
+    cy: f64,
+    spin: i32,
+    extent: f64,
+    samples: i32,
+) -> i32 {
+    let run = || {
+        let (w, h) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
+        if pixels.is_null() || w == 0 || h == 0 || w.checked_mul(h)? > 1 << 28 {
+            return None;
+        }
+        // SAFETY: promised by the caller.
+        let px = unsafe { std::slice::from_raw_parts_mut(pixels, w * h) };
+        let samples = u32::try_from(samples).ok()?;
+        wp_fx::centre_blur(px, w, h, cx as f32, cy as f32, spin != 0, extent as f32, samples);
+        Some(1)
+    };
+    // The picture is only written once everything has been worked out.
+    catch_unwind(AssertUnwindSafe(run)).ok().flatten().unwrap_or(-1)
+}
+
+/// # Safety
 /// `values` points to `count` numbers and `view` to one view.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wp_fx_reach(

@@ -854,27 +854,6 @@ namespace {
     // Bilinear sample of a premultiplied image at continuous pixel coordinates
     // (pixel centres at +0.5); outside the image is transparent. Adds
     // weight * (a, r, g, b) to acc.
-    inline void accumulateBilinear(const QImage &src, int w, int h, float px, float py, float acc[4])
-    {
-        const float fx = px - 0.5f, fy = py - 0.5f;
-        const float flx = std::floor(fx), fly = std::floor(fy);
-        const int x0 = int(flx), y0 = int(fly);
-        const float tx = fx - flx, ty = fy - fly;
-        const float wgt[4] = { (1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty };
-        for (int k = 0; k < 4; ++k) {
-            const int x = x0 + (k & 1), y = y0 + (k >> 1);
-            if (x < 0 || y < 0 || x >= w || y >= h)
-                continue;
-            const uint32_t c = rowOf(src, y)[x];
-            acc[0] += wgt[k] * qAlpha(c);
-            acc[1] += wgt[k] * qRed(c);
-            acc[2] += wgt[k] * qGreen(c);
-            acc[3] += wgt[k] * qBlue(c);
-        }
-    }
-
-    QRect paintedBounds(const QImage &img); // Below, with the effects that need it
-
     // Most samples per pixel, by quality (draft, good, best).
     constexpr int kBlurSamples[3] = { 8, 20, 48 };
 
@@ -900,70 +879,8 @@ namespace {
         if (travel < 0.5)
             return;
         const int n = std::clamp(int(std::ceil(travel)), 2, kBlurSamples[quality]);
-        const size_t count = size_t(n);
-        std::vector<float> cs(count), sn(count), sc(count);
-        for (int i = 0; i < n; ++i) {
-            const double t = double(i) / (n - 1) - 0.5;
-            sc[size_t(i)] = float(1.0 + extent * t); // Radial scale
-            cs[size_t(i)] = float(std::cos(extent * t)); // Spin rotation
-            sn[size_t(i)] = float(std::sin(extent * t));
-        }
-        const QImage src = img.copy();
-        // Samples off the art add nothing: a pixel whose ray or arc stays
-        // clear of it is clear, without taking a single sample. Art seldom
-        // fills the picture, so most pixels are done here.
-        const QRect painted = paintedBounds(src);
-        if (painted.isEmpty())
-            return;
-        const float left = painted.left() - 2.0f, right = painted.left() + painted.width() + 2.0f;
-        const float top = painted.top() - 2.0f, bottom = painted.top() + painted.height() + 2.0f;
-        const float nearest = float(1.0 - extent * 0.5), farthest = float(1.0 + extent * 0.5);
-        const float ec = float(std::cos(extent * 0.5)), es = float(std::sin(extent * 0.5));
-        const float cx = float(c.x()), cy = float(c.y());
-        const float inv = 1.0f / float(n);
-        parallelRows(h, [&](int y0, int y1) {
-            for (int y = y0; y < y1; ++y) {
-                uint32_t *d = rowOf(img, y);
-                for (int x = 0; x < w; ++x) {
-                    const float vx = x + 0.5f - cx, vy = y + 0.5f - cy;
-                    // The ends of what is sampled, and how far an arc bulges
-                    // beyond the straight line between them.
-                    float ax, ay, bx, by, bulge = 0;
-                    if (spin) {
-                        ax = cx + vx * ec + vy * es;
-                        ay = cy - vx * es + vy * ec;
-                        bx = cx + vx * ec - vy * es;
-                        by = cy + vx * es + vy * ec;
-                        bulge = std::sqrt(vx * vx + vy * vy) * (1.0f - ec);
-                    } else {
-                        ax = cx + vx * nearest;
-                        ay = cy + vy * nearest;
-                        bx = cx + vx * farthest;
-                        by = cy + vy * farthest;
-                    }
-                    if (std::max(ax, bx) + bulge < left || std::min(ax, bx) - bulge > right
-                        || std::max(ay, by) + bulge < top || std::min(ay, by) - bulge > bottom) {
-                        d[x] = 0;
-                        continue;
-                    }
-                    float acc[4] = { 0, 0, 0, 0 };
-                    for (int i = 0; i < n; ++i) {
-                        float qx, qy;
-                        if (spin) {
-                            qx = cx + vx * cs[size_t(i)] - vy * sn[size_t(i)];
-                            qy = cy + vx * sn[size_t(i)] + vy * cs[size_t(i)];
-                        } else {
-                            qx = cx + vx * sc[size_t(i)];
-                            qy = cy + vy * sc[size_t(i)];
-                        }
-                        accumulateBilinear(src, w, h, qx, qy, acc);
-                    }
-                    const int a = std::clamp(int(acc[0] * inv + 0.5f), 0, 255);
-                    d[x] = qRgba(std::min(a, int(acc[1] * inv + 0.5f)),
-                        std::min(a, int(acc[2] * inv + 0.5f)), std::min(a, int(acc[3] * inv + 0.5f)), a);
-                }
-            }
-        });
+        // The Rust library does the reading, a few places at a time.
+        wp_fx_centre_blur(reinterpret_cast<uint32_t *>(img.bits()), w, h, c.x(), c.y(), spin ? 1 : 0, extent, n);
     }
 
     // Felzenszwalb squared Euclidean distance transform, one dimension.

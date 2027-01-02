@@ -72,6 +72,10 @@ void Preferences::set(const QString &key, const QVariant &value)
     m_settings.setValue(key, value);
     if (key.startsWith(QLatin1String("pen")))
         m_pressureCached = false;
+    if (key == QLatin1String("appearance/uiScale"))
+        m_uiScale = 0;
+    else if (key == QLatin1String("interface/touch"))
+        m_touch = -1;
     emit changed(key);
 }
 
@@ -97,7 +101,17 @@ void Preferences::setTheme(const QString &theme)
 
 double Preferences::uiScale() const
 {
-    return std::clamp(m_settings.value("appearance/uiScale", 1.0).toDouble(), 0.75, 2.0);
+    // Asked for many thousand times while a workspace is laid out and painted.
+    if (m_uiScale <= 0)
+        m_uiScale = std::clamp(m_settings.value("appearance/uiScale", 1.0).toDouble(), 0.75, 2.0);
+    return m_uiScale;
+}
+
+bool Preferences::touchControls() const
+{
+    if (m_touch < 0)
+        m_touch = m_settings.value("interface/touch", false).toBool() ? 1 : 0;
+    return m_touch != 0;
 }
 
 void Preferences::setUiScale(double scale)

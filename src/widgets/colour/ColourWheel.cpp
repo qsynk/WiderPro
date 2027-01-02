@@ -428,6 +428,11 @@ void ColourWheel::rebuildRingCache(const Geometry &g)
     m_ringCacheSize = size();
     m_ringCacheGamut = m_gamut;
     m_ringCacheGamutRot = m_gamutRotation;
+    for (const Ring &ring : std::as_const(m_rings))
+        if (ring.size == size() && ring.gamut == m_gamut && std::abs(ring.rotation - m_gamutRotation) < 1e-3) {
+            m_ringCache = ring.picture;
+            return;
+        }
 
     QImage img(size(), QImage::Format_ARGB32_Premultiplied);
     img.fill(Qt::transparent);
@@ -468,6 +473,9 @@ void ColourWheel::rebuildRingCache(const Geometry &g)
         }
     }
     m_ringCache = std::move(img);
+    m_rings.prepend({ size(), m_gamut, m_gamutRotation, m_ringCache });
+    if (m_rings.size() > 4)
+        m_rings.removeLast();
 }
 
 void ColourWheel::rebuildInnerCache(const Geometry &g)
