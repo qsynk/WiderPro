@@ -70,8 +70,6 @@ void openPackageCommand(const AppContext &ctx)
     if (!ctx.doc)
         return;
     auto *w = qobject_cast<MainWindow *>(ctx.window);
-    if (w && !w->maybeSave())
-        return;
     Preferences *prefs = Preferences::instance();
     const QString path = QFileDialog::getOpenFileName(ctx.window, QObject::tr("Open Package"),
         prefs->lastDirectory(), packageFilter() + QObject::tr(";;All files (*)"));
@@ -86,10 +84,11 @@ void openPackageCommand(const AppContext &ctx)
             QObject::tr("Could not open %1.\n%2").arg(QFileInfo(path).fileName(), error));
         return;
     }
-    if (ctx.playback)
-        ctx.playback->stop();
     // A package is not a .wpro file: the scene opens untitled so Save asks where to put it.
-    ctx.doc->resetScene(std::move(scene));
+    if (w)
+        w->showProject(std::move(scene), {}, true);
+    else
+        ctx.doc->resetScene(std::move(scene));
     if (ctx.canvas)
         ctx.canvas->resetView();
     prefs->setLastDirectory(QFileInfo(path).absolutePath());

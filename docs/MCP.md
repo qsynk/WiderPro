@@ -173,18 +173,45 @@ key 48 x 900
 sym mouths at 500 500 hold=4
 ```
 
+## Sound and shots
+
+`snd+ NAME.wav [at=F] [gain=100] [track=NAME]` brings a sound file of the MCP folder into
+an animation (wav, flac, mp3, ogg, aac, m4a), on a track of its own or behind what a
+track has. `wp_get sound` lists tracks and clips with their numbers; a change answers
+with its own line:
+
+```text
+snd 2 at=25 len=48 gain=80 fade=4,12
+snd 2 split=40
+trk voice mute
+mouths voice on=L5 to=closed,small,open,wide,round,teeth
+```
+
+`from=F` is the first frame of the file that is heard. `mouths` listens to a track and
+exposes one of six drawings of a layer on each frame.
+
+Shots are the pages of an animation. `shot split F` makes two of the open one, `shot
+join N` puts N and the next together, `shot len N F` changes the length, `shot
+does|says|note N TEXT` writes on the card (without N: on the open one). Sound goes
+along. `wp_get shots` lists them. All of these work inside scripts, but `snd+` and
+`mouths` stand alone.
+
 ## Files
 
 `render NAME.png [FRAME|A-B] [x2|3840x2160] [alpha] [layer=ID]` writes pictures at full
-size, `save NAME` a copy of the project, `ref NAME.png [op=40]` puts a picture on a
+size, `render NAME.mp4 [A-B] [x0.5]` a film with the sound (also mov, webm, gif, apng and
+webp; wav writes the sound alone), `save NAME` a copy of the project, `ref NAME.png [op=40]` puts a picture on a
 locked draft layer that is never exported, `files` lists what is there. Everything
 is in one folder that the user chooses in **MCP Settings → Files**, where files can
 also be switched off. Nothing outside is read or written, and no file is replaced.
 Writing goes on in the background.
 
 `new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48]` starts a project
-and `open NAME.wpro` opens one, also from the start screen. With unsaved changes they
-refuse, unless `discard` stands at the end.
+and `open NAME.wpro` opens one, also from the start screen. Each gets a tab of its own
+beside what is open; with `discard` at the end it takes the place of the project in
+front, whose unsaved changes are lost. `wp_get projects` lists the tabs, `tab 2` or
+`tab NAME` shows one, `close [2|NAME]` closes one and refuses while it has unsaved
+changes, unless `discard` stands at the end.
 `bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] [still] [pages=1-5]`
 puts the pages of a drawing, a webtoon or slides into the open animation from the
 current frame on: one after the other, as one strip that moves past like a scrolled page, or

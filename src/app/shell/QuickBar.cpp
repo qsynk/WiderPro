@@ -187,19 +187,16 @@ QuickBar::QuickBar(Document *doc, ToolManager *tools, CanvasView *canvas, QWidge
     m_redo = addButton(QStringLiteral("actions/redo"), tr("Redo"));
     m_undo->setProperty("wpCommand", QStringLiteral("edit.undo"));
     m_redo->setProperty("wpCommand", QStringLiteral("edit.redo"));
-    QUndoStack *stack = doc->undoStack();
-    connect(m_undo, &QToolButton::clicked, stack, &QUndoStack::undo);
-    connect(m_redo, &QToolButton::clicked, stack, &QUndoStack::redo);
-    auto undoState = [this, stack]() {
+    connect(m_undo, &QToolButton::clicked, doc, [doc] { doc->undoStack()->undo(); });
+    connect(m_redo, &QToolButton::clicked, doc, [doc] { doc->undoStack()->redo(); });
+    auto undoState = [this, doc]() {
+        const QUndoStack *stack = doc->undoStack();
         m_undo->setEnabled(stack->canUndo());
         m_redo->setEnabled(stack->canRedo());
         m_undo->setToolTip(stack->canUndo() ? tr("Undo %1").arg(stack->undoText()) : tr("Undo"));
         m_redo->setToolTip(stack->canRedo() ? tr("Redo %1").arg(stack->redoText()) : tr("Redo"));
     };
-    for (auto signal : { &QUndoStack::canUndoChanged, &QUndoStack::canRedoChanged })
-        connect(stack, signal, this, undoState);
-    for (auto signal : { &QUndoStack::undoTextChanged, &QUndoStack::redoTextChanged })
-        connect(stack, signal, this, undoState);
+    connect(doc, &Document::undoStateChanged, this, undoState);
     undoState();
     addGap();
 

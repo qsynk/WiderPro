@@ -34,6 +34,8 @@ public:
         quint64 document = 0; // Which document it was
         bool autosave = false;
         bool numbered = false; // Never replaces a file
+        // What was written of this project last; that of the saver when empty.
+        std::shared_ptr<io::SaveCache> cache;
     };
     struct Result {
         Request request;

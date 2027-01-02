@@ -1,6 +1,8 @@
 #include "core/UndoCost.h"
 #include "core/Document.h"
 
+#include "core/ProjectSession.h"
+
 #include "core/Commands.h"
 #include "core/Symbols.h"
 #include "core/DrawingDelta.h"
@@ -38,10 +40,7 @@ Document::Document(QObject *parent)
     , m_scene(Scene::createDefault())
 {
     m_sceneGeneration = nextGeneration();
-    m_undo.setUndoLimit(500);
-    connect(&m_undo, &QUndoStack::indexChanged, this, [this] { ++m_editSerial; });
-    connect(&m_undo, &QUndoStack::cleanChanged, this,
-        [this](bool clean) { emit modifiedChanged(!clean); });
+    followUndo();
     ensureValidCurrentLayer();
     if (!m_scene->palettes.isEmpty() && !m_scene->palettes.palettes[0].swatches.isEmpty())
         m_color = m_scene->palettes.palettes[0].swatches[0].id;
@@ -50,7 +49,33 @@ Document::Document(QObject *parent)
 Document::~Document()
 {
     // Commands may reference the scene; clear them first.
-    m_undo.clear();
+    dropUndo();
+}
+
+// Makes a stack where there is none, and passes on what the stack in front says.
+void Document::followUndo()
+{
+    if (!m_undo) {
+        m_undo = std::make_unique<QUndoStack>();
+        m_undo->setUndoLimit(500);
+    }
+    QUndoStack *stack = m_undo.get();
+    connect(stack, &QUndoStack::indexChanged, this, [this](int index) {
+        ++m_editSerial;
+        emit undoIndexChanged(index);
+    });
+    connect(stack, &QUndoStack::cleanChanged, this,
+        [this](bool clean) { emit modifiedChanged(!clean); });
+    for (auto changed : { &QUndoStack::canUndoChanged, &QUndoStack::canRedoChanged })
+        connect(stack, changed, this, &Document::undoStateChanged);
+    for (auto changed : { &QUndoStack::undoTextChanged, &QUndoStack::redoTextChanged })
+        connect(stack, changed, this, &Document::undoStateChanged);
+}
+
+void Document::dropUndo()
+{
+    m_undo->disconnect(this);
+    m_undo.reset();
 }
 
 quint64 Document::layerGeneration(Uid layer) const
@@ -105,7 +130,23 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
 {
     emit projectAboutToBeReplaced();
     m_batch.reset();
-    m_undo.clear();
+    m_undo->clear();
+    startScene(std::move(scene), path);
+}
+
+std::unique_ptr<ProjectSession> Document::openBeside(std::unique_ptr<Scene> scene, const QString &path)
+{
+    emit projectAboutToBeReplaced();
+    auto before = takeSession();
+    followUndo();
+    startScene(std::move(scene), path);
+    emit undoStateChanged();
+    emit undoIndexChanged(0);
+    return before;
+}
+
+void Document::startScene(std::unique_ptr<Scene> scene, const QString &path)
+{
     m_scene = std::move(scene);
     // Saved while a symbol was open: the project opens on its first page.
     if (m_scene->symbol)
@@ -115,11 +156,94 @@ void Document::resetScene(std::unique_ptr<Scene> scene, const QString &path)
         && m_scene->timelineName == QLatin1String("Timeline 1"))
         m_scene->timelineName = pageWord(m_scene->kind).arg(1);
     setFilePath(path);
-    m_undo.setClean();
+    m_undo->setClean();
     emit projectReplaced();
     resetEditingState();
     emit projectKindChanged();
     emit pagesChanged();
+}
+
+std::unique_ptr<ProjectSession> Document::takeSession()
+{
+    auto out = std::make_unique<ProjectSession>();
+    m_batch.reset();
+    m_undo->disconnect(this);
+    out->undo = std::move(m_undo);
+    out->scene = std::move(m_scene);
+    out->path = m_filePath;
+    out->frame = m_frame;
+    out->layer = m_currentLayer;
+    out->artLayer = m_artLayer;
+    out->subLayer = m_subLayer;
+    out->layerSelection = std::exchange(m_layerSelection, {});
+    out->cellsFrom = m_cells.from;
+    out->cellsTo = m_cells.to;
+    out->cellLayers = m_cells.layers;
+    out->selection = m_selection;
+    out->colour = m_color;
+    out->second = m_secondColor;
+    out->soloLayer = m_view.soloLayer;
+    out->soloAlso = m_view.soloAlso;
+    out->previousCut = m_onion.previousCut;
+    out->nextCut = m_onion.nextCut;
+    return out;
+}
+
+std::unique_ptr<ProjectSession> Document::exchange(std::unique_ptr<ProjectSession> next)
+{
+    Q_ASSERT(next && next->scene && next->undo);
+    emit projectAboutToBeReplaced();
+    auto before = takeSession();
+    m_scene = std::move(next->scene);
+    m_undo = std::move(next->undo);
+    followUndo();
+    setFilePath(next->path);
+    emit projectReplaced();
+
+    // As resetEditingState(), but one comes back to where one was.
+    const bool hadEditMask = m_editMask || m_editEffectMask >= 0;
+    m_editMask = false;
+    m_editEffectMask = -1;
+    m_frame = std::clamp(next->frame, 0, std::max(0, m_scene->frameCount - 1));
+    m_currentLayer = next->layer;
+    ensureValidCurrentLayer();
+    m_artLayer = next->artLayer;
+    m_subLayer = next->subLayer;
+    m_layerSelection = next->layerSelection;
+    m_cells = { next->cellLayers, next->cellsFrom, next->cellsTo };
+    m_selection = next->selection;
+    m_color = next->colour;
+    m_secondColor = next->second;
+    m_view.soloLayer = next->soloLayer;
+    m_view.soloAlso = next->soloAlso;
+    m_onion.previousCut = next->previousCut;
+    m_onion.nextCut = next->nextCut;
+    ++m_revision;
+    ++m_editSerial;
+    m_layerGenerations.clear();
+    m_sceneGeneration = nextGeneration();
+    emit onionSkinChanged();
+    emit documentReset();
+    if (hadEditMask)
+        emit editingMaskChanged(false);
+    emit layersChanged();
+    emit paletteChanged();
+    emit sceneSettingsChanged();
+    emit currentFrameChanged(m_frame);
+    emit currentLayerChanged(m_currentLayer);
+    emit currentArtLayerChanged(m_artLayer);
+    emit currentSubLayerChanged(m_subLayer);
+    emit currentColorChanged(m_color);
+    emit secondaryColorChanged(m_secondColor);
+    emit cellSelectionChanged();
+    emit sceneChanged();
+    emit selectionChanged();
+    emit projectKindChanged();
+    emit pagesChanged();
+    emit undoIndexChanged(m_undo->index());
+    emit undoStateChanged();
+    emit modifiedChanged(isModified());
+    return before;
 }
 
 bool Document::soloShows(const Layer *layer) const
@@ -564,7 +688,7 @@ void Document::setSelection(const SelectionMask &mask, const QString &text)
         m_selection = state;
         emit selectionChanged();
     };
-    m_undo.push(new SnapshotCommand<SelectionMask>(
+    m_undo->push(new SnapshotCommand<SelectionMask>(
         text.isEmpty() ? tr("Selection") : text, m_selection, after, apply));
 }
 
@@ -626,7 +750,7 @@ void Document::commitDrawing(
         }
         notifyDrawingChanged(layerUid, name, push ? stageArea : QRectF());
     };
-    m_undo.push(new DrawingCommand(text, DrawingDelta(before, std::move(after), changed), apply));
+    m_undo->push(new DrawingCommand(text, DrawingDelta(before, std::move(after), changed), apply));
 }
 
 DrawingBatch::DrawingBatch(Document &doc, Uid layer, const QString &name, const QString &text)
@@ -816,7 +940,7 @@ void Document::pushExposure(Uid layerUid, const QVector<QString> &before, const 
             notifyExposureChanged(layerUid);
         }
     };
-    m_undo.push(new SnapshotCommand<QVector<QString>>(text, before, l->exposure, apply));
+    m_undo->push(new SnapshotCommand<QVector<QString>>(text, before, l->exposure, apply));
 }
 
 void Document::setExposure(Uid layerUid, const QVector<QString> &exposure, const QString &text)
@@ -1129,7 +1253,7 @@ Layer *Document::insertLayer(
             --index;
     }
     auto *cmd = new AddLayerCommand(this, std::move(newLayer), parentUid, index, text);
-    m_undo.push(cmd);
+    m_undo->push(cmd);
     return cmd->layer();
 }
 
@@ -1149,7 +1273,7 @@ void Document::removeLayer(Uid uid)
         else if (l->parent != m_scene->root.get())
             next = l->parent->uid;
     }
-    m_undo.push(new RemoveLayerCommand(this, uid, tr("Delete Layer")));
+    m_undo->push(new RemoveLayerCommand(this, uid, tr("Delete Layer")));
     if (next)
         setCurrentLayer(next);
     ensureValidCurrentLayer();
@@ -1171,7 +1295,7 @@ void Document::moveLayer(Uid uid, Uid newParent, int newIndex)
     Layer *target = layer(newParent);
     if (!l || !target || l == target || l->isAncestorOf(target) || !target->isContainer())
         return;
-    m_undo.push(new MoveLayerCommand(this, uid, newParent, newIndex, tr("Move Layer")));
+    m_undo->push(new MoveLayerCommand(this, uid, newParent, newIndex, tr("Move Layer")));
 }
 
 void Document::modifyLayer(
@@ -1190,7 +1314,7 @@ void Document::modifyLayer(
         }
     };
     const QString key = mergeKey.isEmpty() ? QString() : mergeKey + QString::number(uid);
-    m_undo.push(new SnapshotCommand<LayerProps>(text, before, after, apply, CmdLayerProps, key));
+    m_undo->push(new SnapshotCommand<LayerProps>(text, before, after, apply, CmdLayerProps, key));
 }
 
 void Document::commitMask(Uid uid, const std::optional<LayerMask> &before, const QString &text)
@@ -1204,7 +1328,7 @@ void Document::commitMask(Uid uid, const std::optional<LayerMask> &before, const
             notifyLayerChanged(uid);
         }
     };
-    m_undo.push(new SnapshotCommand<std::optional<LayerMask>>(text, before, l->mask, apply));
+    m_undo->push(new SnapshotCommand<std::optional<LayerMask>>(text, before, l->mask, apply));
 }
 
 void Document::commitEffectMask(
@@ -1220,7 +1344,7 @@ void Document::commitEffectMask(
             notifyLayerChanged(uid);
         }
     };
-    m_undo.push(new SnapshotCommand<std::optional<LayerMask>>(
+    m_undo->push(new SnapshotCommand<std::optional<LayerMask>>(
         text, before, l->effects[effectIndex].mask, apply));
 }
 
@@ -1242,7 +1366,7 @@ void Document::modifyTransform(Uid uid, const QString &text,
         }
     };
     const QString key = mergeKey.isEmpty() ? QString() : mergeKey + QString::number(uid);
-    m_undo.push(
+    m_undo->push(
         new SnapshotCommand<LayerTransform>(text, before, l->transform, apply, CmdTransform, key));
 }
 
@@ -1290,7 +1414,7 @@ void Document::modifyPalettes(
         m_scene->palettes = state;
         notifyPaletteChanged();
     };
-    m_undo.push(new SnapshotCommand<PaletteList>(
+    m_undo->push(new SnapshotCommand<PaletteList>(
         text, before, m_scene->palettes, apply, CmdPalette, mergeKey));
 }
 
@@ -1303,7 +1427,7 @@ void Document::modifyCamera(
         m_scene->camera = state;
         notifyCameraChanged();
     };
-    m_undo.push(new SnapshotCommand<LayerTransform>(
+    m_undo->push(new SnapshotCommand<LayerTransform>(
         text, before, m_scene->camera, apply, CmdCamera, mergeKey));
 }
 
@@ -1322,7 +1446,7 @@ void Document::modifyFlags(const QString &text,
         ++m_revision;
         emit marksChanged();
     };
-    m_undo.push(new SnapshotCommand<QVector<FrameFlag>>(
+    m_undo->push(new SnapshotCommand<QVector<FrameFlag>>(
         text, before, after, apply, CmdFlags, mergeKey));
 }
 
@@ -1335,7 +1459,7 @@ void Document::setPlayRange(int start, int end, bool followContent)
     m.playEnd = end;
     m.followContent = followContent;
     // Not an undo step, but it is saved with the scene.
-    m_undo.resetClean();
+    m_undo->resetClean();
     emit marksChanged();
 }
 
@@ -1348,7 +1472,7 @@ void Document::modifyGuides(
         m_scene->guides = state;
         notifyGuidesChanged();
     };
-    m_undo.push(new SnapshotCommand<QVector<Guide>>(
+    m_undo->push(new SnapshotCommand<QVector<Guide>>(
         text, before, m_scene->guides, apply, CmdGuides, mergeKey));
 }
 
@@ -1388,7 +1512,7 @@ void Document::setSceneSettings(
         }
         notifySceneSettingsChanged();
     };
-    m_undo.push(new SnapshotCommand<SceneSettings>(tr("Scene Settings"), before, after, apply));
+    m_undo->push(new SnapshotCommand<SceneSettings>(tr("Scene Settings"), before, after, apply));
 }
 
 // ---------------------------------------------------------------------------
@@ -1404,7 +1528,7 @@ void Document::modifyTimesheet(
         bump();
         emit timesheetChanged();
     };
-    m_undo.push(new SnapshotCommand<Timesheet>(
+    m_undo->push(new SnapshotCommand<Timesheet>(
         text, before, m_scene->timesheet, apply, CmdTimesheet, mergeKey));
 }
 
@@ -1421,7 +1545,7 @@ void Document::modifyLayerSets(
         bump();
         emit layerSetsChanged();
     };
-    m_undo.push(new SnapshotCommand<QVector<LayerSet>>(text, before, after, apply));
+    m_undo->push(new SnapshotCommand<QVector<LayerSet>>(text, before, after, apply));
 }
 
 void Document::setCutInfo(const CutInfo &info)
@@ -1433,7 +1557,7 @@ void Document::setCutInfo(const CutInfo &info)
         bump();
         emit cutInfoChanged();
     };
-    m_undo.push(new SnapshotCommand<CutInfo>(tr("Cut Information"), before, info, apply));
+    m_undo->push(new SnapshotCommand<CutInfo>(tr("Cut Information"), before, info, apply));
 }
 
 void Document::setColourModel(const ColourModel &model)
@@ -1445,7 +1569,7 @@ void Document::setColourModel(const ColourModel &model)
         bump();
         emit colourModelChanged();
     };
-    m_undo.push(new SnapshotCommand<ColourModel>(
+    m_undo->push(new SnapshotCommand<ColourModel>(
         model.isEmpty() ? tr("Remove Colour Model") : tr("Set Colour Model"), before, model, apply));
 }
 

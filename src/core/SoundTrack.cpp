@@ -68,7 +68,7 @@ void Document::setSound(const SoundTracks &tracks, const QString &text)
                 || clip.start > 1000000000000LL || clip.in < 0 || clip.out <= clip.in
                 || clip.out > clip.source->samples)
                 return;
-    m_undo.push(new SnapshotCommand<SoundTracks>(
+    m_undo->push(new SnapshotCommand<SoundTracks>(
         text, m_scene->sound, tracks, [this](const SoundTracks &state) {
             m_scene->sound = state;
             bump();

@@ -59,6 +59,16 @@ public:
     void zoomIn();
     void zoomOut();
     void resetView(); // Fit the camera frame
+    // What one looks at: kept for each open project.
+    struct View {
+        double zoom = 1;
+        double rotation = 0;
+        QPointF pan;
+        bool mirror = false;
+        bool fitted = true;
+    };
+    View view() const { return { m_zoom, m_rotation, m_pan, m_mirror, m_fitted }; }
+    void setView(const View &view);
     void resetRotation();
     void panBy(const QPointF &viewDelta);
     void fitStageRect(const QRectF &stageRect); // Zoom/pan so the rect fills the view

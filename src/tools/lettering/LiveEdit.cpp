@@ -40,7 +40,7 @@ bool LiveEdit::begin(Document *doc, const Place &place)
     m_before = *d;
     m_written = art(*d)->fills;
     m_changed = false;
-    connect(doc->undoStack(), &QUndoStack::indexChanged, this, &LiveEdit::abandon);
+    connect(doc, &Document::undoIndexChanged, this, &LiveEdit::abandon);
     connect(doc, &Document::documentReset, this, &LiveEdit::abandon);
     return true;
 }
@@ -60,10 +60,8 @@ void LiveEdit::change(const std::function<void(ArtContent &)> &how)
 
 void LiveEdit::end()
 {
-    if (m_doc) {
-        m_doc->undoStack()->disconnect(this);
+    if (m_doc)
         m_doc->disconnect(this);
-    }
     m_before.reset();
     m_written.clear();
     m_changed = false;

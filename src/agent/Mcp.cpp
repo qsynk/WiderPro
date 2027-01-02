@@ -8,9 +8,11 @@
 #include "agent/Windows.h"
 #include "agent/LetterOps.h"
 #include "agent/PageOps.h"
+#include "agent/SoundOps.h"
 #include "agent/SymbolAgent.h"
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
+#include "app/tabs/ProjectTabs.h"
 #include "core/Document.h"
 #include "core/PageImport.h"
 #include "core/Pages.h"
@@ -57,7 +59,7 @@ namespace {
                      "project is still at it. id: a repeated call with the same id is not done twice.",
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
-                "scene (default), pages, symbols, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
+                "scene (default), projects, pages, shots, sound, symbols, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
                 "tool, cam, caps, mem, texts [PAGE|all].",
                 { { "what", text } }),
             tool("wp_see",
@@ -159,7 +161,8 @@ McpSession::McpSession(AppContext context)
         return;
     m_project = Project::of(m_ctx.doc);
     m_seenProject = m_project->number;
-    connect(m_ctx.doc, &Document::projectReplaced, this, [this]() {
+    // While the project is still there: what the script did is taken back in it.
+    connect(m_ctx.doc, &Document::projectAboutToBeReplaced, this, [this]() {
         if (m_job)
             m_job->cancel(QStringLiteral("another project was opened"));
         m_memory.tags.clear();
@@ -299,6 +302,7 @@ QString McpSession::checkpoint(const QString &op, const QString &name, bool *err
 
 // new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48] [discard]
 // open NAME.wpro in the MCP folder, or a path
+// Each in a tab of its own; with discard in place of the one that is in front.
 Reply McpSession::project(const QString &op, QStringList words)
 {
     Document &doc = *m_ctx.doc;
@@ -313,13 +317,14 @@ Reply McpSession::project(const QString &op, QStringList words)
     } else {
         discard = words.removeAll(QStringLiteral("discard")) > 0;
     }
-    if (doc.isModified() && !discard)
+    auto *window = qobject_cast<MainWindow *>(m_ctx.window);
+    if (!window && doc.isModified() && !discard)
         return bad(QStringLiteral("the open project has changes that are not saved. run file.save or save NAME first, or add discard at the end"));
+    const quint64 before = window ? window->tabs()->front().number : 0;
     if (op == QLatin1String("open")) {
         QFileInfo file(path);
         if (file.isRelative())
             file = QFileInfo(QDir(filesFolder()).filePath(path));
-        auto *window = qobject_cast<MainWindow *>(m_ctx.window);
         if (!file.isFile() || file.suffix().compare(QLatin1String(io::kProjectExtension), Qt::CaseInsensitive) != 0)
             return bad(QStringLiteral("no project \"%1\". files lists the MCP folder").arg(path.left(200)));
         if (!window || !window->openFile(file.absoluteFilePath()))
@@ -353,9 +358,60 @@ Reply McpSession::project(const QString &op, QStringList words)
                 return bad(QStringLiteral("\"%1\": size 16x16..16384x16384, fps=1..120, frames=1..100000").arg(w.left(30)));
         }
         scene->setFrameCount(frames);
-        doc.resetScene(std::move(scene));
+        if (window)
+            window->showProject(std::move(scene));
+        else
+            doc.resetScene(std::move(scene));
     }
+    if (discard && window)
+        for (int i = 0; i < window->tabs()->count(); ++i)
+            if (window->tabs()->at(i)->number == before && i != window->tabs()->current()) {
+                window->tabs()->drop(i);
+                break;
+            }
     m_seenProject = m_project->number; // It knows, having asked for it
+    return { QStringLiteral("ok ") + text(get(QStringLiteral("scene"))) };
+}
+
+// tab N|NAME          shows another open project
+// close [N|NAME] [discard]
+Reply McpSession::tab(const QString &op, QString rest)
+{
+    const auto bad = [](const QString &text) { return Reply { text, true }; };
+    auto *window = qobject_cast<MainWindow *>(m_ctx.window);
+    if (!window)
+        return bad(QStringLiteral("no window"));
+    ProjectTabs &tabs = *window->tabs();
+    bool discard = false;
+    if (rest == QLatin1String("discard") || rest.endsWith(QLatin1String(" discard"))) {
+        discard = true;
+        rest = rest.chopped(7).trimmed();
+    }
+    int at = tabs.current();
+    if (!rest.isEmpty()) {
+        bool number = false;
+        at = rest.toInt(&number) - 1;
+        if (!number) {
+            at = -1;
+            for (int i = 0; i < tabs.count() && at < 0; ++i)
+                if (tabs.name(i).compare(rest, Qt::CaseInsensitive) == 0
+                    || QFileInfo(tabs.path(i)).fileName().compare(rest, Qt::CaseInsensitive) == 0)
+                    at = i;
+        }
+        if (!tabs.at(at))
+            return bad(QStringLiteral("no open project \"%1\". wp_get projects lists them").arg(rest.left(60)));
+    } else if (op == QLatin1String("tab")) {
+        return bad(QStringLiteral("tab N|NAME. wp_get projects lists them"));
+    }
+    if (op == QLatin1String("tab")) {
+        tabs.activate(at);
+    } else {
+        if (tabs.isModified(at) && !discard)
+            return bad(QStringLiteral("\"%1\" has changes that are not saved. Save it, or add discard at the end")
+                           .arg(tabs.name(at).left(60)));
+        tabs.drop(at);
+    }
+    m_seenProject = m_project->number;
     return { QStringLiteral("ok ") + text(get(QStringLiteral("scene"))) };
 }
 
@@ -442,6 +498,12 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
         const Reply r = project(op, op == QLatin1String("open") ? QStringList { request.section(QLatin1Char(' '), 1).trimmed() } : words);
         return done(textResult(r.text, r.error));
     }
+    if (!request.contains(QLatin1Char('\n')))
+        for (const char *op : { "tab", "close" })
+            if (const QLatin1String verb(op); request == verb || request.startsWith(verb + QLatin1Char(' '))) {
+                const Reply r = tab(verb, request.mid(verb.size()).simplified());
+                return done(textResult(r.text, r.error));
+            }
     if (m_seenProject != m_project->number) {
         return done(textResult(QStringLiteral("the user has opened another project. Nothing was changed. "
                                               "Look at it first: ") + text(get(QStringLiteral("scene"))), true));
@@ -544,6 +606,31 @@ QJsonObject McpSession::get(const QString &what)
         return textResult(describeCamera(doc).text);
     if (op == QLatin1String("symbols")) {
         const Reply r = listSymbols(doc, words.value(0).remove(QLatin1Char('@')).toInt());
+        return textResult(r.text, r.error);
+    }
+    if (op == QLatin1String("projects")) {
+        auto *window = qobject_cast<MainWindow *>(m_ctx.window);
+        if (!window)
+            return textResult(QStringLiteral("1* \"%1\"").arg(scene.name));
+        QStringList rows;
+        ProjectTabs &tabs = *window->tabs();
+        for (int i = 0; i < tabs.count(); ++i) {
+            const bool front = i == tabs.current();
+            const Scene &s = front ? scene : *tabs.at(i)->session->scene;
+            QString row = QStringLiteral("%1%2 \"%3\" %4 %5x%6")
+                              .arg(i + 1)
+                              .arg(front ? QStringLiteral("*") : QString(), tabs.name(i).left(60), projectKindId(s.kind))
+                              .arg(s.width)
+                              .arg(s.height);
+            if (tabs.isModified(i))
+                row += QStringLiteral(" unsaved");
+            rows << row;
+        }
+        return textResult(rows.join(QLatin1Char('\n')));
+    }
+    if (op == QLatin1String("sound") || op == QLatin1String("shots")) {
+        const Reply r = op == QLatin1String("sound")
+            ? listSound(doc) : listShots(doc, words.value(0).remove(QLatin1Char('@')).toInt());
         return textResult(r.text, r.error);
     }
     if (op == QLatin1String("pages")) {

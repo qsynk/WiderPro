@@ -109,7 +109,7 @@ void Document::setProjectKind(ProjectKind kind)
 {
     if (kind == m_scene->kind)
         return;
-    m_undo.push(new SnapshotCommand<int>(
+    m_undo->push(new SnapshotCommand<int>(
         tr("Kind of Project"), int(m_scene->kind), int(kind), [this](const int &k) {
             m_scene->kind = ProjectKind(k);
             emit projectKindChanged();
@@ -119,7 +119,7 @@ void Document::setProjectKind(ProjectKind kind)
 
 void Document::setPageOrder(const QStringList &order, const QString &text)
 {
-    m_undo.push(new SnapshotCommand<QStringList>(
+    m_undo->push(new SnapshotCommand<QStringList>(
         text, m_scene->pageOrder, order, [this](const QStringList &o) {
             m_scene->pageOrder = o;
             emit pagesChanged();
@@ -136,7 +136,7 @@ bool Document::goToPage(int index)
     const QString from = m_scene->timelineName;
     const Uid layer = m_currentLayer;
     // Leafing through the pages is one step to undo, not one for each page.
-    m_undo.push(new SnapshotCommand<QString>(
+    m_undo->push(new SnapshotCommand<QString>(
         tr("Go to Page"), from, all[index],
         [this, from, layer](const QString &name) {
             if (name == m_scene->timelineName)
@@ -251,7 +251,7 @@ void Document::setPageSeconds(double seconds)
     seconds = std::clamp(seconds, 0.0, 600.0);
     if (seconds == m_scene->pageSeconds)
         return;
-    m_undo.push(new SnapshotCommand<double>(
+    m_undo->push(new SnapshotCommand<double>(
         tr("Time of the Slide"), m_scene->pageSeconds, seconds,
         [this](const double &s) {
             m_scene->pageSeconds = s;
@@ -264,7 +264,7 @@ void Document::setPageNotes(const QString &notes)
 {
     if (notes == m_scene->pageNotes)
         return;
-    m_undo.push(new SnapshotCommand<QString>(
+    m_undo->push(new SnapshotCommand<QString>(
         tr("Page Notes"), m_scene->pageNotes, notes,
         [this](const QString &n) {
             m_scene->pageNotes = n;

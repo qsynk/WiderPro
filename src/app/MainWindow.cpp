@@ -24,6 +24,9 @@
 #include "app/shell/RadialMenu.h"
 #include "app/shell/ToolStrip.h"
 #include "app/shell/TopBar.h"
+#include "app/tabs/LayerClipboard.h"
+#include "app/tabs/ProjectTabs.h"
+#include "app/tabs/TabStrip.h"
 #include "app/welcome/ScenePresets.h"
 #include "app/welcome/RecentList.h"
 #include "app/welcome/StartScreen.h"
@@ -113,13 +116,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_doc->undoStack()->setUndoLimit(prefs->undoLimit());
     DrawingDelta::setMemoryLimit(qint64(prefs->undoMemoryMb()) * 1024 * 1024);
     {
-        // New scenes use the preferred defaults.
-        auto scene = Scene::createDefault();
-        scene->width = prefs->defaultWidth();
-        scene->height = prefs->defaultHeight();
-        scene->fps = prefs->defaultFps();
-        scene->setFrameCount(prefs->defaultFrameCount());
-        m_doc->resetScene(std::move(scene));
+        m_doc->resetScene(emptyScene());
         OnionSkinSettings onion = m_doc->onionSkin();
         onion.previousColor = prefs->onionPreviousColor();
         onion.nextColor = prefs->onionNextColor();
@@ -135,6 +132,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     m_tools = new ToolManager(m_doc, m_canvas, this);
     m_canvas->setToolManager(m_tools);
+    m_tabs = new ProjectTabs(this);
     m_tools->createActions(this);
     m_tools->loadSettings();
     if (!m_tools->currentTool() && !m_tools->tools().isEmpty())
@@ -146,8 +144,7 @@ MainWindow::MainWindow(QWidget *parent)
     setupTopBar();
     setupMenus();
     new DropTarget(context(), [this](const QString &path) {
-        if (maybeSave())
-            openFile(path);
+        openFile(path);
     });
     setupMessages();
 
@@ -159,12 +156,11 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_saver, &ProjectSaver::finished, this, &MainWindow::saveFinished);
     // Whatever replaced the project, it is shown.
     connect(m_doc, &Document::projectReplaced, this, &MainWindow::leaveStart);
-    connect(m_doc, &Document::projectReplaced, this, [this] {
-        m_saver->cancelAutosave();
-        m_saver->setCache(std::make_shared<io::SaveCache>());
-        ++m_documentNumber;
-        m_autosaved = 0;
-    });
+    m_asideTimer.setSingleShot(true);
+    m_asideTimer.setInterval(400);
+    connect(&m_asideTimer, &QTimer::timeout, this, &MainWindow::autosave);
+    connect(m_tabs, &ProjectTabs::changed, this, &MainWindow::updateTitle);
+    connect(m_tabs, &ProjectTabs::changed, this, &MainWindow::updateCutChip);
     connect(m_doc, &Document::sceneSettingsChanged, this, &MainWindow::updateTitle);
     // The undo stack is cleared on every new/opened scene: apply the preferred limit then.
     connect(m_doc, &Document::documentReset, this, [this]() {
@@ -251,7 +247,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_doc, &Document::projectKindChanged, this, [this]() {
         leaveCanvasOnly();
         m_pages->showKind(m_doc->scene().kind, !std::exchange(m_layoutUnseen, false),
-            std::exchange(m_wantsStudio, false) ? QStringLiteral("studio") : QString());
+            std::exchange(m_wanted, QString()));
         followInterface();
     });
     connect(m_pages, &PageManager::pageChanged, this, &MainWindow::followInterface);
@@ -523,6 +519,8 @@ void MainWindow::setupTopBar()
             m_frame->showMessage(message, 4000);
     });
     connect(m_topBar, &TopBar::homeRequested, this, [this]() { showStart(); });
+    m_topBar->tabs()->setTabs(m_tabs);
+    connect(m_topBar->tabs(), &TabStrip::layersDropped, this, &MainWindow::takeLayersTo);
     connect(m_topBar, &TopBar::pageRequested, this, &MainWindow::switchPage);
     connect(m_topBar, &TopBar::pageSaveRequested, this, &MainWindow::savePageLayout);
     connect(m_topBar, &TopBar::pageResetRequested, this, &MainWindow::resetPage);
@@ -537,11 +535,24 @@ void MainWindow::updateCutChip()
 {
     if (!m_topBar)
         return;
-    const QString path = m_doc->filePath();
-    QString name = path.isEmpty() ? m_doc->scene().name : QFileInfo(path).completeBaseName();
-    if (name.isEmpty())
-        name = tr("Untitled");
-    m_topBar->setDocument(name, m_doc->isModified(), CutInfoDialog::chipText(m_doc->scene().cut));
+    m_topBar->setCut(CutInfoDialog::chipText(m_doc->scene().cut));
+}
+
+// Layers dragged from the Layers panel onto another project's tab.
+void MainWindow::takeLayersTo(int tab, const QByteArray &uids)
+{
+    QVector<Uid> layers;
+    for (const QByteArray &uid : uids.split(','))
+        if (const Uid id = uid.toULongLong(); m_doc->layer(id))
+            layers << id;
+    const QByteArray taken = layerclipboard::copy(*m_doc, layers);
+    if (taken.isEmpty() || !m_tabs->activate(tab))
+        return;
+    QString why;
+    if (const auto made = layerclipboard::paste(*m_doc, taken, &why); !made.isEmpty())
+        showStatus(tr("Copied %n layer(s)", "", int(made.size())));
+    else
+        showStatus(why);
 }
 
 void MainWindow::showCutInfo()
@@ -579,8 +590,7 @@ void MainWindow::showStart(bool canGoBack)
         connect(m_start, &StartScreen::createRequested, this, &MainWindow::newSceneFromPreset);
         connect(m_start, &StartScreen::openRequested, this, &MainWindow::openFromStart);
         connect(m_start, &StartScreen::recoverRequested, this, [this](const QString &autosave) {
-            if (maybeSave())
-                recoverUntitledAutosave(false, autosave);
+            recoverUntitledAutosave(false, autosave);
         });
         connect(m_start, &StartScreen::browseRequested, this, &MainWindow::openDialog);
         connect(m_start, &StartScreen::backRequested, this, &MainWindow::leaveStart);
@@ -626,8 +636,7 @@ void MainWindow::openFromStart(const QString &path)
         leaveStart();
         return;
     }
-    if (maybeSave())
-        openFile(path);
+    openFile(path);
 }
 
 void MainWindow::takeDroppedOnStart(const QStringList &files)
@@ -760,8 +769,7 @@ void MainWindow::showCommandPalette()
                 m_doc->setCurrentLayer(id.toULongLong());
                 break;
             case PaletteEntry::Kind::File:
-                if (maybeSave())
-                    openFile(id);
+                openFile(id);
                 break;
             }
         });
@@ -807,8 +815,7 @@ void MainWindow::updateRecentMenu()
         a->setToolTip(f);
         a->setStatusTip(f);
         connect(a, &QAction::triggered, this, [this, f]() {
-            if (maybeSave())
-                openFile(f);
+            openFile(f);
         });
     }
     if (files.isEmpty())
@@ -821,10 +828,24 @@ void MainWindow::updateRecentMenu()
 // ---------------------------------------------------------------------------
 // Files
 
+void MainWindow::showProject(std::unique_ptr<Scene> scene, const QString &path, bool kept)
+{
+    m_tabs->open(std::move(scene), path, kept);
+}
+
+std::unique_ptr<Scene> MainWindow::emptyScene() const
+{
+    const Preferences *prefs = Preferences::instance();
+    auto scene = Scene::createDefault();
+    scene->width = prefs->defaultWidth();
+    scene->height = prefs->defaultHeight();
+    scene->fps = prefs->defaultFps();
+    scene->setFrameCount(prefs->defaultFrameCount());
+    return scene;
+}
+
 void MainWindow::newSceneFromPreset(const ScenePreset &preset)
 {
-    if (!maybeSave())
-        return;
     auto scene = Scene::createDefault();
     scene->width = preset.width;
     scene->height = preset.height;
@@ -834,34 +855,28 @@ void MainWindow::newSceneFromPreset(const ScenePreset &preset)
         for (Layer *layer : scene->drawingLayers())
             layer->artMode.fill(ArtMode::Vector);
     scene->kind = preset.kind;
-    m_wantsStudio = preset.everything;
+    m_wanted = preset.everything ? QStringLiteral("studio") : QString();
     // The first page is named as the pages that follow it.
     if (preset.kind == ProjectKind::Webtoon)
         scene->timelineName = Document::tr("Part %1").arg(1);
     else if (preset.kind == ProjectKind::Slides)
         scene->timelineName = Document::tr("Slide %1").arg(1);
-    m_playback->stop();
-    m_doc->resetScene(std::move(scene));
+    showProject(std::move(scene));
     m_canvas->resetView();
     showStatus(tr("New project: %1").arg(preset.name));
 }
 
 void MainWindow::newScene()
 {
-    if (!maybeSave())
-        return;
-    Preferences *prefs = Preferences::instance();
-    auto scene = Scene::createDefault();
-    scene->width = prefs->defaultWidth();
-    scene->height = prefs->defaultHeight();
-    scene->fps = prefs->defaultFps();
-    scene->setFrameCount(prefs->defaultFrameCount());
-    m_doc->resetScene(std::move(scene));
+    showProject(emptyScene());
     showStatus(tr("New scene"));
 }
 
 bool MainWindow::openFile(const QString &path)
 {
+    // Open already: that one comes to the front, as it is.
+    if (const int tab = m_tabs->indexOf(path); tab >= 0)
+        return m_tabs->activate(tab);
     QString error;
     if (path.endsWith(QStringLiteral(".wpkg"), Qt::CaseInsensitive)) {
         // A package bundles a scene with its assets; it opens untitled so
@@ -874,8 +889,7 @@ bool MainWindow::openFile(const QString &path)
                 tr("Could not open %1.\n%2").arg(QFileInfo(path).fileName(), error));
             return false;
         }
-        m_playback->stop();
-        m_doc->resetScene(std::move(scene));
+        showProject(std::move(scene), {}, true);
         Preferences::instance()->addRecentFile(path);
         Preferences::instance()->setLastDirectory(QFileInfo(path).absolutePath());
         showStatus(tr("Opened package %1").arg(QFileInfo(path).fileName()));
@@ -893,8 +907,7 @@ bool MainWindow::openFile(const QString &path)
                 tr("Could not open %1.\n%2").arg(QFileInfo(path).fileName(), error));
             return false;
         }
-        m_playback->stop();
-        m_doc->resetScene(std::move(scene));
+        showProject(std::move(scene), {}, true);
         Preferences::instance()->setLastDirectory(QFileInfo(path).absolutePath());
         showStatus(tr("Opened %1 (%2 layers, %3 notes)")
                        .arg(QFileInfo(path).fileName())
@@ -926,9 +939,8 @@ bool MainWindow::openFile(const QString &path)
                 tr("Could not open %1.\n%2").arg(QFileInfo(path).fileName(), error));
         return false;
     }
-    m_playback->stop();
-    m_doc->resetScene(std::move(scene), path);
-    m_saver->setCache(cache);
+    showProject(std::move(scene), path);
+    m_tabs->front().cache = cache;
     if (source != path || !missing.isEmpty())
         m_doc->undoStack()->resetClean(); // Recovered content is unsaved
     if (!missing.isEmpty()) {
@@ -990,14 +1002,13 @@ void MainWindow::openDialog()
     const QString path = QFileDialog::getOpenFileName(this, tr("Open Scene"),
         Preferences::instance()->lastDirectory(),
         tr("WiderPro Scenes (*.%1 *.wpkg *.clip);;Clip Studio Documents (*.clip);;All Files (*)").arg(io::kProjectExtension));
-    // Asked only when something is really replaced.
-    if (!path.isEmpty() && maybeSave())
+    if (!path.isEmpty())
         openFile(path);
 }
 
 bool MainWindow::save()
 {
-    const QString pending = m_saver->pendingPath(m_documentNumber);
+    const QString pending = m_saver->pendingPath(m_tabs->front().number);
     const QString path = pending.isEmpty() ? m_doc->filePath() : pending;
     if (path.isEmpty())
         return saveAs();
@@ -1007,21 +1018,21 @@ bool MainWindow::save()
 bool MainWindow::saveIncremental()
 {
     // Numbered after the one that is still being written.
-    const QString pending = m_saver->pendingPath(m_documentNumber);
+    const QString pending = m_saver->pendingPath(m_tabs->front().number);
     const QString path = pending.isEmpty() ? m_doc->filePath() : pending;
     if (path.isEmpty())
         return saveAs();
     return startSave(io::nextSavePath(path), true);
 }
 
-void MainWindow::clearOwnedAutosave()
+void MainWindow::forgetAutosave(OpenProject &project)
 {
     finishAutosave();
-    if (m_untitledAutosave.isEmpty())
+    if (project.untitled.isEmpty())
         return;
-    QFile::remove(m_untitledAutosave);
-    m_untitledAutosave.clear();
-    m_untitledLock.reset();
+    QFile::remove(project.untitled);
+    project.untitled.clear();
+    project.untitledLock.reset();
 }
 
 bool MainWindow::startSave(const QString &path, bool numbered)
@@ -1032,7 +1043,8 @@ bool MainWindow::startSave(const QString &path, bool numbered)
     request.path = path;
     request.scene = std::move(copy);
     request.serial = m_doc->editSerial();
-    request.document = m_documentNumber;
+    request.document = m_tabs->front().number;
+    request.cache = m_tabs->front().cache;
     request.numbered = numbered;
     showStatus(tr("Saving..."));
     m_saver->save(std::move(request));
@@ -1047,11 +1059,20 @@ bool MainWindow::waitForSaves()
 void MainWindow::saveFinished(const ProjectSaver::Result &result)
 {
     const ProjectSaver::Request &request = result.request;
-    const bool current = request.document == m_documentNumber;
+    // It may be in front, put aside, or closed by now.
+    OpenProject *project = m_tabs->find(request.document);
+    const bool current = project == &m_tabs->front();
+    // Nothing was done since; being put aside and coming back is nothing.
+    const quint64 now = !project ? 0 : current ? m_doc->editSerial() : project->asideSerial;
+    const bool same = project
+        && (request.serial == now
+            || (current && request.serial == project->asideSerial && now == project->backSerial));
     if (request.autosave) {
         if (result.ok) {
-            if (current)
-                m_autosaved = request.serial;
+            if (project)
+                project->autosaved = same ? now : request.serial;
+            // One at a time: the next that waits.
+            m_asideTimer.start();
             showStatus(tr("Autosaved"), 1500);
         } else if (!result.cancelled) {
             showStatus(tr("Autosave failed. %1").arg(result.error), 8000);
@@ -1072,23 +1093,30 @@ void MainWindow::saveFinished(const ProjectSaver::Result &result)
     QFile::remove(request.path + QStringLiteral(".autosave"));
     Preferences::instance()->addRecentFile(request.path);
     Preferences::instance()->setLastDirectory(info.absolutePath());
-    const int frame = std::clamp(m_doc->currentFrame(), 0, request.scene->frameCount - 1);
+    const int at = project && project->session ? project->session->frame : m_doc->currentFrame();
+    const int frame = std::clamp(at, 0, request.scene->frameCount - 1);
     std::shared_ptr<Scene> shown = request.scene->snapshotForFrame(frame);
     fillops::detachScenePaths(*shown);
     QThreadPool::globalInstance()->start([shown, frame, path = request.path] {
         recent::saveThumbnail(*shown, frame, path);
     });
     showStatus(tr("Saved %1").arg(info.fileName()));
-    if (!current)
+    if (!project)
         return;
-    clearOwnedAutosave();
-    m_doc->scene().name = request.scene->name;
-    m_doc->setFilePath(request.path);
-    // Only the state that was written counts as saved.
-    if (m_doc->editSerial() == request.serial)
-        m_doc->markSaved();
+    forgetAutosave(*project);
+    ProjectSession *aside = project->session.get();
+    (aside ? *aside->scene : m_doc->scene()).name = request.scene->name;
+    if (aside)
+        aside->path = request.path;
     else
-        m_doc->undoStack()->resetClean();
+        m_doc->setFilePath(request.path);
+    // Only the state that was written counts as saved.
+    QUndoStack *undo = aside ? aside->undo.get() : m_doc->undoStack();
+    if (same)
+        undo->setClean();
+    else
+        undo->resetClean();
+    emit m_tabs->changed();
 }
 
 void MainWindow::saveThumbnailLater(int frame, const QString &path)
@@ -1128,10 +1156,10 @@ QString MainWindow::untitledAutosavePath()
 
 // Every window autosaves unsaved scenes to a file of its own. A file left by a
 // crash, or used by another running copy, is never overwritten.
-QString MainWindow::claimUntitledAutosave()
+QString MainWindow::claimUntitledAutosave(OpenProject &project)
 {
-    if (!m_untitledAutosave.isEmpty())
-        return m_untitledAutosave;
+    if (!project.untitled.isEmpty())
+        return project.untitled;
     const QFileInfo base(untitledAutosavePath());
     QDir().mkpath(base.absolutePath());
     for (int n = 1; n < 1000; ++n) {
@@ -1142,11 +1170,11 @@ QString MainWindow::claimUntitledAutosave()
         lock->setStaleLockTime(0); // Only a program that ended loses its lock
         if (QFileInfo::exists(path) || !lock->tryLock(0) || QFileInfo::exists(path))
             continue;
-        m_untitledAutosave = path;
-        m_untitledLock = std::move(lock);
+        project.untitled = path;
+        project.untitledLock = std::move(lock);
         break;
     }
-    return m_untitledAutosave;
+    return project.untitled;
 }
 
 bool MainWindow::recoverUntitledAutosave(bool prompt, const QString &only)
@@ -1182,12 +1210,12 @@ bool MainWindow::recoverUntitledAutosave(bool prompt, const QString &only)
                     this, tr("Open Scene"), tr("Could not open the autosave.\n%1").arg(error));
             continue;
         }
-        clearOwnedAutosave();
-        m_playback->stop();
-        m_doc->resetScene(std::move(scene));
-        m_saver->setCache(cache);
-        m_untitledAutosave = backup;
-        m_untitledLock = std::move(lock);
+        showProject(std::move(scene));
+        OpenProject &project = m_tabs->front();
+        forgetAutosave(project); // Of what made room for it
+        project.cache = cache;
+        project.untitled = backup;
+        project.untitledLock = std::move(lock);
         m_doc->undoStack()->resetClean(); // Recovered content is unsaved
         return true;
     }
@@ -1210,20 +1238,41 @@ bool MainWindow::maybeSave()
 }
 
 // Runs in the background from a copy that shares the artwork. Drawing goes on.
+// One project at a time: the one in front when its time has come, those that
+// were put aside unsaved soon after.
 void MainWindow::autosave()
 {
-    if (!m_doc->isModified() || m_saver->isBusy() || m_doc->editSerial() == m_autosaved)
+    if (Preferences::instance()->autosaveMinutes() <= 0 && sender() == &m_asideTimer)
         return;
-    const QString path = m_doc->filePath().isEmpty() ? claimUntitledAutosave()
-                                                     : m_doc->filePath() + QStringLiteral(".autosave");
-    if (path.isEmpty())
+    if (m_saver->isBusy())
         return;
-    ProjectSaver::Request request;
-    request.path = path;
-    request.scene = m_doc->scene().snapshot();
-    request.serial = m_doc->editSerial();
-    request.document = m_documentNumber;
-    m_saver->autosave(std::move(request));
+    for (int k = 0; k < m_tabs->count(); ++k) {
+        const int i = (m_tabs->current() + k) % m_tabs->count();
+        OpenProject &project = *m_tabs->at(i);
+        const bool front = k == 0;
+        if (front && sender() == &m_asideTimer)
+            continue;
+        const quint64 serial = front ? m_doc->editSerial() : project.asideSerial;
+        if (!m_tabs->isModified(i) || project.autosaved == serial)
+            continue;
+        const QString file = m_tabs->path(i);
+        const QString path = file.isEmpty() ? claimUntitledAutosave(project) : file + QStringLiteral(".autosave");
+        if (path.isEmpty())
+            continue;
+        ProjectSaver::Request request;
+        request.path = path;
+        request.scene = (front ? m_doc->scene() : *project.session->scene).snapshot();
+        request.serial = serial;
+        request.document = project.number;
+        request.cache = project.cache;
+        m_saver->autosave(std::move(request));
+        return;
+    }
+}
+
+void MainWindow::saveAsideSoon()
+{
+    m_asideTimer.start();
 }
 
 void MainWindow::finishAutosave()
@@ -1282,13 +1331,14 @@ void MainWindow::setChromeVisible(bool visible)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (!maybeSave()) {
+    if (!m_tabs->mayCloseAll()) {
         event->ignore();
         return;
     }
     m_playback->stop();
     leaveCanvasOnly();
-    clearOwnedAutosave();
+    for (int i = 0; i < m_tabs->count(); ++i)
+        forgetAutosave(*m_tabs->at(i));
     m_tools->saveSettings();
     Preferences *prefs = Preferences::instance();
     prefs->setValue("window/geometry", saveGeometry());

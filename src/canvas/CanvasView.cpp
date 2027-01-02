@@ -475,6 +475,19 @@ void CanvasView::fitStageRect(const QRectF &r)
     emit viewChanged();
 }
 
+void CanvasView::setView(const View &v)
+{
+    if (v.fitted)
+        return resetView(); // The window may have another size by now
+    m_zoom = v.zoom;
+    m_rotation = v.rotation;
+    m_pan = v.pan;
+    m_mirror = v.mirror;
+    m_fitted = false;
+    invalidate();
+    emit viewChanged();
+}
+
 void CanvasView::resetView()
 {
     m_mirror = false;

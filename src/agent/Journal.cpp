@@ -186,7 +186,7 @@ Journal::Journal(AppContext c, Sink sink, Executor run)
     });
     connect(d, &Document::projectReplaced, this, [this] { m_good = false; });
     checkpoint("start");
-    connect(d->undoStack(), &QUndoStack::indexChanged, this, [this](int index) {
+    connect(d, &Document::undoIndexChanged, this, [this](int index) {
         if (!m_inTool)
             append("edit " + QString::number(index), true);
     });

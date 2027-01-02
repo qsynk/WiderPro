@@ -38,6 +38,7 @@ struct CellSelection {
 //   2. Drawing before = *d;  ...modify *d while previewing...
 //   3. doc->commitDrawing(layerUid, d->name, before, tr("Brush Stroke"));
 struct CameraState;
+struct ProjectSession;
 
 class Document : public QObject {
     Q_OBJECT
@@ -48,7 +49,9 @@ public:
 
     Scene &scene() { return *m_scene; }
     const Scene &scene() const { return *m_scene; }
-    QUndoStack *undoStack() { return &m_undo; }
+    // Of the project in front. Another one brings its own: follow
+    // undoStateChanged() and undoIndexChanged(), not the stack's signals.
+    QUndoStack *undoStack() { return m_undo.get(); }
     quint64 revision() const { return m_revision; } // Bumps on every scene change
     // Counts every undo-stack push, undo and redo and every scene change; unlike
     // QUndoStack::index() it never returns to an earlier value.
@@ -69,10 +72,14 @@ public:
     // --- File ---------------------------------------------------------------
     QString filePath() const { return m_filePath; }
     void setFilePath(const QString &path);
-    bool isModified() const { return !m_undo.isClean(); }
-    void markSaved() { m_undo.setClean(); }
+    bool isModified() const { return !m_undo->isClean(); }
+    void markSaved() { m_undo->setClean(); }
     // Replaces the whole scene (new / open). Clears undo history.
     void resetScene(std::unique_ptr<Scene> scene, const QString &path = {});
+    // The same, but the project that was open is handed back whole.
+    std::unique_ptr<ProjectSession> openBeside(std::unique_ptr<Scene> scene, const QString &path = {});
+    // Brings another open project to the front and hands back the one that was.
+    std::unique_ptr<ProjectSession> exchange(std::unique_ptr<ProjectSession> next);
 
     // --- Editing state (not undoable) --------------------------------------
     int currentFrame() const { return m_frame; }
@@ -269,8 +276,8 @@ public:
         const std::function<void(SubLayerDef &)> &fn, const QString &mergeKey = {});
 
     // Groups several operations into one undo step.
-    void beginMacro(const QString &text) { m_undo.beginMacro(text); }
-    void endMacro() { m_undo.endMacro(); }
+    void beginMacro(const QString &text) { m_undo->beginMacro(text); }
+    void endMacro() { m_undo->endMacro(); }
 
     // --- Used by undo commands --------------------------------------------------
     void notifyDrawingChanged(Uid layer, const QString &name, const QRectF &area = {});
@@ -307,6 +314,8 @@ signals:
     void pagesChanged(); // Order, names or notes, or another page is edited
     void filePathChanged(const QString &path);
     void modifiedChanged(bool modified);
+    void undoIndexChanged(int index);
+    void undoStateChanged(); // What can be undone and redone, and what it is called
 
     void currentFrameChanged(int frame);
     void currentLayerChanged(wp::Uid layer);
@@ -341,7 +350,11 @@ private:
     void pushExposure(Uid layer, const QVector<QString> &before, const QString &text);
 
     std::unique_ptr<Scene> m_scene;
-    QUndoStack m_undo;
+    std::unique_ptr<QUndoStack> m_undo;
+    void followUndo();
+    void dropUndo();
+    std::unique_ptr<ProjectSession> takeSession();
+    void startScene(std::unique_ptr<Scene> scene, const QString &path);
     QString m_filePath;
     quint64 m_revision = 1;
     friend class DrawingBatch;

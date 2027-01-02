@@ -12,6 +12,7 @@ class QToolButton;
 namespace wp {
 
 class PageManager;
+class TabStrip;
 
 // The first row of the window: menus, the open document, and the workspace at
 // the right. Installed with QMainWindow::setMenuWidget().
@@ -26,9 +27,9 @@ public:
     void setCurrentPage(const QString &id);
     void setPageManager(PageManager *manager);
     QString currentPage() const { return m_current; }
-    // `cut` is the short cut number ("S01 C012"), empty when not given.
-    void setDocument(const QString &name, bool modified, const QString &cut);
-    QToolButton *documentButton() const { return m_document; }
+    TabStrip *tabs() const { return m_tabs; }
+    // The short cut number ("S01 C012") of the project in front, or empty.
+    void setCut(const QString &cut);
     QToolButton *pageButton() const { return m_page; }
     QToolButton *homeButton() const { return m_home; }
     // Something that is going on, such as a running export: shown at the right
@@ -53,7 +54,8 @@ private:
 
     QMenuBar *m_menuBar;
     QToolButton *m_home;
-    QToolButton *m_document;
+    TabStrip *m_tabs;
+    QToolButton *m_cut;
     QToolButton *m_page;
     QVector<PageDef> m_pages;
     PageManager *m_manager = nullptr;

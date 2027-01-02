@@ -650,27 +650,16 @@ models, game engine export (Phase 1 already exports sprite sheets + JSON).
 
 ⏭ Phase 4: panels/scenes/sequences, animatic editing, captions, PDF export.
 
-### Several projects in tabs (not built yet)
+### Several projects in tabs
 
-The window has one `Document`, and every panel, tool, the canvas, playback and
-the recorder keep a pointer to it. Tabs should therefore swap what is inside the
-document instead of making more documents:
-
-1. A `Session` per tab: scene, undo stack, file path, current frame and layer,
-   selection, view (zoom, pan, turn), open symbol path, onion settings.
-2. `Document::swapSession` that emits `projectReplaced` and `documentReset`.
-   The undo stack is a member by value today; `MainWindow`, `agent/Journal` and
-   `SelectTool` connect to it and must be rebound, or use a `QUndoGroup`.
-3. Per tab as well: autosave and recovery files (`app/ProjectSaver`), the
-   recording (one journal per tab, paused while hidden), the MCP short ids, the
-   "save changes?" question on closing a tab and the window.
-4. Memory: a hidden tab should drop its render caches and page pictures, and,
-   when over a budget, write its project to a temporary `.wpro` and read it back
-   when shown (its undo history is lost then, which the tab has to say).
-5. The tab strip above the canvas: open, close, reorder; a layer dropped on a
-   tab goes through `app/tabs/LayerClipboard`, which exists and is used by Copy
-   Layers and Paste Layers. Colours in hand and brushes already belong to the
-   window.
+✅ `core/ProjectSession.h` holds an open project that is not in front: its pages,
+its own undo history and where one was in it. `Document::exchange()` swaps one in
+at once, without copying or writing. `app/tabs/ProjectTabs` knows what the window
+needs for each: autosave file, saving, view, workspace. The strip is in the top
+bar; layers dragged onto a tab are copied there; connected apps have `tab`,
+`close` and `wp_get projects`. 🔶 Open: a recording ends at a switch and a new one
+begins; hidden projects stay in memory whole (only their render caches go); the
+tabs of the last time are not opened again at the start.
 
 ## Chapter 10 — Platform
 

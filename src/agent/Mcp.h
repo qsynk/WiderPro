@@ -47,6 +47,7 @@ private:
     QJsonObject log(const QJsonObject &args) const;
     QString checkpoint(const QString &op, const QString &name, bool *error);
     Reply project(const QString &op, QStringList words); // new, open
+    Reply tab(const QString &op, QString rest); // tab, close
     Reply bring(const QString &words); // Pages of another project
 
     AppContext m_ctx;

@@ -749,7 +749,7 @@ void Document::modifyCameraState(
         m_scene->cameraShake = state.shake;
         notifyCameraChanged();
     };
-    m_undo.push(new SnapshotCommand<CameraState>(
+    m_undo->push(new SnapshotCommand<CameraState>(
         text, before, after, apply, CmdCameraState, mergeKey));
 }
 

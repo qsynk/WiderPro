@@ -25,6 +25,8 @@ class CommandPalette;
 class Document;
 class PageManager;
 class PlaybackController;
+class ProjectTabs;
+struct OpenProject;
 struct ScenePreset;
 class StartScreen;
 class ToolManager;
@@ -45,6 +47,7 @@ public:
     ToolManager *tools() const { return m_tools; }
     PlaybackController *playback() const { return m_playback; }
     PageManager *pages() const { return m_pages; }
+    ProjectTabs *tabs() const { return m_tabs; }
     TopBar *topBar() const { return m_topBar; }
     QuickBar *quickBar() const { return m_quickBar; }
     ToolStrip *toolStrip() const { return m_strip; }
@@ -69,7 +72,15 @@ public:
     static QString untitledAutosavePath();
     // Offers the autosave of an unsaved scene; `only`: that file and no other.
     bool recoverUntitledAutosave(bool prompt = true, const QString &only = {});
-    bool maybeSave(); // Asks to save unsaved changes; false = cancelled
+    // Asks to save unsaved changes of the project in front; false = cancelled.
+    // Only for closing it: what is made or opened gets a tab of its own.
+    bool maybeSave();
+    // A project that was made or read, in front. `kept`: see ProjectTabs::open().
+    void showProject(std::unique_ptr<Scene> scene, const QString &path = {}, bool kept = false);
+    std::unique_ptr<Scene> emptyScene() const; // As the preferences say
+    void forgetAutosave(OpenProject &project);
+    void saveAsideSoon(); // Autosaves what was put aside unsaved
+    void wantWorkspace(const QString &id) { m_wanted = id; }
 
     // Pages and layout
     void switchPage(const QString &id);
@@ -108,6 +119,7 @@ private:
     void saveThumbnailLater(int frame, const QString &path);
     void updateTitle();
     void updateCutChip();
+    void takeLayersTo(int tab, const QByteArray &uids);
     void updateRecentMenu();
     void updateMenuStates(QMenu *menu);
 public:
@@ -119,20 +131,17 @@ public:
 private:
     bool startSave(const QString &path, bool numbered);
     void saveFinished(const ProjectSaver::Result &result);
-    void clearOwnedAutosave();
-    QString claimUntitledAutosave();
-    QString m_untitledAutosave; // This window's autosave of an unsaved scene
-    std::unique_ptr<QLockFile> m_untitledLock;
+    QString claimUntitledAutosave(OpenProject &project);
     ProjectSaver *m_saver = nullptr;
-    quint64 m_documentNumber = 0; // Which document a running save belongs to
-    quint64 m_autosaved = 0; // Document::editSerial() of the last autosave
+    ProjectTabs *m_tabs = nullptr;
+    QTimer m_asideTimer;
     QMenu *menuFor(const QString &path);
 
     Document *m_doc;
     QStackedWidget *m_stack = nullptr; // The editor, or the start screen
     StartScreen *m_start = nullptr;
     bool m_layoutUnseen = false; // The editor has not been looked at yet
-    bool m_wantsStudio = false; // "Everything" was chosen on the start screen
+    QString m_wanted; // The workspace the project that comes next asks for
     CanvasView *m_canvas = nullptr;
     CanvasFrame *m_frame = nullptr;
     QuickBar *m_quickBar = nullptr;

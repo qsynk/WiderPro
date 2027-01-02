@@ -7,6 +7,9 @@
 #include "io/ProjectIO.h"
 #include "io/export/PageExport.h"
 #include "io/import/ImageImport.h"
+#include "agent/SoundOps.h"
+#include "app/sound/SoundFiles.h"
+#include "io/export/BackgroundExport.h"
 #include "render/Renderer.h"
 #include "tools/inkpaint/FillOps.h"
 
@@ -41,8 +44,10 @@ namespace {
     class Background : public Job {
     public:
         using Work = std::function<QJsonObject(const std::atomic<bool> &stop)>;
-        explicit Background(Work work)
+        // `said` tells how far it is, when it can.
+        explicit Background(Work work, std::function<QString()> said = {})
             : m_stop(std::make_shared<std::atomic<bool>>(false))
+            , m_said(std::move(said))
             , m_future(QtConcurrent::run([work = std::move(work), stop = m_stop]() { return work(*stop); }))
         {
         }
@@ -59,9 +64,11 @@ namespace {
         }
         QJsonObject result() override { return m_future.result(); }
         void cancel(const QString &) override { *m_stop = true; }
+        QString progress() const override { return m_said ? m_said() : QString(); }
 
     private:
         std::shared_ptr<std::atomic<bool>> m_stop;
+        std::function<QString()> m_said;
         QFuture<QJsonObject> m_future;
     };
 
@@ -218,6 +225,83 @@ namespace {
     {
         return bytes < 1000000 ? QStringLiteral("%1 KB").arg((bytes + 999) / 1000)
                                : QStringLiteral("%1 MB").arg(bytes / 1e6, 0, 'f', 1);
+    }
+
+    std::optional<io::ExportFormat> movingFormat(const QString &suffix)
+    {
+        using F = io::ExportFormat;
+        static const QHash<QString, F> all { { "mp4", F::VideoMp4 }, { "mov", F::VideoMov }, { "webm", F::VideoWebm },
+            { "gif", F::Gif }, { "apng", F::Apng }, { "webp", F::AnimatedWebp } };
+        const auto it = all.constFind(suffix);
+        return it == all.cend() ? std::nullopt : std::optional<F>(*it);
+    }
+
+    // render NAME.mp4|mov|webm|gif|apng|webp|wav [A-B] [xN]: with the sound, where there is one.
+    std::unique_ptr<Job> film(const Scene &scene, QStringList words, std::optional<io::ExportFormat> format,
+        const QString &revision, QString *error)
+    {
+        const auto wrong = [error](const QString &why) {
+            *error = why;
+            return nullptr;
+        };
+        const QString name = words.takeFirst(), suffix = QFileInfo(name).suffix().toLower();
+        int from = 1, to = scene.frameCount;
+        double scale = 1;
+        for (const QString &w : std::as_const(words)) {
+            static const QRegularExpression range(QStringLiteral("^(\\d+)-(\\d+)$")), times(QStringLiteral("^x(\\d*\\.?\\d+)$"));
+            if (const auto m = range.match(w); m.hasMatch()) {
+                from = m.captured(1).toInt();
+                to = m.captured(2).toInt();
+            } else if (const auto m = times.match(w); m.hasMatch() && format) {
+                scale = m.captured(1).toDouble();
+            } else {
+                return wrong(QStringLiteral("render NAME.%1 [A-B] [x0.5], not \"%2\"").arg(suffix, w.left(30)));
+            }
+        }
+        if (from < 1 || to < from || to > scene.frameCount)
+            return wrong(QStringLiteral("frames 1-%1").arg(scene.frameCount));
+        if (!(scale >= 0.05) || scene.width * scale > 8192 || scene.height * scale > 8192)
+            return wrong(QStringLiteral("films have 8192 on a side at most"));
+        const QString path = freshPath(name, QLatin1Char('.') + suffix);
+        if (path.isEmpty())
+            return wrong(QStringLiteral("the folder %1 cannot be written").arg(filesFolder()));
+        if (!format) {
+            if (scene.sound.isEmpty())
+                return wrong(QStringLiteral("there is no sound"));
+            const qint64 first = soundSample(from - 1, scene.fps), count = soundSample(to, scene.fps) - first;
+            return std::make_unique<Background>([=, tracks = scene.sound](const std::atomic<bool> &stop) {
+                const QString why = writeSound(path, tracks, first, count, [&stop] { return stop.load(); });
+                if (!why.isEmpty())
+                    return textResult(why, true);
+                return textResult(QStringLiteral("rendered %1 F%2-%3 %4 %5").arg(path).arg(from).arg(to).arg(megabytes(QFileInfo(path).size()), revision));
+            });
+        }
+        io::ExportSettings s;
+        s.format = *format;
+        s.path = path;
+        s.from = from - 1;
+        s.to = to - 1;
+        s.scale = scale;
+        std::shared_ptr<Scene> copy = scene.snapshot();
+        const auto done = std::make_shared<std::atomic<int>>(0);
+        const int total = to - from + 1;
+        return std::make_unique<Background>(
+            [=](const std::atomic<bool> &stop) {
+                fillops::detachScenePaths(*copy);
+                const io::ExportOutcome r = io::runChunkedExport(
+                    *copy, s, 8, stop, [done](int n, int) { *done = n; }, false);
+                io::clearExportResumeData(s);
+                if (!r.ok)
+                    return textResult(r.cancelled ? QStringLiteral("stopped") : r.error, true);
+                const QSize size = io::exportSize(*copy, s.scale, io::exportFormatIsVideo(s.format));
+                return textResult(QStringLiteral("rendered %1 %2 frames %3x%4 %5 %6")
+                                      .arg(path)
+                                      .arg(total)
+                                      .arg(size.width())
+                                      .arg(size.height())
+                                      .arg(megabytes(QFileInfo(path).size()), revision));
+            },
+            [done, total] { return QStringLiteral("%1 of %2").arg(done->load()).arg(total); });
     }
 
 } // namespace
@@ -412,7 +496,7 @@ void setFilesFolder(const QString &path)
 bool isFileOperation(const QString &verb)
 {
     return verb == QLatin1String("render") || verb == QLatin1String("save") || verb == QLatin1String("ref")
-        || verb == QLatin1String("files");
+        || verb == QLatin1String("files") || isSoundJob(verb);
 }
 
 std::unique_ptr<Job> files(const AppContext &ctx, const QString &line, const QString &revision, QString *error)
@@ -436,6 +520,17 @@ std::unique_ptr<Job> files(const AppContext &ctx, const QString &line, const QSt
     }
     if (words.isEmpty())
         return wrong(QStringLiteral("%1 NAME ...: wp_help files").arg(op));
+
+    if (isSoundJob(op)) {
+        // The name may have spaces; what follows it has the form key=value.
+        QStringList name;
+        for (const QString &w : std::as_const(words)) {
+            if (w.contains(QLatin1Char('=')))
+                break;
+            name << w;
+        }
+        return soundJob(ctx, line, op == QLatin1String("snd+") ? knownPath(name.join(QLatin1Char(' '))) : QString(), error);
+    }
 
     if (op == QLatin1String("save")) {
         const QString path = freshPath(words.join(QLatin1Char(' ')), QStringLiteral(".wpro"));
@@ -499,6 +594,10 @@ std::unique_ptr<Job> files(const AppContext &ctx, const QString &line, const QSt
                                  .arg(double(scene.width) / scene.height, 0, 'f', 2);
         return std::make_unique<Background>([text](const std::atomic<bool> &) { return textResult(text); });
     }
+
+    if (const QString kind = QFileInfo(words.first()).suffix().toLower(); kind != QLatin1String("png"))
+        if (const auto format = movingFormat(kind); format || kind == QLatin1String("wav"))
+            return film(scene, words, format, revision, error);
 
     // render NAME.png [FRAME|A-B] [xN|WxH] [alpha] [layer=ID]
     View view;

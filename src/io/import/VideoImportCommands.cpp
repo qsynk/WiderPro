@@ -170,14 +170,11 @@ void runVideoImport(const AppContext &ctx, bool newScene)
                 const bool stale = docGuard->editSerial() != job->serial();
                 if (stale && (job->options().newScene || !geometrySame)) {
                     message = QObject::tr("Video import dropped: the scene changed while it was being decoded.");
-                } else if (job->options().newScene
-                    && !(qobject_cast<MainWindow *>(window) && qobject_cast<MainWindow *>(window)->maybeSave())) {
-                    message = QObject::tr("Video import cancelled.");
                 } else {
-                    if (job->options().newScene) {
-                        if (auto *mwin = qobject_cast<MainWindow *>(window); mwin && mwin->playback())
-                            mwin->playback()->stop();
-                    }
+                    // The video makes the project its own size; it gets a tab of its own.
+                    if (job->options().newScene)
+                        if (auto *mwin = qobject_cast<MainWindow *>(window))
+                            mwin->showProject(mwin->emptyScene());
                     QString err;
                     Layer *l = io::applyVideoImport(docGuard, job->path(), r, job->options(), &err);
                     if (l) {

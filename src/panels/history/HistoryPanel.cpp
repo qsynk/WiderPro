@@ -133,9 +133,8 @@ HistoryPanel::HistoryPanel(const AppContext &ctx, QWidget *parent)
     connect(m_list, &QListWidget::itemActivated, this, go);
 
     if (m_ctx.doc) {
-        QUndoStack *stack = m_ctx.doc->undoStack();
-        connect(stack, &QUndoStack::indexChanged, this, [this](int) { rebuild(); });
-        connect(stack, &QUndoStack::cleanChanged, this, [this](bool) { rebuild(); });
+        connect(m_ctx.doc, &Document::undoIndexChanged, this, [this](int) { rebuild(); });
+        connect(m_ctx.doc, &Document::modifiedChanged, this, [this](bool) { rebuild(); });
         connect(m_ctx.doc, &Document::documentReset, this, [this]() {
             m_times.clear();
             rebuild();

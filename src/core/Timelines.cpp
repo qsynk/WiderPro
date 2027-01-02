@@ -113,7 +113,7 @@ bool Document::switchTimeline(const QString &name)
             emit selectionChanged();
         }
     };
-    m_undo.push(new SnapshotCommand<QString>(tr("Switch Timeline"), oldName, name, apply));
+    m_undo->push(new SnapshotCommand<QString>(tr("Switch Timeline"), oldName, name, apply));
     return true;
 }
 
@@ -126,7 +126,7 @@ bool Document::addTimeline(const QString &requested, bool duplicate)
     (*created)->timelineName = name;
     const QString text = duplicate ? tr("Duplicate Timeline") : tr("New Timeline");
     beginMacro(text);
-    m_undo.push(new SnapshotCommand<bool>(text, false, true, [this, name, created](bool add) {
+    m_undo->push(new SnapshotCommand<bool>(text, false, true, [this, name, created](bool add) {
         if (add)
             m_scene->otherTimelines.emplace(name, std::move(*created));
         else
@@ -148,7 +148,7 @@ QString Document::addTimelineScene(const QString &requested, std::unique_ptr<Sce
         name = QStringLiteral("%1 %2").arg(base).arg(n);
     scene->timelineName = name;
     auto held = std::make_shared<std::unique_ptr<Scene>>(std::move(scene));
-    m_undo.push(new SnapshotCommand<bool>(tr("New Timeline"), false, true, [this, name, held](bool add) {
+    m_undo->push(new SnapshotCommand<bool>(tr("New Timeline"), false, true, [this, name, held](bool add) {
         if (add)
             m_scene->otherTimelines.emplace(name, std::move(*held));
         else
@@ -164,7 +164,7 @@ bool Document::renameTimeline(const QString &requested)
     const auto name = requested.trimmed();
     if (!available(*m_scene, name))
         return false;
-    m_undo.push(new SnapshotCommand<QString>(
+    m_undo->push(new SnapshotCommand<QString>(
         tr("Rename Timeline"), m_scene->timelineName, name, [this](const QString &n) {
             m_scene->timelineName = n;
             notifySceneSettingsChanged();
@@ -177,7 +177,7 @@ bool Document::removeTimeline(const QString &name)
     if (!m_scene->otherTimelines.contains(name))
         return false;
     auto removed = std::make_shared<std::unique_ptr<Scene>>();
-    m_undo.push(new SnapshotCommand<bool>(
+    m_undo->push(new SnapshotCommand<bool>(
         tr("Delete Timeline"), false, true, [this, name, removed](bool remove) {
             if (remove)
                 *removed = std::move(m_scene->otherTimelines.extract(name).mapped());

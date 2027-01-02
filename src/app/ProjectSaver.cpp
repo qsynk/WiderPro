@@ -33,11 +33,13 @@ ProjectSaver::~ProjectSaver()
         *m_cancel = true;
     m_pool.waitForDone();
     for (const Request &r : std::as_const(m_waiting))
-        io::saveProject(*r.scene, r.path, { m_cache.get(), r.numbered });
+        io::saveProject(*r.scene, r.path, { r.cache.get(), r.numbered });
 }
 
 void ProjectSaver::save(Request request)
 {
+    if (!request.cache)
+        request.cache = m_cache;
     cancelAutosave();
     for (Request &r : m_waiting)
         if (r.document == request.document && r.path == request.path) {
@@ -53,6 +55,8 @@ bool ProjectSaver::autosave(Request request)
     if (m_running || !m_waiting.isEmpty())
         return false;
     request.autosave = true;
+    if (!request.cache)
+        request.cache = m_cache;
     m_waiting.append(std::move(request));
     start();
     return true;
@@ -70,10 +74,10 @@ void ProjectSaver::start()
     if (!m_current.autosave)
         m_tick.start();
     m_watcher.setFuture(QtConcurrent::run(&m_pool,
-        [request = m_current, cache = m_cache, cancel = m_cancel, part = m_permille] {
+        [request = m_current, cancel = m_cancel, part = m_permille] {
             Result result { request };
             result.ok = io::saveProject(*request.scene, request.path,
-                { cache.get(), request.numbered }, &result.error, [&](double done) {
+                { request.cache.get(), request.numbered }, &result.error, [&](double done) {
                     *part = int(done * 1000);
                     return !*cancel;
                 });

@@ -8,6 +8,7 @@
 #include "agent/ComicOps.h"
 #include "agent/LetterOps.h"
 #include "agent/PageOps.h"
+#include "agent/SoundOps.h"
 #include "agent/SymbolAgent.h"
 #include "agent/PathText.h"
 #include "canvas/CanvasView.h"
@@ -800,11 +801,11 @@ QString Script::read(const QString &text)
             m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0,
                 m_style.ink };
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op)) {
+        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op) || isSoundOperation(op)) {
             m_steps << Step { m_line, {}, line, 0 };
             // It works on what is current then.
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-            if (isSymbolOperation(op)) { // The layers change: what follows takes the current one
+            if (isSymbolOperation(op) || op == QLatin1String("shot")) { // The layers change: what follows takes the current one
                 m_layer = 0;
                 m_newLayer = -1;
             }
@@ -981,7 +982,8 @@ bool Script::step(int ms)
             const bool letters = isLetterOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool symbol = isSymbolOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool comics = isComicOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page || camera || letters || symbol || comics)
+            const bool sound = isSoundOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page || camera || letters || symbol || comics || sound)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -996,6 +998,8 @@ bool Script::step(int ms)
                 r = cameraOperation(m_ctx, s.operation, where.frame);
             else if (letters)
                 r = letterOperation(m_ctx, s.operation, m_grid, s.ink, &m_made);
+            else if (sound)
+                r = soundOperation(m_ctx, s.operation);
             else if (symbol)
                 r = symbolOperation(m_ctx, s.operation, where.frame, m_grid);
             else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
@@ -1285,7 +1289,11 @@ QString syntaxMore(const QString &topic)
                 "frames x y dx dy; tween A B frames x y dx dy; seq NAME A,B. hold END keeps a drawing. key FRAME "
                 "x|y|rot|sx|sy|opacity VALUE moves the layer, cam the camera. Camera: cam look X Y ZOOM% keys "
                 "this frame; cam follow ID|off close= dead= border=bg from= to=; cam preset push-in|pan-right|"
-                "handheld... from= to=; wp_get cam. Far layers: key FRAME z 1000.") },
+                "handheld... from= to=; wp_get cam. Far layers: key FRAME z 1000. "
+                "Sound: snd+ NAME.wav [at=F] [gain=100] [track=NAME] brings a file of the MCP folder; snd N at=F from=F len=F gain=80 "
+                "fade=4,12 split=F del; trk N|NAME gain= mute|unmute solo|unsolo name= del; mouths TRACK on=LAYER "
+                "to=CLOSED,SMALL,OPEN,WIDE,ROUND,TEETH shows drawings by what is said; wp_get sound. Shots are pages: shot split F, "
+                "shot join N, shot len N F, shot does|says|note N TEXT, wp_get shots. render NAME.mp4 [A-B] has the sound") },
         { "comic",
             QStringLiteral(
                 "Panels: panel X1 Y1 X2 Y2 [gap=px[,px] line=px|none round=px hand=0-100 col=#c] makes a framed "
@@ -1309,9 +1317,10 @@ QString syntaxMore(const QString &topic)
         { "files",
             QStringLiteral(
                 "Written to the MCP folder that the user chose; replies name the file. render NAME.png [FRAME|A-B] "
-                "[x2 or 3840x2160] [alpha] [layer=ID] at full size; save NAME.wpro a copy of the project; "
-                "new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48] starts a project, open NAME.wpro opens one "
-                "(discard at the end drops unsaved changes), bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] "
+                "[x2 or 3840x2160] [alpha] [layer=ID] at full size; render NAME.mp4|mov|webm|gif|apng|webp|wav [A-B] [x0.5] a film or its sound; save NAME.wpro a copy of the project; "
+                "new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48] starts a project, open NAME.wpro opens one, "
+                "each in a tab of its own (discard at the end: in place of the one in front); wp_get projects lists the tabs, "
+                "tab N|NAME shows one, close [N] [discard] closes one; bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] "
                 "[pages=1-5] puts the pages of a drawing or webtoon into this animation. checkpoint [NAME], restore NAME, checkpoints. Large ones answer when done. wp_see is for looking.") },
     };
     const QString text = all.value(topic);

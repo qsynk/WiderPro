@@ -176,7 +176,7 @@ void SelectTool::activate()
     });
     connect(d, &Document::drawingChanged, this, &SelectTool::onDrawingChanged);
     connect(d, &Document::layerChanged, this, [this]() { refreshGizmo(true); });
-    connect(d->undoStack(), &QUndoStack::indexChanged, this, &SelectTool::onUndoIndexChanged);
+    connect(d, &Document::undoIndexChanged, this, &SelectTool::onUndoIndexChanged);
     refreshGizmo(true);
 }
 
