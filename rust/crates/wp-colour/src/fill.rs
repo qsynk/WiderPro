@@ -11,14 +11,15 @@ pub struct Fill {
 }
 
 fn matches(a: u32, b: u32, t: u8) -> bool {
-    // Combine comparisons without short-circuiting so the compiler can
-    // process neighbouring pixels in parallel on both x86 and ARM.
-    let a = a.to_le_bytes();
-    let b = b.to_le_bytes();
-    (a[0].abs_diff(b[0]) <= t)
-        & (a[1].abs_diff(b[1]) <= t)
-        & (a[2].abs_diff(b[2]) <= t)
-        & (a[3].abs_diff(b[3]) <= t)
+    // Keep the paint bucket's mean absolute channel error. On transparent
+    // art a faint black edge differs in alpha alone.
+    let error: u16 = a
+        .to_le_bytes()
+        .into_iter()
+        .zip(b.to_le_bytes())
+        .map(|(x, y)| u16::from(x.abs_diff(y)))
+        .sum();
+    error <= 4 * u16::from(t)
 }
 
 fn bridge(mask: &mut [u8], w: usize, gap: usize) {
