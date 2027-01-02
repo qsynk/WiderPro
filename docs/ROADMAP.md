@@ -120,9 +120,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 97 | 2 | 12 | 83 |
-| Low | 61 | 19 | 29 | 13 |
-| All | 205 | 21 | 45 | 139 |
+| Medium | 97 | 2 | 10 | 85 |
+| Low | 61 | 14 | 28 | 19 |
+| All | 205 | 16 | 42 | 147 |
 
 ### High priority (47)
 
@@ -250,7 +250,7 @@ G199 remains deferred pending lesson content.
 | G147 | Open Cel Animation (OCA) import and export | Callipeg, Krita, Tahoma2D | ✅ | Raster OCA import and export with timed PNGs, holds, blank frames and layer visibility. Import supports nested groups and cropped frames. External documents, vector layers and group cropping are unsupported. |
 | G148 | Time offset per layer (fixed frame, ping-pong, reverse) without editing exposures | Blender Grease Pencil | ✅ | Layer → Cel Playback maps a source range to a loop with offset, fixed frame, reverse or ping-pong for canvas and rendering. Normal restores direct editing. The original exposure sheet stays intact. |
 | G149 | Stroke modifiers: build (draw-on), noise (line boil), thickness, dash | Blender Grease Pencil | ✅ | Stroke Modifiers applies draw-on, line boil, thickness and dash/gap lengths without changing the original points. Settings persist in the project. |
-| G150 | Fill gap closing with visible helper lines, and fill outside | Blender Grease Pencil | 🔶 | Close gap and snap to stroke ends exist; no visible helper lines or fill-outside. |
+| G150 | Fill gap closing with visible helper lines, and fill outside | Blender Grease Pencil | ✅ | Gap helpers in the fill preview and outside fill for bitmaps and vector art. |
 | G151 | Smart line boil on held drawings | Moho Pro 14 | ✅ | Deterministic line boil varies held strokes at a chosen frame interval and restarts with each exposure. The run cache skips these layers. |
 | G152 | Liquid shapes (live blending of soft shapes) | Moho Pro 14 | ✅ | Layer → Add Effect → Liquid Shapes blends nearby silhouettes on layers or groups. Radius, threshold and edge softness remain editable. Rectangle and ellipse drags preview before release. |
 | G153 | Performance recording (drag live, recorded as keys) | Procreate Dreams, Moho | ✅ | Transform → Record captures timed layer and peg drags at scene FPS. A private preview plays through pauses. Release commits one undo step, Esc discards. Up to 600 frames with transform step 1. Camera and pivot editing excluded. |
@@ -262,7 +262,7 @@ G199 remains deferred pending lesson content.
 | G165 | Colorize mask (flats from colour scribbles on rough bitmap lines) | Krita | ✅ | Colorize Mask keeps editable colour and transparent keys on a sub-layer. Update generates bitmap flats from rough lines or scanned art. Conversion validates all drawings before removing the mask. Synchronous, up to 4096 pixels per side and 16 MP. |
 | G166 | Filter mask (an effect painted onto part of a layer, still editable) | Krita | ✅ | Layer → Filter Mask paints independent coverage for each editable effect. Supports feathered selections, linking, inversion, undo, resize and project round trips. Masks are static across the cut. |
 | G167 | Colour harmony modes and gamut masks on the wheel | Procreate, Krita | ✅ | The dock offers seven harmony modes, Add Set and rotatable gamut masks. The inline editor also edits gradient stops. |
-| G168 | Fill options: stop at darkest pixels, fill all similar colours, set the threshold by dragging | Krita 5.2, Procreate | 🔶 | Bitmap fill has a tolerance slider and contiguous fill; no stop-at-darkest or fill-similar option. |
+| G168 | Fill options: stop at darkest pixels, fill all similar colours, set the threshold by dragging | Krita 5.2, Procreate | ✅ | Drag tolerance, follow dark raster edges and fill matching colours across a drawing. |
 | G169 | Brush rendering modes (glaze to heavy blending) and secondary-colour dynamics | Procreate | 🔶 | Flow, opacity, mixing and hue jitter exist; no glaze or heavy-blend modes. |
 | G170 | Touch gestures: two-finger undo, three-finger redo and similar | Procreate | ✅ | Two fingers undo, three redo, three to the side copy and paste, a hold picks the colour, two move, zoom and turn with snapping. Each can be switched off in the touch settings. Tried with synthetic events only. |
 | G171 | Canvas-only full-screen toggle | Procreate | ✅ | Canvas-Only Mode (Shift+Tab) and Canvas-Only Full Screen (F11) restore previous panel and window visibility on exit. |
@@ -295,11 +295,11 @@ G199 remains deferred pending lesson content.
 | G28 | Copy stamp (clone) blender | CSP | ⬜ | Start from the canvas colour sampling used by brush mixing. |
 | G29 | Brush Size palette with preset size buttons | CSP | ✅ | Brush size palette with preset sizes pops up from the size label. |
 | G35 | Pinch vector line | CSP | ✅ | Smooth Editor → Pinch line bends the nearest vector stroke along its length. Size sets the affected span. Sparse segments gain interpolated pressure and tilt samples. |
-| G43 | Intermediate colour, Approximate colour and Colour mixing palettes | CSP | ⬜ | Start from the palette tint code and the swatch model. |
-| G44 | CMYK and Lab sliders, ICC embed, CMYK preview | CSP | ⬜ | Start from the colour editor's field layout and the export writers. |
-| G45 | Color Match | CSP | ⬜ | Start from the palette operations and the dropper's colour sampling. |
-| G46 | Shading Assist | CSP | ⬜ | Start from the colour trace sub-layer and region detection. |
-| G47 | Average-colour and screen eyedropper | CSP | 🔶 | Single-colour dropper samples one pixel or stroke; no area average or screen pick. |
+| G43 | Intermediate colour, Approximate colour and Colour mixing palettes | CSP | ✅ | Corners, two HSV directions and a saved paint pad with brush, knife and undo. |
+| G44 | CMYK and Lab sliders, ICC embed, CMYK preview | CSP | 🔶 | Lab, LCh and CMYK sliders with a printable-range estimate. ICC embedding is still open. |
+| G45 | Color Match | CSP | ✅ | Take over Colours matches a bitmap to a reference picture by statistics and palette. |
+| G46 | Shading Assist | CSP | ✅ | Propose Shade builds Multiply and Screen layers from flat areas and a light angle. |
+| G47 | Average-colour and screen eyedropper | CSP | ✅ | Linear-light area picks and desktop sampling where the system allows it. |
 | G51 | Rotational symmetry with any number of lines | CSP | ✅ | Rotational guides support 2–360 sectors with an adjustable centre and angle, saved in projects and guide files. Pencil and Brush support vector and bitmap art. Bitmap Brush replays copies on release. |
 | G52 | Ruler snap angle and scale divisions (equal, golden ratio) | CSP | 🔶 | Rulers snap to guide direction; no fixed angle steps or golden-ratio division. |
 | G53 | Ruler linked to a layer | CSP | 🔶 | Rulers are document-level; no layer binding field exists. |
@@ -326,7 +326,7 @@ G199 remains deferred pending lesson content.
 | G109 | Move canvas to line up with light-table references | CSP | ⬜ | Start from the stage-to-view mapping and the view options. |
 | G110 | Split timeline view | CSP | ⬜ | Start from the timeline panel, with a second view on the same document. |
 | G111 | Timeline labels over a frame range, with camera-instruction presets | CSP | 🔶 | Range notes exist in the timesheet only; the timeline has no range labels. |
-| G112 | Eyedropper source modes, skip draft or locked layers, loupe | CSP | 🔶 | Eyedropper samples current or all layers and skips hidden layers; no loupe. |
+| G112 | Eyedropper source modes, skip draft or locked layers, loupe | CSP | ✅ | Dropper sources include reference layers and unlocked final art, with a loupe. |
 | G155 | Move all drawings to one layer, or each to its own layer | TVPaint | ⬜ | Start from the layer drawings map and the add-layer and duplicate patterns. |
 | G156 | Lock cut length and markers | Harmony 25 | 🔶 | Cut slate fields exist; the dialog shows duration only, with no cut length lock. |
 | G157 | Bounce and elastic interpolation presets | Moho Pro 14 | 🔶 | Four ease presets exist; no bounce or elastic curves. |
@@ -334,7 +334,7 @@ G199 remains deferred pending lesson content.
 | G173 | Real wet-paint physics (flow, drying, drips) and paper height | Rebelle 7 | 🔶 | Paper grain texture masks brush strokes; no wet flow, drying or paper height. |
 | G174 | Extra brush engines (sketch, grid, filter brush), dynamic brush, multibrush | Krita | ⬜ | Start from the tip-based brush preset and dab generation code. |
 | G175 | Grain modes and metallic brush materials | Procreate | 🔶 | Grain has modes, contrast, and moves with the stroke or stays on the paper; no metal materials. |
-| G176 | Colour to alpha (any colour becomes transparent) | Krita, SAI | ⬜ | Start from the layer effect list and the effects pass. |
+| G176 | Colour to alpha (any colour becomes transparent) | Krita, SAI | ✅ | Colour to Transparent applies the existing Colour to Alpha effect to a drawing. |
 | G177 | Transform mask (editable transform on a bitmap layer) | Krita | 🔶 | Layers have keyframed transforms; no transform mask keeping editable pixels. |
 | G178 | Text on a path or in a shape, OpenType features | Krita 5.2 | 🔶 | Plain multi-line text with alignment and spacing; no text-on-path or OpenType. |
 | G179 | Layer list shows opacity and blend inline; favourite blend modes | Krita | 🔶 | Layer panel shows blend and opacity in a footer; not inline on each row. |
