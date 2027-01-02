@@ -47,6 +47,9 @@ fn gap_and_exterior() {
     assert_eq!((m[44], m[24], m[0]), (255, 2, 0));
     assert_eq!(at(2, true, false)[44], 0);
     assert_eq!(at(0, false, true)[0], 255);
+    let edge = [0, 0x60000000, 0x61000000, 0xff000000];
+    let opt = Fill { tolerance: 24, ..Default::default() };
+    assert_eq!(region(&edge, 4, 0, opt).unwrap(), [255, 255, 0, 0]);
     let ramp = [0, 0x44000000, 0x88000000, 0xff000000, 0x77000000, 0];
     assert_eq!(
         region(&ramp, 6, 0, Fill { darkest: true, ..Default::default() }).unwrap(),

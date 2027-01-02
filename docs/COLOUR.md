@@ -16,7 +16,7 @@ The **Dropper** samples a square of 1, 3, 5, 11, 31 or 101 stage pixels. It aver
 
 ## Filling
 
-Use **Paint** and choose **Connected area**, **All similar colours** or **Outside**. Set **Drag** to **Tolerance** and pull sideways to adjust the threshold while previewing. Release to commit once. Bitmap tolerance limits each premultiplied channel difference. Gap size is set in view pixels. Hover to see helper marks where short horizontal or vertical breaks are bridged. Darkest-pixel mode follows increasing ink density under an edge. It works best with dark lines on light or transparent ground. Diagonal breaks, tight spaces and very noisy lines can fool the test.
+Use **Paint** and choose **Connected area**, **All similar colours** or **Outside**. Set **Drag** to **Tolerance** and pull sideways to adjust the threshold while previewing. Release to commit once. Bitmap tolerance limits the average absolute difference across the four premultiplied channels. Gap size is set in view pixels. Hover to see helper marks where short horizontal or vertical breaks are bridged. Darkest-pixel mode follows increasing ink density under an edge. It works best with dark lines on light or transparent ground. Diagonal breaks, tight spaces and very noisy lines can fool the test.
 
 Bitmap outside fill starts on matching border pixels. Vector outside fill uses the camera as its limit. A vector click on an existing fill can recolour all similar fills, respecting protected swatches. On unpainted vector art the all-similar and outside masks are traced into editable paths at up to 4096 pixels on the longer side. Connected vector fills keep the original boundary solver and show nearby open tips. Darkest-pixel detection is for raster lines.
 
