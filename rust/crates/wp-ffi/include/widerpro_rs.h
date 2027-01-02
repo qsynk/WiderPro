@@ -432,6 +432,17 @@ int32_t wp_pixels_restore(const WpPixels *pixels, uint32_t *px, int32_t stride);
 uint64_t wp_pixels_bytes(const WpPixels *pixels);
 void wp_pixels_free(WpPixels *pixels);
 
+// Rain, fire, smoke and water as drawn shapes (wp-nature). The same for the
+// same numbers on every computer.
+typedef struct WpNature {
+    uint32_t kind, tones, seed;
+    double width, height, amount, size, speed, wind, ground, time;
+} WpNature;
+// For each shape: tone, takes an outline, line width (0: filled), alpha, number
+// of points, the points. Free with wp_nature_free; null when there is none.
+float *wp_nature_shapes(const WpNature *p, size_t *len);
+void wp_nature_free(float *data, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

@@ -130,6 +130,8 @@ QString GeneratorSettings::typeName(Type t)
         return QCoreApplication::translate("wp", "Lens Flare");
     case Type::Space3D:
         return QCoreApplication::translate("wp", "3D");
+    case Type::Nature:
+        return QCoreApplication::translate("wp", "Nature");
     }
     return {};
 }
@@ -176,6 +178,12 @@ GeneratorSettings GeneratorSettings::create(Type t)
         g.space = space;
         break;
     }
+    case Type::Nature: // The ready ones: natureSettings()
+        g.params = { { "nature", "rain" }, { "amount", 1.0 }, { "size", 1.0 }, { "speed", 1.0 },
+            { "wind", 0.0 }, { "height", 0.9 }, { "tones", 3 }, { "color1", QColor(111, 131, 171) },
+            { "color2", QColor(157, 179, 218) }, { "color3", QColor(219, 232, 255) },
+            { "outline", false }, { "step", 2 }, { "seed", 1 } };
+        break;
     }
     return g;
 }
@@ -825,7 +833,7 @@ QVector<ParamSpec> LayerEffect::paramSpecs(Type t)
 QVector<GeneratorSettings::Type> GeneratorSettings::allTypes()
 {
     QVector<Type> out;
-    for (int i = 0; i <= int(Type::Space3D); ++i)
+    for (int i = 0; i <= int(Type::Nature); ++i)
         out << Type(i);
     return out;
 }
@@ -869,6 +877,14 @@ QVector<ParamSpec> GeneratorSettings::paramSpecs(Type t)
             num("rays", "Rays", 0, 32, 0) };
     case Type::Space3D:
         break; // Edited with its own tools
+    case Type::Nature:
+        return { choiceKeys("nature", "Kind",
+                     { "drizzle", "rain", "storm", "rainground", "snow", "blizzard", "torch", "campfire", "blaze",
+                         "chimney", "steam", "dust", "ripples", "sea", "waterfall", "puddle" }),
+            num("amount", "Amount", 0, 4, 2), num("size", "Size", 0.1, 4, 2), num("speed", "Speed", 0, 4, 2),
+            num("wind", "Wind", -1, 1, 2), num("height", "Height", 0, 1, 2), num("tones", "Tones", 2, 4, 0),
+            col("color1", "Colour 1"), col("color2", "Colour 2"), col("color3", "Colour 3"),
+            flag("outline", "Outline"), num("step", "Held frames", 1, 3, 0), num("seed", "Seed", 0, 9999, 0) };
     }
     return {};
 }

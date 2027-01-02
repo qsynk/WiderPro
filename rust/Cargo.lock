@@ -769,6 +769,7 @@ dependencies = [
  "wp-brush",
  "wp-colour",
  "wp-fx",
+ "wp-nature",
  "wp-project",
  "wp-rig",
  "wp-sound",
@@ -782,6 +783,13 @@ version = "0.1.0"
 dependencies = [
  "png",
  "rayon",
+]
+
+[[package]]
+name = "wp-nature"
+version = "0.1.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

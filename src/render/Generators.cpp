@@ -1,5 +1,6 @@
 #include "render/Generators.h"
 
+#include "render/Nature.h"
 #include "render/Space3D.h"
 
 #include "render/fx/FxUtil.h"
@@ -517,6 +518,12 @@ void renderGenerator(
         p.setTransform(scene.cameraMatrixAt(frame), true);
         p.setTransform(layer.worldTransform(frame), true);
         drawSpace3D(p, g, frame, QSize(scene.width, scene.height));
+        break;
+    case GeneratorSettings::Type::Nature:
+        // Camera coordinates with the layer's place, like the 3D scene.
+        p.setTransform(scene.cameraMatrixAt(frame), true);
+        p.setTransform(layer.worldTransform(frame), true);
+        drawNature(p, g, frame, scene.fps, QSize(scene.width, scene.height));
         break;
     case GeneratorSettings::Type::Gradient: {
         const QColor c1 = col("color1", QColor(255, 214, 160, 150));

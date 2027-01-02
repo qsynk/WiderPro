@@ -257,6 +257,18 @@ own, read on a thread), poses, dragging a joint to a point, camera, sun, looks,
 and every operation of `docs/3D.md`. `wp_get 3d` lists the camera and objects,
 `wp_get 3d NAME` one object with its joints. A script is one undo step.
 
+## Nature
+
+Rain, snow, fire, smoke and water as drawn animation: flat shapes in 2 to 4
+tones with clean outlines, the same on every computer (Insert > Nature,
+`wp_help nature`).
+
+`nature NAME [amount= size= speed= wind= height= tones= col= col2= col3=
+outline= step= seed=]` adds a layer: drizzle, rain, storm, rainground, snow,
+blizzard, torch, campfire, blaze, chimney, steam, dust, ripples, sea, waterfall,
+puddle. It is moved, sized and keyed by its layer transform; `set gen.KEY v`
+changes it; `nature draw A-B` turns those frames into ordinary drawings.
+
 ## Symbols
 
 A symbol is a building block that is kept once: a butterfly's wing beat, a tree

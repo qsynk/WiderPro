@@ -6,6 +6,7 @@
 #include "agent/Check.h"
 #include "agent/Mcp.h"
 
+#include "agent/NatureOps.h"
 #include "agent/Save.h"
 
 #include "agent/CleanOps.h"
@@ -1013,6 +1014,8 @@ void McpSession::run(const QString &name, const QJsonObject &args, bool wait, Do
             return done(textResult(syntax()));
         if (topic == QLatin1String("3d"))
             return done(textResult(spaceHelp()));
+        if (topic == QLatin1String("nature"))
+            return done(textResult(natureHelp()));
         if (const QString more = syntaxMore(topic); !more.isEmpty())
             return done(textResult(more));
         const Reply reply = reference(m_ctx, topic);

@@ -72,6 +72,8 @@ struct GeneratorSettings {
                     // innerRadius, thickness, seed
         LensFlare, // params: x, y, color, intensity, rays
         Space3D, // A 3D scene in `space` (core/Scene3D.h), seen by its own camera
+        Nature, // Drawn rain, fire, smoke, water (render/Nature.h). params: nature, amount,
+                // size, speed, wind, height, tones, color1-3, outline, step, seed
     };
     Type type = Type::Gradient;
     QVariantMap params;

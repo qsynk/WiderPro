@@ -931,7 +931,7 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
     if (o.contains("generator")) {
         const QJsonObject go = o.value("generator").toObject();
         l->generator = GeneratorSettings::create(GeneratorSettings::Type(
-            std::clamp(go.value("type").toInt(), 0, int(GeneratorSettings::Type::LensFlare))));
+            std::clamp(go.value("type").toInt(), 0, int(GeneratorSettings::Type::Nature))));
         l->generator.params = paramsFromJson(go.value("params").toObject(), l->generator.params);
         if (go.value("kind").toString() == QLatin1String("3d"))
             l->generator = spaceFromJson(go);

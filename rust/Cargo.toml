@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 wp-3d = { path = "crates/wp-3d" }
+wp-nature = { path = "crates/wp-nature" }
 wp-brush = { path = "crates/wp-brush" }
 wp-colour = { path = "crates/wp-colour" }
 wp-trace = { path = "crates/wp-trace" }

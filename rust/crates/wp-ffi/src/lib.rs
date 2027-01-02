@@ -5,6 +5,7 @@
 
 mod brush;
 mod colour;
+mod nature;
 mod pixels;
 mod project;
 mod rig;

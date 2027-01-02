@@ -1,3 +1,4 @@
+#include "agent/NatureOps.h"
 #include "agent/RigAgent.h"
 #include "agent/Wpl.h"
 
@@ -102,6 +103,8 @@ namespace {
             { WP_VERBS(isNodeOperation), [](const OpContext &c) { return nodeOperation(c.ctx, c.line, c.frame); },
                 true, true },
             { WP_VERBS(isSoundOperation), [](const OpContext &c) { return soundOperation(c.ctx, c.line); }, true },
+            { WP_VERBS(isNatureOperation),
+                [](const OpContext &c) { return natureOperation(c.ctx, c.line); }, true, true },
             { WP_VERBS(isRigOperation),
                 [](const OpContext &c) { return rigOperation(c.doc, c.line, c.frame, c.grid); }, true },
             { WP_VERBS(isSymbolOperation),
