@@ -70,6 +70,7 @@ struct TimelineMarks {
     int playStart = -1; // -1 = the first frame
     int playEnd = -1; // -1 = the last frame
     bool followContent = false; // Playing ends with the last drawing
+    bool locked = false; // The flags stay as they are (G156)
 };
 
 // Which layers are seen, and how strongly, saved under a name.

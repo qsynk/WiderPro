@@ -234,6 +234,8 @@ public:
     // Ruler flags: an undoable step. The list is kept sorted by frame.
     void modifyFlags(const QString &text, const std::function<void(QVector<FrameFlag> &)> &fn,
         const QString &mergeKey = {});
+    // While locked, modifyFlags() changes nothing. An undoable step.
+    void setFlagsLocked(bool locked);
     // The frames that play; how one looks at the scene, so not an undo step.
     void setPlayRange(int start, int end, bool followContent);
     void modifyGuides(const QString &text, const std::function<void(QVector<Guide> &)> &fn,

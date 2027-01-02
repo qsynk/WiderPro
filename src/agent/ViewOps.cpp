@@ -3,6 +3,7 @@
 #include "app/MainWindow.h"
 #include "agent/Output.h"
 #include "core/Document.h"
+#include "panels/layers/BlendChoice.h"
 #include "panels/library/LibraryOps.h"
 #include "panels/reference/ReferencePanel.h"
 #include "panels/timeline/TimelinePanel.h"
@@ -118,6 +119,34 @@ namespace {
         return usage;
     }
 
+    // flags lock | unlock
+    Reply flagLock(const AppContext &ctx, const QStringList &w)
+    {
+        if (w.size() != 2 || (w[1] != QLatin1String("lock") && w[1] != QLatin1String("unlock")))
+            return { QStringLiteral("flags lock | flags unlock"), true };
+        ctx.doc->setFlagsLocked(w[1] == QLatin1String("lock"));
+        return { QStringLiteral("ok"), false };
+    }
+
+    // blendfav [NAME on|off]: the blend modes kept at the top of the list.
+    Reply favouriteBlends(const QStringList &w)
+    {
+        const auto plain = [](const QString &name) { return name.toLower().remove(QLatin1Char(' ')); };
+        if (w.size() == 1) {
+            QStringList out;
+            for (const BlendMode m : BlendChoice::favourites())
+                out << plain(blendModeName(m));
+            return { out.isEmpty() ? QStringLiteral("none") : out.join(QLatin1Char(' ')), false };
+        }
+        const QStringList names = blendModeNames();
+        for (int i = 0; w.size() == 3 && i < names.size(); ++i)
+            if (plain(names[i]) == w[1].toLower() && (w[2] == QLatin1String("on") || w[2] == QLatin1String("off"))) {
+                BlendChoice::setFavourite(BlendMode(i), w[2] == QLatin1String("on"));
+                return { QStringLiteral("ok"), false };
+            }
+        return { QStringLiteral("blendfav [NAME on|off]"), true };
+    }
+
 } // namespace
 
 std::optional<Reply> viewOperation(const AppContext &ctx, const QString &line)
@@ -125,6 +154,10 @@ std::optional<Reply> viewOperation(const AppContext &ctx, const QString &line)
     const QStringList w = line.simplified().split(QLatin1Char(' '));
     if (w.value(0) == QLatin1String("timeline"))
         return timeline(ctx, w);
+    if (w.value(0) == QLatin1String("flags"))
+        return flagLock(ctx, w);
+    if (w.value(0) == QLatin1String("blendfav"))
+        return favouriteBlends(w);
     if (w.value(0) == QLatin1String("modifiers"))
         return modifiers(ctx, w);
     if (w.value(0) == QLatin1String("reference"))

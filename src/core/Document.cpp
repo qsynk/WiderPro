@@ -1450,9 +1450,23 @@ void Document::modifyCamera(
         text, before, m_scene->camera, apply, CmdCamera, mergeKey));
 }
 
+void Document::setFlagsLocked(bool locked)
+{
+    if (m_scene->marks.locked == locked)
+        return;
+    m_undo->push(new SnapshotCommand<bool>(locked ? tr("Lock Flags") : tr("Unlock Flags"), !locked, locked,
+        [this](bool on) {
+            m_scene->marks.locked = on;
+            ++m_revision;
+            emit marksChanged();
+        }));
+}
+
 void Document::modifyFlags(const QString &text,
     const std::function<void(QVector<FrameFlag> &)> &fn, const QString &mergeKey)
 {
+    if (m_scene->marks.locked)
+        return;
     const QVector<FrameFlag> before = m_scene->marks.flags;
     QVector<FrameFlag> after = before;
     fn(after);

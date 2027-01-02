@@ -1,5 +1,6 @@
 #include "panels/layers/BlendChoice.h"
 
+#include "app/Preferences.h"
 #include "canvas/CanvasView.h"
 #include "core/Layer.h"
 
@@ -37,6 +38,31 @@ QMenu *BlendChoice::menu() const
     return m_menu;
 }
 
+QVector<BlendMode> BlendChoice::favourites()
+{
+    QVector<BlendMode> out;
+    const auto list = Preferences::instance()->value(QStringLiteral("layers/favouriteBlends")).toStringList();
+    for (const QString &s : list) {
+        bool ok = false;
+        const int i = s.toInt(&ok);
+        if (ok && i >= 0 && i < blendModeNames().size() && !out.contains(BlendMode(i)))
+            out << BlendMode(i);
+    }
+    return out;
+}
+
+void BlendChoice::setFavourite(BlendMode mode, bool on)
+{
+    QVector<BlendMode> all = favourites();
+    all.removeAll(mode);
+    if (on)
+        all << mode;
+    QStringList list;
+    for (const BlendMode m : std::as_const(all))
+        list << QString::number(int(m));
+    Preferences::instance()->setValue(QStringLiteral("layers/favouriteBlends"), list);
+}
+
 void BlendChoice::showPopup()
 {
     hidePopup();
@@ -54,7 +80,9 @@ void BlendChoice::showPopup()
     };
     auto *menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    for (const QVector<M> &group : groups) {
+    const QVector<M> starred = favourites();
+    const QVector<QVector<M>> shown = QVector<QVector<M>> { starred } + groups;
+    for (const QVector<M> &group : shown) {
         if (!menu->isEmpty())
             menu->addSeparator();
         for (const M mode : group) {
@@ -67,10 +95,22 @@ void BlendChoice::showPopup()
             a->setChecked(index == currentIndex());
         }
     }
+    menu->addSeparator();
+    const M current = M(std::max(0, currentIndex()));
+    QAction *keep = menu->addAction(tr("Keep %1 at the Top").arg(blendModeName(current)));
+    keep->setCheckable(true);
+    keep->setChecked(starred.contains(current));
+    keep->setData(-1);
+    connect(keep, &QAction::triggered, this, [current](bool on) { setFavourite(current, on); });
     connect(menu, &QMenu::hovered, this,
-        [this](QAction *a) { emit highlighted(a->data().toInt()); });
+        [this](QAction *a) {
+            if (a->data().toInt() >= 0)
+                emit highlighted(a->data().toInt());
+        });
     connect(menu, &QMenu::triggered, this, [this](QAction *a) {
         const int index = a->data().toInt();
+        if (index < 0)
+            return;
         endPreview();
         setCurrentIndex(index);
         emit activated(index);

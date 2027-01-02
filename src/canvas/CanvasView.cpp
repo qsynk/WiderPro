@@ -308,6 +308,8 @@ void CanvasView::setPlaying(bool playing, int first, int last)
     m_playLast = std::max(first, last);
     if (playing)
         prefetch();
+    else if (std::exchange(m_halfPlay, false))
+        invalidate(); // Sharp again
 }
 
 // Makes the next frame the playhead will come to and that is not held yet, from
@@ -1677,7 +1679,12 @@ void CanvasView::paintEvent(QPaintEvent *event)
             cachedFrame = &held;
         }
     }
-    const bool draft = m_draft && !preview && !scenePreview;
+    // Playing too slowly for the frame rate: frames that are not held yet are
+    // made at half size, a quarter of the work. Held ones stay sharp.
+    m_halfPlay = m_playing && !cachedFrame && !preview && !scenePreview
+        && m_fullMs > 1000.0 / std::max(1.0, m_doc->scene().fps)
+        && Preferences::instance()->value(QStringLiteral("playback/halfWhenSlow"), true).toBool();
+    const bool draft = (m_draft || m_halfPlay) && !preview && !scenePreview;
     if (!cachedFrame && !preview && !scenePreview && !draft
         && (m_dirty || m_dirtyCurrent || m_viewMoved || m_current.isNull())) {
         const bool newFrame = m_frameChanged;

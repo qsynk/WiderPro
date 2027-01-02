@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Layer.h"
 #include "widgets/kit/Kit.h"
 
 #include <QPointer>
@@ -25,6 +26,11 @@ public:
     void showPopup() override;
     void hidePopup() override;
     QMenu *menu() const;
+
+    // Modes that stand at the top of the list (preference
+    // "layers/favouriteBlends").
+    static QVector<BlendMode> favourites();
+    static void setFavourite(BlendMode mode, bool on);
 
 private:
     void preview(int index);

@@ -105,6 +105,9 @@ public:
     // A coarse picture is shown while a setting is dragged elsewhere and the
     // sharp one would not keep up.
     bool isDraft() const { return m_draft; }
+    // True while playing shows the frames at half size, because whole ones
+    // take longer than a frame lasts (preference "playback/halfWhenSlow").
+    bool playsAtHalfSize() const { return m_halfPlay; }
     // True while a pen or button is held on the canvas or the view is moving.
     // Previews elsewhere (navigator, thumbnails) wait: the hand comes first.
     bool isBusy() const;
@@ -279,6 +282,7 @@ private:
     double m_fullMs = 0; // What the last whole render took
     QTimer m_draftTimer; // Runs only while the picture is coarse
     bool m_playing = false;
+    bool m_halfPlay = false;
     int m_playFirst = 0, m_playLast = 0;
     quint64 m_cacheGeneration = 0; // Frames made for an older one are dropped
     bool m_prefetching = false;

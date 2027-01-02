@@ -1276,6 +1276,8 @@ QJsonObject sceneToJson(const Scene &scene)
             sceneObj["playRange"] = QJsonArray { m.playStart, m.playEnd };
         if (m.followContent)
             sceneObj["rangeFollowsContent"] = true;
+        if (m.locked)
+            sceneObj["flagsLocked"] = true;
     }
     if (scene.kind != ProjectKind::Animation)
         sceneObj["kind"] = projectKindId(scene.kind);
@@ -1366,6 +1368,7 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
         scene->marks.playEnd = std::clamp(r[1].toInt(-1), -1, 99999);
     }
     scene->marks.followContent = s.value("rangeFollowsContent").toBool();
+    scene->marks.locked = s.value("flagsLocked").toBool();
     {
         const QJsonObject sh = s.value("cameraShake").toObject();
         CameraShake &cs = scene->cameraShake;

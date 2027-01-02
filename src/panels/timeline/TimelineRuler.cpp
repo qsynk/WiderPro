@@ -397,6 +397,16 @@ void TimelineView::showRulerMenu(const QPoint &globalPos, const QPoint &pos)
         menu.addAction(tr("Add Flag"), this, [this, frame]() { addFlag(frame, true); });
     }
     menu.addAction(tr("All Flags..."), this, [this]() { openFlagList(); });
+    const bool locked = doc->scene().marks.locked;
+    QAction *lock = menu.addAction(tr("Lock Flags"), this, [doc, locked] { doc->setFlagsLocked(!locked); });
+    lock->setCheckable(true);
+    lock->setChecked(locked);
+    // Locked: they can be looked at and gone to, not changed.
+    if (locked)
+        for (QAction *a : menu.actions())
+            if (a != lock && (a->text() == tr("Rename Flag") || a->text() == tr("Delete Flag")
+                    || a->text() == tr("Add Flag") || a->text() == tr("Flag Colour")))
+                a->setEnabled(false);
     menu.addSeparator();
     addInstructionMenu(menu, frame);
     if (m_playback) {
