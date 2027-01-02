@@ -119,6 +119,8 @@ MainWindow::MainWindow(QWidget *parent)
     Preferences *prefs = Preferences::instance();
     m_doc->undoStack()->setUndoLimit(prefs->undoLimit());
     DrawingDelta::setMemoryLimit(qint64(prefs->undoMemoryMb()) * 1024 * 1024);
+    DrawingHistory::setLimit(
+        qint64(prefs->value("history/drawingMb", DrawingHistory::kDefaultMegabytes).toInt()) * 1024 * 1024);
     {
         m_doc->resetScene(emptyScene());
         OnionSkinSettings onion = m_doc->onionSkin();

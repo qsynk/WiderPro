@@ -735,6 +735,8 @@ void Document::commitDrawing(
     if (const Drawing *d = l->findDrawing(name))
         after = *d;
 
+    history::record(*m_scene, layerUid, name, before, after);
+
     const auto apply = [this, layerUid, name, stageArea, first = true](
                            const DrawingDelta &delta, bool redo) mutable {
         Layer *layer = m_scene->findLayer(layerUid);
@@ -874,6 +876,11 @@ void Document::renameDrawing(Uid layerUid, const QString &oldName, const QString
     const std::optional<Drawing> before = *l->findDrawing(from);
     l->drawings.erase(from);
     commitDrawing(layerUid, from, before, tr("Rename Drawing"));
+    // Its earlier states go along, and come back with undo.
+    m_undo->push(new SnapshotCommand<QString>(tr("Rename Drawing"), from, to,
+        [this, layerUid, from, to](const QString &name) {
+            m_scene->history.rename(layerUid, name == to ? from : to, name);
+        }));
     endMacro();
 }
 

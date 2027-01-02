@@ -120,9 +120,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 97 | 2 | 7 | 88 |
+| Medium | 97 | 2 | 6 | 89 |
 | Low | 61 | 7 | 11 | 43 |
-| All | 205 | 9 | 22 | 174 |
+| All | 205 | 9 | 21 | 175 |
 
 ### High priority (47)
 
@@ -268,7 +268,7 @@ G199 remains deferred pending lesson content.
 | G171 | Canvas-only full-screen toggle | Procreate | ✅ | Canvas-Only Mode (Shift+Tab) and Canvas-Only Full Screen (F11) restore previous panel and window visibility on exit. |
 | G172 | Content-aware fill | Photoshop | ✅ | Drawing → Bitmap Filters → Content-Aware Fill matches surrounding texture on the active bitmap. Supports feathered selections, layer transforms, cancellation and undo. Up to 16 MP of source and 1 MP selected. |
 | G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Frames ready to play show on the ruler, and while playing the canvas says how many frames a second are really shown. Reduced-resolution preview is open. |
-| G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | 🔶 | Per-drawing undo exists, but history is session-only; no restore of one cel's earlier state. |
+| G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | ✅ | Earlier versions of each drawing are kept in the project within a limit (20 MB by default): Drawing > Earlier Versions of Drawing lists them with pictures and puts one back as one step. MCP: get versions, version keep/back/forget/limit. |
 | G192 | Save integrity check and missing-file warning | OpenToonz group | ✅ | Native saves check embedded image encoding and complete writes. Opening verifies SHA-256 when present and reports missing linked sources across timelines. Packages use ZIP CRCs. |
 | G193 | Adobe Animate .fla/.xfl import | Cartoon Brew | 🔶 | File → Import → Adobe Animate imports modern ZIP FLA and XFL as layered raster cels with holds, transforms and basic symbols. No legacy binary FLA, text, audio or tween interpolation. Native-project validation pending. |
 | G194 | Cycle onion skin (first frame shows the last, for loops) | Krita bug 458862 | ✅ | Onion Skin → Cycle across first and last frames wraps the scene once, skips duplicate targets and uses the same neighbours for display and colour picking. Adjacent cut previews resume when disabled. |

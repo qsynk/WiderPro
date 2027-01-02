@@ -10,6 +10,7 @@
 #include <QStringList>
 
 #include <memory>
+#include <optional>
 
 namespace wp::io {
 
@@ -40,6 +41,10 @@ struct SaveOptions {
     bool keepExisting = false; // Fail instead of replacing a file
     SaveStats *stats = nullptr;
 };
+
+// One drawing as a project file packs it: for the history of single drawings.
+QByteArray packDrawingState(const Drawing &drawing); // Empty when it cannot be
+std::optional<Drawing> unpackDrawingState(const QByteArray &packed);
 
 // May run on a worker thread (save from Scene::snapshot()). `progress` is
 // asked before every drawing; false cancels and leaves the old file.

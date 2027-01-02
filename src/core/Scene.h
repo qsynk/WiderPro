@@ -3,6 +3,7 @@
 #include "core/CameraRig.h"
 #include "core/Pages.h"
 #include "core/Animation.h"
+#include "core/DrawingHistory.h"
 #include "core/Guide.h"
 #include "core/Layer.h"
 #include "core/nodes/NodeGraph.h"
@@ -112,6 +113,7 @@ public:
     ColourModel colourModel;
     TimelineMarks marks;
     NodeGraph nodes; // Compositing (docs/NODES.md); empty: only the layers
+    DrawingHistory history; // Earlier states of drawings (G191)
     // The last frame that shows a drawing or a key; -1 when nothing does.
     int contentEnd() const;
 

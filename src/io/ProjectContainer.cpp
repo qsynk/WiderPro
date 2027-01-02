@@ -26,7 +26,11 @@ namespace {
 
     // SpaceChunk: one part of a 3D scene (its settings, a mesh or a picture).
     // SoundChunk: a piece of a sound file as it was imported.
-    enum ChunkKind { MetaChunk = 1, DrawingChunk = 2, PictureChunk = 3, SpaceChunk = 4, SoundChunk = 5 };
+    // HistoryChunk: an earlier state of a drawing (core/DrawingHistory.h). Only
+    // the "history" list of the project names them, so older versions read the
+    // file and leave them out.
+    enum ChunkKind { MetaChunk = 1, DrawingChunk = 2, PictureChunk = 3, SpaceChunk = 4, SoundChunk = 5,
+        HistoryChunk = 6 };
     constexpr qsizetype soundBlock = 16 * 1024 * 1024;
     enum PartKind { BytesPart = 0, NumbersPart = 1, PixelsPart = 2 };
 
@@ -310,6 +314,19 @@ namespace {
 
 } // namespace
 
+QByteArray packDrawingState(const Drawing &drawing)
+{
+    const Packing p = packDrawing(drawing);
+    if (!p.packed)
+        return {};
+    uint64_t length = 0, raw = 0;
+    const uint8_t *data = wp_packed_bytes(p.packed.get(), &length, &raw);
+    // The unpacked length in front: unpacking needs it.
+    QByteArray out(reinterpret_cast<const char *>(&raw), sizeof raw);
+    out.append(reinterpret_cast<const char *>(data), qsizetype(length));
+    return out;
+}
+
 bool saveProject(const Scene &scene, const QString &path, const SaveOptions &options,
     QString *error, const Progress &progress)
 {
@@ -522,6 +539,30 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
     }
     if (!files.isEmpty())
         project["soundFiles"] = files;
+    // Earlier states of drawings, of layers that are still there.
+    const int firstState = firstSound + int(soundKeys.size());
+    int states = 0;
+    QJsonArray historyList;
+    const auto writeHistory = [&](const Scene &timeline) {
+        for (const DrawingStatePtr &state : timeline.history.states) {
+            const QByteArray bytes = state->packed();
+            if (bytes.isEmpty() || !timeline.findLayer(state->layer))
+                continue;
+            if (!put(HistoryChunk, {}, {}, [&] { return packBytes(bytes); }))
+                return false;
+            historyList.append(QJsonObject { { "timeline", timeline.timelineName },
+                { "layer", idToString(state->layer) }, { "name", state->name },
+                { "when", double(state->when) }, { "chunk", firstState + states++ } });
+        }
+        return true;
+    };
+    if (!writeHistory(scene))
+        return false;
+    for (const auto &[name, other] : scene.otherTimelines)
+        if (!writeHistory(*other))
+            return false;
+    if (!historyList.isEmpty())
+        project["history"] = historyList;
     {
         const QByteArray json = QJsonDocument(project).toJson(QJsonDocument::Compact);
         Packing meta;
@@ -535,7 +576,7 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
     }
 
     // Where everything lies now, before the writer is gone.
-    QVector<WpEntry> entries(firstSound + soundKeys.size());
+    QVector<WpEntry> entries(firstState + states);
     for (int i = 0; i < entries.size(); ++i)
         wp_writer_entry(writer.get(), uint32_t(i), &entries[i]);
     done = 1;
@@ -652,10 +693,9 @@ namespace {
         bool ok = false;
     };
 
-    Decoded decodeDrawing(const WpReader *reader, uint32_t index)
+    Decoded decodeChunk(const ChunkPtr &chunk)
     {
         Decoded result;
-        const ChunkPtr chunk(wp_reader_read(reader, index, nullptr), wp_chunk_free);
         if (!chunk)
             return result;
         const Parts parts(chunk.get());
@@ -674,6 +714,11 @@ namespace {
         result.drawing = drawingFromJson(doc.object());
         result.ok = true;
         return result;
+    }
+
+    Decoded decodeDrawing(const WpReader *reader, uint32_t index)
+    {
+        return decodeChunk(ChunkPtr(wp_reader_read(reader, index, nullptr), wp_chunk_free));
     }
 
     // "Layer: drawing" of every placeholder whose chunk could not be read.
@@ -712,6 +757,21 @@ namespace {
     }
 
 } // namespace
+
+std::optional<Drawing> unpackDrawingState(const QByteArray &packed)
+{
+    uint64_t raw = 0;
+    if (packed.size() <= qsizetype(sizeof raw))
+        return {};
+    std::memcpy(&raw, packed.constData(), sizeof raw);
+    const Decoded d = decodeChunk(ChunkPtr(
+        wp_chunk_unpack(reinterpret_cast<const uint8_t *>(packed.constData()) + sizeof raw,
+            uint64_t(packed.size()) - sizeof raw, raw),
+        wp_chunk_free));
+    if (!d.ok)
+        return {};
+    return d.drawing;
+}
 
 std::unique_ptr<Scene> loadProject(const QString &path, SaveCache *cache, QStringList *missing,
     QString *error, const Progress &progress)
@@ -863,6 +923,24 @@ std::unique_ptr<Scene> loadProject(const QString &path, SaveCache *cache, QStrin
         return nullptr;
     if (damagedSpaces)
         lost << QCoreApplication::translate("wp::io", "%n 3D layer(s)", "", damagedSpaces);
+    // A state that cannot be read is only history: left out without a word.
+    for (const QJsonValue &v : project.value("history").toArray()) {
+        const QJsonObject o = v.toObject();
+        const int i = o.value("chunk").toInt(-1);
+        if (i < 0 || uint32_t(i) >= count - 1)
+            continue;
+        const ChunkPtr chunk(wp_reader_read(reader.get(), uint32_t(i), nullptr), wp_chunk_free);
+        const QByteArray bytes = Parts(chunk.get()).bytes(0);
+        const QString timeline = o.value("timeline").toString();
+        const auto other = scene->otherTimelines.find(timeline);
+        Scene *into = timeline == scene->timelineName ? scene.get()
+            : other != scene->otherTimelines.end()    ? other->second.get()
+                                                      : nullptr;
+        if (into && !bytes.isEmpty())
+            into->history.states.append(std::make_shared<const DrawingState>(bytes,
+                idFromString(o.value("layer").toString()), o.value("name").toString(),
+                qint64(o.value("when").toDouble()), history::newId()));
+    }
 
     // The next save can take every drawing over from this file.
     if (cache) {

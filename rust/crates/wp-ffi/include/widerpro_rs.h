@@ -150,6 +150,9 @@ typedef struct WpChunk WpChunk;
 // Paths are UTF-8. `error` may be null.
 WpPacked *wp_packed_new(const WpPart *parts, int32_t count, WpError *error);
 void wp_packed_free(WpPacked *packed);
+// The compressed bytes of a chunk (as long as `packed` lives), and back.
+const uint8_t *wp_packed_bytes(const WpPacked *packed, uint64_t *len, uint64_t *raw);
+WpChunk *wp_chunk_unpack(const uint8_t *data, uint64_t len, uint64_t raw);
 WpWriter *wp_writer_new(const char *path, WpError *error);
 // The number of the new chunk; -2 on error.
 int64_t wp_writer_add(WpWriter *writer, int32_t kind, const WpPacked *packed, WpError *error);

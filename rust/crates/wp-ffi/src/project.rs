@@ -157,6 +157,43 @@ pub unsafe extern "C" fn wp_packed_free(packed: *mut Packed) {
     }
 }
 
+/// The compressed bytes of a chunk, for keeping it in memory.
+///
+/// # Safety
+/// `packed` came from `wp_packed_new`; `len` and `raw` are valid. The bytes
+/// live as long as `packed`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_packed_bytes(
+    packed: *const Packed,
+    len: *mut u64,
+    raw: *mut u64,
+) -> *const u8 {
+    // SAFETY: promised by the caller.
+    let (packed, len, raw) = unsafe { (packed.as_ref(), len.as_mut(), raw.as_mut()) };
+    let (Some(packed), Some(len), Some(raw)) = (packed, len, raw) else {
+        return std::ptr::null();
+    };
+    *len = packed.data.len() as u64;
+    *raw = packed.raw;
+    packed.data.as_ptr()
+}
+
+/// Unpacks bytes that `wp_packed_bytes` gave. Freed with `wp_chunk_free`.
+///
+/// # Safety
+/// `data` is `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_chunk_unpack(data: *const u8, len: u64, raw: u64) -> *mut Chunk {
+    guard(std::ptr::null_mut(), std::ptr::null_mut(), || {
+        if data.is_null() {
+            return Err(wrong());
+        }
+        // SAFETY: promised by the caller.
+        let bytes = unsafe { std::slice::from_raw_parts(data, len as usize) };
+        Ok(Box::into_raw(Box::new(Chunk::unpack(bytes, raw)?)))
+    })
+}
+
 /// # Safety
 /// `path` is a UTF-8 string, `error` a `WpError` or null.
 #[unsafe(no_mangle)]

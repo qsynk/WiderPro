@@ -1,3 +1,4 @@
+#include "agent/VersionOps.h"
 #include "agent/RigAgent.h"
 #include "agent/CameraOps.h"
 #include "agent/Mcp.h"
@@ -64,7 +65,8 @@ namespace {
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
                 "scene (default), projects, pages, shots, sound, symbols, rig, nodes, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
-                "tool, cam, caps, mem, texts [PAGE|all], 3d [OBJECT|poses].",
+                "tool, cam, caps, mem, texts [PAGE|all], 3d [OBJECT|poses], versions (earlier states of the current drawing; "
+                "wp_do version keep|back N|forget N|limit MB; wp_see version N).",
                 { { "what", text } }),
             tool("wp_see",
                 "Picture of a frame. size 64..2048, count and step for more frames, region \"x y w h\" of 1000 "
@@ -72,7 +74,7 @@ namespace {
                 "around this part.",
                 { { "frame", number }, { "size", number }, { "count", number }, { "step", number },
                     { "region", text }, { "layer", text }, { "node", text }, { "grid", number }, { "ref", text },
-                    { "strip", QJsonObject { { "type", "boolean" } } } }),
+                    { "strip", QJsonObject { { "type", "boolean" } } }, { "version", number } }),
             tool("wp_help",
                 "The language. Topics: layers brushes selection shading animation rig lettering 3d files desktop settings tools cmds "
                 "panels brush fx gen.",
@@ -557,6 +559,10 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
     const QString line = script.trimmed();
     const QString op = line.section(QRegularExpression(QStringLiteral("\\s")), 0, 0);
     if (!line.contains(QLatin1Char('\n'))) {
+        if (op == QLatin1String("version")) {
+            const Reply r = versionOperation(doc, line);
+            return finished(textResult(r.text, r.error));
+        }
         if (op.startsWith(QLatin1String("checkpoint")) || op == QLatin1String("restore")) {
             bool error = false;
             const QString said = checkpoint(op, line.section(QLatin1Char(' '), 1).trimmed(), &error);
@@ -619,6 +625,10 @@ QJsonObject McpSession::get(const QString &what)
     }
     if (op == QLatin1String("cam"))
         return textResult(describeCamera(doc).text);
+    if (op == QLatin1String("versions")) {
+        const Reply r = listVersions(doc);
+        return textResult(r.text, r.error);
+    }
     if (op == QLatin1String("rig"))
         return textResult(describeRig(doc));
     if (op == QLatin1String("symbols")) {
@@ -785,6 +795,8 @@ void McpSession::run(const QString &name, const QJsonObject &args, bool wait, Do
         return done(log(args));
     if (name == QLatin1String("wp_see")) {
         m_seenProject = m_project->number;
+        if (args.contains("version"))
+            return done(versionPicture(*m_ctx.doc, args.value("version").toInt(), args.value("size").toInt()));
         QString why;
         auto job = see(*m_ctx.doc, args, revision(), &why);
         if (!job)
