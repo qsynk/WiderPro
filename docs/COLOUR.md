@@ -33,3 +33,43 @@ The commands process the whole art slot. They do not clip to a selection. Input 
 ## Measuring
 
 Run `RAYON_NUM_THREADS=4 cargo run --release --locked -p wp-colour --example fill` from `rust/`. The generated 3840 × 2160 opaque picture has a single vertical barrier. Four runs on Linux x86-64 with a two-CPU quota took 52.8, 48.0, 25.6 and 18.1 ms. Peak child RSS was 41,568 KiB. These figures cover the contiguous mask, without gap closing, canvas compositing or undo. The first run exceeded the 50 ms goal. Four dedicated cores and the full editor's peak memory remain unmeasured.
+
+## Interface gallery
+
+The Qt test draws the sample artwork and captures the widgets. To regenerate these pictures, set `WP_COLOUR_SHOTS` to an output directory when running `tst_colour_tools`.
+
+| Lab | LCh | CMYK |
+| --- | --- | --- |
+| ![Lab sliders and nearest printable colour](colour/Lab.png) | ![LCh sliders](colour/LCh.png) | ![CMYK sliders](colour/CMYK.png) |
+
+| Corners | Near | Mix |
+| --- | --- | --- |
+| ![Four chosen colours and their blends](colour/corners.png) | ![Variations in hue and value](colour/near.png) | ![Blue and yellow mixed with the knife](colour/mix.png) |
+
+| Paint | Dropper |
+| --- | --- |
+| ![Fill, gap and drag choices](colour/fill.png) | ![Source, sample size and screen pick](colour/dropper.png) |
+
+**Dragging the tolerance** shows a preview of the fill. The short blue mark at the top of the rectangle indicates the break in the line.
+
+![Paint preview and gap guide](colour/gap.png)
+
+**Dropper** shows the magnified pixels beside the averaged colour.
+
+![Dropper at the edge of an outlined circle](colour/loupe.png)
+
+**Print Preview (Estimate)** brings the picture into the estimated printable range.
+
+![Print preview on the canvas](colour/print.png)
+
+**Take over Colours** with a purple reference picture and protected dark lines
+
+![Colour matching card over the artwork](colour/drawing.takeColours.png)
+
+**Propose Shade** with two steps and light from the upper right
+
+![Shade and light preview](colour/drawing.shade.png)
+
+**Colour to Transparent** with white chosen as the backdrop
+
+![Transparent areas shown on a checkerboard](colour/drawing.colourTransparent.png)
