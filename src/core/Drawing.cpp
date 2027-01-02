@@ -69,6 +69,8 @@ bool BitmapCanvas::ensureCovers(const QRectF &area)
     if (area.isEmpty() || !std::isfinite(area.left()) || !std::isfinite(area.top())
         || !std::isfinite(area.right()) || !std::isfinite(area.bottom()))
         return !isNull();
+    if (!load())
+        return false; // The packed picture stays as it is
     // Grow in generous blocks to avoid reallocating on every dab.
     constexpr int kBlock = 256;
     QRectF want = area;

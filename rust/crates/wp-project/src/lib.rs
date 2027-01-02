@@ -13,6 +13,7 @@
 //! opens, and an unchanged chunk can be copied into the next file as it is.
 
 mod chunk;
+pub mod pixels;
 mod reader;
 mod writer;
 

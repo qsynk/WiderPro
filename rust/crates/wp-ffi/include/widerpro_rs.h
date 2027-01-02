@@ -411,6 +411,16 @@ int32_t wp_rig_grid(const WpBone *bones, const WpRigPose *poses, int32_t n, WpRi
 int32_t wp_rig_warp(const void *src, WpRaster input, void *dst, WpRaster output, int32_t bits,
     WpRigGrid grid, const WpRigPoint *nodes);
 
+// Painted pictures kept small in memory (32 bits per pixel, rows of `stride`
+// pixels), without loss.
+typedef struct WpPixels WpPixels;
+// Null when the sizes are wrong or memory runs out.
+WpPixels *wp_pixels_new(const uint32_t *px, int32_t stride, int32_t w, int32_t h);
+// `px` has to be all zero. 1: restored; 0: not, and `px` is of no use.
+int32_t wp_pixels_restore(const WpPixels *pixels, uint32_t *px, int32_t stride);
+uint64_t wp_pixels_bytes(const WpPixels *pixels);
+void wp_pixels_free(WpPixels *pixels);
+
 #ifdef __cplusplus
 }
 #endif

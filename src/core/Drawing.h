@@ -105,6 +105,8 @@ struct BitmapCanvas {
     QImage &edit() { return pixels.edit(); }
     void setImage(QImage image) { pixels.set(std::move(image)); }
     qint64 key() const { return pixels.key(); } // Changes with the pixels
+    // False: the picture is packed and there is no memory to unpack it.
+    bool load() const { return pixels.load(); }
     bool isNull() const { return pixels.isNull(); }
     QSize size() const { return pixels.size(); }
     int width() const { return size().width(); }

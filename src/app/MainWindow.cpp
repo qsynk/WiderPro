@@ -36,6 +36,7 @@
 #include "io/import/ImageImport.h"
 #include "canvas/CanvasView.h"
 #include "widgets/kit/Kit.h"
+#include "render/PixelKeeper.h"
 #include "render/gpu/Presentation.h"
 #include "core/Document.h"
 #include "core/DrawingDelta.h"
@@ -128,6 +129,7 @@ MainWindow::MainWindow(QWidget *parent)
     }
 
     m_playback = new PlaybackController(m_doc, this);
+    new PixelKeeper(m_doc, this); // Packs the pictures of far drawings
     m_canvas = new CanvasView(m_doc);
     connect(m_playback, &PlaybackController::layerFrameOverride, m_canvas,
         &CanvasView::setFrameOverride);

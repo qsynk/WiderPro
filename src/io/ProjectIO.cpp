@@ -327,7 +327,7 @@ namespace {
             o["strokes"] = strokes;
         }
         if (!a.bitmap.isNull()) {
-            o["bitmap"] = QJsonObject { { "png", imageToBase64(a.bitmap.image()) },
+            o["bitmap"] = QJsonObject { { "png", imageToBase64(a.bitmap.pixels.peek()) },
                 { "origin", pointToJson(a.bitmap.origin) }, { "scale", a.bitmap.scale } };
         }
         return o;

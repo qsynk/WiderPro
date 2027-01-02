@@ -97,6 +97,7 @@ void ProjectSaver::done()
     if (!result.request.autosave && !result.ok)
         m_failed = true;
     m_current = {};
+    m_watcher.setFuture({}); // Its result holds the copy of the scene
     start();
     emit finished(result);
 }

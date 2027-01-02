@@ -8,4 +8,6 @@ description = "The project file: compressed chunks, written safely and read in p
 
 [dependencies]
 crc32fast.workspace = true
+lz4_flex.workspace = true
+rayon.workspace = true
 zstd.workspace = true
