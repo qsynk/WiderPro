@@ -205,12 +205,12 @@ void PencilTool::press(const ToolEvent &e)
     StrokePoint first;
     first.pos = m_gridSnap ? snapToGrid(*document(), e.stagePos) : e.stagePos;
     if (document()->viewOptions().alignWithGuides)
-        first.pos = guides::constrain(document()->scene().guides, first.pos, first.pos);
+        first.pos = guides::constrain(guides::forLayer(document()->scene().guides, document()->currentLayer()), first.pos, first.pos);
     first.pressure = m_settings.pressureSize ? e.pressure : 1.0f;
     first.tiltX = e.tiltX;
     first.tiltY = e.tiltY;
     m_start = first;
-    m_copies = guides::symmetryTransforms(document()->scene().guides, first.pos);
+    m_copies = guides::symmetryTransforms(guides::forLayer(document()->scene().guides, document()->currentLayer()), first.pos);
     m_straightEnd = first;
     m_stabilizer.setMode(Stabilizer::Mode(m_settings.stabilizerMode));
     m_stabilizer.setAmount(m_settings.stabilizerAmount);
@@ -236,7 +236,7 @@ void PencilTool::move(const ToolEvent &e)
     StrokePoint p;
     p.pos = e.stagePos;
     if (document()->viewOptions().alignWithGuides)
-        p.pos = guides::constrain(document()->scene().guides, m_start.pos, p.pos);
+        p.pos = guides::constrain(guides::forLayer(document()->scene().guides, document()->currentLayer()), m_start.pos, p.pos);
     p.pressure = m_settings.pressureSize ? e.pressure : 1.0f;
     p.tiltX = e.tiltX;
     p.tiltY = e.tiltY;

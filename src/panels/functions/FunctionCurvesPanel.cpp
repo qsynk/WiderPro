@@ -3,6 +3,7 @@
 #include "core/rig/Rig.h"
 #include "widgets/KeyUtil.h"
 #include "panels/functions/FunctionCurvesPanel.h"
+#include "core/EaseShapes.h"
 
 #include "app/Theme.h"
 #include "core/Document.h"
@@ -580,6 +581,8 @@ protected:
         ease->addAction(m_panel->m_actEaseOut);
         ease->addAction(m_panel->m_actEaseInOut);
         ease->addAction(m_panel->m_actEaseLinear);
+        ease->addAction(m_panel->m_actBounce);
+        ease->addAction(m_panel->m_actElastic);
         QMenu *stepMenu = menu.addMenu(tr("Step"));
         for (int n : { 1, 2, 3, 4 }) {
             QAction *a = stepMenu->addAction(n == 1 ? tr("Smooth (no step)") : tr("On %1s").arg(n));
@@ -877,6 +880,8 @@ FunctionCurvesPanel::FunctionCurvesPanel(const AppContext &ctx, QWidget *parent)
     m_actEaseOut = make(tr("Ease Out"), QStringLiteral("actions/ease"));
     m_actEaseInOut = make(tr("Ease In-Out"), QStringLiteral("actions/ease"));
     m_actEaseLinear = make(tr("Linear (no ease)"), QStringLiteral("actions/linear"));
+    m_actBounce = make(tr("Bounce"), QStringLiteral("actions/ease"));
+    m_actElastic = make(tr("Elastic"), QStringLiteral("actions/ease"));
     m_actAuto = make(tr("Auto Tangents"), QStringLiteral("actions/ease"));
     m_actFlatten = make(tr("Flatten Tangents"), QStringLiteral("actions/linear"));
     m_actFrameAll = make(tr("Frame All"), QStringLiteral("actions/fit"));
@@ -893,6 +898,10 @@ FunctionCurvesPanel::FunctionCurvesPanel(const AppContext &ctx, QWidget *parent)
         [this] { applyEasePreset(EasePreset::EaseInOut); });
     connect(m_actEaseLinear, &QAction::triggered, this,
         [this] { applyEasePreset(EasePreset::Linear); });
+    connect(m_actBounce, &QAction::triggered, this,
+        [this] { applyEasePreset(EasePreset::Bounce); });
+    connect(m_actElastic, &QAction::triggered, this,
+        [this] { applyEasePreset(EasePreset::Elastic); });
     connect(m_actAuto, &QAction::triggered, this, [this] { setAutoTangents(); });
     connect(m_actFlatten, &QAction::triggered, this, [this] { flattenTangents(); });
     connect(m_actFrameAll, &QAction::triggered, this, [this] { frameAll(); });
@@ -907,6 +916,9 @@ FunctionCurvesPanel::FunctionCurvesPanel(const AppContext &ctx, QWidget *parent)
     easeMenu->addAction(m_actEaseOut);
     easeMenu->addAction(m_actEaseInOut);
     easeMenu->addAction(m_actEaseLinear);
+    easeMenu->addSeparator();
+    easeMenu->addAction(m_actBounce);
+    easeMenu->addAction(m_actElastic);
     auto *easeButton = new QToolButton(m_toolbar);
     easeButton->setText(tr("Ease"));
     easeButton->setToolTip(tr("Ease presets for the selected keys"));
@@ -978,7 +990,7 @@ FunctionCurvesPanel::FunctionCurvesPanel(const AppContext &ctx, QWidget *parent)
 void FunctionCurvesPanel::onThemeChanged()
 {
     for (QAction *a : { m_actSmooth, m_actLinear, m_actConstant, m_actEaseIn, m_actEaseOut,
-             m_actEaseInOut, m_actEaseLinear, m_actAuto, m_actFlatten, m_actFrameAll,
+             m_actEaseInOut, m_actEaseLinear, m_actBounce, m_actElastic, m_actAuto, m_actFlatten, m_actFrameAll,
              m_actDelete })
         a->setIcon(icon(a->property("iconName").toString()));
     // Actions without an icon on the toolbar show their text.
@@ -1272,7 +1284,8 @@ void FunctionCurvesPanel::updateActions()
     const bool has = !m_selection.empty();
     const bool editable = has && canEdit(m_selection.begin()->channel);
     for (QAction *a : { m_actSmooth, m_actLinear, m_actConstant, m_actEaseIn, m_actEaseOut,
-             m_actEaseInOut, m_actEaseLinear, m_actAuto, m_actFlatten, m_actDelete })
+             m_actEaseInOut, m_actEaseLinear, m_actBounce, m_actElastic, m_actAuto, m_actFlatten,
+             m_actDelete })
         a->setEnabled(editable);
     m_actFrameAll->setEnabled(true);
 
@@ -1524,6 +1537,30 @@ void FunctionCurvesPanel::applyEasePreset(EasePreset preset)
     case EasePreset::EaseInOut:
         applyEase(kEasePresetPercent, kEasePresetPercent);
         break;
+    case EasePreset::Bounce:
+    case EasePreset::Elastic: {
+        if (m_selection.empty() || !canEdit(m_selection.begin()->channel))
+            return;
+        const std::vector<KeyId> keys(m_selection.begin(), m_selection.end());
+        const auto shape
+            = preset == EasePreset::Bounce ? ease::Shape::Bounce : ease::Shape::Elastic;
+        edit(keys.front().channel, preset == EasePreset::Bounce ? tr("Bounce") : tr("Elastic"),
+            [&](LayerTransform &t) {
+                // Backwards, so that new keys do not become the next key of one before.
+                for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
+                    AnimatedValue &av = chan(t, it->channel);
+                    const int next = av.nextKeyFrame(it->frame);
+                    const Keyframe *a = av.key(it->frame);
+                    const Keyframe *b = next >= 0 ? av.key(next) : nullptr;
+                    if (!a || !b)
+                        continue;
+                    for (const Keyframe &k : ease::keys(*a, *b, shape))
+                        av.setKey(k);
+                }
+            },
+            {});
+        break;
+    }
     case EasePreset::Linear: {
         if (m_selection.empty() || !canEdit(m_selection.begin()->channel))
             return;

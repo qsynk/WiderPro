@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
-
 #include "app/MenuFit.h"
+#include "app/SessionState.h"
+#include "app/shell/PlaybackMeter.h"
 #include "io/clip/ClipProgress.h"
 #include "io/clip/ClipScene.h"
 
@@ -362,6 +363,9 @@ void MainWindow::setupCanvas()
         surface = presentation;
     }
     m_frame = new CanvasFrame(m_doc, m_canvas, surface, centre);
+    new PlaybackMeter(m_doc, m_playback, m_frame);
+    new ResumeState(m_doc, this);
+    new WorkClock(m_doc, this);
     row->addWidget(m_frame, 1);
     m_panels = new PanelHost(context(), centre, this);
     m_stack = new QStackedWidget;

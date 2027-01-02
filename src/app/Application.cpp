@@ -1,6 +1,7 @@
 #include "agent/Connections.h"
 #include "agent/LocalName.h"
 #include "app/Application.h"
+#include "app/SpinSteps.h"
 #include "app/pen/HandSide.h"
 #include "app/pen/TabletDriver.h"
 
@@ -93,6 +94,7 @@ int runApplication(int argc, char *argv[])
     QApplication app(argc, argv);
     app.installEventFilter(new TextInputShortcutGuard(&app));
     app.installEventFilter(new HandSide(&app));
+    app.installEventFilter(new SpinSteps(&app));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/widerpro.png")));
     // Tablet events drive the canvas; don't turn them into mouse events too early.
     QApplication::setAttribute(Qt::AA_SynthesizeMouseForUnhandledTabletEvents, true);

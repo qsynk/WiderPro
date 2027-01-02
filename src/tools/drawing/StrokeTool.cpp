@@ -87,7 +87,7 @@ void StrokeTool::move(const ToolEvent &e)
         return;
     QPointF pos = e.stagePos;
     if (document()->viewOptions().alignWithGuides)
-        pos = guides::constrain(document()->scene().guides, m_start, pos);
+        pos = guides::constrain(guides::forLayer(document()->scene().guides, document()->currentLayer()), m_start, pos);
     m_end = pos;
     m_straight = (e.modifiers & Qt::ShiftModifier) != 0;
     if (!m_straight && m_settings.mode == 0) {
@@ -139,7 +139,7 @@ void StrokeTool::release(const ToolEvent &)
 
     ArtContent &art = m_edit.art();
     art.strokes.push_back(s);
-    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides, m_start)) {
+    for (const QTransform &m : guides::symmetryTransforms(guides::forLayer(document()->scene().guides, document()->currentLayer()), m_start)) {
         const QTransform localMirror = m_edit.localToStage() * m * m_edit.stageToLocal();
         VectorStroke copy = geom::transformedStroke(s, localMirror);
         copy.uid = newUid();

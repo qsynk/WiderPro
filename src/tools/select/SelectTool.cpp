@@ -5,6 +5,7 @@
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
 #include "tools/drawing/BarSupport.h"
+#include "tools/select/SnapCollect.h"
 #include "widgets/OptionsForm.h"
 
 #include <QClipboard>
@@ -187,10 +188,9 @@ void SelectTool::deactivate()
         dropFloating();
     // The vector selection stays (the Perspective tool works on it); it is
     // dropped when the frame or layer changes unless "Permanent" is on. The
-    // document connections stay alive so the selection never goes stale.
-    m_hasRegion = false;
-    if (!currentIsBitmap())
-        refreshGizmo(true);
+    // document connections stay alive so the selection never goes stale. An
+    // area of pixels stays as well: a look round with the hand keeps it.
+    refreshGizmo(true);
     requestRepaint();
 }
 
@@ -257,8 +257,19 @@ void SelectTool::cancel()
     }
     m_mode = Mode::Idle;
     m_lasso.clear();
+    m_snapTargets = {};
+    m_snap = {};
     m_delta = QTransform();
     refreshGizmo(true);
+}
+
+void SelectTool::setSnapToObjects(bool on)
+{
+    if (!document() || document()->viewOptions().snapToObjects == on)
+        return;
+    ViewOptions v = document()->viewOptions();
+    v.snapToObjects = on;
+    document()->setViewOptions(v);
 }
 
 // ---------------------------------------------------------------------------
@@ -578,6 +589,13 @@ bool SelectTool::beginTransformDrag(BoxGizmo::Handle handle, const ToolEvent &e)
     m_delta = QTransform();
     m_dragMoved = false;
     m_mode = Mode::Transform;
+    m_snap = {};
+    m_snapTargets = {};
+    if (handle == BoxGizmo::Move && document()->viewOptions().snapToObjects) {
+        m_snapBox = m_gizmo.quad().boundingRect();
+        m_snapTargets = collectSnapTargets(*document(), m_sel);
+        m_snapPoints = currentIsBitmap() ? QVector<QPointF>() : snapPointsOf(*document(), m_sel);
+    }
     if (currentIsBitmap()) {
         if (!m_floating && !liftRegion(true)) {
             m_mode = Mode::Idle;
@@ -609,7 +627,32 @@ void SelectTool::updateTransformDrag(const ToolEvent &e)
     if (m_mode != Mode::Transform)
         return;
     const QTransform d = m_gizmo.dragTransform(m_handle, m_pressStage, e.stagePos, e.modifiers);
-    applyDragDelta(d);
+    applyDragDelta(m_handle == BoxGizmo::Move ? snappedMove(d, e.modifiers) : d);
+}
+
+QTransform SelectTool::snappedMove(const QTransform &move, Qt::KeyboardModifiers mods)
+{
+    m_snap = {};
+    // Ctrl moves freely. A press that has not moved yet stays where it is.
+    if (m_snapTargets.xs.isEmpty() || (mods & Qt::ControlModifier) || move.isIdentity())
+        return move;
+    const QPointF by(move.dx(), move.dy());
+    QVector<QPointF> points = m_snapPoints;
+    for (QPointF &p : points)
+        p += by;
+    const double tolerance = 8.0 / std::max(1e-6, canvas() ? canvas()->viewScale() : 1.0);
+    m_snap = snapping::snapMove(m_snapBox.translated(by), points, m_snapTargets, tolerance);
+    // Shift holds the move to one direction: nothing may pull it off.
+    if (mods & Qt::ShiftModifier) {
+        if (std::abs(by.x()) < 1e-9) {
+            m_snap.offset.setX(0);
+            m_snap.x.reset();
+        } else {
+            m_snap.offset.setY(0);
+            m_snap.y.reset();
+        }
+    }
+    return move * QTransform::fromTranslate(m_snap.offset.x(), m_snap.offset.y());
 }
 
 void SelectTool::applyDragDelta(const QTransform &stageDelta)
@@ -638,6 +681,8 @@ void SelectTool::applyDragDelta(const QTransform &stageDelta)
 
 void SelectTool::finishTransformDrag()
 {
+    m_snapTargets = {};
+    m_snap = {};
     if (m_floating) {
         refreshGizmo(true);
         return;
@@ -1083,6 +1128,13 @@ void SelectTool::paintOverlay(QPainter &p, const CanvasView &view)
 
     QPen outline(c.accent, 1.0, Qt::DashLine);
     outline.setCosmetic(true);
+    // Light under the dashes, so that they show on dark art as well.
+    const auto outlined = [&p, &outline](const QPainterPath &path) {
+        p.setPen(QPen(QColor(255, 255, 255, 190), 3.0));
+        p.drawPath(path);
+        p.setPen(outline);
+        p.drawPath(path);
+    };
 
     if (m_floating && !m_floatImage.isNull()) {
         p.save();
@@ -1094,13 +1146,11 @@ void SelectTool::paintOverlay(QPainter &p, const CanvasView &view)
 
     if (currentIsBitmap()) {
         if (m_hasRegion) {
-            p.setPen(outline);
             p.setBrush(Qt::NoBrush);
             const QTransform t = (m_floating ? m_floatXform : QTransform()) * l2s * s2v;
-            p.drawPath(t.map(m_region));
+            outlined(t.map(m_region));
         }
     } else if (Drawing *d = document()->currentDrawing(); d && !m_sel.isEmpty()) {
-        p.setPen(outline);
         p.setBrush(Qt::NoBrush);
         const QTransform t = l2s * s2v;
         const bool detailed = m_sel.count() <= 300;
@@ -1112,14 +1162,22 @@ void SelectTool::paintOverlay(QPainter &p, const CanvasView &view)
             for (const VectorStroke &s : art.strokes) {
                 if (!ids.contains(s.uid))
                     continue;
-                if (detailed)
-                    p.drawPath(t.map(sel::strokeShape(s)));
-                else
+                if (detailed) {
+                    outlined(t.map(sel::strokeShape(s)));
+                } else {
+                    p.setPen(outline);
                     p.drawRect(t.mapRect(s.bounds()));
+                }
             }
             for (const FillRegion &f : art.fills)
-                if (ids.contains(f.uid))
-                    p.drawPath(t.map(f.path));
+                if (ids.contains(f.uid)) {
+                    if (detailed) {
+                        outlined(t.map(f.path));
+                    } else {
+                        p.setPen(outline);
+                        p.drawPath(t.map(f.path));
+                    }
+                }
         }
     }
 
@@ -1130,6 +1188,9 @@ void SelectTool::paintOverlay(QPainter &p, const CanvasView &view)
         p.setPen(outline);
         p.drawPath(s2v.map(marqueeStagePath()));
     }
+
+    if (m_mode == Mode::Transform)
+        paintSnap(p, m_snap, s2v, QRectF(view.rect()));
 
     if (m_gizmo.isValid())
         m_gizmo.paint(p, s2v, m_mode == Mode::Transform ? m_delta : QTransform());
@@ -1153,6 +1214,11 @@ QWidget *SelectTool::createOptionsWidget(QWidget *parent)
         tr("Permanent selection"), m_settings.permanent,
         [this](bool v) { m_settings.permanent = v; },
         tr("Keep the selection when the frame or layer changes."));
+    f->addCheck(
+        tr("Snap to objects"), document() && document()->viewOptions().snapToObjects,
+        [this](bool v) { setSnapToObjects(v); },
+        tr("A moved selection catches edges, middles, line ends and equal gaps. Hold Ctrl to "
+           "move freely."));
 
     f->addSection(tr("Selection"));
     auto makeSpin = [f](double min, double max, const QString &suffix) {
@@ -1248,6 +1314,15 @@ QWidget *SelectTool::createOptionsBar(QWidget *parent)
     h->addWidget(bar::toggle(w, QStringLiteral("actions/lock"),
         tr("Keep the selection when the frame or layer changes"), m_settings.permanent,
         [this](bool v) { m_settings.permanent = v; }));
+    QToolButton *snap = bar::toggle(w, QStringLiteral("actions/snap-objects"),
+        tr("Snap to objects (hold Ctrl to move freely)"),
+        document() && document()->viewOptions().snapToObjects,
+        [this](bool v) { setSnapToObjects(v); });
+    if (document())
+        connect(document(), &Document::viewOptionsChanged, snap, [this, snap] {
+            snap->setChecked(document()->viewOptions().snapToObjects);
+        });
+    h->addWidget(snap);
     h->addWidget(makeBarSeparator(w));
     const QRectF r = selectionBounds();
     const bool has = !r.isNull();

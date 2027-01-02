@@ -1,5 +1,6 @@
 #include "app/shell/CanvasFrame.h"
 #include "tools/symbols/SymbolBar.h"
+#include "app/shell/SelectionBar.h"
 
 #include "app/Theme.h"
 #include "canvas/CanvasView.h"
@@ -248,6 +249,7 @@ CanvasFrame::CanvasFrame(Document *doc, CanvasView *canvas, QWidget *surface, QW
     m_pill->installEventFilter(this);
     m_pill->raise();
     new SymbolBar(*doc, this);
+    new SelectionBar(doc, canvas, this);
 }
 
 void CanvasFrame::showMessage(const QString &text, int timeoutMs)

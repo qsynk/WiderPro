@@ -45,7 +45,8 @@ GuideTool::Hit GuideTool::hitTest(const QPointF &pos, bool rotating) const
         return best;
     const double radius = hitRadiusStage();
     double bestDist = radius;
-    const QVector<Guide> &gs = document()->scene().guides;
+    const QVector<Guide> gs
+        = guides::forLayer(document()->scene().guides, document()->currentLayer());
     // Later guides are drawn on top: test them first.
     for (int gi = gs.size() - 1; gi >= 0; --gi) {
         const Guide &g = gs[gi];

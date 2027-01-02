@@ -131,6 +131,48 @@ soft 40
 O 550 350 950 750
 ```
 
+## Selection area
+
+`sel rect X Y W H` and `sel poly X Y X Y X Y ...` select an area of the page;
+`sel lasso X Y ...` is the magnetic lasso, which keeps to the edges of what is
+drawn, so a few rough points just outside a shape are enough. `add`, `sub` or
+`and` at the end combine with what is selected. Then `sel fill` (current
+colour), `sel clear`, `sel copy` (the pixels on a new layer), `sel invert`,
+`sel grow PX`, `sel shrink PX`, `sel none`. The answer gives the box that is
+selected. While something is selected, scripts with marks are refused.
+
+```text
+sel lasso 280 180 720 180 720 820 280 820
+sel copy
+sel none
+```
+
+## Brush media, curves and locks
+
+- Brushes: `br chain|lace|rope|stitches` runs along the line; `wet=0..1` and
+  `wetpx=` give any brush a darker rim, `build=0|1|2` (glaze, strong glaze, on
+  itself) and `ribbon=0|1`, in a script as `br ID wet=.6`, or kept with
+  `set brush.wetEdge .6`, `set brush.build 2`, `set brush.tip.ribbon 1`.
+- `key ID FRAME y 900 bounce` (or `elastic`) writes the keys with which the
+  value arrives from the key before.
+- `scene lock` fixes the length of the cut, `scene unlock` frees it.
+- `set view.snapToObjects 1` makes moved selections and shape corners snap;
+  `run view.selectionBar` shows or hides the bar under a selection.
+
+`set pref.interface/favourites view.grid,tool.brush` fills the artist's Quick
+Access panel (command ids and `tool.ID`; `-` empties it); `panel quick` opens it.
+
+`ruler X Y DEG [step=15] [marks=PX|golden=PX] [layer=ID]` adds a ruler through a
+point, also every `step` degrees from its angle, with marks, or for one layer
+only; `ruler list` and `ruler rm N|all`. Rulers steer `pen` gestures while
+`set view.alignWithGuides 1`.
+
+`note FROM TO TEXT` writes a camera instruction (PAN, T.U., F.I. ...) over those
+frames, shown on the timeline and the timesheet; `note FROM TO -` removes it.
+
+`wp_get scene` adds `worked=NNmin`, the time somebody has worked on the project;
+`panel info` shows the Information panel.
+
 ## Pages
 
 The parts of a webtoon and the slides of a tutorial are pages. `pg N` goes to

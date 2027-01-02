@@ -12,6 +12,8 @@
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
+#include "panels/timesheet/TimesheetOps.h"
+#include "core/EaseShapes.h"
 #include "core/EffectParams.h"
 #include "tools/ToolManager.h"
 #include "widgets/kit/Kit.h"
@@ -20,6 +22,7 @@
 #include <QMessageBox>
 #include <QTimer>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
 
@@ -218,6 +221,7 @@ namespace {
 
     const QMap<QString, bool ViewOptions::*> views = { { "lightTable", &ViewOptions::lightTable },
         { "showGrid", &ViewOptions::showGrid }, { "snapToGrid", &ViewOptions::snapToGrid },
+        { "snapToObjects", &ViewOptions::snapToObjects },
         { "showSafeAreas", &ViewOptions::showSafeAreas },
         { "showCameraMask", &ViewOptions::showCameraMask },
         { "showInvisibleStrokes", &ViewOptions::showInvisibleStrokes },
@@ -242,7 +246,8 @@ namespace {
             { "editing/autosaveMinutes", p->autosaveMinutes() },
             { "scene/width", p->defaultWidth() }, { "scene/height", p->defaultHeight() },
             { "scene/fps", p->defaultFps() }, { "scene/frames", p->defaultFrameCount() },
-            { "onion/previous", p->onionPreviousColor() }, { "onion/next", p->onionNextColor() } };
+            { "onion/previous", p->onionPreviousColor() }, { "onion/next", p->onionNextColor() },
+            { "interface/favourites", p->value("interface/favourites", QString()).toString() } };
     }
     Reply setPreference(AppContext c, const QString &key, const QString &text)
     {
@@ -263,6 +268,9 @@ namespace {
             v = text == "1";
         else if (v.typeId() == QMetaType::QColor && QColor(text).isValid())
             v = QColor(text);
+        else if (key == "interface/favourites" && text.size() <= 2000
+            && QRegularExpression("^[A-Za-z0-9._,-]*$").match(text).hasMatch())
+            v = text == "-" ? QString() : text;
         else if (key == "appearance/theme"
             && QStringList { "dark", "light", "midnight" }.contains(text))
             v = text;
@@ -294,6 +302,23 @@ namespace {
             else if (i->isBool() || i->isDouble())
                 rows << key + "=" + i->toVariant().toString();
         }
+    }
+
+    // A preset's file leaves out what it does not use; a client must still find
+    // and set these.
+    QJsonObject withOptional(QJsonObject json)
+    {
+        auto tip = json["tip"].toObject();
+        if (!tip.contains("ribbon"))
+            tip["ribbon"] = false;
+        json["tip"] = tip;
+        if (!json.contains("build"))
+            json["build"] = 0;
+        if (!json.contains("wetEdge"))
+            json["wetEdge"] = 0;
+        if (!json.contains("wetEdgeWidth"))
+            json["wetEdgeWidth"] = 6;
+        return json;
     }
 
     bool brushEdit(QJsonObject &obj, QStringList path, QString text)
@@ -339,11 +364,11 @@ namespace {
             auto *preset = lib->preset(lib->currentPresetId("brush", "pen"));
             if (!preset)
                 return bad("brush");
-            auto json = preset->toJson();
+            auto json = withOptional(preset->toJson());
             if (!brushEdit(json, key.mid(6).split('.'), text))
                 return bad("brush field");
             auto parsed = BrushPreset::fromJson(json);
-            if (!parsed || parsed->toJson() != json)
+            if (!parsed || withOptional(parsed->toJson()) != withOptional(json))
                 return bad("invalid preset value");
             return confirm(
                 c, label + " (" + preset->id + ")", [lib, parsed] { lib->updatePreset(*parsed); });
@@ -496,7 +521,7 @@ Reply reference(AppContext c, const QString &topic)
                  "set layer.name|"
             + flags.keys().join('|')
             + " VALUE; fx+ TYPE; gen TYPE; set fx.INDEX.KEY|gen.KEY VALUE; key|cam FRAME "
-            + channels.join('|') + " VALUE [smooth|linear|hold]" };
+            + channels.join('|') + " VALUE [smooth|linear|hold|bounce|elastic]; scene lock|unlock" };
     } else if (op == "desktop") {
         return { "Single op: tool ID; pen (x y p)+; tablet (x y p tiltX tiltY rotation dt)+; "
                  "view fit|pan dx dy|zoom N|rotate N|mirror 0/1; onion prev next opacity; cancel; "
@@ -541,7 +566,7 @@ Reply inspect(AppContext c, const QString &what)
         if (!b)
             return bad("brush");
         rows << b->id;
-        brushFields(b->toJson(), { }, rows);
+        brushFields(withOptional(b->toJson()), { }, rows);
     } else if (op == "prefs") {
         rows << "pen/pressureCurve="
                 + QString::fromUtf8(QJsonDocument(Preferences::instance()->pressureCurve().toJson())
@@ -672,6 +697,26 @@ std::optional<Reply> control(AppContext c, const QString &script)
             stack->redo();
         return ok();
     }
+    // A camera instruction over frames (timeline and timesheet): note FROM TO TEXT|-
+    if (op == "note" && a.size() >= 4) {
+        const int from = a.value(1).toInt(&valid);
+        bool okTo = false;
+        const int to = a.value(2).toInt(&okTo);
+        QString text = a.mid(3).join(' ');
+        if (!valid || !okTo || from < 1 || to < from || to > d.scene().frameCount || text.size() > 80)
+            return bad("note FROM TO TEXT|-");
+        if (text == "-")
+            text.clear();
+        timesheet::setNote(&d, timesheet::NoteColumn::Camera, from - 1, to - 1, text);
+        return ok();
+    }
+    // The cut's length stays as it is, whatever is done.
+    if (op == "scene" && a.size() == 2 && (id == "lock" || id == "unlock")) {
+        CutInfo cut = d.scene().cut;
+        cut.lengthLocked = id == "lock";
+        d.setCutInfo(cut);
+        return ok();
+    }
     if (op == "scene" && a.size() == 5) {
         int h = a[2].toInt(), len = a[4].toInt();
         double fps = a[3].toDouble();
@@ -748,7 +793,10 @@ std::optional<Reply> control(AppContext c, const QString &script)
     if (op == "key" || op == "cam") {
         int ch = channels.indexOf(a.value(2));
         double v = a.value(3).toDouble(&valid);
-        int interp = QStringList { "smooth", "linear", "hold" }.indexOf(a.value(4, "smooth"));
+        const QString how = a.value(4, "smooth");
+        // bounce and elastic: how the value arrives from the key before.
+        const int shape = QStringList { "bounce", "elastic" }.indexOf(how);
+        int interp = shape >= 0 ? 0 : QStringList { "smooth", "linear", "hold" }.indexOf(how);
         if (ch < 0 || n < 1 || n > d.scene().frameCount || !valid || !std::isfinite(v)
             || std::abs(v) > 100000 || interp < 0 || a.size() > 5
             || (ch == 9 && (v < 0 || v > 100)))
@@ -757,6 +805,11 @@ std::optional<Reply> control(AppContext c, const QString &script)
             auto &track = t.channel(Channel(ch));
             track.setKey(n - 1, v);
             track.setInterpolation(n - 1, Interpolation(interp));
+            const int before = shape >= 0 ? track.previousKeyFrame(n - 1) : -1;
+            if (before >= 0)
+                for (const Keyframe &k :
+                    ease::keys(*track.key(before), *track.key(n - 1), ease::Shape(shape)))
+                    track.setKey(k);
         };
         if (op == "cam")
             d.modifyCamera(label, change);

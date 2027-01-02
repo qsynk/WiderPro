@@ -20,6 +20,8 @@ class QSpinBox;
 class QDoubleSpinBox;
 class QToolButton;
 
+class QMenu;
+
 namespace wp {
 
 class CelThumbs;
@@ -193,6 +195,8 @@ private:
     int flagAt(const QPoint &pos) const;
     std::pair<int, int> playSpan() const;
     void paintMarks(QPainter &p) const;
+    void paintInstructions(QPainter &p) const;
+    void addInstructionMenu(QMenu &menu, int frame);
     bool rulerPress(const QPoint &pos);
     void rulerDrag(const QPoint &pos);
     void setRangeEdge(bool start, int frame);

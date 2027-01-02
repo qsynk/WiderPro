@@ -254,6 +254,9 @@ WP_REGISTER_COMMAND(
 WP_REGISTER_COMMAND({ "view.snapGrid", QT_TRANSLATE_NOOP("wp::Commands", "Snap to Grid"), "View",
     340, {}, [](const AppContext &c) { toggleView(c, &wp::ViewOptions::snapToGrid); }, {},
     viewChecked(&wp::ViewOptions::snapToGrid) })
+WP_REGISTER_COMMAND({ "view.snapObjects", QT_TRANSLATE_NOOP("wp::Commands", "Snap to Objects"),
+    "View", 341, {}, [](const AppContext &c) { toggleView(c, &wp::ViewOptions::snapToObjects); }, {},
+    viewChecked(&wp::ViewOptions::snapToObjects), "actions/snap-objects" })
 WP_REGISTER_COMMAND({ "view.safeAreas", QT_TRANSLATE_NOOP("wp::Commands", "&Safe Areas"), "View",
     350, {}, [](const AppContext &c) { toggleView(c, &wp::ViewOptions::showSafeAreas); }, {},
     viewChecked(&wp::ViewOptions::showSafeAreas) })

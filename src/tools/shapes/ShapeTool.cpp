@@ -2,6 +2,7 @@
 
 #include "app/Theme.h"
 #include "canvas/CanvasView.h"
+#include "tools/select/SnapCollect.h"
 #include "geom/StrokeGeometry.h"
 #include "tools/ToolRegistry.h"
 #include "tools/drawing/BarSupport.h"
@@ -116,7 +117,33 @@ double ShapeTool::viewScale() const
 
 QPointF ShapeTool::snapped(const QPointF &stage) const
 {
-    return document() ? snapToGrid(*document(), stage) : stage;
+    m_snap = {};
+    if (!document())
+        return stage;
+    const QPointF onGrid = snapToGrid(*document(), stage);
+    if (!document()->viewOptions().snapToObjects)
+        return onGrid;
+    // Gathered once until the drawing, frame or layer changes.
+    const SnapKey key { document()->undoStack()->index(), document()->currentFrame(),
+        document()->currentLayerUid() };
+    if (key != m_snapKey || m_snapTargets.xs.isEmpty()) {
+        m_snapKey = key;
+        m_snapTargets = collectSnapTargets(*document(), {});
+    }
+    m_snap = snapping::snapPoint(stage, m_snapTargets, 8.0 / viewScale());
+    if (m_snap.point)
+        return *m_snap.point;
+    QPointF out = onGrid;
+    if (m_snap.x)
+        out.setX(*m_snap.x);
+    if (m_snap.y)
+        out.setY(*m_snap.y);
+    return out;
+}
+
+void ShapeTool::paintCatch(QPainter &p, const CanvasView &view) const
+{
+    paintSnap(p, m_snap, view.stageToView(), QRectF(view.rect()));
 }
 
 bool ShapeTool::commitShape(const ShapeGeometry &shape)
@@ -478,6 +505,7 @@ void DragShapeTool::paintOverlay(QPainter &p, const CanvasView &view)
         return;
     paintShapePreview(
         p, view, build(m_start, m_end, m_mods), m_end, readout(m_start, m_end, m_mods));
+    paintCatch(p, view);
 }
 
 // --- Line / Rectangle / Ellipse ------------------------------------------------
@@ -726,6 +754,7 @@ void CurveTool::paintOverlay(QPainter &p, const CanvasView &view)
     if (m_stage == 0)
         return;
     paintShapePreview(p, view, geometry(), m_stage == 1 ? m_end : m_hover, {});
+    paintCatch(p, view);
 }
 
 // --- PolylineTool -------------------------------------------------------------------
@@ -936,6 +965,7 @@ void PolylineTool::paintOverlay(QPainter &p, const CanvasView &view)
         }
     }
     p.restore();
+    paintCatch(p, view);
 }
 
 } // namespace wp

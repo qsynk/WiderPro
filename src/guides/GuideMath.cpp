@@ -1,5 +1,6 @@
 #include "guides/GuideMath.h"
 #include "guides/ShapeRulers.h"
+#include "core/Layer.h"
 
 #include <QLineF>
 #include <QPainterPath>
@@ -36,6 +37,10 @@ namespace {
         switch (g.type) {
         case Guide::Type::Ruler:
             dirs << dirFromAngle(g.angle);
+            // And the angles a fixed step apart, as a set square gives.
+            if (g.angleStep >= 1)
+                for (double a = g.angleStep; a < 180 - 1e-6; a += g.angleStep)
+                    dirs << dirFromAngle(g.angle + a);
             break;
         case Guide::Type::SquareGrid:
             dirs << dirFromAngle(g.angle) << dirFromAngle(g.angle + 90);
@@ -156,9 +161,34 @@ void paint(QPainter &p, const QVector<Guide> &guides, const QTransform &stageToV
             return unit(stageToView.map(g.origin + stageDir * 100.0) - o);
         };
         switch (g.type) {
-        case Guide::Type::Ruler:
+        case Guide::Type::Ruler: {
             drawLineThrough(p, o, viewDir(dirFromAngle(g.angle)), viewRect);
+            if (g.marks == Guide::Marks::None || g.spacing < 2)
+                break;
+            const QPointF along = dirFromAngle(g.angle);
+            const QPointF across(-along.y(), along.x());
+            const double scale = QLineF(o, stageToView.map(g.origin + along * 100.0)).length() / 100;
+            if (g.spacing * scale < 4)
+                break; // Too close together to be told apart
+            const double reach = std::min(400.0,
+                std::ceil((viewRect.width() + viewRect.height()) / (g.spacing * scale)) + 1);
+            const double centre
+                = std::floor(dot(stageToView.inverted().map(viewRect.center()) - g.origin, along)
+                    / g.spacing);
+            const auto mark = [&](double distance, double length) {
+                const QPointF at = stageToView.map(g.origin + along * distance);
+                const QPointF n = unit(stageToView.map(g.origin + along * distance + across * 100) - at);
+                p.drawLine(QLineF(at - n * length, at + n * length));
+            };
+            for (double i = centre - reach; i <= centre + reach; ++i) {
+                mark(i * g.spacing, 7);
+                if (g.marks == Guide::Marks::Golden) {
+                    mark((i + 0.381966) * g.spacing, 4);
+                    mark((i + 0.618034) * g.spacing, 4);
+                }
+            }
             break;
+        }
         case Guide::Type::SquareGrid:
         case Guide::Type::Isometric: {
             QColor faint = c;
@@ -311,6 +341,20 @@ QVector<QTransform> symmetryTransforms(const QVector<Guide> &guides, const QPoin
             out << horizontal;
         else
             out << vertical << horizontal << (vertical * horizontal);
+    }
+    return out;
+}
+
+QVector<Guide> forLayer(const QVector<Guide> &guides, const Layer *layer)
+{
+    QVector<Guide> out;
+    out.reserve(guides.size());
+    for (const Guide &g : guides) {
+        bool holds = g.layer == 0;
+        for (const Layer *l = layer; l && !holds; l = l->parent)
+            holds = l->uid == g.layer;
+        if (holds)
+            out << g;
     }
     return out;
 }

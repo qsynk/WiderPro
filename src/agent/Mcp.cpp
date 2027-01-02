@@ -15,6 +15,7 @@
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
 #include "app/tabs/ProjectTabs.h"
+#include "app/SessionState.h"
 #include "core/Document.h"
 #include "core/PageImport.h"
 #include "core/Pages.h"
@@ -72,7 +73,7 @@ namespace {
                     { "region", text }, { "layer", text }, { "node", text }, { "grid", number }, { "ref", text },
                     { "strip", QJsonObject { { "type", "boolean" } } } }),
             tool("wp_help",
-                "The language. Topics: layers brushes shading animation rig lettering files desktop settings tools cmds "
+                "The language. Topics: layers brushes selection shading animation rig lettering files desktop settings tools cmds "
                 "panels brush fx gen.",
                 { { "topic", text } }),
             tool("wp_log", "Scripts already sent, after a step or containing a text.",
@@ -594,6 +595,10 @@ QJsonObject McpSession::get(const QString &what)
                           .arg(ids::layer(doc, doc.currentLayerUid()))
                           .arg(doc.currentFrame() + 1)
                           .arg(revision());
+        if (const qint64 worked = workedSeconds(doc); worked >= 60)
+            out += QStringLiteral(" worked=%1min").arg(worked / 60);
+        if (scene.cut.lengthLocked)
+            out += QStringLiteral(" length-locked");
         const QString path = doc.filePath();
         out += QStringLiteral(" \"%1\"%2").arg(path.isEmpty() ? QStringLiteral("untitled") : QFileInfo(path).completeBaseName(),
             doc.isModified() ? QStringLiteral(" unsaved") : QString());

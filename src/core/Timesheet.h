@@ -38,6 +38,10 @@ struct CutInfo {
     QString artist; // Assigned animator
     QString memo;
     bool slateOnRenders = false; // Burn the slate into exported frames
+    // The cut has its length: nothing makes it longer or shorter (set in Scene Settings).
+    bool lengthLocked = false;
+    // Time spent working on this timeline, in seconds (Information panel).
+    qint64 workSeconds = 0;
 
     bool isEmpty() const
     {

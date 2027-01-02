@@ -130,6 +130,9 @@ struct BrushTip {
     Pick pick = Pick::Random;
     bool flipXByChance = false; // Each stamp mirrored or not
     bool flipYByChance = false;
+    // The picture runs on without a break along the stroke (lace, chain, rope):
+    // its width lies along the line, its height across it.
+    bool ribbon = false;
 
     static constexpr int kMaxImages = 16;
     int imageCount() const { return image.isNull() ? 0 : 1 + int(moreImages.size()); }
@@ -218,6 +221,15 @@ struct BrushPreset {
     double flow = 1.0; // Coverage of each dab (build-up inside a stroke)
     BrushDynamic flowDynamic;
     BrushBlend blend = BrushBlend::Normal;
+    // How stamps of one stroke build on each other. Glaze: up to the opacity
+    // and no further, slowly. Strong glaze: there at once. Build up: crossing
+    // its own line makes it darker.
+    enum class Build { Glaze, StrongGlaze, BuildUp };
+    Build build = Build::Glaze;
+    // Darker rim where the paint of a stroke ends, as water leaves it (0..1),
+    // and how wide in stage pixels.
+    double wetEdge = 0.0;
+    double wetEdgeWidth = 6.0;
     double mixing = 0.0; // Smudge/paint: colour picked up from the canvas, 0..1
     InkMixMode inkMix = InkMixMode::Running;
     double paintAmount = 0; // Fresh pigment replenishing the loaded colour per dab

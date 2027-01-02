@@ -277,7 +277,7 @@ void BrushTool::press(const ToolEvent &e)
     m_stageSamples.clear();
     m_strokeStartStage = snapToGrid(*document(), e.stagePos);
     if (document()->viewOptions().alignWithGuides)
-        m_strokeStartStage = guides::constrain(document()->scene().guides, m_strokeStartStage, m_strokeStartStage);
+        m_strokeStartStage = guides::constrain(guides::forLayer(document()->scene().guides, document()->currentLayer()), m_strokeStartStage, m_strokeStartStage);
     m_lastPointerStage = e.stagePos;
     m_rotation = e.rotation;
     m_timeMs = e.timestampMs;
@@ -342,7 +342,7 @@ void BrushTool::finishRasterCopies()
         return;
     // Replay one sector at a time. Each raster brush owns a coverage buffer,
     // so keeping a brush per sector could multiply canvas memory by hundreds.
-    const auto copies = guides::symmetryTransforms(document()->scene().guides, m_strokeStartStage);
+    const auto copies = guides::symmetryTransforms(guides::forLayer(document()->scene().guides, document()->currentLayer()), m_strokeStartStage);
     for (const auto &transform : copies) {
         auto first = m_stageSamples.first();
         first.pos = transform.map(first.pos);
@@ -378,7 +378,7 @@ void BrushTool::move(const ToolEvent &e)
     StrokePoint p;
     p.pos = e.stagePos;
     if (document()->viewOptions().alignWithGuides)
-        p.pos = guides::constrain(document()->scene().guides, m_strokeStartStage, p.pos);
+        p.pos = guides::constrain(guides::forLayer(document()->scene().guides, document()->currentLayer()), m_strokeStartStage, p.pos);
     p.pressure = e.pressure;
     p.tiltX = e.tiltX;
     p.tiltY = e.tiltY;
@@ -485,7 +485,7 @@ void BrushTool::finishVector()
 
     QVector<VectorStroke> strokes { stroke };
     // Symmetry guides: mirrored copies (mirror in stage space).
-    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides, m_strokeStartStage)) {
+    for (const QTransform &m : guides::symmetryTransforms(guides::forLayer(document()->scene().guides, document()->currentLayer()), m_strokeStartStage)) {
         const QTransform localMirror = m_edit.localToStage() * m * m_edit.stageToLocal();
         VectorStroke copy = geom::transformedStroke(strokes.first(), localMirror);
         copy.uid = newUid();
@@ -581,7 +581,7 @@ std::optional<QRectF> BrushTool::overlayArea(const CanvasView &view) const
     if (!m_active)
         return QRectF();
     if (m_hold.isHeld() || m_stageSamples.isEmpty()
-        || !guides::symmetryTransforms(document()->scene().guides, m_strokeStartStage).isEmpty())
+        || !guides::symmetryTransforms(guides::forLayer(document()->scene().guides, document()->currentLayer()), m_strokeStartStage).isEmpty())
         return std::nullopt;
     const QTransform toView = view.stageToView();
     QRectF area;
@@ -622,7 +622,7 @@ void BrushTool::paintOverlay(QPainter &p, const CanvasView &view)
     p.setTransform(view.stageToView(), true);
     const QPainterPath outline = geom::strokeOutline(s);
     p.drawPath(outline);
-    for (const QTransform &m : guides::symmetryTransforms(document()->scene().guides, m_strokeStartStage))
+    for (const QTransform &m : guides::symmetryTransforms(guides::forLayer(document()->scene().guides, document()->currentLayer()), m_strokeStartStage))
         p.drawPath(m.map(outline));
 }
 

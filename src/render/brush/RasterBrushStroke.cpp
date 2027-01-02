@@ -22,6 +22,7 @@
 #include <QCache>
 #include <QColor>
 #include <QImage>
+#include <QLineF>
 #include <QMutex>
 
 #include <algorithm>
@@ -597,8 +598,16 @@ struct RasterBrushStroke::Impl {
         ink.b = float(dabColor.blue()) * ca;
         ink.a = 255.0f * ca;
         ink.alpha = ca;
-        ink.cap = float(d.opacity);
-        ink.flow = float(d.flow * areaScale);
+        double cap = d.opacity;
+        double flow = d.flow;
+        if (preset.build == BrushPreset::Build::StrongGlaze) {
+            flow = 1.0 - (1.0 - flow) * (1.0 - flow) * (1.0 - flow);
+        } else if (preset.build == BrushPreset::Build::BuildUp) {
+            cap = 1.0;
+            flow *= d.opacity;
+        }
+        ink.cap = float(cap);
+        ink.flow = float(flow * areaScale);
         ink.mode = preset.blend == BrushBlend::Erase ? 2 : preset.blend == BrushBlend::Behind ? 1 : 0;
         ink.rgb = dabColor.rgb() | 0xff000000u;
         const int w = rect.width();
@@ -755,6 +764,265 @@ struct RasterBrushStroke::Impl {
         }
     }
 
+    // ---- ribbon ----------------------------------------------------------
+
+    // A place on the line of a ribbon: reference pixels, half width, how far
+    // along the picture (in whole pictures) and the ink there.
+    struct Knot {
+        QPointF at;
+        double half = 0;
+        double u = 0;
+        double opacity = 1, flow = 1;
+    };
+    std::vector<Knot> knots; // The last three; a piece is painted once its end is known
+    double knotStep = 2; // Drawing units
+
+    bool isRibbon() const { return preset.tip.ribbon && imageTip && usesCoverage(); }
+
+    void addKnot(const PenSample &s)
+    {
+        const PenState pen = penState(s);
+        const BrushDab d = evaluateDab(preset, pen, s.pos, distance);
+        const double sizePx = std::max(0.5, d.size * units / canvas->scale);
+        syncShift();
+        Knot k;
+        k.at = toRefPx(s.pos);
+        k.half = sizePx / 2;
+        k.opacity = d.opacity;
+        k.flow = d.flow;
+        if (!knots.empty()) {
+            const Knot &b = knots.back();
+            const TipImage &tip = *tips.front();
+            const double period = (k.half + b.half) * double(tip.width) / double(tip.height);
+            k.u = b.u + std::hypot(k.at.x() - b.at.x(), k.at.y() - b.at.y()) / std::max(0.5, period);
+        }
+        knots.push_back(k);
+        knotStep = std::max(1.5, sizePx * 0.15) * canvas->scale;
+        if (knots.size() >= 3) {
+            paintPiece(knots.size() >= 4 ? &knots[knots.size() - 4] : nullptr, knots[knots.size() - 3],
+                knots[knots.size() - 2], &knots.back());
+            if (knots.size() > 3)
+                knots.erase(knots.begin());
+        }
+    }
+
+    // The way across the line at `at`, long enough that neighbouring pieces meet.
+    static QPointF across(const Knot *before, const Knot &at, const Knot *after)
+    {
+        const auto normal = [](const QPointF &a, const QPointF &b) {
+            const QPointF d = b - a;
+            const double length = std::hypot(d.x(), d.y());
+            return length > 1e-9 ? QPointF(d.y() / length, -d.x() / length) : QPointF();
+        };
+        const QPointF in = before ? normal(before->at, at.at) : QPointF();
+        const QPointF out = after ? normal(at.at, after->at) : QPointF();
+        if (in.isNull())
+            return out;
+        if (out.isNull())
+            return in;
+        QPointF sum = in + out;
+        const double length = std::hypot(sum.x(), sum.y());
+        if (length < 1e-6)
+            return out; // Straight back
+        sum /= length;
+        return sum / std::max(0.6, QPointF::dotProduct(sum, out));
+    }
+
+    void paintPiece(const Knot *before, const Knot &a, const Knot &b, const Knot *after)
+    {
+        const QPointF na = across(before, a, &b) * a.half;
+        const QPointF nb = across(&a, b, after) * b.half;
+        const QPointF quad[4] = { a.at + na, b.at + nb, b.at - nb, a.at - na };
+        double left = quad[0].x(), right = left, top = quad[0].y(), bottom = top;
+        for (const QPointF &q : quad) {
+            left = std::min(left, q.x());
+            right = std::max(right, q.x());
+            top = std::min(top, q.y());
+            bottom = std::max(bottom, q.y());
+        }
+        const QRectF area(QPointF(left - 1, top - 1), QPointF(right + 1, bottom + 1));
+        canvas->ensureCovers(QRectF(refOrigin + area.topLeft() * canvas->scale,
+            area.size() * canvas->scale));
+        if (canvas->image.isNull())
+            return;
+        bits = canvas->image.bits();
+        stride = canvas->image.bytesPerLine();
+        syncShift();
+        const QRect rect = area.toAlignedRect().intersected(canvasRectRef());
+        if (rect.isEmpty())
+            return;
+
+        const TipImage &tip = *tips.front();
+        int level = 0;
+        while (level + 1 < int(tip.levels.size())
+            && double(tip.height) / double(2 << level) >= a.half + b.half)
+            ++level;
+        const QImage &img = tip.levels[size_t(level)];
+        const int iw = img.width(), ih = img.height();
+
+        mask.assign(size_t(rect.width()) * size_t(rect.height()), 0.0f);
+        // One half of the piece: a triangle with its place in the picture at
+        // each corner.
+        const auto triangle = [&](QPointF p0, QPointF uv0, QPointF p1, QPointF uv1, QPointF p2,
+                                  QPointF uv2) {
+            const double area2 = (p1.x() - p0.x()) * (p2.y() - p0.y())
+                - (p2.x() - p0.x()) * (p1.y() - p0.y());
+            if (std::abs(area2) < 1e-9)
+                return;
+            for (int y = rect.top(); y <= rect.bottom(); ++y) {
+                float *row = &mask[size_t(y - rect.top()) * rect.width()];
+                const double py = y + 0.5;
+                for (int x = rect.left(); x <= rect.right(); ++x) {
+                    const double px = x + 0.5;
+                    const double w1 = ((px - p0.x()) * (p2.y() - p0.y())
+                                          - (p2.x() - p0.x()) * (py - p0.y()))
+                        / area2;
+                    const double w2 = ((p1.x() - p0.x()) * (py - p0.y())
+                                          - (px - p0.x()) * (p1.y() - p0.y()))
+                        / area2;
+                    const double w0 = 1 - w1 - w2;
+                    if (w0 < -1e-9 || w1 < -1e-9 || w2 < -1e-9)
+                        continue;
+                    const double u = w0 * uv0.x() + w1 * uv1.x() + w2 * uv2.x();
+                    const double v = w0 * uv0.y() + w1 * uv1.y() + w2 * uv2.y();
+                    // Between the four nearest pixels; the picture repeats along
+                    // the line and ends at its sides.
+                    const double fx = fract(u) * iw - 0.5;
+                    const double fy = std::clamp(v * ih - 0.5, 0.0, double(ih - 1));
+                    const int x0 = int(std::floor(fx));
+                    const int y0 = int(fy);
+                    const double ax = fx - x0, ay = fy - y0;
+                    const uchar *l0 = img.constScanLine(y0);
+                    const uchar *l1 = img.constScanLine(std::min(ih - 1, y0 + 1));
+                    const int xa = (x0 + iw) % iw, xb = (x0 + 1) % iw;
+                    const double value = (l0[xa] * (1 - ax) + l0[xb] * ax) * (1 - ay)
+                        + (l1[xa] * (1 - ax) + l1[xb] * ax) * ay;
+                    row[x - rect.left()] = float(value / 255.0);
+                }
+            }
+        };
+        triangle(quad[0], { a.u, 0 }, quad[1], { b.u, 0 }, quad[2], { b.u, 1 });
+        triangle(quad[0], { a.u, 0 }, quad[2], { b.u, 1 }, quad[3], { a.u, 1 });
+
+        BrushDab d;
+        d.opacity = (a.opacity + b.opacity) / 2;
+        d.flow = (a.flow + b.flow) / 2;
+        if (preset.texture.strength > 0 && !preset.texture.isNull()) {
+            stampCentre = a.at;
+            applyTexture(rect, preset.texture.strength);
+        }
+        std::unique_ptr<QImage> keep;
+        if (clip)
+            keep = std::make_unique<QImage>(canvas->image.copy(rect.translated(-shift)));
+        doCoverage(d, rect, 1.0, color);
+        if (lockAlpha)
+            restoreAlpha(canvas->image, rect.translated(-shift), lockRef, shift);
+        if (keep)
+            clipDab(rect.translated(-shift), *keep, false);
+        changed |= refPxToLocal(rect);
+    }
+
+    // The pieces still waiting for what comes after them.
+    void endRibbon()
+    {
+        if (knots.size() >= 2)
+            paintPiece(knots.size() >= 3 ? &knots[knots.size() - 3] : nullptr,
+                knots[knots.size() - 2], knots.back(), nullptr);
+        knots.clear();
+    }
+
+    // ---- wet edge --------------------------------------------------------
+
+    // Darkens the rim of what this stroke painted: where its coverage is well
+    // above the average round about.
+    void wetEdge()
+    {
+        if (preset.wetEdge <= 0 || tiles.empty() || !canvas || canvas->image.isNull()
+            || (preset.blend != BrushBlend::Normal && preset.blend != BrushBlend::Behind))
+            return;
+        const int r = std::clamp(
+            int(std::lround(preset.wetEdgeWidth * units / canvas->scale / 2)), 1, 48);
+        const int side = kTile + 2 * r;
+        bits = canvas->image.bits();
+        stride = canvas->image.bytesPerLine();
+        syncShift();
+        std::vector<float> cov(size_t(side) * side), along(size_t(side) * kTile);
+        // As strong for a faint brush as for a full one.
+        const float gain = 2.2f / float(std::clamp(preset.opacity, 0.05, 1.0));
+        for (const auto &[key, t] : tiles) {
+            if (!t)
+                continue;
+            const int bx = int(quint32(key >> 32)), by = int(quint32(key));
+            // Coverage of this block and a margin of the blocks around it.
+            std::fill(cov.begin(), cov.end(), 0.0f);
+            for (int oy = blockOf(-r); oy <= blockOf(kTile - 1 + r); ++oy) {
+                for (int ox = blockOf(-r); ox <= blockOf(kTile - 1 + r); ++ox) {
+                    const auto other = tiles.find(
+                        (quint64(quint32(bx + ox)) << 32) | quint32(by + oy));
+                    if (other == tiles.end() || !other->second)
+                        continue;
+                    const QRect part = QRect(ox * kTile, oy * kTile, kTile, kTile)
+                                           .intersected(QRect(-r, -r, side, side));
+                    for (int y = part.top(); y <= part.bottom(); ++y)
+                        std::memcpy(&cov[size_t(y + r) * side + size_t(part.left() + r)],
+                            &other->second->cov[(y - oy * kTile) * kTile + (part.left() - ox * kTile)],
+                            size_t(part.width()) * sizeof(float));
+                }
+            }
+            // The mean over a square, along and then down, each by a running sum.
+            const float share = 1.0f / float(2 * r + 1);
+            for (int y = 0; y < side; ++y) {
+                const float *in = &cov[size_t(y) * side];
+                float sum = 0;
+                for (int x = 0; x < 2 * r + 1; ++x)
+                    sum += in[x];
+                for (int x = 0; x < kTile; ++x) {
+                    along[size_t(y) * kTile + x] = sum * share;
+                    if (x + 2 * r + 1 < side)
+                        sum += in[x + 2 * r + 1] - in[x];
+                }
+            }
+            const QRect block(bx * kTile, by * kTile, kTile, kTile);
+            const QRect part = block.intersected(canvasRectRef());
+            if (part.isEmpty())
+                continue;
+            for (int x = part.left(); x <= part.right(); ++x) {
+                const int tx = x - block.left();
+                float sum = 0;
+                for (int y = 0; y < 2 * r + 1; ++y)
+                    sum += along[size_t(y) * kTile + tx];
+                for (int ty = 0; ty < kTile; ++ty) {
+                    const float mean = sum * share;
+                    if (ty + 2 * r + 1 < side)
+                        sum += along[size_t(ty + 2 * r + 1) * kTile + tx]
+                            - along[size_t(ty) * kTile + tx];
+                    const int y = block.top() + ty;
+                    if (y < part.top() || y > part.bottom())
+                        continue;
+                    const float c = cov[size_t(ty + r) * side + size_t(tx + r)];
+                    if (c <= 0)
+                        continue;
+                    float k = float(preset.wetEdge) * std::clamp((c - mean) * gain, 0.0f, 1.0f);
+                    if (clip)
+                        k *= float(std::clamp(clip(canvas->toLocal(QPointF(x - shift.x() + 0.5,
+                                                  y - shift.y() + 0.5))),
+                            0.0, 1.0));
+                    if (k <= 0.004f)
+                        continue;
+                    quint32 *px = canvasRow(y, x);
+                    const Rgbf p = unpack(*px);
+                    if (p.a <= 0)
+                        continue;
+                    // More pigment: denser, and darker.
+                    const float a = lockAlpha ? p.a : std::min(255.0f, p.a + (255.0f - p.a) * k * 0.7f);
+                    const float dark = (a / p.a) * (1.0f - 0.45f * k);
+                    *px = pack(p.r * dark, p.g * dark, p.b * dark, a);
+                }
+            }
+            changed |= refPxToLocal(part);
+        }
+    }
+
     // ---- path ------------------------------------------------------------
 
     static PenSample lerpSample(const PenSample &a, const PenSample &b, double f)
@@ -799,6 +1067,11 @@ struct RasterBrushStroke::Impl {
     // next one.
     void placeDab(const PenSample &s, const QPointF &dirUnit)
     {
+        if (isRibbon()) {
+            addKnot(s);
+            spacing = toNext = std::max(knotStep, 0.35 * canvas->scale);
+            return;
+        }
         PenState pen = penState(s);
         const BrushDab step = evaluateDab(preset, pen, s.pos, distance);
         int n = std::clamp(preset.count, 1, 16);
@@ -921,6 +1194,7 @@ void RasterBrushStroke::begin(BitmapCanvas &canvas, const PenSample &first)
     d->shift = QPoint(0, 0);
     d->toNext = 0.0;
     d->spacing = 0.0;
+    d->knots.clear();
     d->placeDab(first, QPointF());
 }
 
@@ -964,6 +1238,16 @@ void RasterBrushStroke::add(const PenSample &sample)
 
 void RasterBrushStroke::end()
 {
+    if (d->active) {
+        if (d->isRibbon()) {
+            // The line ends where the pen ended.
+            if (!d->knots.empty()
+                && QLineF(d->knots.back().at, d->toRefPx(d->last.pos)).length() > 0.5)
+                d->addKnot(d->last);
+            d->endRibbon();
+        }
+        d->wetEdge();
+    }
     d->active = false;
     d->tiles.clear();
     d->tileCount = 0;

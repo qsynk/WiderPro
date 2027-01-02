@@ -7,8 +7,10 @@
 #include "agent/Objects.h"
 #include "agent/CameraOps.h"
 #include "agent/ComicOps.h"
+#include "agent/GuideAgent.h"
 #include "agent/LetterOps.h"
 #include "agent/PageOps.h"
+#include "agent/SelectionAgent.h"
 #include "agent/SoundOps.h"
 #include "agent/SymbolAgent.h"
 #include "agent/NodeOps.h"
@@ -807,7 +809,8 @@ QString Script::read(const QString &text)
             // As written: names may have spaces.
             m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0 };
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op) || isSoundOperation(op) || isRigOperation(op)) {
+        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op) || isSoundOperation(op) || isRigOperation(op)
+            || isSelectionOperation(op) || isGuideOperation(op)) {
             m_steps << Step { m_line, {}, line, 0 };
             // It works on what is current then.
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
@@ -991,7 +994,9 @@ bool Script::step(int ms)
             const bool sound = isSoundOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool rig = isRigOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool node = isNodeOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page || camera || letters || symbol || comics || sound || rig || node)
+            const bool selecting = isSelectionOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            const bool ruling = isGuideOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page || camera || letters || symbol || comics || sound || rig || node || selecting || ruling)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -1014,6 +1019,10 @@ bool Script::step(int ms)
                 r = nodeOperation(m_ctx, s.operation, where.frame);
             else if (symbol)
                 r = symbolOperation(m_ctx, s.operation, where.frame, m_grid);
+            else if (ruling)
+                r = guideOperation(m_ctx, s.operation, where.frame, m_grid);
+            else if (selecting)
+                r = selectionOperation(m_ctx, s.operation, where.frame, m_grid);
             else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
                 r = editObjects(m_ctx, s.operation, m_grid, *m_memory, &m_made);
             else
@@ -1263,8 +1272,10 @@ QString syntax()
         "Edit by id, tag or last: move IDS dx dy; turn IDS deg; size IDS %; paint IDS #c; width IDS px; rep ID "
         "MARK; z IDS top|bottom|up|down; cp IDS dx dy; rm IDS.\n"
         "Comics: panel X1 Y1 X2 Y2, tone, lines focus|speed (wp_help comic).\n"
+        "Rulers: ruler X Y DEG [step=15 golden=PX layer=ID]; ruler list; ruler rm N|all.\n"
         "Also: fx+ ID key=v, mask hide|show ... mask end, check (only test), live.\n"
-        "More: wp_help layers|brushes|shading|animation|rig|lettering|nodes|files|desktop.");
+        "Selection area: sel rect|poly|lasso X Y ... [add|sub|and], sel fill|clear|copy|invert|none|grow N.\n"
+        "More: wp_help layers|brushes|selection|shading|animation|rig|lettering|nodes|files|desktop.");
 }
 
 QString syntaxMore(const QString &topic)
@@ -1287,6 +1298,14 @@ QString syntaxMore(const QString &topic)
                 "only: %1. sz after br changes its size too. On ras layers brushes have texture, soft edges, "
                 "build-up (flow) and mixing; on vec layers they give the line its width. Pressure 0-9 follows the "
                 "brush. t MS after a line sets how long the gesture took. List: wp_help brush, wp_get brush ID.") },
+        { "selection",
+            QStringLiteral(
+                "sel rect X Y W H, sel poly X Y X Y X Y ..., sel lasso X Y ... (magnetic: keeps to the edges of "
+                "what is drawn, so rough points a little outside a shape are enough); add|sub|and at the end "
+                "combines. Then sel fill (current colour), clear, copy (pixels to a new layer), invert, grow|shrink "
+                "PX, none. Replies give the box. While something is selected marks are refused: end with sel "
+                "none. set view.snapToObjects 1 makes moves on the desktop snap; run view.selectionBar toggles "
+                "the bar under a selection.") },
         { "shading",
             QStringLiteral(
                 "Soft shadow on a character: draw the flats on a vec layer, then ly+ Shade ras clip blend=multiply, "
@@ -1306,7 +1325,8 @@ QString syntaxMore(const QString &topic)
                 "Sound: snd+ NAME.wav [at=F] [gain=100] [track=NAME] brings a file of the MCP folder; snd N at=F from=F len=F gain=80 "
                 "fade=4,12 split=F del; trk N|NAME gain= mute|unmute solo|unsolo name= del; mouths TRACK on=LAYER "
                 "to=CLOSED,SMALL,OPEN,WIDE,ROUND,TEETH shows drawings by what is said; wp_get sound. Shots are pages: shot split F, "
-                "shot join N, shot len N F, shot does|says|note N TEXT, wp_get shots. render NAME.mp4 [A-B] has the sound") },
+                "shot join N, shot len N F, shot does|says|note N TEXT, wp_get shots. render NAME.mp4 [A-B] has the sound. "
+                "note FROM TO PAN|T.U.|TEXT|- marks frames.") },
         { "comic",
             QStringLiteral(
                 "Panels: panel X1 Y1 X2 Y2 [gap=px[,px] line=px|none round=px hand=0-100 col=#c] makes a framed "

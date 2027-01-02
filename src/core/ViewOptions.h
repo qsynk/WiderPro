@@ -94,6 +94,7 @@ struct ViewOptions {
     GridType gridType = GridType::Square;
     double gridSpacing = 50.0;
     bool snapToGrid = false;
+    bool snapToObjects = false; // Moved selections and shape corners catch what is around
     bool showSafeAreas = false;
     bool showCameraMask = true; // Dim the stage outside the camera frame
     bool showInvisibleStrokes = false; // "Show Strokes" (K)

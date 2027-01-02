@@ -312,6 +312,16 @@ void GuidesPanel::rebuildProperties()
             [on](Guide &x) { x.locked = on; });
     });
 
+    // A guide may belong to one layer: drawing on others does not see it.
+    {
+        const Layer *own = g.layer ? m_doc->layer(g.layer) : m_doc->currentLayer();
+        const QString name = own ? own->name : tr("(gone)");
+        form->addCheck(tr("Only for layer %1").arg(name), g.layer != 0, [this](bool on) {
+            const Uid layer = on ? m_doc->currentLayerUid() : 0;
+            modifySelected(tr("Link Guide to Layer"), [layer](Guide &x) { x.layer = layer; });
+        });
+    }
+
     auto spin = [&](const QString &label, double value, double min, double max, int dec,
                     const QString &suffix, const std::function<void(Guide &, double)> &set) {
         auto *s = new QDoubleSpinBox;
@@ -368,6 +378,17 @@ void GuidesPanel::rebuildProperties()
             });
             if (g.type != Guide::Type::Circle)
                 spin(tr("Radius Y"), g.radii.y(), 1, big, 1, px, [](Guide &x, double v) { x.radii.setY(v); });
+        }
+        if (g.type == Guide::Type::Ruler) {
+            spin(tr("Also every"), g.angleStep, 0, 90, 1, deg,
+                [](Guide &x, double v) { x.angleStep = v; });
+            form->addButtonRow(tr("Marks"), { tr("None"), tr("Equal"), tr("Golden") },
+                int(g.marks), [this](int i) {
+                    modifySelected(tr("Ruler Marks"),
+                        [i](Guide &x) { x.marks = Guide::Marks(i); });
+                });
+            spin(tr("Mark spacing"), g.spacing, 4, 10000, 1, px,
+                [](Guide &x, double v) { x.spacing = v; });
         }
         if (g.isCurve())
             form->addNote(tr("Use the Guide tool to move control points. Shift-drag to rotate."));

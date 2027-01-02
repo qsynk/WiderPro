@@ -159,6 +159,7 @@ TimelineView::TimelineView(Document *doc, PlaybackController *playback, QWidget 
     m_soundRows = new SoundRows(this, doc);
     connect(doc, &Document::soundChanged, this, [this] { updateScrollRanges(); update(); });
     connect(m_doc, &Document::marksChanged, this, [this]() { update(0, 0, width(), rulerHeight()); });
+    connect(m_doc, &Document::timesheetChanged, this, [this]() { update(0, 0, width(), rulerHeight()); });
     connect(m_doc, &Document::viewOptionsChanged, this, [this]() {
         update();
         if (m_hideShyApplied != m_doc->viewOptions().hideShyLayers) {
@@ -929,6 +930,7 @@ void TimelineView::paintRuler(QPainter &p) const
     p.drawRoundedRect(tag, 4, 4);
     p.setPen(c.accentText);
     p.drawText(tag, Qt::AlignCenter, number);
+    paintInstructions(p);
     paintMarks(p);
     p.restore();
 }

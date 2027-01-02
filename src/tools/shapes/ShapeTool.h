@@ -1,5 +1,6 @@
 #pragma once
 
+#include "geom/Snapping.h"
 #include "tools/Tool.h"
 #include "tools/ToolSupport.h"
 
@@ -62,6 +63,22 @@ protected:
         const QPointF &anchorStage, const QString &readout) const;
     double viewScale() const;
     QPointF snapped(const QPointF &stage) const;
+    // Shows what the last point snapped to.
+    void paintCatch(QPainter &p, const CanvasView &view) const;
+
+private:
+    struct SnapKey {
+        int undo = -1;
+        int frame = -1;
+        Uid layer = 0;
+        bool operator!=(const SnapKey &o) const
+        {
+            return undo != o.undo || frame != o.frame || layer != o.layer;
+        }
+    };
+    mutable SnapKey m_snapKey;
+    mutable snapping::Targets m_snapTargets;
+    mutable snapping::Snap m_snap;
 };
 
 // Tools that create a shape by dragging from one corner to the opposite one.

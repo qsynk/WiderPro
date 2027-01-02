@@ -1503,6 +1503,8 @@ void Document::setSceneSettings(
         return s;
     };
     const SceneSettings before = capture();
+    if (m_scene->cut.lengthLocked)
+        frameCount = m_scene->frameCount;
     m_scene->width = std::max(16, width);
     m_scene->height = std::max(16, height);
     m_scene->fps = std::clamp(fps, 1.0, 120.0);

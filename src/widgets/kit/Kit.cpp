@@ -357,7 +357,11 @@ void SliderBar::mouseMoveEvent(QMouseEvent *event)
         m_dragging = true;
     }
     m_pressPos = event->position();
-    const double fine = event->modifiers() & Qt::ShiftModifier ? 0.1 : 1.0;
+    // Finer with Shift, and for a pen the further it is drawn off the row.
+    const double y = event->position().y();
+    const double off = std::max({ 0.0, -y, y - height() });
+    const double fine = (event->modifiers() & Qt::ShiftModifier ? 0.1 : 1.0)
+        / (1.0 + std::max(0.0, off - kit::px(12)) / kit::px(30));
     m_dragPosition
         = std::clamp(m_dragPosition + dx * fine / std::max(1.0, bar().width()), 0.0, 1.0);
     change(valueAt(m_dragPosition));
@@ -379,7 +383,9 @@ void SliderBar::mouseReleaseEvent(QMouseEvent *event)
 
 void SliderBar::keyPressEvent(QKeyEvent *event)
 {
-    const double step = std::max((m_max - m_min) / 100.0, std::pow(10.0, -m_decimals));
+    // Shift takes ten steps at once.
+    const double step = std::max((m_max - m_min) / 100.0, std::pow(10.0, -m_decimals))
+        * (event->modifiers() & Qt::ShiftModifier ? 10.0 : 1.0);
     switch (event->key()) {
     case Qt::Key_Left:
     case Qt::Key_Down:

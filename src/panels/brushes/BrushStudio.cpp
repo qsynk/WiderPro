@@ -522,6 +522,9 @@ void BrushStudio::build()
         { tr("By chance"), tr("In order"), tr("By pressure") },
         [](const BrushPreset &p) { return int(p.tip.pick); },
         [](BrushPreset &p, int v) { p.tip.pick = BrushTip::Pick(v); });
+    addCheckRow(f, QStringLiteral("ribbon"), tr("Runs along the stroke"),
+        [](const BrushPreset &p) { return p.tip.ribbon; },
+        [](BrushPreset &p, bool v) { p.tip.ribbon = v; });
     addCheckRow(f, QStringLiteral("flipX"), tr("Mirror by chance, left and right"),
         [](const BrushPreset &p) { return p.tip.flipXByChance; },
         [](BrushPreset &p, bool v) { p.tip.flipXByChance = v; });
@@ -743,6 +746,16 @@ void BrushStudio::build()
         [](BrushPreset &p, double v) { p.opacity = v; });
     addNumber(f, QStringLiteral("flow"), tr("Build-up of each stamp"), 0, 1, 2, {},
         [](const BrushPreset &p) { return p.flow; }, [](BrushPreset &p, double v) { p.flow = v; });
+    addChoiceRow(f, QStringLiteral("build"), tr("Paint builds up"),
+        { tr("Glaze"), tr("Strong glaze"), tr("On itself") },
+        [](const BrushPreset &p) { return int(p.build); },
+        [](BrushPreset &p, int v) { p.build = BrushPreset::Build(v); });
+    addNumber(f, QStringLiteral("wetEdge"), tr("Wet edge"), 0, 1, 2, {},
+        [](const BrushPreset &p) { return p.wetEdge; },
+        [](BrushPreset &p, double v) { p.wetEdge = v; });
+    addNumber(f, QStringLiteral("wetEdgeWidth"), tr("Edge width"), 1, 40, 0, tr(" px"),
+        [](const BrushPreset &p) { return p.wetEdgeWidth; },
+        [](BrushPreset &p, double v) { p.wetEdgeWidth = v; });
     addCheckRow(f, QStringLiteral("antialias"), tr("Smooth edges"),
         [](const BrushPreset &p) { return p.antialias; },
         [](BrushPreset &p, bool v) { p.antialias = v; });
@@ -792,7 +805,7 @@ void BrushStudio::updateShapes()
     const bool picture = m_preset.tip.shape == BrushTip::Shape::Image;
     m_shapes->setVisible(picture);
     m_pictureTools->setVisible(picture);
-    for (const char *name : { "shapePick", "flipX", "flipY" })
+    for (const char *name : { "shapePick", "ribbon", "flipX", "flipY" })
         if (auto *w = findChild<QWidget *>(QLatin1String(name)))
             w->setVisible(picture);
     if (auto *hard = findChild<QWidget *>(QStringLiteral("hardness")))

@@ -6,6 +6,10 @@
 #include <QTransform>
 #include <QVector>
 
+namespace wp {
+class Layer;
+}
+
 namespace wp::guides {
 
 // Draws the enabled guides. `stageToView` maps stage to widget coordinates,
@@ -22,6 +26,10 @@ QPointF constrain(const QVector<Guide> &guides, const QPointF &start, const QPoi
 // Mirror transforms (stage space) for the enabled symmetry guides; the
 // identity is not included. Draw tools add a mirrored copy per transform.
 QVector<QTransform> symmetryTransforms(const QVector<Guide> &guides, const QPointF &start);
+
+// The guides that hold while `layer` is drawn on: those of no layer and those
+// of it or of a folder it is in.
+QVector<Guide> forLayer(const QVector<Guide> &guides, const Layer *layer);
 
 // Editable handle points of a guide (origin, vanishing points) in stage space.
 QVector<QPointF> handles(const Guide &guide);

@@ -1,7 +1,7 @@
 #include "agent/Journal.h"
 #include "render/LayerBlend.h"
 #include "canvas/CanvasView.h"
-
+#include "canvas/BrushCursor.h"
 #include "render/gpu/Presentation.h"
 #include "canvas/CameraPath.h"
 #include "canvas/PagePictures.h"
@@ -1760,7 +1760,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
 
     const Scene &scene = m_doc->scene();
     if (m_doc->viewOptions().showGuides && !scene.guides.isEmpty())
-        guides::paint(p, scene.guides, stageToView(), QRectF(rect()),
+        guides::paint(p, guides::forLayer(scene.guides, m_doc->currentLayer()), stageToView(), QRectF(rect()),
             tool() && tool()->id() == QLatin1String("guide"));
 
     p.save();
@@ -1789,15 +1789,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
             const double squash = std::clamp(t->brushCursorRoundness(), 0.05, 1.0);
             // Remembered, so that it is taken away again when the pointer moves.
             m_overlayRect |= cursorArea().toAlignedRect();
-            p.save();
-            p.translate(m_hoverView);
-            p.rotate(-t->brushCursorAngle());
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(QColor(0, 0, 0, 160), 1));
-            p.drawEllipse(QPointF(), r + 0.5, r * squash + 0.5);
-            p.setPen(QPen(QColor(255, 255, 255, 200), 1));
-            p.drawEllipse(QPointF(), r - 0.5, std::max(0.5, r * squash - 0.5));
-            p.restore();
+            brushcursor::paint(p, m_hoverView, r, squash, t->brushCursorAngle());
         }
     }
 }
@@ -2610,9 +2602,7 @@ void CanvasView::updateCursor()
     } else if (m_nav == Nav::Rotate) {
         setCursor(Qt::SizeAllCursor);
     } else if (Tool *t = tool()) {
-        setCursor(t->brushCursorSize() > 0 ? QCursor(Qt::BlankCursor) : t->cursor());
-        if (t->brushCursorSize() > 0)
-            setCursor(Qt::CrossCursor);
+        setCursor(t->brushCursorSize() > 0 ? brushcursor::pointer() : t->cursor());
     } else {
         setCursor(Qt::ArrowCursor);
     }

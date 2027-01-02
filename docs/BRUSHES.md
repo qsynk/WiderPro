@@ -46,6 +46,15 @@ amount to replenish the brush with the selected colour. Reduce paint density
 for a lighter deposit. Enable **Perceptual mixing** to interpolate in Oklab.
 These settings travel with the brush preset.
 
+## Rim, ribbons and building up
+
+A brush with **Runs along the stroke** lays its picture along the line without a
+break (width along, height across), in pieces with shared corners; the built-in
+Chain, Lace, Rope and Stitches are made this way. **Wet edge** darkens the rim
+of a stroke at pen up, from the stroke's own coverage. **Paint builds up**
+chooses between Glaze (up to the opacity, slowly), Strong glaze (there at once)
+and On itself (crossing its own line gets darker).
+
 ## Pieces
 
 | Piece | Where | What |

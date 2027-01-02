@@ -1117,6 +1117,12 @@ QJsonObject guideToJson(const Guide &g)
         { "color", colorToString(g.color) } };
     if (g.type == Guide::Type::SymmetryRotation)
         obj["sectors"] = g.sectors;
+    if (g.layer)
+        obj["layer"] = idToString(g.layer);
+    if (g.angleStep > 0)
+        obj["angleStep"] = g.angleStep;
+    if (g.marks != Guide::Marks::None)
+        obj["marks"] = int(g.marks);
     if (!g.area.isEmpty())
         obj["area"] = QJsonArray { g.area.x(), g.area.y(), g.area.width(), g.area.height() };
     if (g.isFigure())
@@ -1137,6 +1143,9 @@ Guide guideFromJson(const QJsonObject &o)
     if (const quint64 uid = idFromString(o.value("uid").toString()))
         g.uid = uid;
     g.name = o.value("name").toString(g.name);
+    g.layer = idFromString(o.value("layer").toString());
+    g.angleStep = std::clamp(o.value("angleStep").toDouble(), 0.0, 90.0);
+    g.marks = Guide::Marks(std::clamp(o.value("marks").toInt(), 0, 2));
     g.enabled = o.value("enabled").toBool(true);
     if (g.type == Guide::Type::SymmetryRotation)
         g.sectors = std::clamp(o.value("sectors").toInt(g.sectors), 2, Guide::maxSectors);
@@ -1243,6 +1252,16 @@ QJsonObject sceneToJson(const Scene &scene)
         sceneObj["cut"] = QJsonObject { { "title", c.title }, { "episode", c.episode },
             { "part", c.part }, { "scene", c.scene }, { "cut", c.cut }, { "artist", c.artist },
             { "memo", c.memo }, { "slate", c.slateOnRenders } };
+        if (c.workSeconds > 0) {
+            QJsonObject cut = sceneObj["cut"].toObject();
+            cut["workSeconds"] = double(c.workSeconds);
+            sceneObj["cut"] = cut;
+        }
+        if (c.lengthLocked) {
+            QJsonObject cut = sceneObj["cut"].toObject();
+            cut["lengthLocked"] = true;
+            sceneObj["cut"] = cut;
+        }
     }
     sceneObj["timelineName"] = scene.timelineName;
     {
@@ -1400,6 +1419,9 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
         scene->cut.artist = c.value("artist").toString();
         scene->cut.memo = c.value("memo").toString();
         scene->cut.slateOnRenders = c.value("slate").toBool(false);
+        scene->cut.lengthLocked = c.value("lengthLocked").toBool(false);
+        scene->cut.workSeconds
+            = qint64(std::clamp(c.value("workSeconds").toDouble(), 0.0, 1.e10));
     }
     for (const QJsonValue &v : s.value("layerSets").toArray()) {
         LayerSet set;

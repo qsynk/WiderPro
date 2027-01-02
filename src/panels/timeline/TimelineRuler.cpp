@@ -1,6 +1,8 @@
 // The ruler's flags and the handles of the play range.
 
 #include "panels/timeline/TimelinePanel.h"
+#include <QInputDialog>
+#include "panels/timesheet/TimesheetOps.h"
 
 #include "app/PlaybackController.h"
 #include "app/CelRangeOps.h"
@@ -125,6 +127,77 @@ int TimelineView::rangeHandleX(bool start) const
 {
     const auto [a, b] = playSpan();
     return frameX(start ? a : b + 1);
+}
+
+void TimelineView::paintInstructions(QPainter &p) const
+{
+    // The camera column of the timesheet: frames in a row with the same words
+    // are one instruction over that stretch.
+    const QMap<int, QString> &notes = m_doc->scene().timesheet.cameraNotes;
+    if (notes.isEmpty())
+        return;
+    const ThemeColors &c = Theme::colors();
+    QFont f = font();
+    f.setPixelSize(kit::px(10));
+    p.save();
+    p.setFont(f);
+    p.setRenderHint(QPainter::Antialiasing);
+    for (auto it = notes.cbegin(); it != notes.cend();) {
+        const int from = it.key();
+        const QString text = it.value();
+        int to = from;
+        for (++it; it != notes.cend() && it.key() == to + 1 && it.value() == text; ++it)
+            ++to;
+        const QRectF band(frameX(from), 1, frameX(to + 1) - frameX(from) - 1, rulerHeight() / 2 - 2);
+        if (band.right() < m_treeWidth || band.left() > width())
+            continue;
+        p.setPen(Qt::NoPen);
+        p.setBrush(c.window);
+        p.drawRoundedRect(band, 3, 3);
+        QColor fill = c.warning;
+        fill.setAlpha(90);
+        p.setBrush(fill);
+        p.drawRoundedRect(band, 3, 3);
+        p.setPen(c.text);
+        p.drawText(band.adjusted(4, 0, -2, 0), Qt::AlignLeft | Qt::AlignVCenter,
+            p.fontMetrics().elidedText(text, Qt::ElideRight, std::max(0, int(band.width()) - 6)));
+    }
+    p.restore();
+}
+
+void TimelineView::addInstructionMenu(QMenu &menu, int frame)
+{
+    Document *doc = m_doc;
+    // The frames chosen in the sheet, or half a second from where was clicked.
+    const CellSelection sel = doc->effectiveCellSelection();
+    const bool chosen = sel.to > sel.from && frame >= sel.from && frame <= sel.to;
+    const int from = chosen ? sel.from : frame;
+    const int to = chosen
+        ? sel.to
+        : std::min(doc->scene().frameCount - 1, frame + std::max(1, int(doc->scene().fps / 2)) - 1);
+    QMenu *notes = menu.addMenu(tr("Camera Instruction"));
+    const auto set = [doc, from, to](const QString &text) {
+        timesheet::setNote(doc, timesheet::NoteColumn::Camera, from, to, text);
+    };
+    for (const char *name : { "PAN", "T.U.", "T.B.", "Follow", "F.I.", "F.O.", "O.L.", "Shake" })
+        notes->addAction(QString::fromLatin1(name), this, [set, name] { set(QString::fromLatin1(name)); });
+    notes->addSeparator();
+    notes->addAction(tr("Other..."), this, [this, set] {
+        const QString text = QInputDialog::getText(this, tr("Camera Instruction"), tr("Words:"));
+        if (!text.trimmed().isEmpty())
+            set(text.trimmed());
+    });
+    const QString here = doc->scene().timesheet.cameraNotes.value(frame);
+    if (!here.isEmpty())
+        notes->addAction(tr("Remove \"%1\"").arg(here), this, [doc, frame, here] {
+            const QMap<int, QString> &all = doc->scene().timesheet.cameraNotes;
+            int a = frame, b = frame;
+            while (all.value(a - 1) == here)
+                --a;
+            while (all.value(b + 1) == here)
+                ++b;
+            timesheet::setNote(doc, timesheet::NoteColumn::Camera, a, b, QString());
+        });
 }
 
 void TimelineView::paintMarks(QPainter &p) const
@@ -324,6 +397,8 @@ void TimelineView::showRulerMenu(const QPoint &globalPos, const QPoint &pos)
         menu.addAction(tr("Add Flag"), this, [this, frame]() { addFlag(frame, true); });
     }
     menu.addAction(tr("All Flags..."), this, [this]() { openFlagList(); });
+    menu.addSeparator();
+    addInstructionMenu(menu, frame);
     if (m_playback) {
         menu.addSeparator();
         menu.addAction(tr("Start Playing Here"), this, [this, frame]() { setRangeEdge(true, frame); });

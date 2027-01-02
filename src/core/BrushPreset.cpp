@@ -382,6 +382,8 @@ QJsonObject BrushPreset::toJson() const
             t["pick"] = int(tip.pick);
         }
     }
+    if (tip.ribbon)
+        t["ribbon"] = true;
     if (tip.flipXByChance)
         t["flipX"] = true;
     if (tip.flipYByChance)
@@ -419,6 +421,12 @@ QJsonObject BrushPreset::toJson() const
     o["opacity"] = opacity;
     o["opacityDynamic"] = opacityDynamic.toJson();
     o["flow"] = flow;
+    if (build != Build::Glaze)
+        o["build"] = int(build);
+    if (wetEdge > 0) {
+        o["wetEdge"] = wetEdge;
+        o["wetEdgeWidth"] = wetEdgeWidth;
+    }
     o["flowDynamic"] = flowDynamic.toJson();
     o["blend"] = brushBlendKey(blend);
     o["mixing"] = mixing;
@@ -502,6 +510,7 @@ std::optional<BrushPreset> BrushPreset::fromJson(const QJsonObject &o, QString *
         p.tip.pick = BrushTip::Pick(int(num(t, "pick", 0, 0, 2)));
     }
     p.tip.flipXByChance = t.value("flipX").toBool();
+    p.tip.ribbon = t.value("ribbon").toBool();
     p.tip.flipYByChance = t.value("flipY").toBool();
 
     p.size = num(o, "size", p.size, 0.1, 5000);
@@ -511,6 +520,9 @@ std::optional<BrushPreset> BrushPreset::fromJson(const QJsonObject &o, QString *
     p.opacity = num(o, "opacity", 1, 0, 1);
     p.opacityDynamic = BrushDynamic::fromJson(o.value("opacityDynamic").toObject());
     p.flow = num(o, "flow", 1, 0, 1);
+    p.build = Build(int(num(o, "build", 0, 0, 2)));
+    p.wetEdge = num(o, "wetEdge", 0, 0, 1);
+    p.wetEdgeWidth = num(o, "wetEdgeWidth", 6, 1, 40);
     p.flowDynamic = BrushDynamic::fromJson(o.value("flowDynamic").toObject());
     p.blend = brushBlendFromKey(o.value("blend").toString());
     p.mixing = num(o, "mixing", 0, 0, 1);

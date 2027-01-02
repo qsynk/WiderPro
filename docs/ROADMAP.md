@@ -120,9 +120,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 97 | 2 | 10 | 85 |
-| Low | 61 | 9 | 23 | 29 |
-| All | 205 | 11 | 37 | 157 |
+| Medium | 97 | 2 | 7 | 88 |
+| Low | 61 | 7 | 11 | 43 |
+| All | 205 | 9 | 22 | 174 |
 
 ### High priority (47)
 
@@ -244,7 +244,7 @@ G199 remains deferred pending lesson content.
 | G141 | Pick a fill colour from an onion-skinned drawing | OpenToonz | ✅ | Dropper and Paint can sample original colours from onion skins, including held cels, registered transforms and looped frames. |
 | G142 | Match lines (merge a correction line pass into a cel) | OpenToonz | ✅ | Layer → Corrections → Match Lines merges correction artwork into target cels with transform mapping, selection clipping, optional hold splitting and undo. |
 | G143 | Autopaint lines (a colour line takes its area's colour) | OpenToonz | ✅ | Drawing → Clean Up → Autopaint Lines uses surrounding paint to choose dominant, lighter or darker colours. Vector lines receive one swatch per stroke. |
-| G144 | Visible in view but not rendered, per layer, and per-layer colour filter | OpenToonz | 🔶 | Rough and Notes sub-layers are visible but not output; no per-layer colour filter. |
+| G144 | Visible in view but not rendered, per layer, and per-layer colour filter | OpenToonz | ✅ | Draft layers are seen but left out of exports and fills; each layer has its own colour filter (Layer Properties > colour). |
 | G145 | Camera capture line test (webcam or DSLR into cells) | OpenToonz, Tahoma2D | ✅ | [Camera Line Test](CAMERA-CAPTURE.md) captures sequential webcam frames into empty cells with per-shot undo. Requires Qt Multimedia 6.8+. Physical camera checks pending. No tethered DSLR control. |
 | G146 | Scrub frames by dragging in the canvas, cell preview tooltips | Tahoma2D | ✅ | Scrub Frames provides horizontal canvas scrubbing, Shift for finer steps and Esc to restore. Timeline and Xsheet tooltips show a thumbnail, drawing name and held frame range. |
 | G147 | Open Cel Animation (OCA) import and export | Callipeg, Krita, Tahoma2D | ✅ | Raster OCA import and export with timed PNGs, holds, blank frames and layer visibility. Import supports nested groups and cropped frames. External documents, vector layers and group cropping are unsupported. |
@@ -263,18 +263,18 @@ G199 remains deferred pending lesson content.
 | G166 | Filter mask (an effect painted onto part of a layer, still editable) | Krita | ✅ | Layer → Filter Mask paints independent coverage for each editable effect. Supports feathered selections, linking, inversion, undo, resize and project round trips. Masks are static across the cut. |
 | G167 | Colour harmony modes and gamut masks on the wheel | Procreate, Krita | ✅ | The dock offers seven harmony modes, Add Set and rotatable gamut masks. The inline editor also edits gradient stops. |
 | G168 | Fill options: stop at darkest pixels, fill all similar colours, set the threshold by dragging | Krita 5.2, Procreate | ✅ | Drag tolerance, follow dark raster edges and fill matching colours across a drawing. |
-| G169 | Brush rendering modes (glaze to heavy blending) and secondary-colour dynamics | Procreate | 🔶 | Flow, opacity, mixing and hue jitter exist; no glaze or heavy-blend modes. |
+| G169 | Brush rendering modes (glaze to heavy blending) and secondary-colour dynamics | Procreate | ✅ | Paint builds up as glaze, strong glaze or on itself; a second colour of the brush mixes in by pressure or chance. |
 | G170 | Touch gestures: two-finger undo, three-finger redo and similar | Procreate | ✅ | Two fingers undo, three redo, three to the side copy and paste, a hold picks the colour, two move, zoom and turn with snapping. Each can be switched off in the touch settings. Tried with synthetic events only. |
 | G171 | Canvas-only full-screen toggle | Procreate | ✅ | Canvas-Only Mode (Shift+Tab) and Canvas-Only Full Screen (F11) restore previous panel and window visibility on exit. |
 | G172 | Content-aware fill | Photoshop | ✅ | Drawing → Bitmap Filters → Content-Aware Fill matches surrounding texture on the active bitmap. Supports feathered selections, layer transforms, cancellation and undo. Up to 16 MP of source and 1 MP selected. |
-| G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Bounded frame caching reuses unchanged holds and supports frame dropping. Cache progress, real-time status, prefetch and reduced-resolution previews remain open. |
+| G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Frames ready to play show on the ruler, and while playing the canvas says how many frames a second are really shown. Reduced-resolution preview is open. |
 | G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | 🔶 | Per-drawing undo exists, but history is session-only; no restore of one cel's earlier state. |
 | G192 | Save integrity check and missing-file warning | OpenToonz group | ✅ | Native saves check embedded image encoding and complete writes. Opening verifies SHA-256 when present and reports missing linked sources across timelines. Packages use ZIP CRCs. |
 | G193 | Adobe Animate .fla/.xfl import | Cartoon Brew | 🔶 | File → Import → Adobe Animate imports modern ZIP FLA and XFL as layered raster cels with holds, transforms and basic symbols. No legacy binary FLA, text, audio or tween interpolation. Native-project validation pending. |
 | G194 | Cycle onion skin (first frame shows the last, for loops) | Krita bug 458862 | ✅ | Onion Skin → Cycle across first and last frames wraps the scene once, skips duplicate targets and uses the same neighbours for display and colour picking. Adjacent cut previews resume when disabled. |
 | G195 | Onion skin by drawing count, not frame offset | OpenToonz group | ✅ | Onion skin can count drawings rather than frames, with a toggle. |
 | G196 | Setting: drawing on a held exposure edits that drawing, never makes a new one | OpenToonz group | ✅ | Drawing on a held cell edits its drawing; empty cells get new drawings. |
-| G197 | Selection survives view tools and tool switches; outline visible on dark art | OpenToonz group | 🔶 | Selection outline uses the accent colour only; no dark-aware contrast on dark art. |
+| G197 | Selection survives view tools and tool switches; outline visible on dark art | OpenToonz group | ✅ | A selection stays across view tools and tool switches; its outline has a light edge under the dashes, so it shows on dark art. |
 | G198 | Render-cost profiler per layer and effect | Toon Boom forum | ✅ | Render Profiler reports frame, layer and effect timings, complexity and parallel rendering limits at three scales. |
 | G199 | Guided lessons for genga, douga and shiage inside the app | Procreate Dreams review, TVPaint forum | ⬜ | Start from the help dialog, adding a lesson page. |
 | G200 | Role workspaces (douga, shiage) showing only that role's tools | ITmedia, Toon Boom forum | 🔶 | Page workspaces save layout per page; no role-based tool filtering. |
@@ -287,11 +287,11 @@ G199 remains deferred pending lesson content.
 | G8 | Layer comps | CSP | ✅ | Layer sets (Layer > Sets): which layers are seen, and how strongly, under a name; one picture per set can be exported. |
 | G9 | Live blend-mode preview on hover | CSP | ✅ | Hover or move through the blend list in Layers or Layer Properties for a temporary canvas preview. Closing discards it. Activation commits one undo step. |
 | G10 | Delete empty or hidden layers in one go | CSP | ✅ | Layer > Delete Empty Layers / Delete Hidden Layers, one undo step. |
-| G17 | Snap to objects and control points, Align/Distribute | CSP | 🔶 | Align and Distribute for layers and folders (Layer > Align), panel sides snap to other panels and margins. Snapping to edges, centres and spacings of other objects with guide lines while dragging is open. |
-| G18 | Magnetic lasso and Selection Launcher | CSP | ⬜ | Start from the lasso path and add edge attraction against pixel gradients. |
+| G17 | Snap to objects and control points, Align/Distribute | CSP | ✅ | A moved selection and the corners of shapes catch edges, middles, line ends and equal gaps, shown with guide lines (View > Snap to Objects, Ctrl moves freely). Align and Distribute for layers are in Layer > Align. |
+| G18 | Magnetic lasso and Selection Launcher | CSP | ✅ | Magnetic Lasso keeps to edges (drag round and let go, or set points by clicking). A bar under the selection deselects, inverts, grows, shrinks, fills, clears, copies to a new layer and moves (View > Selection Bar). |
 | G25 | Spraying controls (particle size, density, deviation, direction) | CSP | ✅ | Brush studio: shapes by chance or order, count, scatter along and across the stroke, chance of size, strength, angle and colour, each of them also by pen pressure. |
-| G26 | Watercolour edge | CSP | 🔶 | Watercolour presets with wet mottle texture exist; no edge-darkening effect. |
-| G27 | Decoration ribbon and pattern brushes | CSP | 🔶 | Image-tip decoration presets and imported ABR images exist; no continuous ribbon mode. |
+| G26 | Watercolour edge | CSP | ✅ | Wet edge on any brush (Brush studio > More): a darker, denser rim at pen up; on for the two watercolour brushes. |
+| G27 | Decoration ribbon and pattern brushes | CSP | ✅ | Brushes whose picture runs along the stroke (Brush studio > Shape): Chain, Lace, Rope and Stitches built in. |
 | G28 | Copy stamp (clone) blender | CSP | ✅ | Clone Stamp tool (J) on raster layers: Alt-click the source, copy or heal (keeps the colour of where one paints), from this layer or all layers, with size, hardness and opacity. |
 | G29 | Brush Size palette with preset size buttons | CSP | ✅ | Brush size palette with preset sizes pops up from the size label. |
 | G35 | Pinch vector line | CSP | ✅ | Smooth Editor → Pinch line bends the nearest vector stroke along its length. Size sets the affected span. Sparse segments gain interpolated pressure and tilt samples. |
@@ -301,10 +301,10 @@ G199 remains deferred pending lesson content.
 | G46 | Shading Assist | CSP | ✅ | Propose Shade builds Multiply and Screen layers from flat areas and a light angle. |
 | G47 | Average-colour and screen eyedropper | CSP | ✅ | Linear-light area picks and desktop sampling where the system allows it. |
 | G51 | Rotational symmetry with any number of lines | CSP | ✅ | Rotational guides support 2–360 sectors with an adjustable centre and angle, saved in projects and guide files. Pencil and Brush support vector and bitmap art. Bitmap Brush replays copies on release. |
-| G52 | Ruler snap angle and scale divisions (equal, golden ratio) | CSP | 🔶 | Rulers snap to guide direction; no fixed angle steps or golden-ratio division. |
-| G53 | Ruler linked to a layer | CSP | 🔶 | Rulers are document-level; no layer binding field exists. |
+| G52 | Ruler snap angle and scale divisions (equal, golden ratio) | CSP | ✅ | A ruler can also hold strokes at every N degrees from its angle, and show equal or golden-ratio marks (Guides panel; MCP: ruler). |
+| G53 | Ruler linked to a layer | CSP | ✅ | A guide can be only for one layer or folder; other layers neither see it nor follow it (Guides panel; MCP: ruler layer=ID). |
 | G59 | Sharpen and unsharp mask | CSP | ✅ | Drawing → Bitmap Filters → Sharpen and Unsharp Mask preserve alpha and respect feathered selections, layer transforms and held cels. |
-| G60 | Noise, mosaic, crystallize, pencil drawing, retro film | CSP | 🔶 | Film grain, paper texture, posterise and noise exist; no mosaic or pencil effect. |
+| G60 | Noise, mosaic, crystallize, pencil drawing, retro film | CSP | ✅ | Noise, Mosaic, Crystallize, Pencil Drawing and Retro Film are among the effects. |
 | G63 | Frame borders and balloons | CSP | ✅ | Panel tool (`src/comic`): drag a frame, cut straight or slanted with set gaps, move sides and corners (neighbours follow), join, rounded, hand-drawn or no line, ready layouts for pages and strips; each panel is a folder whose mask follows the frame. Balloons in `src/lettering`. |
 | G64 | Screentones and tone layers | CSP | ✅ | Any drawing layer can be shown as screentone (Screentone panel, `src/comic/Tone`): dots, lines, crosses or sand by lines per inch and angle, density from the grey paint (a soft brush or gradient becomes dots) or even, sharp at every size; a selection can be filled with a new tone layer. The Screentone effect stays for turning pictures into print dots. |
 | G65 | Multi-page story, Page Manager, webtoon, EPUB and print export | CSP | ✅ | Pages in every project: a webtoon is one endless strip, slides can be presented; pages panel, strip export as pictures or PDF, slides as PDF, pictures or video. CBZ and EPUB (fixed pages, either reading direction) export, CBZ import onto pages (`src/comic/Book`). |
@@ -312,9 +312,9 @@ G199 remains deferred pending lesson content.
 | G70 | Animated WebP and APNG export | CSP | ✅ | Export streams lossless RGBA WebP or APNG with per-frame timing, transparency, looping and cancellation. Distribution builds link libwebp statically. See [animated images](ANIMATED-IMAGES.md). |
 | G71 | Exposure sheet as CSV | CSP | ✅ | Timeline → Export Timesheet as CSV writes UTF-8 rows for exposure timing, marks, retakes, dialogue and notes. See [exposure sheet fields](TIMESHEET-CSV.md). |
 | G72 | Timelapse recording | CSP | ✅ | File → Timelapse Recording captures edits locally on request. Pause, resume, discard and export GIF or APNG. Temporary takes are limited to 1,800 frames, 128 MiB of compressed data and 960 px on the longest side. |
-| G76 | Quick Access palette | CSP | 🔶 | Searchable command palette and radial menu exist; no curated favourites grid. |
+| G76 | Quick Access palette | CSP | ✅ | Quick Access panel (Window menu): the commands and tools the artist chose, in a grid; right click to move or remove. |
 | G77 | Per-tool modifier key settings | CSP | ⬜ | Start from the canvas pointer handler and the preferences storage. |
-| G78 | Information palette with work time | CSP | ⬜ | Start from the panel registration pattern and a persisted per-document timer. |
+| G78 | Information palette with work time | CSP | ✅ | Information panel: canvas, length, layers, file size and the time worked on the project (counted while there is input, saved with the project; MCP: wp_get scene). |
 | G79 | Item Bank and Sub View image list | CSP | 🔶 | Thumbnail browser exists for layer templates only; no image bank or Sub View. |
 | G80 | Companion mode (phone as remote) | CSP | ⬜ | Start from the document signals as the state source to mirror. |
 | G81 | Material asset store and sharing | CSP | 🔶 | Library of layer templates, and brushes shared as files (`.wpbrushset`); no material store. |
@@ -325,11 +325,11 @@ G199 remains deferred pending lesson content.
 | G108 | Rotate or flip the whole document permanently | CSP | ✅ | Scene > Rotate Canvas: quarter and half turns and mirroring of drawings, masks, movements, camera and paper of this page (guides stay). |
 | G109 | Move canvas to line up with light-table references | CSP | ⬜ | Start from the stage-to-view mapping and the view options. |
 | G110 | Split timeline view | CSP | ⬜ | Start from the timeline panel, with a second view on the same document. |
-| G111 | Timeline labels over a frame range, with camera-instruction presets | CSP | 🔶 | Range notes exist in the timesheet only; the timeline has no range labels. |
+| G111 | Timeline labels over a frame range, with camera-instruction presets | CSP | ✅ | Camera instructions over a stretch of frames show on the timeline; right click the ruler for PAN, T.U., T.B., Follow, fades, Shake or own words (the timesheet's camera column; MCP: note). |
 | G112 | Eyedropper source modes, skip draft or locked layers, loupe | CSP | ✅ | Dropper sources include reference layers and unlocked final art, with a loupe. |
 | G155 | Move all drawings to one layer, or each to its own layer | TVPaint | ✅ | Layer > Each Drawing to Its Own Layer, and a folder of layers back into one layer, timing kept. |
-| G156 | Lock cut length and markers | Harmony 25 | 🔶 | Cut slate fields exist; the dialog shows duration only, with no cut length lock. |
-| G157 | Bounce and elastic interpolation presets | Moho Pro 14 | 🔶 | Four ease presets exist; no bounce or elastic curves. |
+| G156 | Lock cut length and markers | Harmony 25 | 🔶 | The length of a cut can be locked (Scene Settings; MCP: scene lock). Locking timeline markers is open. |
+| G157 | Bounce and elastic interpolation presets | Moho Pro 14 | ✅ | Bounce and Elastic in the ease presets of the function curves, written as ordinary keys that can be moved. |
 | G158 | TVPaint JSON export | OpenToonz | 🔶 | Generic XDTS JSON writer exists; no TVPaint-specific output. |
 | G173 | Real wet-paint physics (flow, drying, drips) and paper height | Rebelle 7 | 🔶 | Paper grain texture masks brush strokes; no wet flow, drying or paper height. |
 | G174 | Extra brush engines (sketch, grid, filter brush), dynamic brush, multibrush | Krita | ⬜ | Start from the tip-based brush preset and dab generation code. |
@@ -337,13 +337,13 @@ G199 remains deferred pending lesson content.
 | G176 | Colour to alpha (any colour becomes transparent) | Krita, SAI | ✅ | Colour to Transparent applies the existing Colour to Alpha effect to a drawing. |
 | G177 | Transform mask (editable transform on a bitmap layer) | Krita | 🔶 | Layers have keyframed transforms; no transform mask keeping editable pixels. |
 | G178 | Text on a path or in a shape, OpenType features | Krita 5.2 | 🔶 | Plain multi-line text with alignment and spacing; no text-on-path or OpenType. |
-| G179 | Layer list shows opacity and blend inline; favourite blend modes | Krita | 🔶 | Layer panel shows blend and opacity in a footer; not inline on each row. |
-| G180 | Pen hover gestures and precise slider drag | Procreate | 🔶 | Pen hover tracks the cursor and brush preview; no hover gestures. |
+| G179 | Layer list shows opacity and blend inline; favourite blend modes | Krita | 🔶 | Rows of the layer list show blend mode and opacity (bar and percent) when they differ from plain. Favourite blend modes are open. |
+| G180 | Pen hover gestures and precise slider drag | Procreate | 🔶 | Dragging a number with the pen away from its row, or with Shift, moves it finely. Hover gestures are open. |
 | G181 | AI disturbance on export (protects posted art from AI training) | ibisPaint X | ⬜ | Start from the export writers as a post-process step before writing. |
-| G202 | Lag-free brush cursors and a choice of cursor shapes | OpenToonz group, Blender devtalk | 🔶 | Brush cursor exists; no user-selectable cursor shapes. |
+| G202 | Lag-free brush cursors and a choice of cursor shapes | OpenToonz group, Blender devtalk | ✅ | View > Brush Cursor: ring and cross, ring, ring and dot, dot or cross; the system cross never lags. |
 | G203 | Loop switch separate from the playback range | Krita bug 458862 | ✅ | Loop is a separate flag from the playback range and has a toggle. |
-| G204 | Remember UI state per workspace (splitters, last colour, last frame) | Toon Boom forum | 🔶 | Page layouts persist per workspace; last colour and last frame are not saved. |
-| G205 | Number fields: arrow-key steps, Shift for ×10, Tab between fields | Toon Boom forum | 🔶 | Spin boxes have decimal steps and Tab, but no Shift-by-ten step. |
+| G204 | Remember UI state per workspace (splitters, last colour, last frame) | Toon Boom forum | ✅ | Panel layouts are kept per workspace, and a project opens again at the frame and colour it was left at. |
+| G205 | Number fields: arrow-key steps, Shift for ×10, Tab between fields | Toon Boom forum | ✅ | Arrow keys step, Shift takes ten steps, Tab goes to the next field. |
 | G206 | Loop a selected cel range with one key | Procreate Dreams review | ✅ | F8 starts looping the selected Timeline or Xsheet cells, including both endpoints. Animation → Clear Playback Range restores the full scene. |
 
 ## Phase: MCP server, action recording and AI-ready dataset

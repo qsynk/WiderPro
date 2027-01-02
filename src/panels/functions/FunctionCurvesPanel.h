@@ -93,7 +93,7 @@ public:
     void setStep(int step);
     void setAutoTangents();
     void flattenTangents();
-    enum class EasePreset { EaseIn, EaseOut, EaseInOut, Linear };
+    enum class EasePreset { EaseIn, EaseOut, EaseInOut, Linear, Bounce, Elastic };
     // EaseOut = slow departure from the key, EaseIn = slow arrival into it.
     void applyEasePreset(EasePreset preset);
     // Handle lengths as percentages (0..100) of the neighbouring segment.
@@ -141,7 +141,8 @@ private:
     GraphView *m_graph = nullptr;
     QAction *m_actSmooth = nullptr, *m_actLinear = nullptr, *m_actConstant = nullptr;
     QAction *m_actEaseIn = nullptr, *m_actEaseOut = nullptr, *m_actEaseInOut = nullptr,
-            *m_actEaseLinear = nullptr;
+            *m_actEaseLinear = nullptr, *m_actBounce = nullptr,
+            *m_actElastic = nullptr;
     QAction *m_actAuto = nullptr, *m_actFlatten = nullptr, *m_actFrameAll = nullptr,
             *m_actDelete = nullptr;
     QSpinBox *m_frameSpin = nullptr;

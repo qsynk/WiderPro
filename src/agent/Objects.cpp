@@ -118,6 +118,8 @@ namespace {
             { "val", 0, 1, [](BrushPreset &b) -> double & { return b.valueJitter; } },
             { "start", 0, 5000, [](BrushPreset &b) -> double & { return b.taperStart; } },
             { "end", 0, 5000, [](BrushPreset &b) -> double & { return b.taperEnd; } },
+            { "wet", 0, 1, [](BrushPreset &b) -> double & { return b.wetEdge; } },
+            { "wetpx", 1, 40, [](BrushPreset &b) -> double & { return b.wetEdgeWidth; } },
         };
         return all;
     }
@@ -158,6 +160,14 @@ QStringList closeBrushes(const QString &name)
 
 bool setBrushValue(BrushPreset &brush, const QString &key, double value)
 {
+    if (key == QLatin1String("build") && (value == 0 || value == 1 || value == 2)) {
+        brush.build = BrushPreset::Build(int(value));
+        return true;
+    }
+    if (key == QLatin1String("ribbon") && (value == 0 || value == 1)) {
+        brush.tip.ribbon = value == 1;
+        return true;
+    }
     for (const BrushValue &v : brushValues())
         if (key == QLatin1String(v.key) && value >= v.lo && value <= v.hi) {
             v.of(brush) = value;
@@ -171,6 +181,7 @@ QString brushKeys()
     QStringList out { QStringLiteral("sz") };
     for (const BrushValue &v : brushValues())
         out << QStringLiteral("%1=%2..%3").arg(QLatin1String(v.key)).arg(v.lo).arg(v.hi);
+    out << QStringLiteral("build=0(glaze)|1(strong)|2(on itself) ribbon=0|1");
     return out.join(QLatin1Char(' '));
 }
 
@@ -384,7 +395,7 @@ bool isScriptControl(const QString &verb)
 {
     // The others ask the user, or have their own place in the undo history.
     static const QSet<QString> verbs { "key", "cam", "gen", "set", "mv", "xf", "dup", "del", "hold", "add",
-        "scene" };
+        "scene", "note" };
     return verbs.contains(verb);
 }
 

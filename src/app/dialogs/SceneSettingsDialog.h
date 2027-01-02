@@ -54,6 +54,7 @@ private:
     QCheckBox *m_lock;
     QComboBox *m_fps;
     QSpinBox *m_frames;
+    QCheckBox *m_lengthLock = nullptr;
     QLabel *m_seconds;
     QPushButton *m_bgButton;
     QColor m_background;

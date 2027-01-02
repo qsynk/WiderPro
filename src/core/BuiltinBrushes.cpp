@@ -6,6 +6,8 @@
 #include <QCoreApplication>
 
 #include <QPainter>
+#include <functional>
+#include <numbers>
 #include <QPainterPath>
 
 #include <algorithm>
@@ -349,6 +351,74 @@ namespace {
         p.texture.strengthDynamic = strengthDynamic;
     }
 
+    // Pictures that run along a stroke: the left and right sides meet.
+    QImage ribbonTip(int width, int height, const std::function<void(QPainter &, double, double)> &draw)
+    {
+        QImage img(width, height, QImage::Format_Grayscale8);
+        img.fill(Qt::black);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        // Drawn three times over, so that what crosses a side comes in at the other.
+        for (int i = -1; i <= 1; ++i) {
+            p.save();
+            p.translate(i * width, 0);
+            draw(p, width, height);
+            p.restore();
+        }
+        return img;
+    }
+
+    QImage chainTip()
+    {
+        return ribbonTip(160, 64, [](QPainter &p, double w, double h) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(Qt::white, h * 0.13));
+            p.drawRoundedRect(QRectF(w * 0.04, h * 0.14, w * 0.57, h * 0.72), h * 0.36, h * 0.36);
+            p.setPen(QPen(Qt::white, h * 0.2, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(w * 0.55, h / 2), QPointF(w * 1.1, h / 2));
+        });
+    }
+
+    QImage laceTip()
+    {
+        return ribbonTip(96, 96, [](QPainter &p, double w, double h) {
+            p.fillRect(QRectF(0, h * 0.06, w, h * 0.09), Qt::white);
+            p.setPen(Qt::NoPen);
+            p.setBrush(Qt::white);
+            p.drawChord(QRectF(0, -h * 0.28, w, h * 1.2), 180 * 16, 180 * 16);
+            p.setBrush(Qt::black);
+            p.drawEllipse(QPointF(w / 2, h * 0.68), w * 0.11, w * 0.11);
+            for (int i = 0; i < 5; ++i) {
+                const double a = (i + 0.5) / 5.0 * std::numbers::pi;
+                p.drawEllipse(QPointF(w / 2 - std::cos(a) * w * 0.31, h * 0.34 + std::sin(a) * h * 0.24),
+                    w * 0.055, w * 0.055);
+            }
+        });
+    }
+
+    QImage ropeTip()
+    {
+        return ribbonTip(64, 64, [](QPainter &p, double w, double h) {
+            p.setBrush(Qt::white);
+            p.setPen(QPen(Qt::black, h * 0.07));
+            QPainterPath strand;
+            strand.moveTo(-w * 0.35, h * 0.86);
+            strand.cubicTo(w * 0.15, h * 0.9, w * 0.35, h * 0.1, w * 1.05, h * 0.1);
+            strand.cubicTo(w * 1.45, h * 0.18, w * 0.9, h * 0.92, w * 0.3, h * 0.92);
+            strand.cubicTo(w * 0.0, h * 0.94, -w * 0.3, h * 0.94, -w * 0.35, h * 0.86);
+            for (int i = -1; i <= 1; ++i)
+                p.drawPath(strand.translated(i * w * 0.5, 0));
+        });
+    }
+
+    QImage stitchTip()
+    {
+        return ribbonTip(96, 32, [](QPainter &p, double w, double h) {
+            p.setPen(QPen(Qt::white, h * 0.32, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(w * 0.18, h / 2), QPointF(w * 0.74, h / 2));
+        });
+    }
+
     void setImageTip(BrushPreset &p, QImage image)
     {
         p.tip.shape = BrushTip::Shape::Image;
@@ -653,6 +723,8 @@ QVector<BrushPreset> builtinBrushPresets()
         p.spacing = 0.06;
         p.hueJitter = 0.004;
         setTexture(p, wetMottle(256, 131), 1.0, 0.35);
+        p.wetEdge = 0.8;
+        p.wetEdgeWidth = 9;
         out.push_back(p);
     }
     { // Flat watercolour: a wide chisel tip.
@@ -668,6 +740,8 @@ QVector<BrushPreset> builtinBrushPresets()
         p.flowDynamic = pressure(0.2);
         p.spacing = 0.06;
         setTexture(p, wetMottle(256, 141), 1.0, 0.35);
+        p.wetEdge = 0.8;
+        p.wetEdgeWidth = 10;
         out.push_back(p);
     }
     { // Wet wash: large, very light, blends layers.
@@ -916,6 +990,38 @@ QVector<BrushPreset> builtinBrushPresets()
         p.spacing = 1.6;
         p.scatter = 0.8;
         p.hueJitter = 0.08;
+        out.push_back(p);
+    }
+    {
+        BrushPreset p = make("chain", QT_TRANSLATE_NOOP("wp::Brush", "Chain"), brushgroup::Decoration);
+        setImageTip(p, chainTip());
+        p.tip.ribbon = true;
+        p.size = 26;
+        p.sizeDynamic = pressure(0.5);
+        out.push_back(p);
+    }
+    {
+        BrushPreset p = make("lace", QT_TRANSLATE_NOOP("wp::Brush", "Lace"), brushgroup::Decoration);
+        setImageTip(p, laceTip());
+        p.tip.ribbon = true;
+        p.size = 40;
+        p.sizeDynamic = pressure(0.5);
+        out.push_back(p);
+    }
+    {
+        BrushPreset p = make("rope", QT_TRANSLATE_NOOP("wp::Brush", "Rope"), brushgroup::Decoration);
+        setImageTip(p, ropeTip());
+        p.tip.ribbon = true;
+        p.size = 22;
+        p.sizeDynamic = pressure(0.5);
+        out.push_back(p);
+    }
+    {
+        BrushPreset p = make("stitches", QT_TRANSLATE_NOOP("wp::Brush", "Stitches"), brushgroup::Decoration);
+        setImageTip(p, stitchTip());
+        p.tip.ribbon = true;
+        p.size = 9;
+        p.sizeDynamic = pressure(0.5);
         out.push_back(p);
     }
     return out;

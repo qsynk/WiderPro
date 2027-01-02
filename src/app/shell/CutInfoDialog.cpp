@@ -17,7 +17,7 @@ namespace {
     {
         return a.title == b.title && a.episode == b.episode && a.part == b.part
             && a.scene == b.scene && a.cut == b.cut && a.artist == b.artist && a.memo == b.memo
-            && a.slateOnRenders == b.slateOnRenders;
+            && a.slateOnRenders == b.slateOnRenders && a.lengthLocked == b.lengthLocked;
     }
 } // namespace
 
@@ -85,6 +85,8 @@ CutInfo CutInfoDialog::info() const
     c.artist = m_artist->text().trimmed();
     c.memo = m_memo->toPlainText();
     c.slateOnRenders = m_slate->isChecked();
+    c.lengthLocked = m_doc->scene().cut.lengthLocked;
+    c.workSeconds = m_doc->scene().cut.workSeconds;
     return c;
 }
 

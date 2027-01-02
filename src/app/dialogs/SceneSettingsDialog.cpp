@@ -92,6 +92,11 @@ SceneSettingsDialog::SceneSettingsDialog(Document *doc, QWidget *parent)
     lenRow->addWidget(m_frames);
     lenRow->addWidget(m_seconds, 1);
     form->addRow(tr("Length"), lenRow);
+    m_lengthLock = new QCheckBox(tr("Lock the length"), this);
+    m_lengthLock->setToolTip(
+        tr("For a cut whose length is fixed: nothing makes it longer or shorter."));
+    form->addRow(QString(), m_lengthLock);
+    connect(m_lengthLock, &QCheckBox::toggled, m_frames, &QWidget::setDisabled);
     form->addRow(tr("Background"), m_bgButton);
 
     // What does not move has no rate and no length.
@@ -130,6 +135,7 @@ void SceneSettingsDialog::load()
 {
     const Scene &s = m_doc->scene();
     setValues(s.name, s.width, s.height, s.fps, s.frameCount, s.backgroundColor);
+    m_lengthLock->setChecked(s.cut.lengthLocked);
 }
 
 void SceneSettingsDialog::setValues(const QString &name, int width, int height, double fps,
@@ -232,9 +238,20 @@ void SceneSettingsDialog::apply()
     const bool settingsChanged = s.width != m_width->value() || s.height != m_height->value()
         || std::abs(s.fps - fpsValue()) > 1e-9 || s.frameCount != m_frames->value()
         || s.backgroundColor != m_background;
+    const bool locked = m_lengthLock->isChecked();
+    const auto setLock = [this](bool on) {
+        CutInfo cut = m_doc->scene().cut;
+        cut.lengthLocked = on;
+        m_doc->setCutInfo(cut);
+    };
+    // Unlocked before the change, locked after it.
+    if (!locked && s.cut.lengthLocked)
+        setLock(false);
     if (settingsChanged)
         m_doc->setSceneSettings(
             m_width->value(), m_height->value(), fpsValue(), m_frames->value(), m_background);
+    if (locked && !m_doc->scene().cut.lengthLocked)
+        setLock(true);
     if (nameChanged) {
         s.name = name;
         m_doc->notifySceneSettingsChanged();

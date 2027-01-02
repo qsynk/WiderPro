@@ -48,6 +48,11 @@ struct Guide {
     QVector<QPointF> points;
     QRectF area; // Stage rectangle. An empty area leaves the guide unrestricted.
     int sectors = 6; // Includes the original stroke.
+    Uid layer = 0; // Only for this layer and what is in it; 0 = every layer.
+    double angleStep = 0; // Ruler: strokes also go at multiples of this from its angle.
+    // Ruler: marks along it, `spacing` apart; golden cuts each part 38 : 62.
+    enum class Marks { None, Equal, Golden };
+    Marks marks = Marks::None;
     static constexpr int maxSectors = 360;
     bool appliesAt(const QPointF &point) const { return area.isEmpty() || area.contains(point); }
     bool isFigure() const { return type >= Type::Ellipse && type <= Type::Rectangle; }

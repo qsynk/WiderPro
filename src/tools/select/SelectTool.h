@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tools/Tool.h"
+#include "geom/Snapping.h"
 #include "tools/ToolSupport.h"
 #include "tools/select/BoxGizmo.h"
 #include "tools/select/SelectionSupport.h"
@@ -76,6 +77,8 @@ public:
     bool paste();
     // Sets the numeric geometry (X/Y = top-left of the selection box in stage units).
     bool setGeometry(double x, double y, double w, double h);
+    // Moved selections catch the edges and points around them (a view option).
+    void setSnapToObjects(bool on);
     // Bitmap: lifts the region and drops it again.
     void dropFloating();
 
@@ -100,6 +103,8 @@ private:
     void updateTransformDrag(const ToolEvent &e);
     void finishTransformDrag();
     void applyDragDelta(const QTransform &stageDelta);
+    // The move with the catch of nearby edges, points and spacings added.
+    QTransform snappedMove(const QTransform &move, Qt::KeyboardModifiers mods);
 
     // Vector selection
     void selectByPath(const QPainterPath &localArea, Qt::KeyboardModifiers mods);
@@ -133,6 +138,12 @@ private:
     Drawing m_orig;
     bool m_dragMoved = false;
     bool m_lifting = false;
+
+    // Snapping while a selection is moved (gathered when the drag starts).
+    snapping::Targets m_snapTargets;
+    QVector<QPointF> m_snapPoints;
+    QRectF m_snapBox;
+    snapping::Snap m_snap;
 
     // Bitmap state (drawing-local coordinates)
     bool m_hasRegion = false;
