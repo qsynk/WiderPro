@@ -8,11 +8,12 @@
 #include <array>
 
 class QVBoxLayout;
+class QPushButton;
 
 namespace wp {
 
 namespace kit {
-    class PillRow;
+    class Choice;
 }
 
 // One channel of a colour: the bar shows what every position would give.
@@ -22,7 +23,7 @@ class ChannelSlider : public QWidget {
 
 public:
     explicit ChannelSlider(QWidget *parent = nullptr);
-    void setChannel(const QString &name, double max, const QString &suffix);
+    void setChannel(const QString &name, double max, const QString &suffix, double min = 0);
     void setValue(double value); // No signal
     double value() const { return m_value; }
     void setColours(const QVector<QColor> &colours); // Left to right
@@ -46,7 +47,7 @@ private:
     void editNumber();
 
     QString m_name, m_suffix;
-    double m_max = 1, m_value = 0;
+    double m_min = 0, m_max = 1, m_value = 0;
     QVector<QColor> m_colours;
     bool m_dragging = false;
 };
@@ -56,7 +57,7 @@ class ColourSliders : public QWidget {
     Q_OBJECT
 
 public:
-    enum class Model { Rgb, Hsv, Hsl, Cmyk, Oklch, Grey };
+    enum class Model { Rgb, Hsv, Hsl, Cmyk, Oklch, Grey, Lab, Lch };
     using Channels = std::array<double, 4>;
 
     explicit ColourSliders(QWidget *parent = nullptr);
@@ -84,7 +85,8 @@ private:
     // Kept as numbers: grey has no hue, but the slider must not jump.
     Channels m_channels {};
     int m_alpha = 255;
-    kit::PillRow *m_models;
+    kit::Choice *m_models;
+    QPushButton *m_print;
     QVector<ChannelSlider *> m_sliders;
 };
 

@@ -1,6 +1,8 @@
 #include "panels/colour/ColourSliders.h"
 
 #include "app/Theme.h"
+#include "panels/colour/PrintPreview.h"
+#include "widerpro_rs.h"
 #include "widgets/kit/InlineEdit.h"
 #include "widgets/kit/Kit.h"
 
@@ -8,6 +10,8 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -82,6 +86,7 @@ namespace {
         const char *name;
         double max;
         const char *suffix;
+        double min = 0;
     };
     const QVector<ChannelInfo> &channelsOf(ColourSliders::Model model)
     {
@@ -92,6 +97,8 @@ namespace {
             { { "C", 100, "%" }, { "M", 100, "%" }, { "Y", 100, "%" }, { "K", 100, "%" } },
             { { "L", 100, "%" }, { "C", 100, "%" }, { "H", 360, "\u00b0" } },
             { { "K", 100, "%" } },
+            { { "L", 100, "" }, { "a", 127, "", -128 }, { "b", 127, "", -128 } },
+            { { "L", 100, "" }, { "C", 150, "" }, { "h", 360, "°" } },
         };
         return all[int(model)];
     }
@@ -117,8 +124,9 @@ QSize ChannelSlider::minimumSizeHint() const
     return QSize(kit::px(120), sizeHint().height());
 }
 
-void ChannelSlider::setChannel(const QString &name, double max, const QString &suffix)
+void ChannelSlider::setChannel(const QString &name, double max, const QString &suffix, double min)
 {
+    m_min = min;
     m_name = name;
     m_max = max;
     m_suffix = suffix;
@@ -127,7 +135,7 @@ void ChannelSlider::setChannel(const QString &name, double max, const QString &s
 
 void ChannelSlider::setValue(double value)
 {
-    value = std::clamp(value, 0.0, m_max);
+    value = std::clamp(value, m_min, m_max);
     if (m_value == value)
         return;
     m_value = value;
@@ -159,7 +167,8 @@ void ChannelSlider::paintEvent(QPaintEvent *)
     p.setBrush(g);
     p.drawRoundedRect(b, b.height() / 2, b.height() / 2);
     const double r = b.height() / 2 + kit::px(2);
-    const double x = b.left() + b.height() / 2 + (b.width() - b.height()) * (m_max > 0 ? m_value / m_max : 0);
+    const double x = b.left() + b.height() / 2
+        + (b.width() - b.height()) * ((m_value - m_min) / (m_max - m_min));
     p.setPen(QPen(QColor(0, 0, 0, 130), 3));
     p.setBrush(Qt::NoBrush);
     p.drawEllipse(QPointF(x, b.center().y()), r - 1, r - 1);
@@ -174,7 +183,7 @@ void ChannelSlider::dragTo(double x)
 {
     const QRectF b = bar();
     const double t = (x - b.left() - b.height() / 2) / std::max(1.0, b.width() - b.height());
-    const double v = std::clamp(t, 0.0, 1.0) * m_max;
+    const double v = m_min + std::clamp(t, 0.0, 1.0) * (m_max - m_min);
     if (v == m_value)
         return;
     m_value = v;
@@ -222,7 +231,7 @@ void ChannelSlider::editNumber()
             // Leaving the field as it was must not round the value.
             if (!ok || std::lround(v) == std::lround(m_value))
                 return;
-            m_value = std::clamp(v, 0.0, m_max);
+            m_value = std::clamp(v, m_min, m_max);
             update();
             emit valueChanged(m_value);
             emit released();
@@ -233,12 +242,22 @@ void ChannelSlider::editNumber()
 
 ColourSliders::ColourSliders(QWidget *parent)
     : QWidget(parent)
-    , m_models(new kit::PillRow(modelNames(), int(m_model), this))
+    , m_models(new kit::Choice(tr("Model"), this))
+    , m_print(new QPushButton(tr("Outside print range – use nearest"), this))
 {
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(kit::px(2));
+    m_models->addItems(modelNames());
+    m_models->setCurrentIndex(int(m_model));
     v->addWidget(m_models);
+    v->addWidget(m_print);
+    m_print->setToolTip(tr("Estimated without a printer profile."));
+    connect(m_print, &QPushButton::clicked, this, [this] {
+        setColour(QColor::fromRgba(print::nearest(colour().rgba())));
+        emit colourChanged(colour());
+        emit released();
+    });
     for (int i = 0; i < 4; ++i) {
         auto *s = new ChannelSlider(this);
         m_sliders << s;
@@ -250,7 +269,7 @@ ColourSliders::ColourSliders(QWidget *parent)
         });
         connect(s, &ChannelSlider::released, this, &ColourSliders::released);
     }
-    connect(m_models, &kit::PillRow::picked, this, [this](int i) {
+    connect(m_models, &QComboBox::currentIndexChanged, this, [this](int i) {
         setModel(Model(i));
         emit modelChanged(i);
     });
@@ -260,7 +279,8 @@ ColourSliders::ColourSliders(QWidget *parent)
 QStringList ColourSliders::modelNames()
 {
     return { QStringLiteral("RGB"), QStringLiteral("HSV"), QStringLiteral("HSL"),
-        QStringLiteral("CMYK"), QStringLiteral("LCH"), tr("Grey") };
+        QStringLiteral("CMYK"), QStringLiteral("OKLCh"), tr("Grey"), QStringLiteral("Lab"),
+        QStringLiteral("LCh") };
 }
 
 int ColourSliders::channelCount(Model model)
@@ -286,6 +306,12 @@ ColourSliders::Channels ColourSliders::toChannels(Model model, const QColor &col
     case Model::Oklch: {
         const auto lch = toOklch(c);
         return { lch[0] * 100, std::min(100.0, lch[1] / kMaxChroma * 100), lch[2], 0 };
+    }
+    case Model::Lab:
+    case Model::Lch: {
+        Channels v { c.redF(), c.greenF(), c.blueF(), 0 };
+        wp_colour_convert(0, model == Model::Lab ? 2 : 3, v.data());
+        return v;
     }
     case Model::Grey:
         return { 100 - toOklch(c)[0] * 100, 0, 0, 0 };
@@ -315,6 +341,14 @@ QColor ColourSliders::fromChannels(Model model, const Channels &v, int alpha)
     case Model::Oklch:
         c = fromOklch(part(0, 100), part(1, 100) * kMaxChroma, v[2]);
         break;
+    case Model::Lab:
+    case Model::Lch: {
+        Channels rgb = v;
+        wp_colour_convert(model == Model::Lab ? 2 : 3, 0, rgb.data());
+        c = QColor::fromRgbF(float(std::clamp(rgb[0], 0., 1.)), float(std::clamp(rgb[1], 0., 1.)),
+            float(std::clamp(rgb[2], 0., 1.)));
+        break;
+    }
     case Model::Grey:
         c = fromOklch(1 - part(0, 100), 0, 0);
         break;
@@ -330,7 +364,8 @@ void ColourSliders::setModel(Model model)
     const QColor c = colour();
     m_model = model;
     m_channels = toChannels(model, c);
-    m_models->setCurrent(int(model));
+    const QSignalBlocker block(m_models);
+    m_models->setCurrentIndex(int(model));
     refresh();
 }
 
@@ -356,6 +391,7 @@ void ColourSliders::setColour(const QColor &colour)
 
 void ColourSliders::refresh()
 {
+    m_print->setVisible(print::nearest(colour().rgba()) != colour().rgba());
     const auto &info = channelsOf(m_model);
     for (int i = 0; i < m_sliders.size(); ++i) {
         ChannelSlider *s = m_sliders[i];
@@ -363,13 +399,13 @@ void ColourSliders::refresh()
         if (i >= info.size())
             continue;
         const ChannelInfo &ch = info[i];
-        s->setChannel(QString::fromUtf8(ch.name), ch.max, QString::fromUtf8(ch.suffix));
+        s->setChannel(QString::fromUtf8(ch.name), ch.max, QString::fromUtf8(ch.suffix), ch.min);
         s->setValue(m_channels[size_t(i)]);
         QVector<QColor> stops;
         const int count = ch.max == 360 ? 19 : 9;
         for (int k = 0; k < count; ++k) {
             Channels at = m_channels;
-            at[size_t(i)] = ch.max * k / (count - 1);
+            at[size_t(i)] = ch.min + (ch.max - ch.min) * k / (count - 1);
             stops << fromChannels(m_model, at);
         }
         s->setColours(stops);
