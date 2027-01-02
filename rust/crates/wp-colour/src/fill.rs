@@ -31,6 +31,9 @@ fn bridge(mask: &mut [u8], w: usize, gap: usize) {
             prev = Some(i);
         }
     }
+    if mask.len() == w {
+        return;
+    }
     let mut prev = vec![None::<usize>; w];
     for i in 0..mask.len() {
         if mask[i] != 0 {
@@ -60,8 +63,16 @@ fn flood(mask: &mut [u8], w: usize, seed: usize) {
         let line = p / w * w;
         let mut l = p;
         let mut r = p + 1;
+        // Most scanlines are uniform for long stretches. Skip blocks of
+        // equal bytes rather than branching for every pixel of the region.
+        while l >= line + 16 && mask[l - 16..l] == [1; 16] {
+            l -= 16
+        }
         while l > line && mask[l - 1] == 1 {
             l -= 1
+        }
+        while r + 16 <= line + w && mask[r..r + 16] == [1; 16] {
+            r += 16
         }
         while r < line + w && mask[r] == 1 {
             r += 1
@@ -70,12 +81,21 @@ fn flood(mask: &mut [u8], w: usize, seed: usize) {
         for y in
             [line.checked_sub(w), (line + w < mask.len()).then_some(line + w)].into_iter().flatten()
         {
-            let mut previous = false;
-            for (x, &v) in mask[y + l - line..y + r - line].iter().enumerate() {
-                if v == 1 && !previous {
-                    stack.push(y + l - line + x)
+            let start = y + l - line;
+            let row = &mask[start..y + r - line];
+            let mut x = 0;
+            while x < row.len() {
+                let value = row[x];
+                if value == 1 {
+                    stack.push(start + x)
                 }
-                previous = v == 1;
+                x += 1;
+                while x + 16 <= row.len() && row[x..x + 16] == [value; 16] {
+                    x += 16
+                }
+                while x < row.len() && row[x] == value {
+                    x += 1
+                }
             }
         }
     }
@@ -90,11 +110,11 @@ fn tuck(mask: &mut [u8], pixels: &[u32], w: usize) {
         if mask[i] != 255 {
             continue;
         }
-        for step in [1isize, -1, w as isize, -(w as isize)] {
+        for (axis, step) in [1isize, -1, w as isize, -(w as isize)].into_iter().enumerate() {
             let mut k = i;
             while let Some(n) = k.checked_add_signed(step) {
                 if n >= mask.len()
-                    || (step.unsigned_abs() == 1 && k / w != n / w)
+                    || (axis < 2 && k / w != n / w)
                     || mask[n] != 0
                     || darkness(pixels[n]) <= darkness(pixels[k])
                 {
