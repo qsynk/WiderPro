@@ -1014,9 +1014,11 @@ QImage Renderer::renderIsolated(
             const bool isFocus = options.focusLayer && layer.uid == options.focusLayer;
             if (layer.wrapAround && !options.output)
                 style.wrapTile = wrap::tileRect(layer, scene);
-            if (isCheckDrawingMode(options.checkView))
-                drawCheckCel(lp, layer, *drawing, palettesOf(scene, options), options.checkView);
-            else
+            if (isCheckDrawingMode(options.checkView)) {
+                auto posed = rig::bend(layer, *drawing, frame);
+                drawCheckCel(lp, layer, posed ? *posed : *drawing, palettesOf(scene, options),
+                    options.checkView);
+            } else
                 drawCel(lp, layer, *drawing, palettesOf(scene, options), style, options.output,
                     options.includeRoughs,
                     isFocus ? options.focusArtLayer : std::optional<ArtLayer>());

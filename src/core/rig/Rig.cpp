@@ -65,7 +65,8 @@ bool Rig::valid() const
     }
     for (auto p : pins)
         if (!finitePoint(rig::point(p.goal)) || p.end < 0 || p.end >= joints.size() || p.links < 1
-            || p.links > 512 || p.first < 0 || p.first > p.last || p.last > 100000)
+            || p.links > 512 || (p.bend != 1 && p.bend != -1) || (p.stretch != 0 && p.stretch != 1)
+            || p.first < 0 || p.first > p.last || p.last > 100000)
             return false;
     for (const auto &s : paint)
         if (!finitePoint(s.at) || !(s.radius > 0 && s.radius <= 100000) || s.joint < -1
@@ -147,9 +148,12 @@ RigFrame Rig::at(int f) const
             if (!joints[i].swing)
                 continue;
             auto &b = next.bones[i];
+            double angle;
             if (!wp_rig_step(&b, next.poses[i], c.previous.poses[i].b, c.current.poses[i].b,
-                    joints[i].spring, 1. / 24., &b.turn)
-                || !wp_rig_pose(
+                    joints[i].spring, 1. / 24., &angle))
+                return { };
+            b.turn = angle;
+            if (!wp_rig_pose(
                     next.bones.data(), int(joints.size()), nullptr, c.last + 1, next.poses.data()))
                 return { };
         }
@@ -171,6 +175,8 @@ bool Rig::pull(int f, WpPin pin)
 {
     auto s = solve(f, &pin);
     if (s.bones.isEmpty())
+        return false;
+    if (pin.end < 0 || pin.end >= joints.size() || pin.links < 1)
         return false;
     int k = pin.end;
     for (int i = 0; i < pin.links && k >= 0; ++i) {

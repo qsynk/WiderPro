@@ -43,6 +43,11 @@ std::shared_ptr<const Rig> fromJson(const QJsonObject &o)
     r->enabled = o.value("enabled").toBool(true);
     const auto joints = o.value("joints").toArray();
     const auto poses = o.value("poses").toObject();
+    if ((o.contains("pins") && !o.value("pins").isArray())
+        || (o.contains("paint") && !o.value("paint").isArray())
+        || (o.contains("poses") && !o.value("poses").isObject())
+        || (o.contains("enabled") && !o.value("enabled").isBool()))
+        return invalid();
     if (joints.isEmpty() || joints.size() > 512 || o.value("pins").toArray().size() > 1024
         || o.value("paint").toArray().size() > 100000 || poses.size() > 1024)
         return invalid();
@@ -75,7 +80,7 @@ std::shared_ptr<const Rig> fromJson(const QJsonObject &o)
         if (a.size() != 8)
             return invalid();
         r->pins.append(WpPin { { a[0].toDouble(bad), a[1].toDouble(bad) }, a[2].toInt(-1),
-            a[3].toInt(), a[4].toInt(), a[5].toInt(), a[6].toInt(-1), a[7].toInt(-1) });
+            a[3].toInt(), a[4].toInt(), a[5].toInt(-1), a[6].toInt(-1), a[7].toInt(-1) });
     }
     for (const auto &v : o.value("paint").toArray()) {
         const auto a = v.toArray();

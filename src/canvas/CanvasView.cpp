@@ -22,6 +22,7 @@
 #include "render/Renderer.h"
 #include "tools/ToolManager.h"
 #include "tools/inkpaint/FillOps.h"
+#include "tools/rig/RigTool.h"
 #include "tools/select/TransformTool.h"
 #include "tools/shapes/ShapeTool.h"
 
@@ -707,6 +708,8 @@ static const Scene *toolPreview(Tool *tool)
 {
     if (const auto *take = performing(tool))
         return take->performancePreview();
+    if (auto *rig = dynamic_cast<RigTool *>(tool))
+        return rig->restPreview();
     const auto *shape = qobject_cast<DragShapeTool *>(tool);
     return shape ? shape->liquidPreview() : nullptr;
 }
@@ -773,6 +776,9 @@ std::optional<int> CanvasView::partSpill() const
     const Layer *l = m_doc->currentLayer();
     // A repeated canvas shows the change elsewhere too; check views read the
     // whole picture.
+    // A small edit to the mask can change weights across the whole drawing.
+    if (l && (l->rig || (l->parent && l->parent->rig)))
+        return std::nullopt;
     if (!l || m_viewMoved || wholePixelStep(devicePixelRatioF()) <= 0 || l->wrapAround
         || m_doc->viewOptions().checkView != CheckView::None || toolPreview(tool()) || m_blendPreview)
         return std::nullopt;
@@ -885,7 +891,7 @@ bool CanvasView::canSplitAround(const Layer *layer) const
     if (m_doc->scene().root && treeReadsOtherLayers(*m_doc->scene().root))
         return false;
     for (const Layer *p = layer->parent; p; p = p->parent)
-        if (!directGroupBlend(*p) || isolatesChildBlends(*p) || p->hasActiveMask() || p->clipToBelow
+        if (p->rig || !directGroupBlend(*p) || isolatesChildBlends(*p) || p->hasActiveMask() || p->clipToBelow
             || p->isClipBase()
             || p->tint.isValid() || std::any_of(p->effects.begin(), p->effects.end(),
                 [](const LayerEffect &e) { return e.enabled; }))

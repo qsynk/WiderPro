@@ -15,6 +15,30 @@
 
 namespace wp {
 WP_REGISTER_TOOL(RigTool)
+const Scene *RigTool::restPreview()
+{
+    if ((mode != Rest && mode != Weights) || !document())
+        return nullptr;
+    auto *l = document()->currentLayer();
+    if (!l || !l->rig || !l->rig->enabled)
+        return nullptr;
+    const auto &r = *l->rig;
+    if (r.pins.isEmpty() && std::none_of(r.joints.begin(), r.joints.end(), [](const Joint &j) {
+            return j.swing || j.look >= 0 || j.keys.isAnimated();
+        }))
+        return nullptr;
+    const int frame = document()->currentFrame();
+    if (!m_rest || m_revision != document()->revision() || m_restLayer != l->uid
+        || m_restFrame != frame) {
+        m_rest = document()->scene().snapshotForFrame(frame);
+        if (auto *copy = m_rest->findLayer(l->uid))
+            copy->rig.reset();
+        m_restLayer = l->uid;
+        m_restFrame = frame;
+        m_revision = document()->revision();
+    }
+    return m_rest.get();
+}
 void RigTool::activate()
 {
     cancel();
@@ -50,6 +74,7 @@ void RigTool::setMode(Mode next)
 }
 void RigTool::cancel()
 {
+    m_rest.reset();
     m_start.reset();
     m_drag = -1;
     m_before = { };
@@ -230,8 +255,9 @@ void RigTool::paintOverlay(QPainter &p, const CanvasView &view)
         }
         for (int i = 0; i < state.poses.size(); ++i) {
             const auto &j = r.joints[i];
-            const QPointF a = mode == Rest ? j.a : rig::point(state.poses[i].a),
-                          b = mode == Rest ? j.b : rig::point(state.poses[i].b);
+            const bool rest = mode == Rest || mode == Weights || !r.enabled;
+            const QPointF a = rest ? j.a : rig::point(state.poses[i].a),
+                          b = rest ? j.b : rig::point(state.poses[i].b);
             p.setPen(QPen(col.base, kit::px(5)));
             p.drawLine(map.map(a), map.map(b));
             p.setPen(QPen(i == selected ? col.accent : col.text, kit::px(2)));

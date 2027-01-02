@@ -4,6 +4,7 @@
 #include "tools/rig/RigTool.h"
 #include "widgets/OptionsForm.h"
 
+#include <QApplication>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QPushButton>
@@ -24,6 +25,7 @@ namespace {
         QString gesture;
         QString left, right;
         int last = 0;
+        double blend = 0;
         bool mirror = false;
         void refresh()
         {
@@ -49,6 +51,10 @@ namespace {
                 return;
             if (!gesture.isEmpty())
                 return;
+            if (QApplication::mouseButtons() && underMouse()) {
+                timer.start(40);
+                return;
+            }
             const int top = verticalScrollBar()->value();
             if (auto *old = takeWidget())
                 old->deleteLater();
@@ -97,7 +103,7 @@ namespace {
                                 uid, frame, frame, drawings.value(qRound(s->value()) - 1));
                         });
                 }
-                if (!l->rig)
+                if (!l->rig || l->rig->joints.isEmpty())
                     form->addNote(
                         tr("In Rest, click the shoulder, elbow and hand. Then choose Pull."));
                 else {
@@ -240,9 +246,12 @@ namespace {
                                 r.apply(f, r.poses.value(left), r.poses.value(left), 0, mirror);
                             });
                         });
-                        slider(tr("Blend"), 0, 100, 0, 0, [this](Rig &r, Joint &, int f, double v) {
-                            r.apply(f, r.poses.value(left), r.poses.value(right), v / 100., mirror);
-                        });
+                        slider(tr("Blend"), 0, 100, blend, 0,
+                            [this](Rig &r, Joint &, int f, double v) {
+                                blend = v;
+                                r.apply(
+                                    f, r.poses.value(left), r.poses.value(right), v / 100., mirror);
+                            });
                     }
                 }
             }

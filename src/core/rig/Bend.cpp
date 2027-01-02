@@ -53,47 +53,6 @@ namespace {
             }
         }
     }
-    bool bitmap(BitmapCanvas &b, const geom::MeshGrid &g, const QRectF &clip)
-    {
-        if (b.image.isNull())
-            return true;
-        if (!(b.scale > 0.))
-            return false;
-        QRectF target = g.warpedBounds();
-        if (!clip.isEmpty())
-            target = target.intersected(clip.adjusted(-2, -2, 2, 2));
-        if (target.isEmpty()) {
-            b.image = { };
-            return true;
-        }
-        QRectF pixels(b.toPixel(target.topLeft()), b.toPixel(target.bottomRight()));
-        if (!(std::abs(pixels.x()) < 1.e8 && std::abs(pixels.y()) < 1.e8 && pixels.width() < 32768
-                && pixels.height() < 32768))
-            return false;
-        const QRect rect = pixels.toAlignedRect();
-        if (qint64(rect.width()) * rect.height() > 64000000)
-            return false;
-        const bool deep = b.image.depth() == 64;
-        const auto format
-            = deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied;
-        const auto input = b.image.convertToFormat(format);
-        QImage output(rect.size(), format);
-        if (input.isNull() || output.isNull())
-            return false;
-        QVector<WpRigPoint> nodes;
-        nodes.reserve(g.points.size());
-        for (auto v : g.points)
-            nodes << point(b.toPixel(v));
-        WpRigGrid grid { point(b.toPixel(g.rect.topLeft())), g.rect.width() / g.cols / b.scale,
-            g.rect.height() / g.rows / b.scale, g.cols + 1, g.rows + 1 };
-        if (!wp_rig_warp(input.constBits(), { input.width(), input.height(), 0, 0 }, output.bits(),
-                { rect.width(), rect.height(), rect.x(), rect.y() }, deep ? 64 : 32, grid,
-                nodes.constData()))
-            return false;
-        b.origin = b.toLocal(rect.topLeft());
-        b.image = std::move(output);
-        return !b.image.isNull();
-    }
     void subdivide(VectorStroke &s, double step)
     {
         if (s.points.size() < 2)
@@ -148,6 +107,7 @@ std::optional<Drawing> bend(
     if (!ok)
         return { };
     geom::MeshGrid g;
+    g.triangles = true;
     g.rect = drawing.bounds().adjusted(-4, -4, 4, 4);
     const double step = std::max(4., std::max(g.rect.width(), g.rect.height()) / 160.);
     if (!g.rect.isValid() || !(step < 1.e5))
@@ -209,7 +169,11 @@ std::optional<Drawing> bend(
         for (auto &s : a.strokes)
             subdivide(s, step);
         geom::warpVector(a, g);
-        return bitmap(a.bitmap, g, clip);
+        BitmapCanvas result;
+        if (!geom::warpBitmap(a.bitmap, g, geom::Sampling::Bilinear, result, {}, clip))
+            return false;
+        a.bitmap = std::move(result);
+        return true;
     };
     for (auto &a : result.art)
         if (!apply(a))

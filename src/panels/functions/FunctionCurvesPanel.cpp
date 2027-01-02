@@ -1210,6 +1210,8 @@ void FunctionCurvesPanel::updateList()
     for (auto it = m_items.cbegin(); it != m_items.cend(); ++it) {
         const int id = it.key();
         QTreeWidgetItem *item = it.value();
+        if (id >= kRigBase && animatedValue(id))
+            item->setText(0, m_doc->layer(m_layerUid)->rig->joints[id - kRigBase].name);
         const AnimatedValue *av = animatedValue(id);
         const bool animated = av && av->isAnimated();
         if (animated && !m_knownAnimated.contains(id)) {
