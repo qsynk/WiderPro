@@ -767,6 +767,7 @@ dependencies = [
  "serde_json",
  "wp-3d",
  "wp-brush",
+ "wp-colour",
  "wp-fx",
  "wp-project",
  "wp-sound",

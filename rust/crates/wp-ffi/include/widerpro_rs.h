@@ -8,6 +8,25 @@
 extern "C" {
 #endif
 
+// Colour tools. Tightly packed premultiplied 0xAARRGGBB. Arrays must not
+// overlap. n counts pixels. Status is 1 on success, 0 on invalid input.
+// Spaces: sRGB, linear, Lab, LCh, OKLab, HSV, CMYK. Hue in degrees.
+// RGB, ink amounts, saturation and value are fractions.
+int32_t wp_colour_convert(uint32_t src, uint32_t dst, double v[4]);
+double wp_colour_distance(uint32_t a, uint32_t b);
+uint32_t wp_colour_mix(uint32_t a, uint32_t b, double t);
+uint32_t wp_colour_average(const uint32_t *src, size_t n);
+size_t wp_colour_palette(const uint32_t *src, size_t n, uint32_t *out, size_t capacity);
+// Flags 1 match palette, 2 keep skin, 4 keep dark lines.
+int32_t wp_colour_transfer(uint32_t *dst, size_t n, const uint32_t *reference, size_t count,
+    double strength, uint32_t flags);
+int32_t wp_colour_shade(const uint32_t *src, size_t n, size_t width, double angle, size_t steps,
+    int32_t soft, uint32_t *dark, uint32_t *light);
+// Flags 1 darkest, 2 all similar, 4 outside. out is n bytes, 255 selected,
+// 2 gap helper, 0 elsewhere. seed is a pixel offset.
+int32_t wp_colour_fill(const uint32_t *src, size_t n, size_t width, size_t seed,
+    uint8_t tolerance, size_t gap, uint32_t flags, uint8_t *out);
+
 // How a picture lies on the stage.
 typedef struct WpFxView {
     double ppu; // Pixels in one stage unit
