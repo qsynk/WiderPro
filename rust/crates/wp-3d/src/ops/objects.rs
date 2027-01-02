@@ -206,6 +206,12 @@ pub fn apply(space: &mut Space, a: &Args) -> Result<(), String> {
             let id = target(space)?;
             space.object_mut(id)?.visible = what == "show";
         }
+        // Whether ink lines are drawn on it.
+        "lines" => {
+            let on = a.word(3).is_none_or(|w| w != "0" && w != "off");
+            let id = target(space)?;
+            space.object_mut(id)?.lines = on;
+        }
         "lock" | "unlock" => {
             let id = target(space)?;
             space.object_mut(id)?.locked = what == "lock";

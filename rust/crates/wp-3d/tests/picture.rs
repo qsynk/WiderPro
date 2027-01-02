@@ -177,3 +177,83 @@ fn paint_over_the_picture_goes_onto_what_shows_there() {
     let back = wp_3d::save::load(&wp_3d::save::save(&s)).unwrap();
     assert_eq!(at(&shot(&back), 80, 100), 0xffff_0000);
 }
+
+/// The picture of a script, and one pixel's red, green, blue and cover.
+fn pixels(script: &str) -> impl Fn(usize, usize) -> [u32; 4] {
+    use wp_3d::render::{self, View};
+    let s = common::make(script);
+    let view = View::new(200, 200);
+    let px = render::render(&s, &view, render::COLOR).unwrap().color;
+    move |x, y| {
+        let c = px[y * 200 + x];
+        [(c >> 16) & 255, (c >> 8) & 255, c & 255, c >> 24]
+    }
+}
+
+const BOXES: &str = "obj + cube color=#606060 name=A at=-0.8,0,0\nobj + cube color=#606060 name=B at=0.8,0,0\n\
+                     cam eye=0,0,5 target=0,0,0 lens=40\nline on=0\nenv shadow=0\n";
+
+#[test]
+fn lamps_spots_and_windows_light_what_they_are_meant_to() {
+    let plain = pixels(BOXES);
+    let (a, b) = (plain(73, 100), plain(127, 100));
+    assert_eq!(a, b);
+    let lamp = pixels(&format!("{BOXES}lt + point pos=0,0,2 color=#ff8000"));
+    assert!(lamp(73, 100)[0] > a[0] + 40 && lamp(127, 100)[0] > a[0] + 40);
+    let only = pixels(&format!("{BOXES}lt + point pos=0,0,2 color=#ff8000 only=A"));
+    assert!(only(73, 100)[0] > a[0] + 40);
+    assert_eq!(only(127, 100), b, "the other is not lit");
+    let spot = pixels(&format!("{BOXES}lt + spot pos=-0.8,0,3 aim=-0.8,0,0 cone=25"));
+    assert!(spot(73, 100)[0] > a[0] + 40);
+    assert_eq!(spot(127, 100), b, "outside the cone");
+    // A window behind the boxes does not light their fronts.
+    let behind = pixels(&format!("{BOXES}lt + window pos=0,0,-2 az=180"));
+    assert_eq!(behind(73, 100), a);
+    let front = pixels(&format!("{BOXES}lt + window pos=0,0,2 az=180"));
+    assert!(front(73, 100)[0] > a[0] + 40);
+}
+
+#[test]
+fn shadow_colour_rim_metal_and_glass_change_the_look() {
+    let ball = "obj + sph r=1 seg=48 rings=24 color=#808080 name=A\ncam eye=0,0,4 target=0,0,0 lens=40\nline on=0\nenv shadow=0\nlt 1 az=0 el=60\n";
+    let plain = pixels(ball);
+    let low = plain(100, 150);
+    let dark = pixels(&format!("{ball}lt 1 dark=#ff4040"));
+    assert!(dark(100, 150)[0] > dark(100, 150)[2] * 2, "{:?}", dark(100, 150));
+    assert_eq!(dark(100, 70), plain(100, 70), "the lit side stays");
+    let rim = pixels(&format!("{ball}env rim=1 rim_color=#00ff00"));
+    assert!(rim(100 + 65, 100)[1] > 200 && rim(100 + 65, 100)[0] < 120, "{:?}", rim(165, 100));
+    assert_eq!(rim(100, 100), plain(100, 100));
+    let metal =
+        pixels(&format!("{ball}mat A0 mode=metal").replace(
+            "mat A0",
+            "obj sel A\nsel all\nmat + m color=#808080 mode=metal\nmat use m\n#",
+        ));
+    assert_ne!(metal(100, 150), low);
+    assert!(metal(100, 45)[0] > plain(100, 45)[0], "the sky in it");
+    let glass = pixels(&ball.replace(
+        "color=#808080 name=A",
+        "color=#80c0ff name=A\nmat + g color=#80c0ff mode=glass\nsel all\nmat use g",
+    ));
+    assert!(glass(100, 100)[3] < 100, "seen through: {:?}", glass(100, 100));
+    assert!(glass(100 + 66, 100)[3] > glass(100, 120)[3]);
+}
+
+#[test]
+fn hidden_edges_can_be_drawn_dashed_and_lines_left_off_an_object() {
+    use wp_3d::render::{self, View};
+    let cube = "obj + cube name=A\ncam eye=2,2,4 target=0,0,0 lens=40\n";
+    let lines = |script: &str| {
+        let s = common::make(script);
+        render::render(&s, &View::new(200, 200), render::COLOR | render::LINES)
+            .unwrap()
+            .lines
+            .iter()
+            .filter(|&&p| p >> 24 > 128)
+            .count()
+    };
+    let seen = lines(cube);
+    let all = lines(&format!("{cube}line hidden=1"));
+    assert!(all > seen + 60 && all < seen * 2, "{seen} {all}");
+    assert_eq!(lines(&format!("{cube}obj lines A 0")), 0);
+}

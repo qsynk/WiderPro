@@ -20,7 +20,9 @@ fn material(m: &mut Material, a: &Args) -> Result<(), String> {
             "toon" => ShadeMode::Toon,
             "flat" => ShadeMode::Flat,
             "smooth" => ShadeMode::Smooth,
-            _ => return Err(format!("mode is toon, flat or smooth, not {mode}")),
+            "metal" => ShadeMode::Metal,
+            "glass" => ShadeMode::Glass,
+            _ => return Err(format!("mode is toon, flat, smooth, metal or glass, not {mode}")),
         };
     }
     m.alpha = a.f("alpha", m.alpha)?.clamp(0.0, 1.0);
@@ -47,7 +49,25 @@ fn light(l: &mut Light, a: &Args) -> Result<(), String> {
     }
     l.strength = a.f("strength", l.strength)?.clamp(0.0, 10.0);
     l.shadow = a.b("shadow", l.shadow)?;
+    l.cone = a.f("cone", l.cone)?.clamp(0.0, 170.0);
+    l.aim = a.v("aim", l.aim)?;
+    let w = a.f("w", l.window[0])?.clamp(0.0, 100.0);
+    l.window = [w, a.f("h", l.window[1])?.clamp(0.0, 100.0)];
+    if let Some(c) = a.get("dark") {
+        l.dark = if c == "auto" { None } else { Some(colour(c)?) };
+    }
     Ok(())
+}
+
+/// `only=a,b`: the objects a lamp lights; `only=all`.
+fn only(space: &Space, a: &Args) -> Result<Option<Vec<u32>>, String> {
+    match a.get("only") {
+        None => Ok(None),
+        Some("all") => Ok(Some(Vec::new())),
+        Some(list) => {
+            list.split(',').map(|n| object_ref(space, n)).collect::<Result<_, _>>().map(Some)
+        }
+    }
 }
 
 fn camera(c: &mut Camera, a: &Args) -> Result<(), String> {
@@ -100,6 +120,11 @@ fn surroundings(e: &mut Env, a: &Args) -> Result<(), String> {
     e.ao = a.b("ao", e.ao)?;
     e.ao_strength = a.f("ao_strength", e.ao_strength)?.clamp(0.0, 1.0);
     e.ao_radius = a.f("ao_radius", e.ao_radius)?.clamp(0.001, 10.0);
+    e.rim = a.f("rim", e.rim)?.clamp(0.0, 1.0);
+    e.rim_width = a.f("rim_width", e.rim_width)?.clamp(0.02, 0.9);
+    if let Some(c) = a.get("rim_color") {
+        e.rim_color = colour(c)?;
+    }
     Ok(())
 }
 
@@ -118,6 +143,7 @@ fn lines(l: &mut LineStyle, a: &Args) -> Result<(), String> {
     l.thin = a.f("thin", l.thin)?.clamp(0.0, 1.0);
     l.jitter = a.f("jitter", l.jitter)?.clamp(0.0, 20.0);
     l.breaks = a.f("breaks", l.breaks)?.clamp(0.0, 1.0);
+    l.hidden = a.b("hidden", l.hidden)?;
     Ok(())
 }
 
@@ -172,12 +198,31 @@ pub fn apply(space: &mut Space, a: &Args) -> Result<(), String> {
             match what {
                 "+" => {
                     let kind = a.word(2).unwrap_or("sun");
-                    let mut l = Light { sun: kind != "point", ..Light::default() };
+                    let mut l = Light { sun: kind == "sun", ..Light::default() };
+                    match kind {
+                        "sun" => {}
+                        "point" => l.name = "Lamp".into(),
+                        "spot" => {
+                            l.name = "Spot".into();
+                            l.cone = 40.0;
+                        }
+                        "window" => {
+                            l.name = "Window".into();
+                            l.window = [1.2, 1.1];
+                            l.range = 4.0;
+                            l.color = 0xffe2a8;
+                            l.az = 0.0;
+                            l.el = 0.0;
+                        }
+                        _ => return Err(format!("a light is sun, point, spot or window: {kind}")),
+                    }
                     if !l.sun {
-                        l.name = "Lamp".into();
                         l.shadow = false;
                     }
                     light(&mut l, a)?;
+                    if let Some(list) = only(space, a)? {
+                        l.only = list;
+                    }
                     if space.state.lights.len() >= 16 {
                         return Err("too many lights".into());
                     }
@@ -190,8 +235,12 @@ pub fn apply(space: &mut Space, a: &Args) -> Result<(), String> {
                 }
                 _ => {
                     let l = id(what)?;
+                    let chosen = only(space, a)?;
                     let l = space.state.lights.get_mut(&l).ok_or("there is no such light")?;
                     light(l, a)?;
+                    if let Some(list) = chosen {
+                        l.only = list;
+                    }
                 }
             }
             Ok(())
