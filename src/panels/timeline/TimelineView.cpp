@@ -565,7 +565,7 @@ void TimelineView::paintCel(
     double textLeft = block.left() + 3;
     if (m_pictures && m_rowHeight >= 32 && block.width() >= 24) {
         const QSize size(int(block.height() * 4 / 3), int(block.height()));
-        const QPixmap pm = m_thumbs->get(l, name, size);
+        const QPixmap pm = m_thumbs->get(l, name, size, from);
         p.save();
         p.setClipPath(shape, Qt::IntersectClip);
         const QRectF where(block.left(), block.top(), std::min(block.width(), double(size.width())), size.height());

@@ -1,12 +1,15 @@
 #include "PerfSupport.h"
 #include "TestSupport.h"
 #include "agent/RigAgent.h"
+#include "app/Theme.h"
 #include "canvas/CanvasView.h"
 #include "core/Symbols.h"
 #include "core/rig/Bend.h"
 #include "core/rig/Rig.h"
 #include "io/ProjectContainer.h"
 #include "io/ProjectIO.h"
+#include "panels/functions/FunctionCurvesPanel.h"
+#include "panels/timeline/CelThumbs.h"
 #include "render/Renderer.h"
 #include "tools/ToolManager.h"
 #include "tools/rig/RigTool.h"
@@ -16,6 +19,9 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <algorithm>
+#include <memory>
 
 using namespace wp;
 namespace {
@@ -171,12 +177,76 @@ private slots:
         QVERIFY(out.points.last().pos.y() > 30);
         QCOMPARE(s.points.last().pos, QPointF(196, -32));
         QVERIFY(rig::hasKey(*l, 10));
+        AppContext ctx;
+        ctx.doc = &doc;
+        FunctionCurvesPanel curves(ctx);
+        const int channel = FunctionCurvesPanel::kRigBase + 1;
+        QVERIFY(curves.listedChannels().contains(channel));
+        curves.selectKey({ channel, 10 });
+        QCOMPARE(curves.moveKeys(3, 5), 3);
+        QCOMPARE(l->rig->joints[1].angle(13), 85.);
+        doc.undoStack()->undo();
+        QCOMPARE(l->rig->joints[1].angle(10), 80.);
         rig::moveKeys(doc, *l, 10, 13);
         QVERIFY(rig::hasKey(*l, 13));
         doc.removeKeyframes(l->uid, 13);
         QVERIFY(!rig::hasKey(*l, 13));
         doc.undoStack()->undo();
         QVERIFY(rig::hasKey(*l, 13));
+    }
+    void cutoutAndPoses()
+    {
+        Document doc;
+        auto *folder = doc.addLayer(LayerType::Group, "Body");
+        auto *child = doc.addLayer(LayerType::Drawing, "Hand", folder->uid);
+        auto *other = doc.addLayer(LayerType::Drawing, "Arm", folder->uid);
+        Rig r = arm();
+        r.poses["Straight"] = r.angles(0);
+        r.joints[1].key(9, 90);
+        r.poses["Up"] = r.angles(9);
+        r.apply(12, r.poses["Straight"], r.poses["Up"], .5, true);
+        QCOMPARE(r.joints[1].angle(12), -45.);
+        auto &z = r.joints[1].keys.channel(Channel::PosZ);
+        z.setKey(0, -1);
+        z.setKey(9, 1);
+        r.paint << PaintWeight { { 70, -32 }, 25, 0 };
+        doc.setRig(folder->uid, r, "Bend");
+        doc.attachJoint(child->uid, 1);
+        doc.attachJoint(other->uid, 0);
+        QVERIFY(QLineF(child->worldTransform(9).map(QPointF(196, -32)), QPointF(120, 44)).length()
+            < .001);
+        auto first = [&](int f) {
+            return folder->children.at(size_t(rig::order(*folder, f).first())).get();
+        };
+        QCOMPARE(first(0), other);
+        QCOMPARE(first(9), child);
+        doc.undoStack()->undo();
+        QCOMPARE(other->rigidJoint, -1);
+        const auto packed = rig::toJson(r);
+        auto copy = rig::fromJson(packed);
+        QVERIFY(copy && copy->valid());
+        QCOMPARE(rig::toJson(*copy), packed);
+        auto damaged = packed;
+        damaged["pins"] = "broken";
+        QVERIFY(!rig::fromJson(damaged)->valid());
+    }
+    void riggedThumbnails()
+    {
+        Document doc;
+        character(doc);
+        auto *l = doc.currentLayer();
+        Rig r = arm();
+        r.joints[1].key(12, -80);
+        doc.setRig(l->uid, r, "Bend");
+        CelThumbs thumbs(&doc);
+        auto image = [&](int f) { return thumbs.get(l, "1", QSize(90, 80), f).toImage(); };
+        QTRY_VERIFY_WITH_TIMEOUT(!image(0).isNull(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!image(12).isNull(), 5000);
+        QVERIFY(image(0) != image(12));
+        const auto bent = image(12);
+        doc.undoStack()->undo();
+        QTRY_VERIFY_WITH_TIMEOUT(!image(12).isNull(), 5000);
+        QVERIFY(bent != image(12));
     }
     void cacheAndSymbols()
     {
@@ -251,6 +321,7 @@ private slots:
         character(doc);
         CanvasView canvas(&doc);
         canvas.resize(640, 520);
+        const auto original = Renderer::renderFrame(doc.scene(), 0);
         ToolManager tools(&doc, &canvas);
         auto *tool = dynamic_cast<RigTool *>(tools.tool("rig"));
         QVERIFY(tool);
@@ -277,8 +348,27 @@ private slots:
         tool->release(event({ 132, -113 }));
         QCOMPARE(doc.undoStack()->count(), count + 1);
         QVERIFY(QLineF(rig::point(l->rig->at(0).poses[1].b), QPointF(132, -113)).length() < .01);
+        tool->setMode(RigTool::Rest);
+        QVERIFY(tool->restPreview());
+        QCOMPARE(Renderer::renderFrame(*tool->restPreview(), 0), original);
+        QVERIFY(Renderer::renderFrame(doc.scene(), 0) != original);
         doc.undoStack()->undo();
         QVERIFY(l->rig->frames().isEmpty());
+        tool->setMode(RigTool::Weights);
+        tool->press(event({ 160, -32 }));
+        tool->move(event({ 167, -30 }));
+        tool->release(event({ 167, -30 }));
+        QVERIFY(l->rig->paint.size() >= 2);
+        doc.undoStack()->undo();
+        QVERIFY(l->rig->paint.isEmpty());
+        tool->setMode(RigTool::Pull);
+        Theme::apply(QStringLiteral("dark"));
+        std::unique_ptr<QWidget> panel(tool->createOptionsWidget(nullptr));
+        panel->resize(240, 570);
+        panel->show();
+        QCoreApplication::processEvents();
+        if (const auto dir = qEnvironmentVariable("WP_RIG_PICTURES"); !dir.isEmpty())
+            QVERIFY(panel->grab().save(dir + "/panel.png"));
     }
     void fullHD()
     {
@@ -307,9 +397,13 @@ private slots:
                 ++count;
         };
         render();
-        const auto ns = wptest::bestNs(10, render);
-        QCOMPARE(count, 11);
-        qInfo() << "Full HD ms" << double(ns) / 1.e6;
+        QVector<double> times;
+        for (int i = 0; i < 21; ++i)
+            times << double(wptest::bestNs(1, render)) / 1.e6;
+        QCOMPARE(count, 22);
+        std::sort(times.begin(), times.end());
+        qInfo() << "Full HD ms, best / median / worst" << times.first() << times[10]
+                << times.last();
     }
 };
 QTEST_MAIN(TestRig)
