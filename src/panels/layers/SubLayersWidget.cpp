@@ -571,7 +571,7 @@ SubLayersSection::SubLayersSection(Document *doc, QWidget *parent)
     f.setBold(true);
     f.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
     m_toggle->setFont(f);
-    connect(m_toggle, &QToolButton::clicked, this, [this]() { setExpanded(!m_expanded); });
+    connect(m_toggle, &QToolButton::clicked, this, [this]() { setExpanded(!showsList()); });
     hl->addWidget(m_toggle);
     hl->addStretch(1);
 
@@ -622,6 +622,8 @@ SubLayersSection::SubLayersSection(Document *doc, QWidget *parent)
     bl->addWidget(m_opacityRow);
     root->addWidget(m_body);
 
+    // No taller than it needs: the rest belongs to the layers.
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     connect(m_list, &SubLayersList::currentTargetChanged, this, &SubLayersSection::syncOpacity);
     if (m_doc)
         connect(m_doc, &Document::layerChanged, this, [this](Uid) { syncOpacity(); });
@@ -633,7 +635,7 @@ SubLayersSection::SubLayersSection(Document *doc, QWidget *parent)
 
 void SubLayersSection::refreshIcons()
 {
-    m_toggle->setIcon(icon(m_expanded ? QStringLiteral("actions/expand")
+    m_toggle->setIcon(icon(showsList() ? QStringLiteral("actions/expand")
                                       : QStringLiteral("actions/collapse")));
     m_add->setIcon(icon(QStringLiteral("actions/add")));
 }
@@ -641,8 +643,31 @@ void SubLayersSection::refreshIcons()
 void SubLayersSection::setExpanded(bool expanded)
 {
     m_expanded = expanded;
-    m_body->setVisible(expanded);
+    if (expanded)
+        m_squeezed = false; // Asked for by hand
+    apply();
+}
+
+void SubLayersSection::setSqueezed(bool squeezed)
+{
+    // Only a change of the room counts, so that a list opened by hand stays.
+    if (squeezed == m_tight)
+        return;
+    m_tight = m_squeezed = squeezed;
+    apply();
+}
+
+void SubLayersSection::apply()
+{
+    m_body->setVisible(showsList());
     refreshIcons();
+    updateGeometry();
+}
+
+int SubLayersSection::openHeight() const
+{
+    // The header, the list and its space below.
+    return m_toggle->sizeHint().height() + m_list->sizeHint().height() + 8;
 }
 
 void SubLayersSection::syncOpacity()

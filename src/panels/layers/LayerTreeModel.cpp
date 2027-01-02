@@ -1,5 +1,7 @@
 #include "panels/layers/LayerTreeModel.h"
 
+#include "panels/layers/InstanceThumbnail.h"
+
 #include "canvas/CanvasView.h"
 #include "render/Renderer.h"
 #include "tools/inkpaint/FillOps.h"
@@ -436,9 +438,9 @@ void LayerTreeModel::invalidateThumb(Uid uid)
 
 QPixmap LayerTreeModel::thumbnail(const Layer *layer)
 {
-    if (!layer || !layer->isDrawingLayer() || !m_doc)
+    if (!layer || !m_doc || (!layer->isDrawingLayer() && layer->type != LayerType::Instance))
         return {};
-    const QString drawing = layer->drawingNameAt(m_doc->currentFrame());
+    const QString drawing = thumbnailName(m_doc->scene(), *layer, m_doc->currentFrame());
     Thumb &t = m_thumbs[layer->uid];
     const bool fresh = t.valid && t.drawing == drawing && t.revision == revisionOf(layer->uid)
         && t.generation == m_generation;
@@ -483,7 +485,7 @@ void LayerTreeModel::renderThumb(Node *node)
     if (m_thumbs.size() > 4000)
         m_thumbs.clear();
     Thumb stamp;
-    stamp.drawing = layer->drawingNameAt(m_doc->currentFrame());
+    stamp.drawing = thumbnailName(m_doc->scene(), *layer, m_doc->currentFrame());
     stamp.revision = revisionOf(layer->uid);
     stamp.generation = m_generation;
     stamp.valid = true;
@@ -493,6 +495,15 @@ void LayerTreeModel::renderThumb(Node *node)
     const double dpr = std::max(1.0, qGuiApp ? qGuiApp->devicePixelRatio() : 1.0);
     const QSize size = m_thumbSize * dpr;
     const Uid uid = layer->uid;
+    if (layer->type == LayerType::Instance) {
+        // Small, so drawn here: the symbol is not copied for a worker.
+        stamp.empty = false;
+        QImage image = instanceThumbnail(
+            m_doc->scene(), *layer, m_doc->currentFrame(), size, QColor(250, 250, 248));
+        image.setDevicePixelRatio(dpr);
+        storeThumb(uid, stamp, image);
+        return;
+    }
     if (!d) {
         QImage blank(size, QImage::Format_ARGB32_Premultiplied);
         blank.fill(Qt::transparent);

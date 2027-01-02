@@ -96,15 +96,23 @@ public:
     explicit SubLayersSection(Document *doc, QWidget *parent = nullptr);
 
     SubLayersList *list() const { return m_list; }
-    bool isExpanded() const { return m_expanded; }
+    bool isExpanded() const { return m_expanded; } // What the user wants
     void setExpanded(bool expanded);
+    // Too little room for the layers: only the header stays until there is
+    // room again, or the user opens it all the same.
+    void setSqueezed(bool squeezed);
+    bool showsList() const { return m_expanded && !m_squeezed; }
+    int openHeight() const; // With the list shown
 
 private:
     void syncOpacity();
     void refreshIcons();
+    void apply();
 
     QPointer<Document> m_doc;
     bool m_expanded = true;
+    bool m_squeezed = false;
+    bool m_tight = false; // The last verdict on the room
     bool m_updating = false;
     QToolButton *m_toggle = nullptr;
     QToolButton *m_add = nullptr;

@@ -56,7 +56,8 @@ RenderProfilerPanel::RenderProfilerPanel(const AppContext &ctx, QWidget *parent)
     m_scaleCombo->setCurrentIndex(1);
     m_scaleCombo->setToolTip(tr("Render resolution scale used during profiling"));
 
-    m_autoCheck = new QCheckBox(tr("Auto on frame change"), this);
+    m_autoCheck = new QCheckBox(tr("Each frame"), this);
+    m_autoCheck->setToolTip(tr("Measure again when the frame changes"));
     m_autoCheck->setChecked(false);
 
     m_copyBtn = new QPushButton(tr("Copy Report"), this);
@@ -67,10 +68,16 @@ RenderProfilerPanel::RenderProfilerPanel(const AppContext &ctx, QWidget *parent)
 
     bar->addWidget(m_profileBtn);
     bar->addWidget(m_scaleCombo);
-    bar->addWidget(m_autoCheck);
-    bar->addWidget(m_summary, 1);
-    bar->addWidget(m_copyBtn);
+    bar->addStretch(1);
     root->addLayout(bar);
+    // Two rows and a wrapped line: the panel also fits a narrow column.
+    auto *second = new QHBoxLayout;
+    second->addWidget(m_autoCheck);
+    second->addStretch(1);
+    second->addWidget(m_copyBtn);
+    root->addLayout(second);
+    m_summary->setWordWrap(true);
+    root->addWidget(m_summary);
 
     m_tree = new QTreeWidget(this);
     m_tree->setColumnCount(7);

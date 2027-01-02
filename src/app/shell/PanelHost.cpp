@@ -398,7 +398,13 @@ QSize PanelGroup::minimumSizeHint() const
 {
     if (m_folded)
         return QSize(0, m_header->isHidden() ? 0 : m_header->height());
-    return QSize(0, kit::px(90));
+    int need = kit::px(90);
+    // A panel may say how low it can be; never more than a good part of the window.
+    const QWidget *w = m_stack->currentWidget();
+    if (const int own = w ? w->property("wpMinHeight").toInt() : 0)
+        need = std::max(need,
+            std::min(m_header->sizeHint().height() + kit::px(own), m_host->height() * 2 / 5));
+    return QSize(0, need);
 }
 
 void PanelGroup::insert(const QString &id, int index)
@@ -714,13 +720,17 @@ void PanelHost::setBarred(const QStringList &ids)
 {
     const QStringList before = std::exchange(m_barred, ids);
     for (const QString &id : before)
-        if (QAction *a = m_actions.value(id); a && !ids.contains(id))
+        if (QAction *a = m_actions.value(id); a && !ids.contains(id)) {
             a->setEnabled(true);
+            a->setVisible(true);
+        }
     for (const QString &id : ids) {
         if (isOpen(id))
             close(id);
-        if (QAction *a = m_actions.value(id))
+        if (QAction *a = m_actions.value(id)) {
             a->setEnabled(false);
+            a->setVisible(false); // Not a dead line in the Window menu
+        }
     }
 }
 
@@ -779,14 +789,17 @@ void PanelHost::giveRoom(PanelGroup *group)
     QList<int> sizes = s->sizes();
     const int at = s->indexOf(group);
     int need = std::min(kit::px(300), s->height() * 2 / 3) - sizes.value(at);
+    auto keep = [s](int i) {
+        return std::max(kit::px(160), s->widget(i)->minimumSizeHint().height());
+    };
     while (need > 0) {
         int from = -1;
         for (int i = 0; i < sizes.size(); ++i)
-            if (i != at && sizes[i] > kit::px(160) && (from < 0 || sizes[i] > sizes[from]))
+            if (i != at && sizes[i] > keep(i) && (from < 0 || sizes[i] - keep(i) > sizes[from] - keep(from)))
                 from = i;
         if (from < 0)
             break;
-        const int take = std::min(need, sizes[from] - kit::px(160));
+        const int take = std::min(need, sizes[from] - keep(from));
         sizes[from] -= take;
         sizes[at] += take;
         need -= take;

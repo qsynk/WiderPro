@@ -54,14 +54,17 @@ QVector<PageDef> PageManager::builtinPages()
                       262) },
                 { "bottom", area({ group({ "timeline" }, 900) }, 300) } } },
         { "timesheet", title(QT_TRANSLATE_NOOP("wp::Pages", "Timesheet")),
-            { { "left", area({ group({ "timesheet" }, 900) }, 520) },
+            { { "left", area({ group({ "timesheet" }, 900) }, 560) },
                 { "right", area({ colour, brushes }, 262) } } },
         { "paint", title(QT_TRANSLATE_NOOP("wp::Pages", "Paint")),
-            { { "right", area({ colour, brushes, group({ "layers", "reference" }, 300) }, 262) } } },
+            { { "right", area({ group({ "colourwheel", "colour" }, 280),
+                               group({ "brushes", "toolproperties" }, 360),
+                               group({ "layers", "reference" }, 460) },
+                               262) } } },
         { "composite", title(QT_TRANSLATE_NOOP("wp::Pages", "Composite")),
             { { "right",
-                  area({ group({ "effects", "layerproperties", "camera" }, 520),
-                           group({ "layers" }, 320) },
+                  area({ group({ "effects", "layerproperties", "camera" }, 420),
+                           group({ "layers" }, 440) },
                       300) },
                 { "bottom", timeline } } },
         { "export", title(QT_TRANSLATE_NOOP("wp::Pages", "Export")),
@@ -81,7 +84,8 @@ QVector<PageDef> PageManager::builtinPages()
         // Shots as cards at the left, the open one on the canvas.
         { "storyboard", title(QT_TRANSLATE_NOOP("wp::Pages", "Storyboard")),
             { { "left", area({ group({ "storyboard" }, 900) }, 340) },
-                { "right", area({ colour, group({ "brushes", "toolproperties" }, 380),
+                { "right", area({ group({ "colourwheel", "colour" }, 280),
+                               group({ "brushes", "toolproperties" }, 260),
                                group({ "layers", "layerproperties" }, 420) },
                                262) },
                 { "bottom", timeline } } },
@@ -89,9 +93,9 @@ QVector<PageDef> PageManager::builtinPages()
         { "studio", title(QT_TRANSLATE_NOOP("wp::Pages", "Studio")),
             { { "left", area({ group({ "pages", "navigator" }, 420), group({ "onionskin" }, 380) }, 230) },
                 { "right", area({ group({ "colourwheel", "colour" }, 280),
-                               group({ "brushes", "toolproperties" }, 300),
-                               group({ "layers", "layerproperties" }, 380),
-                               group({ "effects", "camera" }, 200) },
+                               group({ "brushes", "toolproperties" }, 220),
+                               group({ "layers", "layerproperties" }, 520),
+                               group({ "effects", "camera" }, 200, true) },
                                262) },
                 { "bottom", area({ group({ "timeline" }, 900) }, 220) } } },
     };
@@ -210,6 +214,23 @@ QJsonObject PageManager::fitted(const QString &id, QJsonObject layout) const
                 right[QLatin1String("groups")] = groups;
                 layout[QLatin1String("right")] = right;
             }
+        }
+    }
+    // Too low for the brush list beside colour and layers (a large interface
+    // scale, or the storyboard with its timeline): it waits folded.
+    if (height < 600 || (id == QLatin1String("storyboard") && height < 850)) {
+        QJsonObject right = layout.value(QLatin1String("right")).toObject();
+        QJsonArray groups = right.value(QLatin1String("groups")).toArray();
+        for (int i = 0; i < groups.size(); ++i) {
+            QJsonObject group = groups.at(i).toObject();
+            if (group.value(QLatin1String("ids")).toArray().contains(QLatin1String("brushes"))) {
+                group[QLatin1String("folded")] = true;
+                groups.replace(i, group);
+            }
+        }
+        if (!groups.isEmpty()) {
+            right[QLatin1String("groups")] = groups;
+            layout[QLatin1String("right")] = right;
         }
     }
     if (id == QLatin1String("slides") && width < 1500)

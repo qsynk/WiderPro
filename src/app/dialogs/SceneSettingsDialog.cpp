@@ -94,6 +94,12 @@ SceneSettingsDialog::SceneSettingsDialog(Document *doc, QWidget *parent)
     form->addRow(tr("Length"), lenRow);
     form->addRow(tr("Background"), m_bgButton);
 
+    // What does not move has no rate and no length.
+    if (doc->scene().kind != ProjectKind::Animation) {
+        form->setRowVisible(m_fps, false);
+        form->setRowVisible(lenRow, false);
+    }
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, [this]() {
         apply();

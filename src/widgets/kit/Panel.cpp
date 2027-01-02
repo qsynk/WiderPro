@@ -2,6 +2,7 @@
 
 #include "app/Theme.h"
 
+#include <QLinearGradient>
 #include <QAbstractItemView>
 #include <QContextMenuEvent>
 #include <QHBoxLayout>
@@ -334,6 +335,24 @@ void Chips::paintEvent(QPaintEvent *)
             inside.setLeft(inside.left() + px(18));
         }
         drawLabel(p, inside, m_items[i].text, on ? c.text : c.textDim, Qt::AlignCenter);
+    }
+    // Where the line goes on, it fades out: a chip cut in half reads as a fault.
+    if (!button.isNull() && !m_unfolded && !r.isEmpty()) {
+        p.setClipping(false);
+        const double fade = px(26), end = button.left() - px(2);
+        auto veil = [&](double solid, double clear) {
+            QLinearGradient g(solid, 0, clear, 0);
+            QColor none = card();
+            g.setColorAt(0, none);
+            g.setColorAt(0.25, none);
+            none.setAlpha(0);
+            g.setColorAt(1, none);
+            p.fillRect(QRectF(std::min(solid, clear), 0, std::abs(clear - solid), height()), g);
+        };
+        if (m_scroll > 0.5)
+            veil(0, fade);
+        if (r.last().right() > end + 0.5)
+            veil(end, end - fade);
     }
 }
 

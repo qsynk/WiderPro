@@ -145,6 +145,8 @@ LayersPanel::LayersPanel(const AppContext &ctx, QWidget *parent)
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 0);
     root->addWidget(split);
+    // The column does not press the panel below three layers (PanelGroup).
+    setProperty("wpMinHeight", 240);
 
     // --- Wiring ---------------------------------------------------------------------
     connect(m_view, &LayerTreeView::eyeClicked, this, [this](Uid uid, bool only) {
@@ -613,8 +615,25 @@ void LayersPanel::syncCurrent()
     m_syncing = false;
 }
 
+void LayersPanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    syncRoom();
+}
+
+void LayersPanel::syncRoom()
+{
+    const Layer *layer = m_doc ? m_doc->currentLayer() : nullptr;
+    // Nothing to show for a folder, a symbol and the like.
+    m_subLayers->setVisible(layer && layer->isDrawingLayer());
+    const int above = m_bar->sizeHint().height() + m_settings->sizeHint().height()
+        + m_toggles->sizeHint().height();
+    m_subLayers->setSqueezed(height() < above + 3 * kit::px(40) + m_subLayers->openHeight());
+}
+
 void LayersPanel::syncSettings()
 {
+    syncRoom();
     const Layer *l = m_doc ? m_doc->currentLayer() : nullptr;
     m_settings->setEnabled(l != nullptr);
     m_toggles->setEnabled(l != nullptr);

@@ -20,6 +20,11 @@ the way the last one did.
 - **Status pill** in the corner of the canvas (`CanvasFrame`): art layer, onion
   skin, angle, zoom, view options. Messages show as a toast at the top right.
 
+A menu shows what the kind of project has: `app/MenuFit.cpp` lists what is
+only for moving pictures, slides or strips. Shortcuts and the command search
+keep working, and the Studio workspace hides nothing. A panel that must not be
+pressed flat sets the `wpMinHeight` property (the Layers panel: three rows).
+
 ## Controls
 
 Everything is made of `src/widgets/kit`. Do not style standard Qt widgets by

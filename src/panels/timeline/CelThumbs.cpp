@@ -2,6 +2,7 @@
 
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
+#include "panels/layers/InstanceThumbnail.h"
 #include "render/Renderer.h"
 
 #include <QElapsedTimer>
@@ -41,8 +42,12 @@ CelThumbs::CelThumbs(Document *doc, QObject *parent)
     });
 }
 
-QPixmap CelThumbs::get(const Layer *layer, const QString &drawing, const QSize &size)
+QPixmap CelThumbs::get(const Layer *layer, const QString &asked, const QSize &size)
 {
+    // An instance of a symbol has no drawing; its picture is the symbol's.
+    const QString drawing = layer && layer->type == LayerType::Instance && m_doc
+        ? thumbnailName(m_doc->scene(), *layer, m_doc->currentFrame())
+        : asked;
     if (!layer || drawing.isEmpty() || size.isEmpty())
         return {};
     const Key key { layer->uid, drawing };
@@ -76,13 +81,17 @@ void CelThumbs::work()
         const Drawing *d = l ? l->findDrawing(key.drawing) : nullptr;
         if (it == m_entries.end())
             continue;
-        if (!d) {
+        const bool instance = l && l->type == LayerType::Instance;
+        if (!d && !instance) {
             m_entries.erase(it);
             continue;
         }
         const double dpr = std::max(1.0, qGuiApp->devicePixelRatio());
-        QImage img = Renderer::renderThumbnail(
-            *l, *d, m_doc->scene().palettes, it->size * dpr, QColor(250, 250, 249));
+        QImage img = instance
+            ? instanceThumbnail(m_doc->scene(), *l, m_doc->currentFrame(), it->size * dpr,
+                  QColor(250, 250, 249))
+            : Renderer::renderThumbnail(
+                  *l, *d, m_doc->scene().palettes, it->size * dpr, QColor(250, 250, 249));
         img.setDevicePixelRatio(dpr);
         it->pixmap = QPixmap::fromImage(img);
         it->stale = false;

@@ -29,8 +29,11 @@ public:
     double value() const { return m_value; }
     void setSuffix(const QString &suffix) { m_suffix = suffix; }
     void setDecimals(int below10) { m_decimals = below10; }
-    void setCompact(bool on); // Shorter in a narrow window
+    // Shorter in a narrow window; at 2 only the icon and the number are left
+    // (click to type, wheel to change).
+    void setCompact(int level);
     QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
 
 signals:
     void valueChanged(double value);
@@ -52,7 +55,8 @@ private:
     QString m_iconName, m_suffix;
     double m_min = 0, m_max = 1, m_value = 0, m_gamma = 1;
     int m_decimals = 0;
-    bool m_drag = false, m_compact = false;
+    bool m_drag = false;
+    int m_compact = 0;
 };
 
 // The bar above the canvas: undo, brush size and opacity, the view, panels,

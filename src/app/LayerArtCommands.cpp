@@ -177,9 +177,9 @@ namespace {
 // Menu enabled states are refreshed on menu open. Keep the shortcuts active
 // at either end so the opposite direction works immediately after moving.
 WP_REGISTER_COMMAND({ "layer.selectAbove", QT_TRANSLATE_NOOP("wp::Commands", "Select Layer Above"),
-    "Layer", 320, "Ctrl+Up", [](const AppContext &c) { selectAdjacent(c, -1); } })
+    "Layer/Arrange", 320, "Ctrl+Up", [](const AppContext &c) { selectAdjacent(c, -1); } })
 WP_REGISTER_COMMAND({ "layer.selectBelow", QT_TRANSLATE_NOOP("wp::Commands", "Select Layer Below"),
-    "Layer", 321, "Ctrl+Down", [](const AppContext &c) { selectAdjacent(c, 1); } })
+    "Layer/Arrange", 321, "Ctrl+Down", [](const AppContext &c) { selectAdjacent(c, 1); } })
 WP_REGISTER_COMMAND({ "layer.rasterize", QT_TRANSLATE_NOOP("wp::Commands", "Rasterize Layer"),
     "Layer", 330, { }, [](const AppContext &c) { convert(c, Change::Rasterize); }, editable })
 WP_REGISTER_COMMAND(

@@ -272,7 +272,7 @@ EffectsPanel::EffectsPanel(const AppContext &ctx, QWidget *parent)
     // ---- Toolbar -----------------------------------------------------------------
     auto *bar = new QWidget(inner);
     auto *bl = new QVBoxLayout(bar);
-    bl->setContentsMargins(12, 12, 12, 4);
+    bl->setContentsMargins(8, 10, 8, 4);
     bl->setSpacing(8);
     auto *row1 = new QHBoxLayout;
     row1->setSpacing(8);
@@ -309,7 +309,7 @@ EffectsPanel::EffectsPanel(const AppContext &ctx, QWidget *parent)
     bl->addLayout(row1);
 
     auto *adj = new QToolButton(bar);
-    adj->setText(tr("Adjustment layer"));
+    adj->setText(tr("Adjustment")); // Short: two buttons fit 240 px
     adj->setIcon(icon(QStringLiteral("layers/adjustment")));
     adj->setIconSize(QSize(16, 16));
     adj->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);

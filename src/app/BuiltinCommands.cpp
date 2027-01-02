@@ -607,10 +607,10 @@ WP_REGISTER_COMMAND({ "layer.delete", QT_TRANSLATE_NOOP("wp::Commands", "De&lete
         wp::layerops::remove(*c.doc, wp::layerops::targets(*c.doc, c.doc->currentLayerUid()));
     },
     [](const AppContext &c) { return c.doc->currentLayer() != nullptr; }, {}, "actions/delete" })
-WP_REGISTER_COMMAND({ "layer.moveUp", QT_TRANSLATE_NOOP("wp::Commands", "Move Layer &Up"), "Layer",
+WP_REGISTER_COMMAND({ "layer.moveUp", QT_TRANSLATE_NOOP("wp::Commands", "Move Layer &Up"), "Layer/Arrange",
     300, keys("Alt+Up"), [](const AppContext &c) { moveLayerBy(c, -1); } })
 WP_REGISTER_COMMAND({ "layer.moveDown", QT_TRANSLATE_NOOP("wp::Commands", "Move Layer Do&wn"),
-    "Layer", 310, keys("Alt+Down"), [](const AppContext &c) { moveLayerBy(c, 1); } })
+    "Layer/Arrange", 310, keys("Alt+Down"), [](const AppContext &c) { moveLayerBy(c, 1); } })
 WP_REGISTER_COMMAND({ "layer.toggleVisible", QT_TRANSLATE_NOOP("wp::Commands", "Show / Hide Layer"),
     "Layer", 400, keys("A"), [](const AppContext &c) {
         if (wp::Layer *l = c.doc->currentLayer())

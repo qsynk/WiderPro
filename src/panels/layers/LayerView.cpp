@@ -173,11 +173,11 @@ void LayerDelegate::paint(
 
     // Thumbnail, or the kind of layer.
     p->setOpacity(dimmed ? 0.45 : 1.0);
-    if (layer->isDrawingLayer()) {
+    const QPixmap pm = m_model->thumbnail(layer);
+    if (layer->isDrawingLayer() || !pm.isNull()) {
         QPainterPath clip;
         clip.addRoundedRect(QRectF(row.thumb), kit::px(3), kit::px(3));
         p->fillPath(clip, c.base);
-        const QPixmap pm = m_model->thumbnail(layer);
         if (!pm.isNull()) {
             p->save();
             p->setClipPath(clip);

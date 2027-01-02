@@ -57,8 +57,12 @@ public:
         Preferences *prefs = Preferences::instance();
         const Scene &scene = doc->scene();
         const int maxFrame = std::max(1, scene.frameCount);
+        // A drawing, a strip or slides do not move: only pictures of the page.
+        m_still = scene.kind != ProjectKind::Animation;
+        if (m_still)
+            setWindowTitle(tr("Export"));
 
-        if (frameOnly)
+        if (frameOnly || m_still)
             m_formats = { ExportFormat::SinglePng, ExportFormat::SingleJpeg,
                 ExportFormat::SingleWebp, ExportFormat::SingleBmp };
         else
@@ -71,7 +75,7 @@ public:
                 ExportFormat::CelSequence, ExportFormat::Apng, ExportFormat::AnimatedWebp };
         QStringList names;
         for (ExportFormat f : m_formats)
-            names << io::exportFormatName(f);
+            names << (m_still ? io::exportFormatExtension(f).toUpper() : io::exportFormatName(f));
 
         auto *root = new QVBoxLayout(this);
         root->setContentsMargins(0, 0, 0, 8);
@@ -83,7 +87,7 @@ public:
         resize(600, 680);
         addPresets(form);
 
-        const int savedFormat = prefs->value(QStringLiteral("export/format"), 0).toInt();
+        const int savedFormat = prefs->value(formatKey(), 0).toInt();
         int startIndex = 0;
         for (int i = 0; i < m_formats.size(); ++i)
             if (int(m_formats[i]) == savedFormat)
@@ -337,7 +341,7 @@ public:
                 return;
         }
         Preferences *prefs = Preferences::instance();
-        prefs->setValue(QStringLiteral("export/format"), int(f));
+        prefs->setValue(formatKey(), int(f));
         prefs->setValue(QStringLiteral("export/scale"), m_scale->value());
         prefs->setValue(QStringLiteral("export/transparent"), m_transparent->isChecked());
         prefs->setValue(QStringLiteral("export/gifLoop"), m_gifLoop->isChecked());
@@ -531,7 +535,7 @@ private:
     {
         const ExportFormat f = currentFormat();
         const bool single = io::exportFormatIsSingle(f);
-        m_range->setEnabled(!single && !m_frameOnly);
+        m_range->setEnabled(!single && !m_frameOnly && !m_still);
         m_from->setEnabled(!single && !m_frameOnly && m_range->currentIndex() == 2);
         m_to->setEnabled(m_from->isEnabled());
         m_transparent->setEnabled(io::exportFormatSupportsAlpha(f));
@@ -556,6 +560,36 @@ private:
                  static_cast<QWidget *>(m_celCrop), static_cast<QWidget *>(m_celLayout),
                  static_cast<QWidget *>(m_celXdts) })
             w->setEnabled(cels);
+        showUsed();
+    }
+
+    // Only the rows that mean something for the chosen format.
+    void showUsed()
+    {
+        // A row made by addWidget holds its control; the others are the control.
+        for (QWidget *w : { static_cast<QWidget *>(m_transparent), static_cast<QWidget *>(m_gifLoop),
+                 static_cast<QWidget *>(m_gifDither), static_cast<QWidget *>(m_trim),
+                 static_cast<QWidget *>(m_tiffLzw), static_cast<QWidget *>(m_exrZip),
+                 static_cast<QWidget *>(m_psdDepth), static_cast<QWidget *>(m_tgaRle),
+                 static_cast<QWidget *>(m_celFormat), static_cast<QWidget *>(m_celNaming),
+                 static_cast<QWidget *>(m_celCrop), static_cast<QWidget *>(m_celLayout),
+                 static_cast<QWidget *>(m_celXdts) })
+            w->setVisible(w->isEnabled());
+        m_columns->parentWidget()->setVisible(m_columns->isEnabled());
+        m_padding->parentWidget()->setVisible(m_padding->isEnabled());
+        // The frames of the scene, with their heading.
+        QWidget *frames = m_range->parentWidget();
+        const bool some = !m_still && !io::exportFormatIsSingle(currentFormat());
+        const int at = frames->parentWidget()->layout()->indexOf(frames);
+        frames->setVisible(some);
+        if (at > 0)
+            frames->parentWidget()->layout()->itemAt(at - 1)->widget()->setVisible(some);
+        m_specCheck->setVisible(!m_still);
+    }
+
+    QString formatKey() const
+    {
+        return m_still ? QStringLiteral("export/stillFormat") : QStringLiteral("export/format");
     }
 
     void updateSize()
@@ -578,6 +612,7 @@ private:
 
     Document *m_doc;
     bool m_frameOnly;
+    bool m_still = false;
     QVector<ExportFormat> m_formats;
     QComboBox *m_format = nullptr;
     QComboBox *m_range = nullptr;

@@ -2483,6 +2483,8 @@ void CanvasView::keyReleaseEvent(QKeyEvent *event)
 void CanvasView::enterEvent(QEnterEvent *event)
 {
     m_hovering = true;
+    m_hoverView = event->position(); // Else the outline waits in the corner
+    m_hoverStage = mapToStage(m_hoverView);
     QWidget::enterEvent(event);
 }
 

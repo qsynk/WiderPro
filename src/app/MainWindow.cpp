@@ -1,4 +1,6 @@
 #include "app/MainWindow.h"
+
+#include "app/MenuFit.h"
 #include "io/clip/ClipProgress.h"
 #include "io/clip/ClipScene.h"
 
@@ -296,20 +298,22 @@ void MainWindow::followInterface()
     struct Unfit {
         QStringList strip, bar;
     };
-    const QString mirror = QStringLiteral("actions/mirror"), upright = QStringLiteral("cspui/reset-rotation");
+    const QString mirror = QStringLiteral("actions/mirror"), upright = QStringLiteral("cspui/reset-rotation"),
+                  present = QStringLiteral("actions/play");
     const ProjectKind kind = m_doc->scene().kind;
     const bool studio = m_pages && m_pages->currentPage() == QLatin1String("studio");
     Unfit unfit;
     if (!studio) {
         switch (kind) {
         case ProjectKind::Illustration:
-            unfit = { { "camera", "lines" }, { "panel:pages", "panel:onionskin", "panel:effects" } };
+            unfit = { { "camera", "lines" }, { "panel:pages", "panel:onionskin", "panel:effects", present } };
             break;
         case ProjectKind::Animation:
-            unfit = { { "text", "balloon", "panel", "ruler", "warp", "clonestamp" }, { "panel:pages", "panel:library", "panel:navigator" } };
+            unfit = { { "text", "balloon", "panel", "ruler", "warp", "clonestamp" },
+                { "panel:pages", "panel:library", "panel:navigator", present } };
             break;
         case ProjectKind::Webtoon:
-            unfit = { { "camera", "warp", "lines", "ruler" }, { "panel:onionskin", "panel:effects", mirror, upright } };
+            unfit = { { "camera", "warp", "lines", "ruler" }, { "panel:onionskin", "panel:effects", mirror, upright, present } };
             break;
         case ProjectKind::Slides:
             unfit = { { "camera", "fill", "warp", "lines", "ruler", "panel", "clonestamp" },
@@ -317,6 +321,17 @@ void MainWindow::followInterface()
                     "brushOpacity" } };
             break;
         }
+    }
+    // Menus that would be empty go, and a few commands get the kind's words.
+    for (auto it = m_menus.cbegin(); it != m_menus.cend(); ++it)
+        if (!it.key().contains(QLatin1Char('/')))
+            it.value()->menuAction()->setVisible(studio || menufit::anyFits(it.value(), kind));
+    for (const CommandInfo &cmd : CommandRegistry::commands()) {
+        QAction *a = ActionManager::instance()->action(cmd.id);
+        if (!a || !menufit::words(cmd.id, ProjectKind::Illustration))
+            continue;
+        const char *other = studio ? nullptr : menufit::words(cmd.id, kind);
+        a->setText(QCoreApplication::translate("wp::Commands", other ? other : cmd.text));
     }
     const QString profile = studio ? QStringLiteral("studio") : projectKindId(kind);
     m_strip->customiser()->setProfile(profile, unfit.strip);
@@ -376,7 +391,12 @@ QMenu *MainWindow::menuFor(const QString &path)
             QCoreApplication::translate("wp::Commands", path.mid(slash + 1).toUtf8().constData()));
     }
     menu->setObjectName(QStringLiteral("menu_") + path);
-    connect(menu, &QMenu::aboutToShow, this, [this, menu]() { updateMenuStates(menu); });
+    connect(menu, &QMenu::aboutToShow, this, [this, menu]() {
+        updateMenuStates(menu);
+        menufit::prune(menu, m_doc->scene().kind,
+            m_pages && m_pages->currentPage() == QLatin1String("studio"));
+    });
+    connect(menu, &QMenu::aboutToHide, this, [menu]() { menufit::restore(menu); });
     m_menus.insert(path, menu);
     return menu;
 }
@@ -429,9 +449,18 @@ void MainWindow::setupMenus()
             toolsMenu->addSeparator();
         last = t->category();
         if (QAction *a = m_tools->actionFor(t->id())) {
+            a->setProperty("wpCommand", QStringLiteral("tool.") + t->id()); // For MenuFit
             toolsMenu->addAction(a);
             addAction(a);
         }
+    }
+
+    // Submenus are made after the commands, so Quit goes back below them.
+    if (QAction *quit = ActionManager::instance()->action(QStringLiteral("file.quit"))) {
+        QMenu *file = menuFor(QStringLiteral("File"));
+        file->removeAction(quit);
+        file->addSeparator();
+        file->addAction(quit);
     }
 
     // Window menu: panels and workspaces.
@@ -473,6 +502,10 @@ void MainWindow::setupMenus()
         b->setProperty("wpCommand", QString::fromLatin1(id));
         return b;
     };
+    // What ends the work: showing the slides, writing the file.
+    command("slides.present", QStringLiteral("actions/play"), tr("Present"));
+    command("file.export", QStringLiteral("actions/export"), tr("Export"));
+    m_quickBar->addGap();
     command("shell.palette", QStringLiteral("actions/search"), tr("Search commands, tools and panels"));
     auto *file = m_quickBar->addButton(QStringLiteral("actions/new"), tr("File"));
     connect(file, &QToolButton::clicked, this, [this, file]() {

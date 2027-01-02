@@ -134,9 +134,7 @@ DrawingSubstitutionsPanel::DrawingSubstitutionsPanel(const AppContext &ctx, QWid
     m_slider = new QSlider(Qt::Horizontal, this);
     m_slider->setRange(40, 160);
     m_slider->setValue(m_size);
-    m_slider->setFixedWidth(90);
     m_slider->setToolTip(tr("Thumbnail size"));
-    bar->addWidget(m_slider);
     v->addLayout(bar);
 
     m_list = new QListWidget(this);
@@ -152,6 +150,7 @@ DrawingSubstitutionsPanel::DrawingSubstitutionsPanel(const AppContext &ctx, QWid
     m_list->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     v->addWidget(m_list, 1);
+    v->addWidget(m_slider); // Below: the buttons alone fill a narrow column
 
     connect(m_list, &QListWidget::itemClicked, this,
         [this](QListWidgetItem *it) { substituteDrawing(m_doc, it->data(Qt::UserRole).toString()); });

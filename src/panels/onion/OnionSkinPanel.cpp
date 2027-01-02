@@ -206,9 +206,11 @@ OnionSkinPanel::OnionSkinPanel(const AppContext &ctx, QWidget *parent)
         [onion](const QColor &c) {
             onion([c](OnionSkinSettings &s) { s.previousColor = c; });
         }), "onionPrevColor");
+    m_prevColor->setToolTip(tr("Colour of the drawings before"));
     m_nextColor = named(form->addColor(tr("After colour"), o.nextColor, [onion](const QColor &c) {
         onion([c](OnionSkinSettings &s) { s.nextColor = c; });
     }), "onionNextColor");
+    m_nextColor->setToolTip(tr("Colour of the drawings after"));
     m_order = named(form->addCombo(tr("Order"), { tr("On top"), tr("Behind") }, o.behind ? 1 : 0,
         [onion](int i) {
             onion([i](OnionSkinSettings &s) { s.behind = i == 1; });

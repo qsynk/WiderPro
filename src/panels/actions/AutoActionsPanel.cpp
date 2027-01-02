@@ -140,6 +140,8 @@ AutoActionsPanel::AutoActionsPanel(const AppContext &ctx, QWidget *parent)
     auto *addActBtn = makeToolBtn(tr("+"), tr("New Auto Action"), this);
     m_dupActionBtn = makeToolBtn(tr("Dup"), tr("Duplicate Auto Action"), this);
     m_delActionBtn = makeToolBtn(tr("-"), tr("Delete Auto Action"), this);
+    for (QPushButton *b : { m_playBtn, m_recBtn })
+        b->setMinimumWidth(48); // The style's own is too wide for a narrow column
     ctrlRow->addWidget(m_playBtn);
     ctrlRow->addWidget(m_recBtn);
     ctrlRow->addStretch(1);

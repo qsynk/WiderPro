@@ -5,6 +5,7 @@
 #include "panels/timeline/MultiFrame.h"
 #include "panels/timesheet/TimesheetOps.h"
 #include <memory>
+#include <QFontInfo>
 #include <QPushButton>
 #include "core/CelTiming.h"
 #include "core/Timesheet.h"
@@ -414,7 +415,7 @@ TimelineView::RowRects TimelineView::rowRects(int row, const Layer *l) const
     const int left = l->isContainer() ? r.arrow.right() + 2 : x + 2;
     r.icon = QRect(left, mid, s, s);
     int next = r.icon.right() + 5;
-    if (l->isDrawingLayer() && m_rowHeight >= 32) {
+    if ((l->isDrawingLayer() || l->type == LayerType::Instance) && m_rowHeight >= 32) {
         const int h = m_rowHeight - 6;
         r.thumb = QRect(next, y + 3, h * 4 / 3, h);
         next = r.thumb.right() + 6;
@@ -592,7 +593,23 @@ void TimelineView::paintCel(
     }
     if (textLeft >= 0 && fw >= 10) {
         const QRectF room(textLeft, block.top(), block.right() - textLeft - 2, block.height());
-        kit::drawLabel(p, room, name, c.exposure.lightness() < 128 ? QColor(236, 238, 242) : QColor(30, 30, 32));
+        const QColor ink = c.exposure.lightness() < 128 ? QColor(236, 238, 242) : QColor(30, 30, 32);
+        bool number = false;
+        name.toInt(&number);
+        if (number && p.fontMetrics().horizontalAdvance(name) > room.width()) {
+            // In a narrow cell a number gets smaller; three dots would say nothing.
+            p.save();
+            QFont small = p.font();
+            const int wide = p.fontMetrics().horizontalAdvance(name);
+            const double shrink = std::min(1.0, (block.width() - 1) / wide);
+            small.setPixelSize(std::max(7, int(QFontInfo(small).pixelSize() * shrink)));
+            p.setFont(small);
+            p.setPen(ink);
+            p.drawText(block, Qt::AlignCenter, name);
+            p.restore();
+        } else {
+            kit::drawLabel(p, room, name, ink);
+        }
         const double lineFrom = textLeft + p.fontMetrics().horizontalAdvance(name) + 6;
         const QRect length = celParts(rowOfLayer(l->uid), l, from, to).length;
         const double lineTo = length.isEmpty() ? block.right() - 6 : length.left() - 3;

@@ -46,17 +46,24 @@ void ThinSlider::setValue(double value)
     update();
 }
 
-void ThinSlider::setCompact(bool on)
+void ThinSlider::setCompact(int level)
 {
-    if (on == m_compact)
+    if (level == m_compact)
         return;
-    m_compact = on;
+    m_compact = level;
     updateGeometry();
+    update();
 }
 
 QSize ThinSlider::sizeHint() const
 {
-    return QSize(kit::px(24) + kit::px(m_compact ? 56 : 112) + kit::px(48), kit::px(30));
+    const int track = m_compact == 0 ? 112 : m_compact == 1 ? 56 : 0;
+    return QSize(kit::px(24) + kit::px(track) + kit::px(48), kit::px(30));
+}
+
+QSize ThinSlider::minimumSizeHint() const
+{
+    return sizeHint(); // Never pressed into itself
 }
 
 QRectF ThinSlider::groove() const
@@ -81,10 +88,12 @@ void ThinSlider::paintEvent(QPaintEvent *)
             isEnabled() ? QIcon::Normal : QIcon::Disabled);
     const QRectF g = groove();
     const double t = std::pow((m_value - m_min) / (m_max - m_min), 1.0 / m_gamma);
+    const bool track = g.width() >= kit::px(20);
     p.setPen(Qt::NoPen);
     p.setBrush(c.border);
-    p.drawRoundedRect(g, g.height() / 2, g.height() / 2);
-    if (isEnabled()) {
+    if (track)
+        p.drawRoundedRect(g, g.height() / 2, g.height() / 2);
+    if (track && isEnabled()) {
         const double x = g.left() + g.width() * t;
         p.setBrush(c.accent);
         p.drawRoundedRect(
@@ -125,7 +134,7 @@ void ThinSlider::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() != Qt::LeftButton)
         return;
-    if (number().contains(event->position().toPoint())) {
+    if (number().contains(event->position().toPoint()) || groove().width() < kit::px(20)) {
         edit();
         return;
     }
@@ -327,9 +336,14 @@ QSize QuickBar::minimumSizeHint() const
 
 void QuickBar::resizeEvent(QResizeEvent *event)
 {
-    const bool narrow = width() < kit::px(860);
-    m_size->setCompact(narrow);
-    m_opacity->setCompact(narrow);
+    // The sliders give room as the bar gets narrow, so that no button is lost.
+    for (int level = width() < kit::px(860) ? 1 : 0; level <= 2; ++level) {
+        m_size->setCompact(level);
+        m_opacity->setCompact(level);
+        m_layout->invalidate();
+        if (m_layout->sizeHint().width() <= width())
+            break;
+    }
     QWidget::resizeEvent(event);
 }
 

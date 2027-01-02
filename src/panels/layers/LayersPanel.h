@@ -59,6 +59,7 @@ public:
 
 protected:
     void hideEvent(QHideEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     void buildBars();
@@ -74,6 +75,8 @@ private:
     void syncExpansion();
     void syncSettings(); // Blend, opacity and the toggles of the current layer
     void syncFilters();
+    // The layers come first: the sub-layers give way when the panel is low.
+    void syncRoom();
 
     QPointer<Document> m_doc;
     QPointer<CanvasView> m_canvas;
