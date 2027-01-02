@@ -9,6 +9,7 @@
 #include "widgets/OptionsForm.h"
 
 #include <QCheckBox>
+#include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLineF>
@@ -708,9 +709,20 @@ void PaintTool::paintOverlay(QPainter &p, const CanvasView &view)
     }
     if (m_active && settings().drag == 3) {
         p.save();
-        p.setPen(Theme::colors().accent);
-        p.drawText(m_pressView + QPointF(kit::px(12), -kit::px(12)),
-            tr("Tolerance %1").arg(settings().tolerance));
+        const auto &theme = Theme::colors();
+        const auto label = tr("Tolerance %1").arg(settings().tolerance);
+        const QFontMetricsF fm(p.font());
+        const QSizeF size(fm.horizontalAdvance(label) + kit::px(16), fm.height() + kit::px(8));
+        QRectF box(m_pressView + QPointF(kit::px(12), -kit::px(12) - size.height()), size);
+        if (box.right() > view.width())
+            box.moveRight(m_pressView.x() - kit::px(12));
+        if (box.top() < 0)
+            box.moveTop(m_pressView.y() + kit::px(12));
+        p.setPen(theme.border);
+        p.setBrush(theme.panel);
+        p.drawRoundedRect(box, kit::px(4), kit::px(4));
+        p.setPen(theme.text);
+        p.drawText(box, Qt::AlignCenter, label);
         p.restore();
     }
     QVector<QPointF> outline = m_polygon;

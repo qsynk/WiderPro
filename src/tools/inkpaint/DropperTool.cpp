@@ -351,7 +351,7 @@ void DropperTool::cancel()
     requestRepaint();
 }
 
-void DropperTool::paintOverlay(QPainter &p, const CanvasView &)
+void DropperTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
     if (!m_active || !m_sample.valid)
         return;
@@ -359,8 +359,11 @@ void DropperTool::paintOverlay(QPainter &p, const CanvasView &)
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     const int side = kit::px(88);
-    const QPointF c = m_viewPos + QPointF(kit::px(32), -kit::px(42));
-    const QRectF lens(c.x() + kit::px(26), c.y() - side / 2., side, side);
+    const bool left = m_viewPos.x() + kit::px(80) + side > view.width();
+    const double offset = m_viewPos.y() < side + kit::px(4) ? kit::px(50) : -kit::px(42);
+    const QPointF c = m_viewPos + QPointF(left ? -kit::px(40) : kit::px(40), offset);
+    const QRectF lens(
+        c.x() + (left ? -kit::px(36) - side : kit::px(36)), c.y() - side / 2., side, side);
     p.setRenderHint(QPainter::SmoothPixmapTransform, false);
     p.drawImage(lens, m_loupe);
     p.setPen(t.border);
@@ -383,6 +386,10 @@ void DropperTool::paintOverlay(QPainter &p, const CanvasView &)
     const QFontMetricsF fm(p.font());
     QRectF box(c + QPointF(-fm.horizontalAdvance(label) / 2 - 6, 20),
         QSizeF(fm.horizontalAdvance(label) + 12, fm.height() + 4));
+    if (box.left() < 0)
+        box.moveLeft(0);
+    if (box.right() > view.width())
+        box.moveRight(view.width());
     QColor bg = t.panel;
     bg.setAlpha(230);
     p.setPen(QPen(t.border, 1));
@@ -424,6 +431,8 @@ QWidget *DropperTool::createOptionsWidget(QWidget *parent)
         Sample value;
         value.valid = true;
         value.color = colour;
+        if (document())
+            value.id = document()->scene().palettes.findColor(colour);
         apply(value);
     }));
     f->addCombo(tr("Onion skins"),
