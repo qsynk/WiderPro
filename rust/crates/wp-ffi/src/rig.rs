@@ -119,6 +119,22 @@ pub unsafe extern "C" fn wp_rig_warp(
         let a = input.size()?;
         let b = output.size()?;
         match bits {
+            32 => warp_pixels::<u8, true>(
+                read(src.cast(), a)?,
+                input,
+                write(dst.cast(), b)?,
+                output,
+                g,
+                nodes,
+            ),
+            64 => warp_pixels::<u16, true>(
+                read(src.cast(), a)?,
+                input,
+                write(dst.cast(), b)?,
+                output,
+                g,
+                nodes,
+            ),
             8 => warp::<u8>(read(src.cast(), a)?, input, write(dst.cast(), b)?, output, g, nodes),
             16 => warp::<u16>(read(src.cast(), a)?, input, write(dst.cast(), b)?, output, g, nodes),
             _ => None,

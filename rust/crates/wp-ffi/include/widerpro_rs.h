@@ -376,7 +376,8 @@ int32_t wp_rig_step(const WpBone *bone, WpRigPose goal, WpRigPoint previous, WpR
 int32_t wp_rig_bind(const WpBone *bones, int32_t n, WpRigGrid grid, const uint8_t *mask, WpWeights *out);
 int32_t wp_rig_grid(const WpBone *bones, const WpRigPose *poses, int32_t n, WpRigGrid grid,
     const WpWeights *weights, WpRigPoint *out);
-// Tightly packed straight RGBA, 8 or 16 bits per channel. Output may be a tile.
+// Tightly packed straight RGBA (8/16 bits per channel) or premultiplied with
+// alpha last (32/64 bits per pixel). Output may be a tile.
 int32_t wp_rig_warp(const void *src, WpRaster input, void *dst, WpRaster output, int32_t bits,
     WpRigGrid grid, const WpRigPoint *nodes);
 

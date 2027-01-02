@@ -30,7 +30,7 @@ impl Channel for u16 {
         x as Self
     }
 }
-fn sample<T: Channel>(src: &[[T; 4]], r: Raster, x: f64, y: f64) -> [T; 4] {
+fn sample<T: Channel, const PRE: bool>(src: &[[T; 4]], r: Raster, x: f64, y: f64) -> [T; 4] {
     let u = libm::round((x - 0.5) * 256.) as i64;
     let v = libm::round((y - 0.5) * 256.) as i64;
     let a = (u >> 8) as i32;
@@ -50,6 +50,15 @@ fn sample<T: Channel>(src: &[[T; 4]], r: Raster, x: f64, y: f64) -> [T; 4] {
     }
     let pixels = [s, at(a + 1, b), at(a, b + 1), at(a + 1, b + 1)];
     let weights = [(256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy];
+    if PRE {
+        return std::array::from_fn(|k| {
+            let mut v = 32768u32;
+            for j in 0..4 {
+                v += pixels[j][k].into() * weights[j] as u32;
+            }
+            T::from_int(u64::from(v >> 16))
+        });
+    }
     let mut acc = [0_u64; 4];
     for (c, t) in pixels.into_iter().zip(weights) {
         let w = u64::from(c[3].into()) * t;
@@ -71,6 +80,17 @@ fn bound(t: f64, n: i32) -> usize {
 }
 const BAND: usize = 16;
 pub fn warp<T: Channel>(
+    src: &[[T; 4]],
+    input: Raster,
+    dst: &mut [[T; 4]],
+    output: Raster,
+    g: Grid,
+    nodes: &[Point],
+) -> Option<()> {
+    warp_pixels::<T, false>(src, input, dst, output, g, nodes)
+}
+/// With premultiplied pixels each channel is linear, so the native surface can be used directly.
+pub fn warp_pixels<T: Channel, const PRE: bool>(
     src: &[[T; 4]],
     input: Raster,
     dst: &mut [[T; 4]],
@@ -150,10 +170,23 @@ pub fn warp<T: Channel>(
                     && p.x as usize + span.len() <= input.width as usize
                 {
                     let start = p.y as usize * input.width as usize + p.x as usize;
-                    span.copy_from_slice(&src[start..start + span.len()]);
+                    let source = &src[start..start + span.len()];
+                    if PRE {
+                        for (pixel, value) in span.iter_mut().zip(source) {
+                            if value[3].into() != 0 {
+                                *pixel = *value;
+                            }
+                        }
+                    } else {
+                        span.copy_from_slice(source);
+                    }
                 } else {
                     for pixel in span {
-                        *pixel = sample(src, input, p.x, p.y);
+                        let value = sample::<T, PRE>(src, input, p.x, p.y);
+                        // A transparent cell folded back over the silhouette must not cut it away.
+                        if !PRE || value[3].into() != 0 {
+                            *pixel = value;
+                        }
                         p = p + dx;
                     }
                 }

@@ -74,7 +74,8 @@ namespace {
         if (qint64(rect.width()) * rect.height() > 64000000)
             return false;
         const bool deep = b.image.depth() == 64;
-        const auto format = deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888;
+        const auto format
+            = deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied;
         const auto input = b.image.convertToFormat(format);
         QImage output(rect.size(), format);
         if (input.isNull() || output.isNull())
@@ -86,12 +87,11 @@ namespace {
         WpRigGrid grid { point(b.toPixel(g.rect.topLeft())), g.rect.width() / g.cols / b.scale,
             g.rect.height() / g.rows / b.scale, g.cols + 1, g.rows + 1 };
         if (!wp_rig_warp(input.constBits(), { input.width(), input.height(), 0, 0 }, output.bits(),
-                { rect.width(), rect.height(), rect.x(), rect.y() }, deep ? 16 : 8, grid,
+                { rect.width(), rect.height(), rect.x(), rect.y() }, deep ? 64 : 32, grid,
                 nodes.constData()))
             return false;
         b.origin = b.toLocal(rect.topLeft());
-        b.image = std::move(output).convertToFormat(
-            deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+        b.image = std::move(output);
         return !b.image.isNull();
     }
     void subdivide(VectorStroke &s, double step)
@@ -149,7 +149,7 @@ std::optional<Drawing> bend(
         return { };
     geom::MeshGrid g;
     g.rect = drawing.bounds().adjusted(-4, -4, 4, 4);
-    const double step = std::max(4., std::max(g.rect.width(), g.rect.height()) / 240.);
+    const double step = std::max(4., std::max(g.rect.width(), g.rect.height()) / 160.);
     if (!g.rect.isValid() || !(step < 1.e5))
         return { };
     g.cols = std::max(1, int(std::ceil(g.rect.width() / step)));
