@@ -12,8 +12,8 @@ endif()
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/test-logs")
 # One executable per tests/tst_*.cpp file.
 file(GLOB test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tst_*.cpp")
-# Without a display Windows has no fonts at all, only boxes. Tests that look at
-# letters get one of the system's.
+# Without a display Windows has no fonts at all, only boxes, which are wider than
+# letters: no panel would fit. The tests get one of the system's.
 set(test_fonts "")
 if(WIN32)
     file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts/arial.ttf" system_font)
@@ -45,7 +45,7 @@ foreach(src IN LISTS test_sources)
     # settings of their own that no other test changes.
     set_tests_properties(${name} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;WIDERPRO_TEST_SETTINGS=1")
-    if(test_fonts AND name MATCHES "lettering")
+    if(test_fonts)
         set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "QT_QPA_FONTDIR=${test_fonts}")
     endif()
     if(WIN32)
