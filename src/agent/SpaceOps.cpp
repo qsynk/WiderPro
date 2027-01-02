@@ -163,6 +163,21 @@ namespace {
                 return bad(error.isEmpty() ? QStringLiteral("3d keep OBJECT NAME") : error);
             return { QStringLiteral("ok own:%1").arg(w[2]) };
         }
+        if (verb == "export") {
+            const QString folder = filesFolder();
+            const QString file = w.value(1);
+            if (folder.isEmpty())
+                return bad(QStringLiteral("files are off: the user chooses an MCP folder in the settings"));
+            // A name only: nothing is written outside the chosen folder.
+            if (file.isEmpty() || file != QFileInfo(file).fileName() || file.startsWith(QLatin1Char('.'))
+                || file.contains(QLatin1Char('\\')) || !QDir().mkpath(folder))
+                return bad(QStringLiteral("3d export NAME.glb|obj|stl [selected]"));
+            QByteArray report;
+            const QString options = w.value(2) == "selected" ? QStringLiteral("selected=1") : QString();
+            if (!now->exportModel(QDir(folder).filePath(file), options, &report, &error))
+                return bad(error);
+            return { QStringLiteral("ok %1").arg(file) };
+        }
         if (verb == "draw") {
             if (!space::turnIntoDrawing(doc, layer, &error))
                 return bad(error);
@@ -323,6 +338,7 @@ QString spaceHelp()
         "line width=3; env ground=1 sky=1\n"
         "clip NAME CLIP start=FRAME speed=1 loop=1 from=S to=S step=2 (runs on the timeline; time=S still; none); "
         "clip NAME copy OTHER; expr NAME happy 1; shape NAME smile .5\n"
+        "export NAME.glb|obj|stl [selected] (into the MCP folder)\n"
         "key [NAME]; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
         "model: obj sel NAME; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "
         "All engine operations work. wp_get 3d [NAME]; check with wp_see. Tool: set tool.grid|snap|drag.");

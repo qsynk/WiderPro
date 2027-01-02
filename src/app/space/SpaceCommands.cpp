@@ -1,14 +1,21 @@
 // Insert > 3D, and what else of the 3D work is in the menus.
 
 #include "app/CommandRegistry.h"
+#include "app/space/SpaceDoc.h"
 #include "app/space/SpaceInsert.h"
+#include "core/Document.h"
+#include "core/Scene.h"
 #include "tools/ToolManager.h"
 
+#include <QApplication>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QMainWindow>
+#include <QPointer>
+#include <QThread>
 #include <QSettings>
 
 namespace wp {
@@ -54,6 +61,40 @@ namespace {
         space::importModels(ctx, paths);
     }
 
+    // The scene as it stands, or only the object chosen in it, as a file that
+    // other programs read. Written on a thread: pictures take a while.
+    void exportModel(const AppContext &ctx)
+    {
+        const Layer *l = ctx.doc->scene().findLayer(space::activeLayer(*ctx.doc));
+        if (!l)
+            return;
+        const auto scene = space::posed(*l, ctx.doc->currentFrame());
+        QSettings settings;
+        const QString folder = settings.value(QStringLiteral("space/modelFolder")).toString();
+        QString filter;
+        const QString whole = tr3d("GLB with textures and bones (*.glb)"), obj = tr3d("OBJ with textures (*.obj)"),
+                      stl = tr3d("STL, shapes only (*.stl)");
+        QString path = QFileDialog::getSaveFileName(ctx.window, tr3d("Export 3D Model"),
+            QDir(folder).filePath(QStringLiteral("scene.glb")), QStringList { whole, obj, stl }.join(QStringLiteral(";;")),
+            &filter);
+        if (path.isEmpty())
+            return;
+        if (QFileInfo(path).suffix().isEmpty())
+            path += filter == obj ? QStringLiteral(".obj") : filter == stl ? QStringLiteral(".stl") : QStringLiteral(".glb");
+        settings.setValue(QStringLiteral("space/modelFolder"), QFileInfo(path).absolutePath());
+        const QPointer<ToolManager> tools = ctx.tools;
+        auto error = std::make_shared<QString>();
+        QThread *thread = QThread::create([scene, path, error] { scene->exportModel(path, {}, nullptr, error.get()); });
+        QObject::connect(thread, &QThread::finished, qApp, [thread, tools, path, error] {
+            thread->deleteLater();
+            if (tools)
+                emit tools->message(error->isEmpty() ? tr3d("Written: %1").arg(QFileInfo(path).fileName()) : *error, 5000);
+        });
+        thread->start();
+    }
+
+    bool hasSpace(const AppContext &ctx) { return space::activeLayer(*ctx.doc) != 0; }
+
 } // namespace
 
 #define WP_ADD(id, label, order, kind, icon)                                                       \
@@ -79,5 +120,7 @@ WP_REGISTER_COMMAND({ "insert.3d.text", QT_TRANSLATE_NOOP("wp::Commands", "3D &T
     "Insert/3D", 210, {}, [](const AppContext &c) { addText(c); }, {}, {}, "space/text" })
 WP_REGISTER_COMMAND({ "insert.3d.file", QT_TRANSLATE_NOOP("wp::Commands", "Model from &File..."),
     "Insert/3D", 220, {}, [](const AppContext &c) { addFile(c); }, {}, {}, "space/file" })
+WP_REGISTER_COMMAND({ "insert.3d.export", QT_TRANSLATE_NOOP("wp::Commands", "E&xport 3D Model..."),
+    "Insert/3D", 400, {}, [](const AppContext &c) { exportModel(c); }, hasSpace, {}, "space/file" })
 
 } // namespace wp

@@ -77,7 +77,9 @@ namespace {
             buttons({ { tr3d("Turn into drawing"), "space/draw", tr3d("Lines, colours and shade as layers you can edit"),
                           [this] { run("insert.3d.draw"); } },
                         { tr3d("Perspective guides"), "space/guides", tr3d("Vanishing points that agree with this view"),
-                            [this] { run("insert.3d.guides"); } } },
+                            [this] { run("insert.3d.guides"); } },
+                        { tr3d("Export 3D model..."), "space/file", tr3d("GLB or OBJ with textures and bones, for other programs"),
+                            [this] { run("insert.3d.export"); } } },
                 1);
         }
 

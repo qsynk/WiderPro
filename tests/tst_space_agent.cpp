@@ -10,6 +10,7 @@
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -75,6 +76,27 @@ private slots:
         // One script, one step.
         m_doc->undoStack()->undo();
         QCOMPARE(get("3d"), QStringLiteral("no 3D layer"));
+    }
+
+    // A scene leaves the program as a file in the folder the user chose, and
+    // comes back with its bones.
+    void aFigureIsExportedAndReadAgain()
+    {
+        QTemporaryDir folder;
+        agent::setFilesFolder(folder.path());
+        bool error = false;
+        run("3d add mannequin\n3d pose wave", &error);
+        const QString said = run("3d export doll.glb", &error);
+        QVERIFY2(!error && said.contains("doll.glb"), qPrintable(said));
+        QVERIFY(QFileInfo(folder.filePath("doll.glb")).size() > 10000);
+        run("3d export ../away.glb", &error);
+        QVERIFY(error);
+        auto again = Scene3D::create();
+        QByteArray report;
+        QString why;
+        QVERIFY2(again->importModel(folder.filePath("doll.glb"), {}, &report, &why), qPrintable(why));
+        QVERIFY(!report.contains("\"bones\":0"));
+        agent::setFilesFolder({});
     }
 
     void shapesAreModelledAndLookedAfter()
