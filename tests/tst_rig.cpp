@@ -21,6 +21,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 using namespace wp;
@@ -118,6 +119,31 @@ private slots:
         auto posed = shot(12);
         QVERIFY(posed != rest);
         QCOMPARE(posed.pixelColor(412, 127), QColor("#ffb57b"));
+        // Compare the painted area in a moving disc around the elbow. Both
+        // ends of the disc cut the sleeve away from the shoulder and cuff.
+        auto area = [](const QImage &image, QPointF elbow) {
+            elbow += QPointF(280, 240);
+            int covered = 0;
+            const auto paper = image.pixelColor(0, 0);
+            const auto box = QRectF(elbow - QPointF(30, 30), QSizeF(60, 60)).toAlignedRect();
+            for (int y = box.top(); y <= box.bottom(); ++y)
+                for (int x = box.left(); x <= box.right(); ++x) {
+                    auto d = QPointF(x + .5, y + .5) - elbow;
+                    if (QPointF::dotProduct(d, d) > 900)
+                        continue;
+                    auto c = image.pixelColor(x, y);
+                    if (std::max(
+                            { std::abs(c.red() - paper.red()), std::abs(c.green() - paper.green()),
+                                std::abs(c.blue() - paper.blue()) })
+                        > 20)
+                        ++covered;
+                }
+            return covered;
+        };
+        const int straightArea = area(rest, r.joints[0].b);
+        const int bentArea = area(posed, rig::point(l->rig->at(12).poses[0].b));
+        QVERIFY(straightArea > 2000);
+        QVERIFY(std::abs(bentArea - straightArea) < straightArea * .04);
         if (const auto dir = qEnvironmentVariable("WP_RIG_PICTURES"); !dir.isEmpty()) {
             QVERIFY(rest.save(dir + "/rest.png"));
             QVERIFY(posed.save(dir + "/pull.png"));
@@ -275,6 +301,21 @@ private slots:
         QVERIFY(Renderer::renderFrame(doc.scene(), 0) != Renderer::renderFrame(doc.scene(), 9));
         check();
         QCOMPARE(CanvasView::cacheMismatches(), before);
+        auto package = symbols::package(doc.scene(), instance->instance.symbol);
+        QVERIFY(package);
+        QTemporaryDir dir;
+        const auto path = dir.filePath("Wave.wpsym");
+        QVERIFY2(io::saveScene(*package, path, &error), qPrintable(error));
+        auto read = io::loadScene(path);
+        QVERIFY(read);
+        Document other;
+        other.setSceneSettings(560, 480, 24, 50, QColor("#fff3d9"));
+        const auto id = symbols::bring(other, *read);
+        QVERIFY(id);
+        QVERIFY(symbols::place(other, id));
+        for (int f : { 0, 9, 2 })
+            QCOMPARE(
+                Renderer::renderFrame(other.scene(), f), Renderer::renderFrame(doc.scene(), f));
     }
     void swingAndPins()
     {
