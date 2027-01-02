@@ -4,6 +4,7 @@
 #include "agent/CameraOps.h"
 #include "agent/Mcp.h"
 
+#include "agent/CleanOps.h"
 #include "agent/Controls.h"
 #include "agent/Ids.h"
 #include "agent/Journal.h"
@@ -562,6 +563,8 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
     if (!line.contains(QLatin1Char('\n'))) {
         if (const auto view = viewOperation(m_ctx, line))
             return finished(textResult(view->text, view->error));
+        if (const auto cleaned = cleanOperation(doc, line, 1000))
+            return finished(textResult(cleaned->text, cleaned->error));
         if (op == QLatin1String("version")) {
             const Reply r = versionOperation(doc, line);
             return finished(textResult(r.text, r.error));

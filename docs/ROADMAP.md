@@ -120,9 +120,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 97 | 2 | 6 | 89 |
+| Medium | 97 | 2 | 5 | 90 |
 | Low | 61 | 6 | 11 | 44 |
-| All | 205 | 8 | 21 | 176 |
+| All | 205 | 8 | 20 | 177 |
 
 ### High priority (47)
 
@@ -239,7 +239,7 @@ G199 remains deferred pending lesson content.
 | G136 | Light shading from volume and an animated light source | Harmony | ✅ | Volume Light animates a stage-space point light along a straight path over alpha or luminance relief. No cast shadows. |
 | G137 | Pencil-line texture that moves during holds | Harmony | ✅ | Stroke Modifiers → Pencil grain varies the texture of solid-colour vector strokes during holds, with adjustable scale and frame interval. Geometry stays fixed. |
 | G138 | Optimize palettes and drawings (remove unused, merge identical) | Harmony 25 | ✅ | Optimize Palettes and Drawings previews unused and duplicate entries before undoable cleanup. Chart anchors, different reference sets and animated strokes are protected against inappropriate merges. |
-| G139 | Clean-up check view, presets and batch clean-up queue | OpenToonz | 🔶 | Sub-layer presets exist; no clean-up check view or batch queue. |
+| G139 | Clean-up check view, presets and batch clean-up queue | OpenToonz | ✅ | Drawing > Check Drawings for Gaps and Specks looks through all cels for gaps in the lines, specks and unpainted areas, shows them one after the other and repairs what is safe (vector gaps get invisible lines, specks go, pinholes are painted). Gaps in painted lines are shown for closing by hand. MCP: cleanup, cleanup fix. |
 | G140 | Scan straight into timesheet cells (TWAIN, feeder, crop box) | OpenToonz, RETAS | ✅ | [Scan into Cells](SCAN-TO-CELLS.md) on Windows supports TWAIN source selection, feeder batches, preview, cropping, blank skipping and one-step undo. Physical scanner verification pending. |
 | G141 | Pick a fill colour from an onion-skinned drawing | OpenToonz | ✅ | Dropper and Paint can sample original colours from onion skins, including held cels, registered transforms and looped frames. |
 | G142 | Match lines (merge a correction line pass into a cel) | OpenToonz | ✅ | Layer → Corrections → Match Lines merges correction artwork into target cels with transform mapping, selection clipping, optional hold splitting and undo. |
