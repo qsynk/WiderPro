@@ -57,7 +57,7 @@ Several clients can be connected. Their scripts run one after the other.
 | `wp_do` | `script`: one operation a line. `rev` (optional): only if the project is still at this revision. `id` (optional): a call that is repeated with the same id and script is not done twice, also after a new connection. Answers such as `ok 3 L2 vec F1 ids 4-6 box 100 90 400 300 rk3x.12`: marks, layer and its kind, frame, the numbers of the new objects, what they cover, revision. |
 | `wp_get` | `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `rig` (joints, turns, keys and pins), `symbols` (name, length, uses, folder, and the built-in ones), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `cam` (cameras, their keys, follow and switches), `caps` (limits as key=value), `mem` (undo memory). |
 | `wp_see` | A picture. `frame`, `size` 64–2048, `count` 1–16 and `step` for several frames, `region` as `x y w h` of 1000 or in page pixels as `x y w h px`, `layer` alone on a clear ground, `grid`, and `ref` to compare with a picture: `NAME.png side`, `NAME.png over 40`, `NAME.png diff`. `strip` true: the webtoon parts around the current one. |
-| `wp_help` | The language. Topics: `layers brushes shading animation rig files desktop settings tools cmds panels brush fx gen`. |
+| `wp_help` | The language. Topics: `layers brushes shading animation rig 3d nodes selection files desktop settings tools cmds panels brush fx gen`. |
 | `wp_log` | Scripts that were sent, for this connection (the last 32). |
 
 A script is read completely before anything happens. It is then drawn in slices
@@ -192,6 +192,15 @@ D M200 300C400 200 600 200 800 300
 Speech balloons and text stay editable: `bal X1 Y1 X2 Y2 "TEXT"` and
 `txt X Y SIZE "TEXT"` on vec layers, `say ID "NEW TEXT"`, `wp_get texts all`.
 Their options are in `wp_help` topic `lettering`.
+
+## 3D
+
+`3d ...` lines in `wp_do` work on the scene of the 3D layer; the current
+drawing layer stays, so 2D lines may follow. `wp_help 3d` lists the verbs:
+ready things, model files from the MCP folder (`3d load NAME`, a script of its
+own, read on a thread), poses, dragging a joint to a point, camera, sun, looks,
+and every operation of `docs/3D.md`. `wp_get 3d` lists the camera and objects,
+`wp_get 3d NAME` one object with its joints. A script is one undo step.
 
 ## Symbols
 

@@ -12,6 +12,7 @@
 #include "agent/PageOps.h"
 #include "agent/SelectionAgent.h"
 #include "agent/SoundOps.h"
+#include "agent/SpaceOps.h"
 #include "agent/SymbolAgent.h"
 #include "agent/NodeOps.h"
 #include "agent/PathText.h"
@@ -800,7 +801,7 @@ QString Script::read(const QString &text)
                 m_newLayer = -1;
                 m_madeLayers = true;
             }
-        } else if (isLetterOperation(op)) {
+        } else if (isLetterOperation(op) || isSpaceOperation(op)) {
             // As written: spaces inside the quotes stay.
             m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0,
                 m_style.ink };
@@ -996,7 +997,8 @@ bool Script::step(int ms)
             const bool node = isNodeOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool selecting = isSelectionOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool ruling = isGuideOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page || camera || letters || symbol || comics || sound || rig || node || selecting || ruling)
+            const bool solid = isSpaceOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page || camera || letters || symbol || comics || sound || rig || node || selecting || ruling || solid)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -1017,6 +1019,8 @@ bool Script::step(int ms)
                 r = rigOperation(m_doc, s.operation, where.frame, m_grid);
             else if (node)
                 r = nodeOperation(m_ctx, s.operation, where.frame);
+            else if (solid)
+                r = spaceOperation(m_ctx, s.operation, where.frame);
             else if (symbol)
                 r = symbolOperation(m_ctx, s.operation, where.frame, m_grid);
             else if (ruling)
@@ -1275,7 +1279,7 @@ QString syntax()
         "Rulers: ruler X Y DEG [step=15 golden=PX layer=ID]; ruler list; ruler rm N|all.\n"
         "Also: fx+ ID key=v, mask hide|show ... mask end, check (only test), live.\n"
         "Selection area: sel rect|poly|lasso X Y ... [add|sub|and], sel fill|clear|copy|invert|none|grow N.\n"
-        "More: wp_help layers|brushes|selection|shading|animation|rig|lettering|nodes|files|desktop.");
+        "More: wp_help layers|brushes|selection|shading|animation|rig|lettering|3d|nodes|files|desktop.");
 }
 
 QString syntaxMore(const QString &topic)

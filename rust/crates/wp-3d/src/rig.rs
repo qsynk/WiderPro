@@ -339,6 +339,153 @@ pub fn reach(
     )
 }
 
+/// The shortest turn that takes the segment from bone `i`'s joint to `from`
+/// (a point that moves with it) towards `to`. Points in the skeleton's space.
+fn swing(space: &mut Space, obj: u32, i: usize, from: V3, to: V3) -> Result<(), String> {
+    let at = bone_world(space, obj)[i].t;
+    let (a, b) = (sub(from, at), sub(to, at));
+    if len(a) < 1e-9 || len(b) < 1e-9 {
+        return Ok(());
+    }
+    turn_in_world(space, obj, i, Quat::between(a, b))
+}
+
+/// Gives bone `i` this turn in the skeleton's space.
+fn set_rotation(space: &mut Space, obj: u32, i: usize, q: Quat) -> Result<(), String> {
+    let now = bone_world(space, obj)[i].rotation();
+    turn_in_world(space, obj, i, q.after(now.conj()))
+}
+
+fn parent_of(s: &Skeleton, i: usize) -> Option<usize> {
+    usize::try_from(s.bones[i].parent).ok().filter(|&p| p < i)
+}
+
+/// Where a bone ends: its first child of the same chain, else its tail.
+fn end_of(s: &Skeleton, world: &[Xf], i: usize) -> V3 {
+    let next = match s.bones[i].human.as_str() {
+        "spine" => "chest",
+        "chest" => "neck",
+        "neck" => "head",
+        "leftShoulder" => "leftUpperArm",
+        "rightShoulder" => "rightUpperArm",
+        "leftUpperArm" => "leftLowerArm",
+        "rightUpperArm" => "rightLowerArm",
+        "leftLowerArm" => "leftHand",
+        "rightLowerArm" => "rightHand",
+        "leftUpperLeg" => "leftLowerLeg",
+        "rightUpperLeg" => "rightLowerLeg",
+        "leftLowerLeg" => "leftFoot",
+        "rightLowerLeg" => "rightFoot",
+        _ => "",
+    };
+    match s.bones.iter().position(|b| !next.is_empty() && b.human == next) {
+        Some(c) => world[c].t,
+        None => world[i].point(s.bones[i].tail),
+    }
+}
+
+/// Turns a bone so that it points the way `dir` (in the figure's own axes).
+pub fn point_bone(space: &mut Space, obj: u32, bone: &str, dir: V3) -> Result<(), String> {
+    let s = skeleton(space, obj)?;
+    let Ok(i) = bone_index(&s, bone) else { return Ok(()) };
+    let world = bone_world(space, obj);
+    let at = world[i].t;
+    let reach = dist(at, end_of(&s, &world, i)).max(1e-6);
+    swing(space, obj, i, end_of(&s, &world, i), add(at, mul(norm(dir), reach)))
+}
+
+/// Turns one bone so that it points at `target` (world).
+pub fn aim(space: &mut Space, obj: u32, bone: &str, target: V3) -> Result<(), String> {
+    let s = skeleton(space, obj)?;
+    let i = bone_index(&s, bone)?;
+    let target = space.world(obj).inverse().point(target);
+    let world = bone_world(space, obj);
+    swing(space, obj, i, end_of(&s, &world, i), target)
+}
+
+/// Turns a bone by degrees about an axis of the world through its joint.
+pub fn spin(space: &mut Space, obj: u32, bone: &str, axis: V3, degrees: f64) -> Result<(), String> {
+    let s = skeleton(space, obj)?;
+    let i = bone_index(&s, bone)?;
+    let axis = space.world(obj).inverse().dir(axis);
+    if len(axis) < 1e-9 {
+        return Err("the axis has no direction".into());
+    }
+    turn_in_world(space, obj, i, Quat::axis(norm(axis), degrees))
+}
+
+/// Takes the joint of a bone and drags it towards `target` (world), as a hand
+/// does with a doll: a wrist or ankle bends the limb, the hips carry the body
+/// while the feet stay, the head and chest lean, any other joint swings the
+/// bone it hangs on.
+pub fn grab(space: &mut Space, obj: u32, bone: &str, target: V3) -> Result<(), String> {
+    let s = skeleton(space, obj)?;
+    let i = bone_index(&s, bone)?;
+    let human = s.bones[i].human.as_str();
+    let back = space.world(obj).inverse();
+    let local = back.point(target);
+    let world = bone_world(space, obj);
+    let limb = match human {
+        "leftHand" => Some(("leftArm", false)),
+        "rightHand" => Some(("rightArm", false)),
+        "leftFoot" => Some(("leftLeg", true)),
+        "rightFoot" => Some(("rightLeg", true)),
+        _ => None,
+    };
+    if let Some((name, leg)) = limb {
+        let joint = parent_of(&s, i).ok_or("this limb has no elbow")?;
+        // The joint keeps the side it is on; a straight limb bends as a
+        // person's does.
+        let lean = dist(world[joint].t, world[i].t).max(1e-6) * if leg { 0.4 } else { -0.4 };
+        let pole = add(world[joint].t, [0.0, 0.0, lean]);
+        let keep = world[i].rotation();
+        let here = space.world(obj);
+        reach(space, obj, name, target, Some(here.point(pole)))?;
+        if leg {
+            set_rotation(space, obj, i, keep)?;
+        }
+        return Ok(());
+    }
+    match human {
+        "hips" => {
+            let feet: Vec<(usize, V3, Quat, V3)> = ["leftFoot", "rightFoot"]
+                .iter()
+                .filter_map(|n| s.bones.iter().position(|b| b.human == *n))
+                .filter_map(|f| {
+                    let knee = parent_of(&s, f)?;
+                    Some((f, world[f].t, world[f].rotation(), world[knee].t))
+                })
+                .collect();
+            // The movement is kept in the parent's axes.
+            let shift = sub(local, world[i].t);
+            let shift = match parent_of(&s, i) {
+                Some(p) => world[p].rotation().conj().rotate(shift),
+                None => shift,
+            };
+            let pose = space.object_mut(obj)?.pose.entry(i as u32).or_default();
+            pose.pos = add(pose.pos, shift);
+            let here = space.world(obj);
+            for (f, at, turn, knee) in feet {
+                let leg = if s.bones[f].human == "leftFoot" { "leftLeg" } else { "rightLeg" };
+                let lean = dist(knee, at).max(1e-6) * 0.6;
+                let pole = add(knee, [0.0, 0.0, lean]);
+                reach(space, obj, leg, here.point(at), Some(here.point(pole)))?;
+                set_rotation(space, obj, f, turn)?;
+            }
+            Ok(())
+        }
+        "head" => {
+            let neck = parent_of(&s, i).ok_or("the head has no neck")?;
+            let middle = world[i].point(mul(s.bones[i].tail, 0.5));
+            swing(space, obj, neck, middle, local)
+        }
+        _ => {
+            let up = parent_of(&s, i).ok_or("this joint cannot be dragged")?;
+            swing(space, obj, up, world[i].t, local)
+        }
+    }
+}
+
 pub const HANDS: [&str; 7] = ["open", "relax", "fist", "point", "peace", "grip", "thumb"];
 
 /// Shapes a whole hand. `side`: "left" or "right".
@@ -361,34 +508,52 @@ pub fn hand(
         "thumb" => ([-10.0, 88.0, 88.0, 88.0, 88.0], -2.0),
         _ => return Err(format!("a hand can be: {}", HANDS.join(", "))),
     };
-    let rest = rest_world(&s);
-    let sign = if side == "left" { 1.0 } else { -1.0 };
     let mut found = false;
-    for (k, finger) in ["Thumb", "Index", "Middle", "Ring", "Little"].iter().enumerate() {
-        for (j, part) in ["Proximal", "Intermediate", "Distal"].iter().enumerate() {
-            let human = format!("{side}{finger}{part}");
-            let Some(i) = s.bones.iter().position(|b| b.human == human) else { continue };
-            found = true;
-            // In the rest pose the arms are out to the sides, palms down:
-            // fingers curl about the front axis, the thumb across the palm.
-            let c = curl[k] * amount;
-            let fan = if j == 0 && k > 0 { spread * (2.5 - k as f64) * amount } else { 0.0 };
-            let world = if k == 0 {
-                Quat::axis([0.0, 1.0, 0.0], sign * c)
-                    .after(Quat::axis([0.0, 0.0, 1.0], -sign * c * 0.4))
-            } else {
-                Quat::axis([0.0, 1.0, 0.0], -sign * fan)
-                    .after(Quat::axis([0.0, 0.0, 1.0], -sign * c))
-            };
-            let r = rest[i].rotation();
-            let local = r.conj().after(world).after(r).normalised();
-            space.object_mut(obj)?.pose.entry(i as u32).or_default().rot = local;
-        }
+    for (k, finger) in FINGERS.iter().enumerate() {
+        let fan = if k > 0 { spread * (2.5 - k as f64) * amount } else { 0.0 };
+        found |= curl_finger(space, obj, &s, side, finger, curl[k] * amount, fan)?;
     }
     if !found {
         return Err("this figure has no finger bones".into());
     }
     Ok(())
+}
+
+pub const FINGERS: [&str; 5] = ["Thumb", "Index", "Middle", "Ring", "Little"];
+
+/// Bends the three bones of one finger by `curl` degrees each and spreads it
+/// by `fan`. False: the figure has no such finger.
+fn curl_finger(
+    space: &mut Space,
+    obj: u32,
+    s: &Skeleton,
+    side: &str,
+    finger: &str,
+    curl: f64,
+    fan: f64,
+) -> Result<bool, String> {
+    let rest = rest_world(s);
+    let sign = if side == "left" { 1.0 } else { -1.0 };
+    let mut found = false;
+    for (j, part) in ["Proximal", "Intermediate", "Distal"].iter().enumerate() {
+        let human = format!("{side}{finger}{part}");
+        let Some(i) = s.bones.iter().position(|b| b.human == human) else { continue };
+        found = true;
+        // In the rest pose the arms are out to the sides, palms down:
+        // fingers curl about the front axis, the thumb across the palm.
+        let fan = if j == 0 { fan } else { 0.0 };
+        let world = if finger == "Thumb" {
+            Quat::axis([0.0, 1.0, 0.0], sign * curl)
+                .after(Quat::axis([0.0, 0.0, 1.0], -sign * curl * 0.4))
+        } else {
+            Quat::axis([0.0, 1.0, 0.0], -sign * fan)
+                .after(Quat::axis([0.0, 0.0, 1.0], -sign * curl))
+        };
+        let r = rest[i].rotation();
+        let local = r.conj().after(world).after(r).normalised();
+        space.object_mut(obj)?.pose.entry(i as u32).or_default().rot = local;
+    }
+    Ok(found)
 }
 
 /// Turns a bone by degrees about the world's axes, as if the skeleton stood
@@ -409,9 +574,46 @@ pub fn apply(space: &mut Space, a: &Args) -> Result<(), String> {
     }
     let obj = crate::ops::object_ref(space, a.need(1, "the object")?)?;
     match verb {
+        "grab" | "aim" => {
+            let bone = a.need(2, "the bone")?;
+            let t = [a.num(3, "x")?, a.num(4, "y")?, a.num(5, "z")?];
+            if verb == "grab" {
+                grab(space, obj, bone, t)?;
+            } else {
+                aim(space, obj, bone, t)?;
+            }
+        }
+        "spin" => {
+            let bone = a.need(2, "the bone")?;
+            let axis = [a.num(3, "x")?, a.num(4, "y")?, a.num(5, "z")?];
+            spin(space, obj, bone, axis, a.num(6, "the degrees")?)?;
+        }
+        "finger" => {
+            let side = match a.need(2, "L or R")? {
+                "L" | "left" => "left",
+                "R" | "right" => "right",
+                o => return Err(format!("L or R, not {o}")),
+            };
+            let which = a.need(3, "the finger")?;
+            let finger = FINGERS
+                .iter()
+                .find(|f| f.eq_ignore_ascii_case(which))
+                .ok_or("a finger is thumb, index, middle, ring or little")?;
+            let amount = a.num(4, "how much it bends")?.clamp(-0.3, 1.2);
+            let s = skeleton(space, obj)?;
+            let most = if *finger == "Thumb" { 45.0 } else { 88.0 };
+            if !curl_finger(space, obj, &s, side, finger, most * amount, 0.0)? {
+                return Err("this figure has no such finger".into());
+            }
+        }
         "pose" => {
             let what = a.need(2, "a bone or what to do")?;
             match what {
+                "point" => {
+                    let bone = a.need(3, "the bone")?;
+                    let d = [a.num(4, "x")?, a.num(5, "y")?, a.num(6, "z")?];
+                    point_bone(space, obj, bone, d)?;
+                }
                 "reset" => match a.word(3) {
                     Some(b) => {
                         let i = bone_index(&*skeleton(space, obj)?, b)? as u32;

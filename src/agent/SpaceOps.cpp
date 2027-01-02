@@ -1,0 +1,381 @@
+#include "agent/SpaceOps.h"
+
+#include "app/space/SpaceDoc.h"
+#include "app/space/SpaceDraw.h"
+#include "app/space/SpaceInsert.h"
+#include "app/space/SpaceMatch.h"
+#include "app/space/SpacePoses.h"
+#include "app/space/SpaceProps.h"
+#include "core/Document.h"
+#include "core/Scene.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QEventLoop>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QMap>
+
+#include <cmath>
+
+namespace wp::agent {
+
+namespace {
+
+    using space::Vec;
+
+    Reply bad(const QString &why) { return { why, true }; }
+
+    QString n2(double v)
+    {
+        v = std::round(v * 100) / 100;
+        return QString::number(v == 0 ? 0 : v);
+    }
+    QString three(const Vec &v)
+    {
+        return n2(v[0]) + QLatin1Char(',') + n2(v[1]) + QLatin1Char(',') + n2(v[2]);
+    }
+
+    QStringList words(const QString &line)
+    {
+        QStringList out;
+        QString word;
+        bool quoted = false;
+        for (const QChar c : line) {
+            if (c == QLatin1Char('"')) {
+                quoted = !quoted;
+            } else if (c.isSpace() && !quoted) {
+                if (!word.isEmpty())
+                    out << word;
+                word.clear();
+            } else {
+                word += c;
+            }
+        }
+        if (!word.isEmpty())
+            out << word;
+        return out;
+    }
+
+    // An object by name or number; without one, the figure (or the only thing).
+    QJsonObject find(const Scene3D &scene, const QString &name, bool figure)
+    {
+        const QJsonArray all = space::objects(scene);
+        for (const QJsonValue &v : all) {
+            const QJsonObject o = v.toObject();
+            if (!name.isEmpty()) {
+                if (o.value("name").toString().compare(name, Qt::CaseInsensitive) == 0
+                    || QString::number(o.value("id").toInt()) == name)
+                    return o;
+            } else if (!figure || space::isFigure(o)) {
+                return o;
+            }
+        }
+        return {};
+    }
+
+    const char *const kKinds[] = { "mannequin", "hand", "cube", "sphere", "cylinder", "cone", "plane",
+        "torus", "capsule", "stairs", "arch" };
+
+    Reply run(const AppContext &ctx, Document &doc, const QStringList &w, const QString &rest)
+    {
+        const QString verb = w.value(0);
+        if (verb == "add") {
+            QString error;
+            for (const space::Prop &p : space::props())
+                if (p.id.compare(w.value(1), Qt::CaseInsensitive) == 0) {
+                    const int made = space::insertProp(doc, p.id, &error);
+                    if (!made)
+                        return bad(error);
+                    const auto now = space::posed(*doc.layer(space::activeLayer(doc)), doc.currentFrame());
+                    return { QStringLiteral("ok \"%1\"").arg(space::object(*now, made).value("name").toString()) };
+                }
+            const int made = space::insertShape(doc, w.value(1), &error);
+            if (!made)
+                return bad(w.value(1).isEmpty() ? QStringLiteral("3d add mannequin|hand|cube|sphere|cylinder|cone|plane|torus|capsule|stairs|arch [at X Y Z]") : error);
+            const Uid layer = space::activeLayer(doc);
+            const auto now = space::posed(*doc.layer(layer), doc.currentFrame());
+            const QString name = space::object(*now, made).value("name").toString();
+            if (w.value(2) == "at") {
+                if (!space::edit(doc, layer, QStringLiteral("xf %1 pos=%2,%3,%4").arg(made).arg(w.value(3).toDouble()).arg(w.value(4).toDouble()).arg(w.value(5).toDouble()),
+                        QStringLiteral("3D"), &error))
+                    return bad(error);
+            }
+            return { QStringLiteral("ok \"%1\"").arg(name) };
+        }
+        if (verb == "text") {
+            QString error;
+            const double height = w.size() > 2 ? w.value(2).toDouble() : 0.5;
+            if (!space::insertText(doc, w.value(1), height > 0 ? height : 0.5, &error))
+                return bad(error);
+            return { QStringLiteral("ok") };
+        }
+        if (verb == "load")
+            return bad(QStringLiteral("3d load NAME must be a script of its own"));
+
+        // The camera of a layer hidden by "draw" still gives guides.
+        Uid layer = verb == "guides" ? space::viewLayer(doc) : space::activeLayer(doc);
+        if (!layer && rest.startsWith("obj +"))
+            layer = space::ensureLayer(doc);
+        const Layer *l = doc.scene().findLayer(layer);
+        if (!space::isSpaceLayer(l))
+            return bad(QStringLiteral("there is no 3D layer yet: 3d add mannequin"));
+        const auto now = space::posed(*l, doc.currentFrame());
+        QString error;
+        const auto apply = [&](const QString &script) -> Reply {
+            if (script.isEmpty() || !space::edit(doc, layer, script, QStringLiteral("3D"), &error))
+                return bad(error.section(QStringLiteral(": "), 1).isEmpty() ? error : error.section(QStringLiteral(": "), 1));
+            return { QStringLiteral("ok") };
+        };
+        if (verb == "pose" && (w.size() == 2 || w.size() == 3)) {
+            // 3d pose [FIGURE] sit
+            const QJsonObject figure = find(*now, w.size() == 3 ? w[1] : QString(), true);
+            const QString wanted = w.last();
+            for (const space::Pose &p : space::poses())
+                if (p.id.compare(wanted, Qt::CaseInsensitive) == 0 || p.name.compare(wanted, Qt::CaseInsensitive) == 0) {
+                    if (!space::isFigure(figure))
+                        return bad(QStringLiteral("no figure to pose"));
+                    return apply(space::poseScript(*now, figure.value("id").toInt(), p.id));
+                }
+            if (wanted != "reset" && wanted != "mirror")
+                return bad(QStringLiteral("no pose \"%1\". wp_get 3d poses").arg(wanted.left(30)));
+        }
+        if (verb == "savepose" || verb == "key" || verb == "unkey") {
+            const bool save = verb == "savepose";
+            const QString name = save ? (w.size() > 2 ? w[1] : QString()) : w.value(1);
+            const QJsonObject o = find(*now, name, true);
+            const int id = o.isEmpty() ? find(*now, name, false).value("id").toInt() : o.value("id").toInt();
+            if (!id)
+                return bad(QStringLiteral("no such object"));
+            if (save)
+                return space::savePose(*now, id, w.last()) ? Reply { QStringLiteral("ok") } : bad(QStringLiteral("the pose could not be saved"));
+            if (verb == "key" ? !space::keyObject(doc, layer, id) : !space::removeKeys(doc, layer, id))
+                return bad(QStringLiteral("nothing to key here"));
+            return { QStringLiteral("ok") };
+        }
+        if (verb == "keep") {
+            const int id = find(*now, w.value(1), false).value("id").toInt();
+            if (!id || w.size() < 3 || !space::saveObject(doc, id, w[2], &error))
+                return bad(error.isEmpty() ? QStringLiteral("3d keep OBJECT NAME") : error);
+            return { QStringLiteral("ok own:%1").arg(w[2]) };
+        }
+        if (verb == "draw") {
+            if (!space::turnIntoDrawing(doc, layer, &error))
+                return bad(error);
+            return { QStringLiteral("ok") };
+        }
+        if (verb == "guides") {
+            if (!space::perspectiveGuides(doc, layer, &error))
+                return bad(error);
+            return { QStringLiteral("ok") };
+        }
+        if (verb == "match") {
+            // Four lines, x1 y1 x2 y2 each, in page units of 0..1000.
+            if (w.size() != 17)
+                return bad(QStringLiteral("3d match then 16 numbers: 2 lines along x, 2 along z, each x1 y1 x2 y2 of 0..1000"));
+            const Scene &scene = doc.scene();
+            const QTransform toStage = scene.cameraToOutput(doc.currentFrame()).inverted();
+            QVector<QLineF> lines;
+            for (int i = 1; i < 17; i += 4) {
+                const auto point = [&](int at) {
+                    return toStage.map(QPointF(w[at].toDouble() * scene.width / 1000, w[at + 1].toDouble() * scene.height / 1000));
+                };
+                lines << QLineF(point(i), point(i + 2));
+            }
+            if (!space::matchCamera(doc, layer, lines, &error))
+                return bad(error);
+            return { QStringLiteral("ok") };
+        }
+        if (verb == "look") {
+            static const QMap<QString, std::pair<double, double>> sides { { "front", { 0, 0 } }, { "back", { 180, 0 } },
+                { "right", { 90, 0 } }, { "left", { -90, 0 } }, { "top", { 0, 89.9 } }, { "bottom", { 0, -89.9 } } };
+            double az = 0, el = 0;
+            if (const auto side = sides.constFind(w.value(1)); side != sides.cend()) {
+                az = side->first, el = side->second;
+            } else {
+                bool a = false, e = false;
+                az = w.value(1).toDouble(&a);
+                el = w.value(2).toDouble(&e);
+                if (!a || !e)
+                    return bad(QStringLiteral("3d look front|back|left|right|top|bottom, or 3d look AZIMUTH ELEVATION"));
+            }
+            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), 0, &az, &el));
+        }
+        if (verb == "frame") {
+            const int id = w.size() > 1 ? find(*now, w[1], false).value("id").toInt() : 0;
+            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), id, nullptr, nullptr));
+        }
+        Q_UNUSED(ctx);
+        return apply(rest);
+    }
+
+} // namespace
+
+bool isSpaceOperation(const QString &verb) { return verb == QLatin1String("3d"); }
+
+Reply spaceOperation(const AppContext &ctx, const QString &line, int frame)
+{
+    Document &doc = *ctx.doc;
+    doc.setCurrentFrame(frame);
+    const QString rest = line.section(QLatin1Char(' '), 1).trimmed();
+    const QStringList w = words(rest);
+    if (w.isEmpty())
+        return bad(QStringLiteral("3d add|pose|look|load|... (wp_help 3d)"));
+    const Uid before = doc.currentLayerUid();
+    const Reply reply = run(ctx, doc, w, rest);
+    // Drawing goes on where it was (after "draw" on the new lines).
+    if (const Layer *l = doc.scene().findLayer(before); l && !space::isSpaceLayer(l) && w.value(0) != "draw")
+        doc.setCurrentLayer(before);
+    return reply;
+}
+
+Reply describeSpace(Document &doc, const QString &what)
+{
+    if (what == QLatin1String("poses")) {
+        QStringList out;
+        for (const space::Pose &p : space::poses())
+            out << (p.own ? QLatin1Char('"') + p.id + QLatin1Char('"') : p.id);
+        return { out.join(QLatin1Char(' ')) };
+    }
+    const Layer *l = doc.scene().findLayer(space::activeLayer(doc));
+    if (!space::isSpaceLayer(l))
+        return { QStringLiteral("no 3D layer") };
+    const auto now = space::posed(*l, doc.currentFrame());
+    const QJsonObject all = space::outline(*now);
+    if (!what.isEmpty()) {
+        const QJsonObject o = find(*now, what, false);
+        if (o.isEmpty())
+            return bad(QStringLiteral("no object \"%1\"").arg(what.left(30)));
+        const int id = o.value("id").toInt();
+        QStringList out { QStringLiteral("%1 \"%2\" pos %3 rot %4 scale %5")
+                              .arg(id)
+                              .arg(o.value("name").toString(), three(space::vecOf(o.value("pos"))),
+                                  three(space::vecOf(o.value("rot"))), three(space::vecOf(o.value("scl")))) };
+        if (space::isFigure(o)) {
+            QStringList joints;
+            for (const QJsonValue &v : space::bones(*now, id)) {
+                const QJsonObject b = v.toObject();
+                const QString human = b.value("human").toString();
+                // The joints one poses by; fingers are left out.
+                if (human.contains("Thumb") || human.contains("Index") || human.contains("Middle")
+                    || human.contains("Ring") || human.contains("Little"))
+                    continue;
+                joints << b.value("name").toString() + QLatin1Char(' ') + three(space::vecOf(b.value("head")));
+            }
+            out << QStringLiteral("joints (world metres): ") + joints.join("; ");
+        } else {
+            out << QStringLiteral("points %1 faces %2").arg(o.value("points").toInt()).arg(o.value("faces").toInt());
+            int i = 0;
+            for (const QJsonValue &v : o.value("modifiers").toArray()) {
+                const QJsonObject m = v.toObject();
+                out << QStringLiteral("mod %1 %2%3").arg(i++).arg(m.value("kind").toString(), m.value("on").toBool(true) ? "" : " off");
+            }
+        }
+        return { out.join(QLatin1Char('\n')) };
+    }
+    const QJsonObject c = all.value("camera").toObject();
+    const Vec eye = space::vecOf(c.value("eye")), target = space::vecOf(c.value("target"));
+    const Vec d = space::normalised(space::operator-(eye, target));
+    const double pi = 3.14159265358979323846;
+    QStringList out { QStringLiteral("cam az %1 el %2 dist %3 lens %4 target %5 (metres, y up)")
+                          .arg(n2(std::atan2(d[0], d[2]) * 180 / pi), n2(std::asin(d[1]) * 180 / pi),
+                              n2(space::length(space::operator-(eye, target))), n2(c.value("lens").toDouble()), three(target)) };
+    const QJsonArray objects = all.value("objects").toArray();
+    for (int i = 0; i < objects.size() && i < 40; ++i) {
+        const QJsonObject o = objects.at(i).toObject();
+        out << QStringLiteral("%1 \"%2\" %3 %4%5")
+                   .arg(o.value("id").toInt())
+                   .arg(o.value("name").toString(), o.value("type").toString(), three(space::vecOf(o.value("pos"))),
+                       o.value("visible").toBool() ? "" : " hidden");
+    }
+    if (objects.size() > 40)
+        out << QStringLiteral("and %1 more").arg(objects.size() - 40);
+    return { out.join(QLatin1Char('\n')) };
+}
+
+QString spaceHelp()
+{
+    return QStringLiteral(
+        "3D, metres, y up, figures face +z. wp_do lines, each starting 3d:\n"
+        "add mannequin|hand|cube|sphere|cylinder|cone|plane|torus|capsule|stairs|arch|room|window|door|desk|chair|"
+        "staircase|street|tree|fence [at X Y Z]; text \"WORD\"; load FILE (MCP folder, alone); keep NAME AS -> add own:AS\n"
+        "pose [NAME] sit (wp_get 3d poses); savepose [NAME] AS; pose NAME mirror|reset; pose NAME head 0 30 0\n"
+        "grab NAME rightHand|leftFoot|hips|head|chest X Y Z; hand NAME L|R fist|open|point|grip; figure NAME heads=5\n"
+        "xf NAME pos= rot= scl=; obj -|dup|name|parent|hide NAME\n"
+        "look front|top|AZ EL; frame [NAME]; cam az= el= dist= lens=; lt 2 az= el=; mat NAME color=#rrggbb steps=3; "
+        "line width=3; env ground=1 sky=1\n"
+        "key [NAME]; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
+        "model: obj sel NAME; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "
+        "All engine operations work. wp_get 3d [NAME]; check with wp_see. Tool: set tool.grid|snap|drag.");
+}
+
+namespace {
+
+    class LoadJob : public Job {
+    public:
+        LoadJob(const AppContext &ctx, const QString &path)
+            : m_name(QFileInfo(path).fileName())
+        {
+            m_layer = ctx.doc->currentLayerUid();
+            m_doc = ctx.doc;
+            space::importModels(ctx, { path }, [done = m_done, came = m_came](int n) {
+                *came = n;
+                *done = true;
+            });
+        }
+        bool step(int ms) override
+        {
+            if (ms < 0) {
+                while (!*m_done)
+                    QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+            }
+            if (!*m_done)
+                return false;
+            if (const Layer *l = m_doc->scene().findLayer(m_layer); l && !space::isSpaceLayer(l))
+                m_doc->setCurrentLayer(m_layer);
+            return true;
+        }
+        QJsonObject result() override
+        {
+            return textResult(*m_came ? QStringLiteral("ok %1").arg(m_name) : QStringLiteral("%1 could not be read").arg(m_name), !*m_came);
+        }
+        void cancel(const QString &) override { space::cancelImports(); }
+        bool editsScene() const override { return true; }
+        QString progress() const override { return QStringLiteral("reading %1").arg(m_name); }
+
+    private:
+        QString m_name;
+        Document *m_doc = nullptr;
+        Uid m_layer = 0;
+        std::shared_ptr<bool> m_done = std::make_shared<bool>(false);
+        std::shared_ptr<int> m_came = std::make_shared<int>(0);
+    };
+
+} // namespace
+
+std::unique_ptr<Job> spaceLoadJob(const AppContext &ctx, const QString &script, QString *error)
+{
+    const QString line = script.trimmed();
+    if (line.contains(QLatin1Char('\n')))
+        return nullptr;
+    const QStringList w = words(line);
+    if (w.value(0) != QLatin1String("3d") || w.value(1) != QLatin1String("load"))
+        return nullptr;
+    const QString folder = filesFolder();
+    const QString name = line.section(QLatin1Char(' '), 2).remove(QLatin1Char('"')).trimmed();
+    if (folder.isEmpty()) {
+        *error = QStringLiteral("files are off: the user chooses an MCP folder in the settings");
+        return nullptr;
+    }
+    // Inside the folder the user chose, and nowhere else.
+    const QFileInfo file(QDir(folder).filePath(name));
+    const QString real = file.canonicalFilePath();
+    if (real.isEmpty() || !real.startsWith(QFileInfo(folder).canonicalFilePath() + QLatin1Char('/'))
+        || !space::isModelFile(real)) {
+        *error = QStringLiteral("no model file \"%1\" in the MCP folder").arg(name.left(60));
+        return nullptr;
+    }
+    return std::make_unique<LoadJob>(ctx, real);
+}
+
+} // namespace wp::agent

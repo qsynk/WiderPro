@@ -107,3 +107,71 @@ fn a_hand_makes_shapes() {
 fn closed_enough(s: &Space) {
     mesh(s).check().unwrap();
 }
+
+#[test]
+fn a_grabbed_wrist_goes_where_it_is_dragged() {
+    let mut s = make("obj + mannequin name=a");
+    let w = joint(&s, "rightHand");
+    let to = [w[0] - 0.05, w[1] + 0.35, w[2] + 0.2];
+    run(&mut s, &format!("grab a rightHand {} {} {}", to[0], to[1], to[2]));
+    assert!(dist(joint(&s, "rightHand"), to) < 0.01);
+    // Out of reach: the arm is stretched towards it.
+    run(&mut s, "grab a rightHand -5 1.4 0");
+    let (shoulder, hand) = (joint(&s, "rightUpperArm"), joint(&s, "rightHand"));
+    assert!(dist(shoulder, hand) > 0.4 && hand[0] < shoulder[0] - 0.4);
+}
+
+#[test]
+fn dragged_hips_leave_the_feet_where_they_stand() {
+    let mut s = make("obj + mannequin name=a");
+    let (left, right) = (joint(&s, "leftFoot"), joint(&s, "rightFoot"));
+    let hips = joint(&s, "hips");
+    run(&mut s, &format!("grab a hips {} {} {}", hips[0], hips[1] - 0.25, hips[2]));
+    assert!((joint(&s, "hips")[1] - (hips[1] - 0.25)).abs() < 1e-3);
+    assert!(dist(joint(&s, "leftFoot"), left) < 0.01);
+    assert!(dist(joint(&s, "rightFoot"), right) < 0.01);
+    // The knees bend forwards.
+    assert!(joint(&s, "leftLowerLeg")[2] > left[2] + 0.1);
+}
+
+#[test]
+fn head_chest_and_elbow_follow_and_bones_can_be_pointed() {
+    let mut s = make("obj + mannequin name=a");
+    let head = joint(&s, "head");
+    run(&mut s, &format!("grab a head {} {} {}", head[0] + 0.2, head[1] + 0.05, head[2]));
+    assert!(joint(&s, "head")[0] > head[0] + 0.01);
+    run(&mut s, "pose a reset\npose a point leftUpperArm 0 0 1\npose a point leftLowerArm 0 1 0");
+    let (a, b, c) = (joint(&s, "leftUpperArm"), joint(&s, "leftLowerArm"), joint(&s, "leftHand"));
+    assert!(b[2] - a[2] > 0.2 && (b[1] - a[1]).abs() < 0.01, "forwards");
+    assert!(c[1] - b[1] > 0.18 && (c[2] - b[2]).abs() < 0.01, "up");
+    run(&mut s, "grab a leftLowerArm 0.2 3 0");
+    assert!(joint(&s, "leftLowerArm")[1] > joint(&s, "leftUpperArm")[1] + 0.2);
+}
+
+#[test]
+fn one_finger_bends_alone() {
+    let mut s = make("obj + mannequin name=a pose=0");
+    let tip = |s: &Space, n: &str| joint(s, n)[1];
+    let (index, middle) = (tip(&s, "leftIndexDistal"), tip(&s, "leftMiddleDistal"));
+    run(&mut s, "finger a L index 1");
+    assert!(tip(&s, "leftIndexDistal") < index - 0.01);
+    assert!((tip(&s, "leftMiddleDistal") - middle).abs() < 1e-9);
+    let q = wp_3d::query::query(&s, "bones a").unwrap();
+    assert!(q.contains("\"leftIndexDistal\"") && q.contains("\"head\""));
+}
+
+#[test]
+fn a_posed_figure_stands_on_the_ground() {
+    let mut s = make("obj + mannequin name=a");
+    run(
+        &mut s,
+        "pose a point leftUpperLeg 0 0 1\npose a point rightUpperLeg 0 0 1\npose a point leftLowerLeg 0 -1 0\npose a point rightLowerLeg 0 -1 0\nobj ground a",
+    );
+    // Sitting: the feet are on the floor and the hips a shin's length up.
+    let (hip, knee, foot) =
+        (joint(&s, "leftUpperLeg"), joint(&s, "leftLowerLeg"), joint(&s, "leftFoot"));
+    assert!((hip[1] - knee[1]).abs() < 0.01 && foot[1] < 0.12 && hip[1] > 0.3, "{hip:?}");
+    run(&mut s, "pose a reset\npose a hips -90 0 0\nobj ground a");
+    let (head, foot) = (joint(&s, "head"), joint(&s, "leftFoot"));
+    assert!(head[1] < 0.4 && foot[1] < 0.4, "{head:?} {foot:?}");
+}

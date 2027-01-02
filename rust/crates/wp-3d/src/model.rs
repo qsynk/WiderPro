@@ -416,6 +416,8 @@ pub struct Object {
     pub lines: bool,
     pub shadow: bool,
     pub mods: Vec<Modifier>,
+    /// Places in `mods` of those switched off.
+    pub mods_off: BTreeSet<usize>,
     pub skel: Option<Arc<Skeleton>>,
     pub clips: Arc<Vec<Clip>>,
     pub pose: BTreeMap<u32, BonePose>,
@@ -443,6 +445,7 @@ impl Default for Object {
             lines: true,
             shadow: true,
             mods: Vec::new(),
+            mods_off: BTreeSet::new(),
             skel: None,
             clips: Arc::default(),
             pose: BTreeMap::new(),

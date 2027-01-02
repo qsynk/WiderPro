@@ -16,8 +16,9 @@ fn object(space: &Space, id: u32) -> Value {
         "scl": o.scl,
         "material": o.mat,
         "slots": o.slots,
-        "modifiers": o.mods.iter().map(|m: &Modifier| {
-            json!({ "kind": m.name(), "settings": serde_json::to_value(m).unwrap_or_default() })
+        "modifiers": o.mods.iter().enumerate().map(|(i, m): (usize, &Modifier)| {
+            json!({ "kind": m.name(), "on": !o.mods_off.contains(&i),
+                    "settings": serde_json::to_value(m).unwrap_or_default() })
         }).collect::<Vec<_>>(),
         "type": if o.skel.is_some() { "figure" } else if o.mesh != 0 { "mesh" } else { "group" },
     });
@@ -84,11 +85,31 @@ fn outline(space: &Space) -> Value {
     })
 }
 
-/// `outline`, `object <id or name>`, `mesh <id or name>` or `selection`.
+/// Where every bone of a figure is now, in the world, with its pose.
+fn bones(space: &Space, id: u32) -> Value {
+    let Ok(o) = space.object(id) else { return Value::Null };
+    let Some(s) = &o.skel else { return json!({ "bones": [] }) };
+    let world = space.world(id);
+    let list: Vec<Value> = crate::rig::bone_world(space, id)
+        .iter()
+        .zip(&s.bones)
+        .enumerate()
+        .map(|(i, (place, b))| {
+            let pose = o.pose.get(&(i as u32)).copied().unwrap_or_default();
+            json!({ "name": b.name, "human": b.human, "parent": b.parent,
+                    "head": world.point(place.t), "tail": world.point(place.point(b.tail)),
+                    "pose": pose.rot.to_euler(), "move": pose.pos })
+        })
+        .collect();
+    json!({ "id": id, "name": o.name, "bones": list })
+}
+
+/// `outline`, `bones <id or name>`, `object <id or name>`, `mesh <id or name>` or `selection`.
 pub fn query(space: &Space, what: &str) -> Result<String, String> {
     let (word, rest) = what.split_once(' ').unwrap_or((what, ""));
     let v = match word {
         "outline" => outline(space),
+        "bones" => bones(space, crate::ops::object_ref(space, rest)?),
         "object" => object(space, crate::ops::object_ref(space, rest)?),
         // Points and faces of the mesh as it is edited (without modifiers).
         "mesh" => {

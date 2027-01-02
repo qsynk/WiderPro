@@ -137,9 +137,19 @@ private slots:
         QVERIFY(!agent::draw(*doc, QStringLiteral("ly+ Wing vec\ncol #c06040\nR 400 400 200 200\nsym+ Butterfly"), nullptr).error);
         const Layer *layer = doc->currentLayer();
         QVERIFY(layer && layer->type == LayerType::Instance);
-        const QImage picture = instanceThumbnail(doc->scene(), *layer, 0, QSize(48, 32), Qt::white);
+        const QImage picture = ownThumbnail(doc->scene(), *layer, 0, QSize(48, 32), Qt::white);
         QCOMPARE(picture.size(), QSize(48, 32));
         QVERIFY(picture.pixelColor(24, 16).red() > 150 && picture.pixelColor(24, 16).blue() < 100);
+        // So has a 3D scene, also where the camera has moved away.
+        QVERIFY(!agent::draw(*doc, QStringLiteral("3d add cube"), nullptr).error);
+        const Layer *solid = nullptr;
+        for (const Layer *l : doc->scene().layersInOrder())
+            if (l->type == LayerType::Generator)
+                solid = l;
+        QVERIFY(solid);
+        const QImage box = ownThumbnail(doc->scene(), *solid, 0, QSize(48, 32), Qt::white);
+        QCOMPARE(box.size(), QSize(48, 32));
+        QVERIFY(box.pixelColor(24, 16) != QColor(Qt::white));
     }
 
     void noShortcutIsDoubled()

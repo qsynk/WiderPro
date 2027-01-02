@@ -1,4 +1,5 @@
 #include "app/DropTarget.h"
+#include "app/space/SpaceInsert.h"
 #include "panels/library/LibraryStore.h"
 
 #include "app/Theme.h"
@@ -100,7 +101,8 @@ DropTarget::DropTarget(const AppContext &ctx, std::function<void(const QString &
 bool DropTarget::takes(const QMimeData *mime)
 {
     for (const QString &f : localFiles(mime))
-        if (isProject(f) || isBrush(f) || isSoundFile(f) || io::isSupportedImageFile(f))
+        if (isProject(f) || isBrush(f) || isSoundFile(f) || io::isSupportedImageFile(f)
+            || space::isModelFile(f))
             return true;
     return library::takesDrag(mime) || mime->hasImage(); // From a browser
 }
@@ -150,7 +152,7 @@ bool DropTarget::eventFilter(QObject *watched, QEvent *event)
 
 bool DropTarget::drop(const QMimeData *mime, QWidget *on, const QPoint &pos)
 {
-    QStringList pictures, brushes;
+    QStringList pictures, brushes, models;
     // A symbol or template from the Library, or its file: where it is dropped.
     if (library::takesDrag(mime) && m_ctx.doc) {
         const bool onCanvas = m_ctx.canvas && on == m_ctx.canvas;
@@ -187,7 +189,9 @@ bool DropTarget::drop(const QMimeData *mime, QWidget *on, const QPoint &pos)
             importSound(m_ctx.doc, m_ctx.window, f, m_ctx.doc->currentFrame());
             continue;
         }
-        if (isBrush(f))
+        if (space::isModelFile(f))
+            models << f;
+        else if (isBrush(f))
             brushes << f;
         else if (io::isSupportedImageFile(f))
             pictures << f;
@@ -201,6 +205,12 @@ bool DropTarget::drop(const QMimeData *mime, QWidget *on, const QPoint &pos)
         for (const QString &f : std::as_const(brushes))
             made += int(BrushLibrary::instance()->importFile(f).size());
         say(made ? tr("%n brushes added", nullptr, made) : tr("This brush file cannot be read"));
+    }
+    if (!models.isEmpty() && m_ctx.doc) {
+        space::openSpace(m_ctx);
+        space::importModels(m_ctx, models);
+        if (pictures.isEmpty())
+            return true;
     }
     QPointF stage;
     const bool placed = on == m_ctx.canvas && m_ctx.canvas;

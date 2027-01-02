@@ -435,6 +435,34 @@ pub unsafe extern "C" fn wp_space_pick(
 }
 
 /// # Safety
+/// `from` and `dir` hold room for 3 numbers each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_space_ray(
+    space: *const Space,
+    v: *const WpSpaceView,
+    values: *const c_char,
+    x: f64,
+    y: f64,
+    from: *mut f64,
+    dir: *mut f64,
+) -> i32 {
+    guard(std::ptr::null_mut(), 0, || {
+        // SAFETY: promised by the caller.
+        let (space, view) = unsafe { scene(space, v, values)? };
+        if from.is_null() || dir.is_null() {
+            return Ok(0);
+        }
+        let (a, d) = view.lens(&space).ray(x, y);
+        // SAFETY: promised by the caller.
+        unsafe {
+            *from.cast::<V3>() = a;
+            *dir.cast::<V3>() = d;
+        }
+        Ok(1)
+    })
+}
+
+/// # Safety
 /// `point` holds 3 numbers, `out` room for 3.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wp_space_project(

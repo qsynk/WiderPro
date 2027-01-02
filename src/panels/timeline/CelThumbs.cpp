@@ -54,8 +54,8 @@ CelThumbs::CelThumbs(Document *doc, QObject *parent)
 
 QPixmap CelThumbs::get(const Layer *layer, const QString &asked, const QSize &size, int frame)
 {
-    // An instance of a symbol has no drawing; its picture is the symbol's.
-    const QString drawing = layer && layer->type == LayerType::Instance && m_doc
+    // An instance of a symbol or a 3D scene has no drawing but a picture.
+    const QString drawing = layer && hasOwnThumbnail(*layer) && m_doc
         ? thumbnailName(m_doc->scene(), *layer, m_doc->currentFrame())
         : asked;
     if (!layer || drawing.isEmpty() || size.isEmpty())
@@ -94,8 +94,8 @@ void CelThumbs::work()
         const Drawing *d = l ? l->findDrawing(key.drawing) : nullptr;
         if (it == m_entries.end())
             continue;
-        const bool instance = l && l->type == LayerType::Instance;
-        if (!d && !instance) {
+        const bool own = l && hasOwnThumbnail(*l);
+        if (!d && !own) {
             m_entries.erase(it);
             continue;
         }
@@ -122,8 +122,8 @@ void CelThumbs::work()
             });
             return;
         }
-        QImage img = instance
-            ? instanceThumbnail(m_doc->scene(), *l, m_doc->currentFrame(), it->size * dpr,
+        QImage img = own
+            ? ownThumbnail(m_doc->scene(), *l, m_doc->currentFrame(), it->size * dpr,
                   QColor(250, 250, 249))
             : Renderer::renderThumbnail(
                   *l, *d, m_doc->scene().palettes, it->size * dpr, QColor(250, 250, 249));

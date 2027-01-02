@@ -252,7 +252,8 @@ int32_t wp_space_apply(WpSpace *space, const char *script, WpError *error);
 uint64_t wp_space_revision(const WpSpace *space);
 // From the contents: equal scenes have equal hashes on every system.
 uint64_t wp_space_hash(const WpSpace *space);
-// JSON, UTF-8 without a closing 0. `what`: "outline", "object <id or name>",
+// JSON, UTF-8 without a closing 0. `what`: "outline", "bones <id or name>",
+// "object <id or name>",
 // "mesh <id or name>", "selection".
 WpBuf *wp_space_query(const WpSpace *space, const char *what, WpError *error);
 
@@ -336,6 +337,9 @@ typedef struct WpHit {
 // What is at pixel (x, y). 1: `out` is filled.
 int32_t wp_space_pick(const WpSpace *space, const WpSpaceView *view, const char *values, double x,
     double y, WpHit *out, WpError *error);
+// The ray through pixel (x, y): where it starts and its direction (length 1).
+int32_t wp_space_ray(const WpSpace *space, const WpSpaceView *view, const char *values, double x,
+    double y, double from[3], double dir[3]);
 // out: pixel x, y and metres ahead. 0: behind the camera.
 int32_t wp_space_project(const WpSpace *space, const WpSpaceView *view, const char *values,
     const double point[3], double out[3]);

@@ -279,3 +279,28 @@ fn bad_input_is_refused_not_fatal() {
     assert!(wp_3d::apply(&mut s, "sel f 0-4000000000").is_err());
     assert!(wp_3d::apply(&mut s, "set obj/Cube/pos/w 1").is_err());
 }
+
+#[test]
+fn modifiers_can_be_switched_off_and_put_in_another_order() {
+    let mut s = make("obj + cube\nmod + arr 3 2 0 0\nmod + sub 1");
+    let count = |s: &wp_3d::Space| wp_3d::eval::modified(s, s.state.sel.obj).unwrap().faces();
+    let both = count(&s);
+    wp_3d::apply(&mut s, "mod off 1").unwrap();
+    assert_eq!(count(&s), 18);
+    wp_3d::apply(&mut s, "mod move 1 0").unwrap();
+    let q = wp_3d::query::query(&s, "object Cube").unwrap();
+    assert!(q.find("\"sub\"").unwrap() < q.find("\"arr\"").unwrap() && q.contains("\"on\":false"));
+    wp_3d::apply(&mut s, "mod on 0").unwrap();
+    assert_eq!(count(&s), both);
+    wp_3d::apply(&mut s, "mod off 0\nmod - 0").unwrap();
+    assert_eq!(count(&s), 18);
+}
+
+#[test]
+fn a_choice_can_be_made_smaller() {
+    let mut s = make("obj + plane cuts=4\nsel mode f\nsel all");
+    wp_3d::apply(&mut s, "sel less").unwrap();
+    assert_eq!(s.state.sel.items.len(), 16, "nothing borders on the whole");
+    wp_3d::apply(&mut s, "sel f 0,1,2,4,5,6,8,9,10\nsel less").unwrap();
+    assert_eq!(s.state.sel.items.len(), 4);
+}

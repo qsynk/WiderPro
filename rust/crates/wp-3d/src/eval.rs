@@ -17,6 +17,16 @@ pub struct Evaluated {
 }
 
 /// What a modified mesh was made from.
+/// The modifiers that are switched on.
+fn on(o: &crate::model::Object) -> Vec<Modifier> {
+    o.mods
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !o.mods_off.contains(i))
+        .map(|(_, m)| m.clone())
+        .collect()
+}
+
 #[derive(Clone)]
 struct Inputs {
     mesh: Arc<Mesh>,
@@ -60,7 +70,7 @@ fn at_depth(space: &Space, id: u32, depth: usize) -> Result<Arc<Evaluated>, Stri
     let mut mats = vec![o.mat];
     mats.extend(&o.slots);
     let mut others = Vec::new();
-    for m in &o.mods {
+    for m in &on(o) {
         // A tool shape that is gone leaves the mesh as it is.
         if let Modifier::Boolean { with, .. } = *m
             && space.state.objects.contains_key(&with)
@@ -69,7 +79,7 @@ fn at_depth(space: &Space, id: u32, depth: usize) -> Result<Arc<Evaluated>, Stri
             others.push((other, space.world(id).inverse().then_of(&space.world(with))));
         }
     }
-    let inputs = Inputs { mesh: mesh.clone(), mats, mods: o.mods.clone(), others };
+    let inputs = Inputs { mesh: mesh.clone(), mats, mods: on(o), others };
     if let Ok(cache) = space.cache.modified.lock()
         && let Some((known, out)) = cache.get(&id)
         && known.same(&inputs)

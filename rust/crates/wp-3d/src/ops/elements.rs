@@ -114,6 +114,39 @@ pub fn select(space: &mut Space, a: &Args) -> Result<(), String> {
                 s.edges = ring.into_iter().map(|(a, b)| edge(a, b)).collect();
             }
         }
+        "less" => {
+            // Points with a neighbour that is not chosen are let go.
+            let points = edit::verts_of(m, &s);
+            let mut edge_of_choice = vec![false; points.len()];
+            for f in 0..m.faces() {
+                let v = m.verts_of(f);
+                if v.iter().any(|&i| !points[i as usize]) {
+                    for &i in v {
+                        edge_of_choice[i as usize] = true;
+                    }
+                }
+            }
+            let stays = |i: u32| points[i as usize] && !edge_of_choice[i as usize];
+            let mode = s.mode;
+            s.clear();
+            match mode {
+                SelMode::Vert => s.items = (0..points.len() as u32).filter(|&i| stays(i)).collect(),
+                SelMode::Face => {
+                    s.items = (0..m.faces() as u32)
+                        .filter(|&f| m.verts_of(f as usize).iter().all(|&v| stays(v)))
+                        .collect();
+                }
+                SelMode::Edge => {
+                    s.edges = m
+                        .edges()
+                        .list
+                        .iter()
+                        .filter(|e| stays(e.a) && stays(e.b))
+                        .map(|e| (e.a, e.b))
+                        .collect();
+                }
+            }
+        }
         "grow" | "linked" => {
             let mut points = edit::verts_of(m, &s);
             // Faces grow by those that touch the chosen ones.
@@ -361,7 +394,31 @@ fn modifiers(space: &mut Space, a: &Args) -> Result<(), String> {
         }
         "-" => {
             let i = at(space, a.word(2))?;
-            space.object_mut(obj)?.mods.remove(i);
+            let o = space.object_mut(obj)?;
+            o.mods.remove(i);
+            o.mods_off =
+                o.mods_off.iter().filter(|&&x| x != i).map(|&x| x - usize::from(x > i)).collect();
+        }
+        "on" | "off" => {
+            let i = at(space, a.word(2))?;
+            let o = space.object_mut(obj)?;
+            if what == "off" {
+                o.mods_off.insert(i);
+            } else {
+                o.mods_off.remove(&i);
+            }
+        }
+        "move" => {
+            let i = at(space, a.word(2))?;
+            let to = at(space, Some(a.need(3, "the new place")?))?;
+            let o = space.object_mut(obj)?;
+            let mut list: Vec<(Modifier, bool)> =
+                o.mods.drain(..).enumerate().map(|(k, m)| (m, o.mods_off.contains(&k))).collect();
+            let moved = list.remove(i);
+            list.insert(to, moved);
+            o.mods_off = list.iter().enumerate().filter(|(_, x)| x.1).map(|(k, _)| k).collect();
+            o.mods = list.into_iter().map(|x| x.0).collect();
+            crate::eval::modified(space, obj)?;
         }
         "set" => {
             let i = at(space, a.word(2))?;
@@ -417,7 +474,12 @@ fn modifiers(space: &mut Space, a: &Args) -> Result<(), String> {
             };
             let mut o = space.object(obj)?.clone();
             let rest = o.mods.split_off(upto);
-            space.object_mut(obj)?.mods = o.mods;
+            let rest_off: BTreeSet<usize> =
+                o.mods_off.iter().filter(|&&x| x >= upto).map(|&x| x - upto).collect();
+            let off = o.mods_off.iter().copied().filter(|&x| x < upto).collect();
+            let shown = space.object_mut(obj)?;
+            shown.mods = o.mods;
+            shown.mods_off = off;
             let eval = crate::eval::evaluated(space, obj)?;
             let m = space.add_mesh((*eval.mesh).clone());
             let o = space.object_mut(obj)?;
@@ -425,6 +487,7 @@ fn modifiers(space: &mut Space, a: &Args) -> Result<(), String> {
             o.mat = eval.mats[0];
             o.slots = eval.mats[1..].to_vec();
             o.mods = rest;
+            o.mods_off = rest_off;
             space.drop_unused_meshes();
             space.state.sel.clear();
         }
@@ -490,7 +553,8 @@ pub fn apply(space: &mut Space, a: &Args) -> Result<(), String> {
         }
         "sculpt" => return sculpt(space, a),
         "uv" => return texture(space, a),
-        "pose" | "ik" | "hand" | "clip" | "shape" | "expr" | "figure" => {
+        "pose" | "ik" | "grab" | "aim" | "spin" | "finger" | "hand" | "clip" | "shape" | "expr"
+        | "figure" => {
             return crate::rig::apply(space, a);
         }
         _ => {}

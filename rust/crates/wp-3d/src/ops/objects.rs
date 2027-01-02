@@ -269,17 +269,28 @@ pub fn apply(space: &mut Space, a: &Args) -> Result<(), String> {
             o.mat = eval.mats[0];
             o.slots = eval.mats[1..].to_vec();
             o.mods.clear();
+            o.mods_off.clear();
             o.rot = [0.0; 3];
             o.scl = [1.0; 3];
             space.drop_unused_meshes();
             space.state.sel.clear();
         }
         "ground" => {
-            // Stands the object on the ground.
+            // Stands the object on the ground, as it is posed, with what
+            // hangs on it.
             let id = target(space)?;
-            let mesh = crate::eval::modified(space, id)?;
             let world = space.world(id);
-            let low = mesh.pos.iter().map(|&p| world.point(f64s(p))[1]).fold(f64::MAX, f64::min);
+            let below: Vec<u32> = space
+                .state
+                .objects
+                .iter()
+                .filter(|&(&o, x)| x.mesh != 0 && (o == id || space.is_below(o, id)))
+                .map(|(&o, _)| o)
+                .collect();
+            let mut low = f64::MAX;
+            for o in below {
+                low = crate::eval::posed(space, o)?.pos.iter().map(|p| p[1]).fold(low, f64::min);
+            }
             if low < f64::MAX {
                 let mut place = world;
                 place.t[1] -= low;

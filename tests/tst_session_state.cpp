@@ -23,19 +23,14 @@ private slots:
         const ColorId red = freeColor(QColor(200, 30, 30));
         {
             ResumeState resume(&doc, nullptr);
-            doc.resetScene(Scene::createDefault());
-            doc.setFilePath(QStringLiteral("/somewhere/a.wpro"));
-            QCoreApplication::processEvents();
+            doc.resetScene(Scene::createDefault(), QStringLiteral("/somewhere/a.wpro"));
             doc.setCurrentFrame(7);
             doc.setCurrentColor(red);
             // Another project comes: the first one's place is put away.
-            doc.resetScene(Scene::createDefault());
-            doc.setFilePath(QStringLiteral("/somewhere/b.wpro"));
-            QCoreApplication::processEvents();
+            doc.resetScene(Scene::createDefault(), QStringLiteral("/somewhere/b.wpro"));
             QCOMPARE(doc.currentFrame(), 0);
-            doc.resetScene(Scene::createDefault());
-            doc.setFilePath(QStringLiteral("/somewhere/a.wpro"));
-            QTRY_COMPARE(doc.currentFrame(), 7);
+            doc.resetScene(Scene::createDefault(), QStringLiteral("/somewhere/a.wpro"));
+            QCOMPARE(doc.currentFrame(), 7);
             QCOMPARE(doc.currentColor(), red);
         }
     }

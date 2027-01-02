@@ -1,5 +1,7 @@
 #include "core/rig/Rig.h"
+#include "app/space/SpaceDoc.h"
 #include "panels/timeline/SoundRows.h"
+#include "panels/layers/InstanceThumbnail.h"
 #include "widgets/KeyUtil.h"
 #include "panels/timeline/TimelinePanel.h"
 #include "panels/timeline/CelClipboard.h"
@@ -417,7 +419,7 @@ TimelineView::RowRects TimelineView::rowRects(int row, const Layer *l) const
     const int left = l->isContainer() ? r.arrow.right() + 2 : x + 2;
     r.icon = QRect(left, mid, s, s);
     int next = r.icon.right() + 5;
-    if ((l->isDrawingLayer() || l->type == LayerType::Instance) && m_rowHeight >= 32) {
+    if ((l->isDrawingLayer() || hasOwnThumbnail(*l)) && m_rowHeight >= 32) {
         const int h = m_rowHeight - 6;
         r.thumb = QRect(next, y + 3, h * 4 / 3, h);
         next = r.thumb.right() + 6;
@@ -806,7 +808,12 @@ void TimelineView::paintGrid(QPainter &p) const
             }
         }
         // Keyframes
-        const QList<int> keys = rig::keys(*l);
+        QList<int> keys = rig::keys(*l);
+        if (!l->generator.tracks.isEmpty()) { // 3D poses and places
+            for (const int k : space::keyFrames(*l))
+                if (!keys.contains(k))
+                    keys << k;
+        }
         if (!keys.isEmpty()) {
             p.setRenderHint(QPainter::Antialiasing, true);
             const double cy = l->isDrawingLayer() ? y + m_rowHeight - 6.0 : y + m_rowHeight / 2.0;
@@ -1048,9 +1055,13 @@ bool TimelineView::moveKeyframe(Uid layer, int from, int to)
         return false;
     Layer *l = m_doc->scene().findLayer(layer);
     to = clampFrame(to);
-    if (!l || from == to || !rig::hasKey(*l, from))
+    if (!l || from == to || (!rig::hasKey(*l, from) && !space::hasKeyAt(*l, from)))
         return false;
-    rig::moveKeys(*m_doc, *l, from, to);
+    if (space::hasKeyAt(*l, from))
+        space::moveKeys(*m_doc, layer, from, to);
+    l = m_doc->scene().findLayer(layer);
+    if (l && rig::hasKey(*l, from))
+        rig::moveKeys(*m_doc, *l, from, to);
     return true;
 }
 
@@ -1183,7 +1194,7 @@ bool TimelineView::eventFilter(QObject *watched, QEvent *e)
 bool TimelineView::keyHit(int row, int frame, const QPoint &) const
 {
     const Layer *l = layerAtRow(row);
-    return l && rig::hasKey(*l, frame);
+    return l && (rig::hasKey(*l, frame) || space::hasKeyAt(*l, frame));
 }
 
 QRect TimelineView::fillHandleRect() const

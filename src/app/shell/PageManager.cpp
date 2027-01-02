@@ -89,13 +89,20 @@ QVector<PageDef> PageManager::builtinPages()
                                group({ "layers", "layerproperties" }, 420) },
                                262) },
                 { "bottom", timeline } } },
+        // Working in 3D: its panel beside the canvas, the layers under it.
+        { "space", title(QT_TRANSLATE_NOOP("wp::Pages", "3D")),
+            { { "right", area({ group({ "space3d" }, 560),
+                               group({ "layers", "layerproperties" }, 300),
+                               group({ "colourwheel", "colour" }, 300, true) },
+                               280) },
+                { "bottom", timeline } } },
         // Everything at once, for who wants it all in one place.
         { "studio", title(QT_TRANSLATE_NOOP("wp::Pages", "Studio")),
             { { "left", area({ group({ "pages", "navigator" }, 420), group({ "onionskin" }, 380) }, 230) },
                 { "right", area({ group({ "colourwheel", "colour" }, 280),
                                group({ "brushes", "toolproperties" }, 220),
                                group({ "layers", "layerproperties" }, 520),
-                               group({ "effects", "camera" }, 200, true) },
+                               group({ "space3d", "effects", "camera" }, 200, true) },
                                262) },
                 { "bottom", area({ group({ "timeline" }, 900) }, 220) } } },
     };

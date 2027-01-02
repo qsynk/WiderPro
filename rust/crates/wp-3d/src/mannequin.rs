@@ -96,18 +96,24 @@ impl Build {
     fn ball(&mut self, at: V3, r: f64, bone: usize) {
         let up = [at[0], at[1] + r, at[2]];
         let down = [at[0], at[1] - r, at[2]];
-        let rings: Vec<(f64, f64, f64)> = (0..=8)
+        let rings: Vec<(f64, f64, f64)> = (0..=10)
             .map(|i| {
-                let a = PI * f64::from(i) / 8.0;
-                let w = if i == 0 || i == 8 { 0.0 } else { r * sin(a) };
+                let a = PI * f64::from(i) / 10.0;
+                let w = if i == 0 || i == 10 { 0.0 } else { r * sin(a) };
                 ((1.0 - cos(a)) * 0.5, w, w)
             })
             .collect();
-        self.loft(down, up, &rings, 12, |_| solid(bone));
+        self.loft(down, up, &rings, 16, |_| solid(bone));
     }
 
     /// A rounded limb from joint to joint, thinner at the far end.
     fn limb(&mut self, from: V3, to: V3, r0: f64, r1: f64, bone: usize) {
+        self.rod(from, to, r0, r1, bone, 16);
+    }
+
+    /// As `limb`, with this many sides: fingers are too small on the picture
+    /// for more.
+    fn rod(&mut self, from: V3, to: V3, r0: f64, r1: f64, bone: usize, sides: u32) {
         let l = dist(from, to).max(1e-6);
         let cap0 = (r0 * 0.6 / l).min(0.2);
         let cap1 = (r1 * 0.6 / l).min(0.2);
@@ -121,8 +127,23 @@ impl Build {
             (1.0 - cap1 * 0.35, r1 * 0.7, r1 * 0.7),
             (1.0, 0.0, 0.0),
         ];
-        self.loft(from, to, &rings, 12, |_| solid(bone));
+        self.loft(from, to, &rings, sides, |_| solid(bone));
     }
+}
+
+/// A profile of rings with one more between every two, on a smooth curve
+/// through them, so that the outline has no corners.
+fn rounded(rings: &[(f64, f64, f64)]) -> Vec<(f64, f64, f64)> {
+    let at = |i: isize| rings[i.clamp(0, rings.len() as isize - 1) as usize];
+    let mut out = Vec::with_capacity(rings.len() * 2);
+    for i in 0..rings.len() as isize - 1 {
+        let (a, b, c, d) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+        let half = |a: f64, b: f64, c: f64, d: f64| ((9.0 * (b + c) - a - d) / 16.0).max(0.0);
+        out.push(b);
+        out.push(((b.0 + c.0) * 0.5, half(a.1, b.1, c.1, d.1), half(a.2, b.2, c.2, d.2)));
+    }
+    out.push(at(rings.len() as isize - 1));
+    out
 }
 
 fn solid(bone: usize) -> Weights {
@@ -200,7 +221,7 @@ fn hand(b: &mut Build, wrist: usize, side: f64, length: f64, thick: f64) {
             let to = [from[0] + side * long * share, from[1], from[2]];
             let bone = b.bone(&format!("{prefix}{name}{part}"), Some(parent), from, to);
             let r = half * 0.22 * thick.sqrt() * (1.0 - 0.14 * j as f64);
-            b.limb(from, to, r, r * 0.86, bone);
+            b.rod(from, to, r, r * 0.86, bone, 10);
             parent = bone;
             from = to;
         }
@@ -215,7 +236,7 @@ fn hand(b: &mut Build, wrist: usize, side: f64, length: f64, thick: f64) {
         let to = add(from, mul(dir, length * share));
         let bone = b.bone(&format!("{prefix}Thumb{part}"), Some(parent), from, to);
         let r = half * 0.3 * thick.sqrt() * (1.0 - 0.18 * j as f64);
-        b.limb(from, to, r, r * 0.85, bone);
+        b.rod(from, to, r, r * 0.85, bone, 10);
         parent = bone;
         from = to;
     }
@@ -260,42 +281,42 @@ pub fn figure(given: &BTreeMap<String, f64>) -> (Mesh, Skeleton) {
     b.loft(
         up(y_hip - torso * 0.06),
         up(y_hip + torso * 0.24),
-        &[
+        &rounded(&[
             (0.0, 0.0, 0.0),
             (0.12, hw * 0.75, r * 1.5),
             (0.45, hw * 1.1, r * 1.9),
             (0.9, hw * 0.9, r * 1.6),
             (1.0, 0.0, 0.0),
-        ],
-        16,
+        ]),
+        24,
         |_| solid(pelvis),
     );
     let waist_r = w * 0.55 * waist;
     b.loft(
         up(y_hip + torso * 0.2),
         up(y_chest + torso * 0.04),
-        &[
+        &rounded(&[
             (0.0, 0.0, 0.0),
             (0.1, waist_r * 0.9, r * 1.25),
             (0.5, waist_r * 0.85, r * 1.2),
             (0.9, waist_r * 0.95, r * 1.35),
             (1.0, 0.0, 0.0),
-        ],
-        16,
+        ]),
+        24,
         |_| solid(spine),
     );
     b.loft(
         up(y_chest - torso * 0.02),
         up(y_neck + neck * 0.15),
-        &[
+        &rounded(&[
             (0.0, 0.0, 0.0),
             (0.1, w * 0.68, r * 1.6),
             (0.45, w * 0.86, r * 2.0),
             (0.78, w * 0.98, r * 1.75),
             (0.93, w * 0.72, r * 1.3),
             (1.0, 0.0, 0.0),
-        ],
-        16,
+        ]),
+        24,
         |_| solid(chest),
     );
     b.limb(up(y_neck - neck * 0.3), up(y_chin + unit * 0.12), r * 0.95, r * 0.9, neck_bone);
@@ -311,11 +332,13 @@ pub fn figure(given: &BTreeMap<String, f64>) -> (Mesh, Skeleton) {
         (0.32, wide * 0.86, wide * 0.94),
         (0.5, wide * 0.98, wide * 1.06),
         (0.68, wide * 1.0, wide * 1.1),
-        (0.84, wide * 0.85, wide * 0.95),
-        (0.95, wide * 0.52, wide * 0.58),
+        (0.82, wide * 0.89, wide * 0.98),
+        (0.9, wide * 0.73, wide * 0.81),
+        (0.955, wide * 0.53, wide * 0.59),
+        (0.988, wide * 0.29, wide * 0.32),
         (1.0, 0.0, 0.0),
     ];
-    b.loft(up(y_chin), up(y_chin + hh), &rings, 24, |_| solid(head_bone));
+    b.loft(up(y_chin), up(y_chin + hh), &rounded(&rings), 36, |_| solid(head_bone));
     // Guide lines: down the middle of the face and across at the eyes.
     let face: Vec<u32> = (first..b.mesh.pos.len() as u32).collect();
     let edges = b.mesh.edges();
@@ -375,14 +398,14 @@ pub fn figure(given: &BTreeMap<String, f64>) -> (Mesh, Skeleton) {
         b.loft(
             heel,
             toe,
-            &[
+            &rounded(&[
                 (0.0, 0.0, 0.0),
                 (0.1, r * 0.7, flat),
                 (0.5, r * 0.9, flat * 0.9),
                 (0.92, r * 0.85, ankle[1] * 0.35),
                 (1.0, 0.0, 0.0),
-            ],
-            12,
+            ]),
+            16,
             |_| solid(foot),
         );
     }

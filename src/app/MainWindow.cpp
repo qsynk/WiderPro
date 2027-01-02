@@ -83,7 +83,7 @@ namespace wp {
 
 namespace {
 
-    const char *const kMenuOrder[] = { "File", "Edit", "View", "Drawing", "Animation", "Timeline",
+    const char *const kMenuOrder[] = { "File", "Edit", "View", "Insert", "Drawing", "Animation", "Timeline",
         "Layer", "Selection", "Scene", "Window", "Help" };
 
     QString menuTitle(const QString &name)
@@ -93,6 +93,7 @@ namespace {
             { "File", QT_TRANSLATE_NOOP("wp::MainWindow", "File") },
             { "Edit", QT_TRANSLATE_NOOP("wp::MainWindow", "Edit") },
             { "View", QT_TRANSLATE_NOOP("wp::MainWindow", "View") },
+            { "Insert", QT_TRANSLATE_NOOP("wp::MainWindow", "Insert") },
             { "Drawing", QT_TRANSLATE_NOOP("wp::MainWindow", "Drawing") },
             { "Animation", QT_TRANSLATE_NOOP("wp::MainWindow", "Animation") },
             { "Timeline", QT_TRANSLATE_NOOP("wp::MainWindow", "Timeline") },
@@ -310,14 +311,14 @@ void MainWindow::followInterface()
             unfit = { { "camera", "rig", "lines" }, { "panel:pages", "panel:onionskin", "panel:effects", present } };
             break;
         case ProjectKind::Animation:
-            unfit = { { "text", "balloon", "panel", "ruler", "warp", "clonestamp" },
+            unfit = { { "text", "balloon", "panel", "ruler", "warp" },
                 { "panel:pages", "panel:library", "panel:navigator", present } };
             break;
         case ProjectKind::Webtoon:
             unfit = { { "camera", "rig", "warp", "lines", "ruler" }, { "panel:onionskin", "panel:effects", mirror, upright, present } };
             break;
         case ProjectKind::Slides:
-            unfit = { { "camera", "rig", "fill", "warp", "lines", "ruler", "panel", "clonestamp" },
+            unfit = { { "camera", "rig", "fill", "warp", "lines", "ruler", "panel" },
                 { "panel:onionskin", "panel:effects", "panel:library", "panel:navigator", mirror, upright,
                     "brushOpacity" } };
             break;

@@ -10,6 +10,7 @@
 #include "agent/LetterOps.h"
 #include "agent/PageOps.h"
 #include "agent/SoundOps.h"
+#include "agent/SpaceOps.h"
 #include "agent/SymbolAgent.h"
 #include "agent/NodeOps.h"
 #include "app/MainWindow.h"
@@ -63,7 +64,7 @@ namespace {
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
                 "scene (default), projects, pages, shots, sound, symbols, rig, nodes, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
-                "tool, cam, caps, mem, texts [PAGE|all].",
+                "tool, cam, caps, mem, texts [PAGE|all], 3d [OBJECT|poses].",
                 { { "what", text } }),
             tool("wp_see",
                 "Picture of a frame. size 64..2048, count and step for more frames, region \"x y w h\" of 1000 "
@@ -73,7 +74,7 @@ namespace {
                     { "region", text }, { "layer", text }, { "node", text }, { "grid", number }, { "ref", text },
                     { "strip", QJsonObject { { "type", "boolean" } } } }),
             tool("wp_help",
-                "The language. Topics: layers brushes selection shading animation rig lettering files desktop settings tools cmds "
+                "The language. Topics: layers brushes selection shading animation rig lettering 3d files desktop settings tools cmds "
                 "panels brush fx gen.",
                 { { "topic", text } }),
             tool("wp_log", "Scripts already sent, after a step or containing a text.",
@@ -568,7 +569,14 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
                 return finished(textResult(why, true));
             return start(std::move(job), wait, finished);
         }
-        if (!isObjectOperation(op))
+        if (op == QLatin1String("3d")) {
+            QString why;
+            if (auto job = spaceLoadJob(m_ctx, line, &why))
+                return start(std::move(job), wait, finished);
+            if (!why.isEmpty())
+                return finished(textResult(why, true));
+        }
+        if (!isObjectOperation(op) && op != QLatin1String("3d"))
             if (const auto reply = control(m_ctx, line))
                 return finished(textResult(reply->text, reply->error));
     }
@@ -648,6 +656,10 @@ QJsonObject McpSession::get(const QString &what)
     }
     if (op == QLatin1String("pages")) {
         const Reply r = listPages(doc, words.value(0).remove(QLatin1Char('@')).toInt());
+        return textResult(r.text, r.error);
+    }
+    if (op == QLatin1String("3d")) {
+        const Reply r = describeSpace(doc, what.simplified().section(QLatin1Char(' '), 1));
         return textResult(r.text, r.error);
     }
     if (op == QLatin1String("texts")) {
@@ -783,6 +795,8 @@ void McpSession::run(const QString &name, const QJsonObject &args, bool wait, Do
         const QString topic = args.value("topic").toString().simplified();
         if (topic.isEmpty() || topic == QLatin1String("verbs"))
             return done(textResult(syntax()));
+        if (topic == QLatin1String("3d"))
+            return done(textResult(spaceHelp()));
         if (const QString more = syntaxMore(topic); !more.isEmpty())
             return done(textResult(more));
         const Reply reply = reference(m_ctx, topic);

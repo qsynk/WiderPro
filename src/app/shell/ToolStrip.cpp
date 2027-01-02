@@ -190,8 +190,7 @@ QVector<ToolSlot> ToolStrip::defaultSlots()
         { "rig", { "rig" } },
         { "select", { "select", "selectionpen", "magneticlasso", "magicwand", "colourgamut" } },
         { "eraser", { "eraser" } },
-        { "clone", { "clonestamp" } },
-        { "brush", { "brush", "pencil", "stroke" } },
+        { "brush", { "brush", "pencil", "stroke", "clonestamp" } },
         { "fill",
             { "paint", "paint-unpainted", "repaint", "unpaint", "speedfill", "gradient",
                 "colorize-mask", "close-gap" } },
@@ -204,6 +203,7 @@ QVector<ToolSlot> ToolStrip::defaultSlots()
         { "text", { "text", "annotate" } },
         { "balloon", { "balloon" } },
         { "panel", { "panel" } },
+        { "space", { "space" } },
         { "view", { "hand", "zoom", "rotate-view", "scrub" } },
     };
 }

@@ -23,6 +23,15 @@ QImage renderSpace3D(const Scene3D &space, const WpSpaceView &view, const QStrin
 // The animated values of a layer at `frame`, as "path value" lines.
 QString space3dValues(const GeneratorSettings &settings, double frame);
 
+// While a 3D scene is being dragged its pictures are made on a thread of
+// their own: the canvas shows the one handed in here for the scene of this
+// revision and these values, instead of drawing it itself. A draft stands in
+// at any size, a full picture only while it is large enough. Only the thread
+// of the interface sees them.
+void setSpace3DStandIn(
+    quint64 revision, const QString &values, const QImage &image, bool draft);
+void clearSpace3DStandIn(quint64 revision = 0); // 0: all
+
 // Draws a 3D layer into the camera frame. The painter is in camera
 // coordinates (origin at the centre) with the layer's transform applied.
 void drawSpace3D(QPainter &p, const GeneratorSettings &settings, int frame, const QSize &camera);

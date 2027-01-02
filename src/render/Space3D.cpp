@@ -1,7 +1,10 @@
 #include "render/Space3D.h"
 
 #include <QCache>
+#include <QHash>
+#include <QCoreApplication>
 #include <QMutex>
+#include <QThread>
 
 #include <algorithm>
 #include <cmath>
@@ -48,7 +51,41 @@ namespace {
         return key + values.toUtf8();
     }
 
+    struct StandIn {
+        QString values;
+        QImage image;
+        bool draft = false;
+    };
+
+    QHash<quint64, StandIn> &standIns()
+    {
+        static QHash<quint64, StandIn> s;
+        return s;
+    }
+
+    bool onInterfaceThread()
+    {
+        const auto *app = QCoreApplication::instance();
+        return app && QThread::currentThread() == app->thread();
+    }
+
 } // namespace
+
+void setSpace3DStandIn(quint64 revision, const QString &values, const QImage &image, bool draft)
+{
+    // No more than the scene before and after a gesture are ever needed.
+    if (standIns().size() >= 4)
+        standIns().clear();
+    standIns().insert(revision, { values, image, draft });
+}
+
+void clearSpace3DStandIn(quint64 revision)
+{
+    if (revision)
+        standIns().remove(revision);
+    else
+        standIns().clear();
+}
 
 WpSpaceView space3dView(const QSize &size)
 {
@@ -107,7 +144,16 @@ void drawSpace3D(QPainter &p, const GeneratorSettings &settings, int frame, cons
         std::max(1, qRound(camera.height() * scale)));
     WpSpaceView view = space3dView(size);
     view.line_scale = scale;
-    const QImage image = renderSpace3D(*settings.space, view, space3dValues(settings, frame));
+    const QString values = space3dValues(settings, frame);
+    QImage image;
+    if (onInterfaceThread()) {
+        const auto it = standIns().constFind(settings.space->revision());
+        if (it != standIns().cend() && it->values == values
+            && (it->draft || it->image.width() >= size.width() * 0.98))
+            image = it->image;
+    }
+    if (image.isNull())
+        image = renderSpace3D(*settings.space, view, values);
     if (image.isNull())
         return;
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
