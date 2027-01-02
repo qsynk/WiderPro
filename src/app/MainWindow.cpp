@@ -268,7 +268,9 @@ MainWindow::MainWindow(QWidget *parent)
             return;
         if (atStart() == AtStart::Screen)
             showStart(false);
-        else if (atStart() == AtStart::LastFile) {
+        else if (atStart() == AtStart::LastFile && m_tabs->hasLast()) {
+            m_tabs->restoreLast();
+        } else if (atStart() == AtStart::LastFile) {
             const QStringList recent = Preferences::instance()->recentFiles();
             if (!recent.isEmpty() && QFileInfo::exists(recent.first()))
                 openFile(recent.first());

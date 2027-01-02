@@ -355,7 +355,9 @@ bool TabStrip::event(QEvent *event)
         if (const int at = tabAt(help->pos()); at >= 0) {
             const QString path = m_tabs->path(at);
             text = (path.isEmpty() ? m_tabs->name(at) : QDir::toNativeSeparators(path)) + QLatin1Char('\n')
-                + (m_tabs->isModified(at) ? tr("Not saved yet") : tr("Saved"));
+                + (m_tabs->isModified(at) ? tr("Not saved yet")
+                       : m_tabs->at(at)->asleep.isEmpty() ? tr("Saved")
+                                                          : tr("Opens when you go there"));
         } else if (plusRect().contains(help->pos())) {
             text = tr("Open or make another project. It gets a tab of its own.");
         }

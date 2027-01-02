@@ -2,6 +2,7 @@
 
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
+#include "app/Preferences.h"
 #include "app/shell/PageManager.h"
 #include "core/Document.h"
 #include "tools/Tool.h"
@@ -10,10 +11,18 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QScopedValueRollback>
+#include <QSettings>
 
 #include <algorithm>
+#include <utility>
 
 namespace wp {
+
+namespace {
+    const char *const kProjects = "startup/projects";
+    const char *const kFront = "startup/project";
+    constexpr int kClosedKept = 20;
+}
 
 ProjectTabs::ProjectTabs(MainWindow *window)
     : QObject(window)
@@ -46,9 +55,109 @@ ProjectTabs::ProjectTabs(MainWindow *window)
         if (!m_switching)
             emit changed();
     });
+    const QSettings &kept = Preferences::instance()->settings();
+    m_last = kept.value(QLatin1String(kProjects)).toStringList();
+    m_lastFront = kept.value(QLatin1String(kFront)).toInt();
+    connect(this, &ProjectTabs::changed, this, &ProjectTabs::remember);
 }
 
 ProjectTabs::~ProjectTabs() = default;
+
+// At every change, so that it is right after a power cut as well.
+void ProjectTabs::remember()
+{
+    // Started by a connected app: that is not where the person was.
+    if (m_window->property("mcpStartup").toBool())
+        return;
+    QStringList files;
+    int front = 0;
+    for (int i = 0; i < count(); ++i) {
+        if (const QString file = path(i); !file.isEmpty()) {
+            if (i <= m_current)
+                front = int(files.size());
+            files << file;
+        }
+    }
+    // Written past Preferences::changed: these are names of files, which are
+    // nobody's business.
+    QSettings &to = Preferences::instance()->settings();
+    if (to.value(QLatin1String(kProjects)).toStringList() != files)
+        to.setValue(QLatin1String(kProjects), files);
+    if (to.value(QLatin1String(kFront)).toInt() != front)
+        to.setValue(QLatin1String(kFront), front);
+}
+
+int ProjectTabs::placeOf(const OpenProject *project) const
+{
+    for (int i = 0; i < count(); ++i)
+        if (m_tabs[size_t(i)].get() == project)
+            return i;
+    return -1;
+}
+
+void ProjectTabs::restoreLast()
+{
+    QStringList files;
+    int front = 0;
+    const QStringList last = std::exchange(m_last, {});
+    for (int i = 0; i < last.size(); ++i) {
+        if (indexOf(last[i]) >= 0)
+            continue;
+        if (i == m_lastFront)
+            front = int(files.size());
+        files << last[i];
+    }
+    // The others are looked for when one goes there: a drive may be slow or off.
+    while (!files.isEmpty() && !QFileInfo::exists(files[front])) {
+        files.removeAt(front);
+        front = std::min(front, std::max(0, int(files.size()) - 1));
+    }
+    if (files.isEmpty())
+        return;
+    const int first = count();
+    for (const QString &file : std::as_const(files)) {
+        auto project = std::make_unique<OpenProject>();
+        project->number = ++m_lastNumber;
+        project->asleep = file;
+        m_tabs.push_back(std::move(project));
+    }
+    emit changed();
+    activate(first + front);
+}
+
+bool ProjectTabs::reopenClosed()
+{
+    while (!m_closed.isEmpty())
+        if (const QString file = m_closed.takeLast(); QFileInfo::exists(file))
+            return m_window->openFile(file);
+    return false;
+}
+
+// Reads the file of a project that is only a name so far.
+bool ProjectTabs::wake(int index)
+{
+    // It leaves its place meanwhile: opening would find it there.
+    auto place = std::move(m_tabs[size_t(index)]);
+    m_tabs.erase(m_tabs.begin() + index);
+    if (index < m_current)
+        --m_current;
+    const int before = count(), from = m_current;
+    if (!m_window->openFile(place->asleep)) {
+        // Still there for another try, unless the file is gone.
+        if (QFileInfo::exists(place->asleep)) {
+            m_tabs.insert(m_tabs.begin() + index, std::move(place));
+            if (index <= m_current)
+                ++m_current;
+        }
+        emit changed();
+        return false;
+    }
+    // An untouched project made room for it.
+    if (count() == before && from < index)
+        --index;
+    move(m_current, std::min(index, count() - 1));
+    return true;
+}
 
 OpenProject *ProjectTabs::at(int index)
 {
@@ -67,7 +176,10 @@ QString ProjectTabs::path(int index) const
 {
     if (index < 0 || index >= count())
         return {};
-    return index == m_current ? m_window->document()->filePath() : m_tabs[size_t(index)]->session->path;
+    if (index == m_current)
+        return m_window->document()->filePath();
+    const OpenProject &project = *m_tabs[size_t(index)];
+    return project.session ? project.session->path : project.asleep;
 }
 
 int ProjectTabs::indexOf(const QString &path) const
@@ -95,7 +207,10 @@ bool ProjectTabs::isModified(int index) const
 {
     if (index < 0 || index >= count())
         return false;
-    return index == m_current ? m_window->document()->isModified() : m_tabs[size_t(index)]->session->isModified();
+    if (index == m_current)
+        return m_window->document()->isModified();
+    const OpenProject &project = *m_tabs[size_t(index)];
+    return project.session && project.session->isModified();
 }
 
 bool ProjectTabs::isUntouched() const
@@ -163,6 +278,8 @@ bool ProjectTabs::activate(int index)
         m_window->leaveStart();
         return true;
     }
+    if (!at(index)->asleep.isEmpty())
+        return wake(index);
     Document *doc = m_window->document();
     OpenProject &next = *at(index);
     m_window->wantWorkspace(next.workspace);
@@ -218,14 +335,31 @@ void ProjectTabs::drop(int index)
     OpenProject *gone = at(index);
     if (!gone)
         return;
-    if (count() == 1) {
+    if (const QString file = path(index); !file.isEmpty()) {
+        m_closed.removeAll(file);
+        m_closed << file;
+        if (m_closed.size() > kClosedKept)
+            m_closed.removeFirst();
+    }
+    if (index == m_current && count() > 1) {
+        // To the next one, or the one before. A file that cannot be read any more
+        // is passed over.
+        std::vector<const OpenProject *> others;
+        for (int i = index + 1; i < count(); ++i)
+            others.push_back(at(i));
+        for (int i = index - 1; i >= 0; --i)
+            others.push_back(at(i));
+        for (const OpenProject *other : others)
+            if (const int i = placeOf(other); i >= 0 && activate(i))
+                break;
+        index = placeOf(gone);
+    }
+    if (index == m_current) {
         m_window->forgetAutosave(*gone);
         m_window->document()->resetScene(m_window->emptyScene());
         m_window->showStart(false);
         return;
     }
-    if (index == m_current)
-        activate(index + 1 < count() ? index + 1 : index - 1);
     m_window->forgetAutosave(*gone);
     // The artwork goes at once: that is why one closes a project.
     m_tabs.erase(m_tabs.begin() + index);
@@ -239,6 +373,10 @@ bool ProjectTabs::closeOthers(int index)
     OpenProject *stays = at(index);
     if (!stays)
         return false;
+    // First those that were not even read, so that none is read to be closed.
+    for (int i = count() - 1; i >= 0; --i)
+        if (at(i) != stays && !at(i)->asleep.isEmpty())
+            drop(i);
     for (int i = count() - 1; i >= 0; --i)
         if (at(i) != stays && !close(i))
             return false;

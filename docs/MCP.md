@@ -282,7 +282,7 @@ Writing goes on in the background.
 `new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48]` starts a project
 and `open NAME.wpro` opens one, also from the start screen. Each gets a tab of its own
 beside what is open; with `discard` at the end it takes the place of the project in
-front, whose unsaved changes are lost. `wp_get projects` lists the tabs, `tab 2` or
+front, whose unsaved changes are lost. `wp_get projects` lists the tabs (one that came back from last time says "not read yet" until something goes there), `tab 2` or
 `tab NAME` shows one, `close [2|NAME]` closes one and refuses while it has unsaved
 changes, unless `discard` stands at the end.
 `bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] [still] [pages=1-5]`

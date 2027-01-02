@@ -282,6 +282,74 @@ private slots:
         QCOMPARE(discard.asked, 2);
     }
 
+    // Closed yesterday with three films open: they are back in their order, and only
+    // the one in front has been read.
+    void lastProjectsComeBackWhenOneGoesThere()
+    {
+        const QStringList files { path("one.wpro"), path("two.wpro"), path("three.wpro") };
+        for (const QString &file : files)
+            QVERIFY(io::saveScene(*made(ProjectKind::Animation, 320, 240, QFileInfo(file).baseName()), file));
+        {
+            MainWindow w;
+            for (const QString &file : files)
+                QVERIFY(w.openFile(file));
+            QCOMPARE(w.tabs()->count(), 3);
+            QVERIFY(w.tabs()->activate(1));
+        }
+        MainWindow w;
+        ProjectTabs &tabs = *w.tabs();
+        QVERIFY(tabs.hasLast());
+        tabs.restoreLast();
+        QCOMPARE(tabs.count(), 3);
+        QCOMPARE(tabs.current(), 1);
+        for (int i = 0; i < 3; ++i)
+            QCOMPARE(tabs.path(i), files[i]);
+        QVERIFY(tabs.at(0)->asleep.size() && tabs.at(2)->asleep.size());
+        QVERIFY(!tabs.isModified(0));
+        // Going there reads it, in its place.
+        QVERIFY(tabs.activate(2));
+        QCOMPARE(tabs.current(), 2);
+        QCOMPARE(w.document()->filePath(), files[2]);
+        QVERIFY(tabs.at(2)->asleep.isEmpty());
+        QVERIFY(tabs.at(1)->session);
+        // Opening one that waits is the same.
+        QVERIFY(w.openFile(files[0]));
+        QCOMPARE(tabs.count(), 3);
+        QCOMPARE(tabs.current(), 0);
+        for (int i = 0; i < 3; ++i)
+            QCOMPARE(tabs.path(i), files[i]);
+        // Closed by mistake.
+        QVERIFY(tabs.close(1));
+        QCOMPARE(tabs.count(), 2);
+        QVERIFY(tabs.reopenClosed());
+        QCOMPARE(w.document()->filePath(), files[1]);
+        QVERIFY(!tabs.hasClosed());
+    }
+
+    void aFileThatIsGoneIsPassedOver()
+    {
+        const QStringList files { path("a.wpro"), path("b.wpro"), path("c.wpro") };
+        for (const QString &file : files)
+            QVERIFY(io::saveScene(*made(ProjectKind::Animation, 320, 240, QFileInfo(file).baseName()), file));
+        {
+            MainWindow w;
+            for (const QString &file : files)
+                QVERIFY(w.openFile(file));
+        }
+        QVERIFY(QFile::remove(files[2])); // The one in front
+        MainWindow w;
+        w.tabs()->restoreLast();
+        QCOMPARE(w.tabs()->count(), 2);
+        QCOMPARE(w.document()->filePath(), files[1]);
+        // Gone while it waits: said once, and then it is no longer in the row.
+        QVERIFY(QFile::remove(files[0]));
+        Answer answer(QMessageBox::Ok);
+        QVERIFY(!w.tabs()->activate(0));
+        QCOMPARE(answer.asked, 1);
+        QCOMPARE(w.tabs()->count(), 1);
+        QCOMPARE(w.document()->filePath(), files[1]);
+    }
+
     void theStripShowsClosesAndMoves()
     {
         MainWindow w;

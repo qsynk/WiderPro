@@ -633,6 +633,10 @@ QJsonObject McpSession::get(const QString &what)
         ProjectTabs &tabs = *window->tabs();
         for (int i = 0; i < tabs.count(); ++i) {
             const bool front = i == tabs.current();
+            if (!front && !tabs.at(i)->session) {
+                rows << QStringLiteral("%1 \"%2\" not read yet").arg(i + 1).arg(tabs.name(i).left(60));
+                continue;
+            }
             const Scene &s = front ? scene : *tabs.at(i)->session->scene;
             QString row = QStringLiteral("%1%2 \"%3\" %4 %5x%6")
                               .arg(i + 1)

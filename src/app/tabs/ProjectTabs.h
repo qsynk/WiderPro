@@ -8,6 +8,7 @@
 #include <QLockFile>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <memory>
 #include <vector>
@@ -20,6 +21,9 @@ class MainWindow;
 struct OpenProject {
     quint64 number = 0; // Tells saves apart
     std::unique_ptr<ProjectSession> session; // Null for the one in front
+    // The file of a project that was open last time and is read only when one
+    // goes there: five films at once would fill the memory of a small computer.
+    QString asleep;
 
     // Saving
     std::shared_ptr<io::SaveCache> cache = std::make_shared<io::SaveCache>();
@@ -71,11 +75,21 @@ public:
     // about. Nothing is closed yet.
     bool mayCloseAll();
 
+    // The projects of last time, in their order, with the one in front read.
+    void restoreLast();
+    bool hasLast() const { return !m_last.isEmpty(); }
+    // The one that was closed last comes back (only projects with a file).
+    bool reopenClosed();
+    bool hasClosed() const { return !m_closed.isEmpty(); }
+
 signals:
     void changed(); // Which there are, their names, or which is in front
 
 private:
     bool isUntouched() const;
+    bool wake(int index);
+    int placeOf(const OpenProject *project) const;
+    void remember();
     template <class Swap> void swapFront(int to, Swap swap);
 
     MainWindow *m_window;
@@ -83,6 +97,8 @@ private:
     int m_current = 0;
     quint64 m_lastNumber = 1;
     bool m_switching = false;
+    QStringList m_last, m_closed;
+    int m_lastFront = 0;
 };
 
 } // namespace wp

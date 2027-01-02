@@ -331,7 +331,7 @@ QVector<Setting> settingsCatalog()
 
     section = WP_T("Start");
     choice("general.atStart", WP_T("When WiderPro starts"),
-        { WP_T("Start screen"), WP_T("Blank scene"), WP_T("Last file") }, 0,
+        { WP_T("Start screen"), WP_T("Blank scene"), WP_T("Last projects") }, 0,
         []() { return int(atStart()); }, [](int i) { setAtStart(AtStart(i)); }, {},
         WP_T("welcome launch open recent splash"));
 
