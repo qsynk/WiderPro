@@ -72,3 +72,25 @@ fn parallel() {
     };
     assert_eq!(run(1), run(4))
 }
+
+#[test]
+fn curved_shade_follows_light() {
+    let circle: Vec<_> = (0i32..129 * 129)
+        .map(|i| {
+            let x = i % 129 - 64;
+            let y = i / 129 - 64;
+            if x * x + y * y <= 60 * 60 { 0xff669933 } else { 0 }
+        })
+        .collect();
+    let (dark, light) = shade(&circle, 129, 0., 2, false).unwrap();
+    assert_eq!((dark[0], light[0]), (0, 0));
+    for x in 10..52 {
+        assert_ne!(dark[64 * 129 + x], 0);
+        assert_eq!(dark[64 * 129 + x], light[64 * 129 + 128 - x] & 0xff000000);
+        assert_eq!(light[64 * 129 + x], 0);
+    }
+    // On a circular flat the normal near the top should not alternate
+    // between horizontal and vertical at every step of the contour.
+    let scan = &light[24 * 129 + 64..24 * 129 + 105];
+    assert!(scan.windows(2).filter(|p| p[0] != p[1]).count() <= 3);
+}

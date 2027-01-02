@@ -11,13 +11,20 @@ pub struct Fill {
 }
 
 fn matches(a: u32, b: u32, t: u8) -> bool {
-    a.to_le_bytes().into_iter().zip(b.to_le_bytes()).all(|(x, y)| x.abs_diff(y) <= t)
+    // Combine comparisons without short-circuiting so the compiler can
+    // process neighbouring pixels in parallel on both x86 and ARM.
+    let a = a.to_le_bytes();
+    let b = b.to_le_bytes();
+    (a[0].abs_diff(b[0]) <= t)
+        & (a[1].abs_diff(b[1]) <= t)
+        & (a[2].abs_diff(b[2]) <= t)
+        & (a[3].abs_diff(b[3]) <= t)
 }
 
 fn bridge(mask: &mut [u8], w: usize, gap: usize) {
     // Read only the original barrier (zero). Temporary marks cannot
     // bridge another gap, including at perpendicular intersections.
-    for row in mask.chunks_exact_mut(w) {
+    mask.par_chunks_exact_mut(w).for_each(|row| {
         let mut prev = None;
         for i in 0..w {
             if row[i] != 0 {
@@ -30,7 +37,7 @@ fn bridge(mask: &mut [u8], w: usize, gap: usize) {
             }
             prev = Some(i);
         }
-    }
+    });
     if mask.len() == w {
         return;
     }

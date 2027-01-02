@@ -108,7 +108,8 @@ pub fn transfer(pixels: &mut [u32], reference: &[u32], strength: f64, flags: u32
     });
 }
 
-/// Pixel centres on either side of a colour boundary start at height one.
+/// Chamfer distance in fifths of a pixel. Diagonal travel costs seven
+/// units, so sloping outlines cast a continuous band of shade.
 /// The gradient of the clipped height field defines the surface normal.
 pub fn shade(
     pixels: &[u32],
@@ -135,13 +136,13 @@ pub fn shade(
                 continue;
             }
             if i < width || i + width >= n || i % width == 0 || i % width == width - 1 {
-                heights[i] = 1;
+                heights[i] = 5;
                 continue;
             }
-            let mut h = if back { heights[i] } else { 64 };
-            for j in [1, width] {
+            let mut h = if back { heights[i] } else { 320 };
+            for (j, cost) in [(1, 5), (width, 5), (width - 1, 7), (width + 1, 7)] {
                 let p = if back { i + j } else { i - j };
-                h = h.min(if pixels[i] == pixels[p] { heights[p] + 1 } else { 1 })
+                h = h.min(if pixels[i] == pixels[p] { heights[p] + cost } else { cost })
             }
             heights[i] = h;
         }
@@ -155,7 +156,9 @@ pub fn shade(
         if h == 0 {
             return;
         }
-        let radius = if soft { 5 } else { 1 };
+        // Smooth the normal even for stepped shade. Quantising a one-pixel
+        // derivative would turn individual stair steps into long stripes.
+        let radius = if soft { 6 } else { 3 };
         let sample = |p: usize| if pixels[p] == pixels[i] { heights[p] as f64 } else { 0. };
         let mut nx = 0.;
         let mut ny = 0.;
@@ -173,11 +176,11 @@ pub fn shade(
                 ny -= sample(i + k * width)
             }
         }
-        let v = (x * nx + y * ny) / (radius * (radius + 1)) as f64;
+        let v = (x * nx + y * ny) / (5 * radius * (radius + 1)) as f64;
         let value = if soft {
             v.abs().min(1.)
         } else {
-            libm::ceil(v.abs().min(1.) * steps as f64 - 0.001) / steps as f64
+            libm::round(v.abs().min(1.) * steps as f64) / steps as f64
         };
         let a = (value * 0.6 * (pixels[i] >> 24) as f64 + 0.5) as u32;
         if v < 0. { *d = a << 24 } else { *l = a * 0x01010101 }
