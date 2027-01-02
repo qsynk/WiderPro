@@ -58,6 +58,8 @@ WP_REGISTER_COMMAND({ "shell.page.composite", QT_TRANSLATE_NOOP("wp::Commands", 
     [](const wp::AppContext &c) { mw(c)->switchPage("composite"); } })
 WP_REGISTER_COMMAND({ "shell.page.export", QT_TRANSLATE_NOOP("wp::Commands", "Export Page"),
     "Window/Pages", 105, "Ctrl+6", [](const wp::AppContext &c) { mw(c)->switchPage("export"); } })
+WP_REGISTER_COMMAND({ "shell.page.space", QT_TRANSLATE_NOOP("wp::Commands", "3D Page"),
+    "Window/Pages", 105, {}, [](const wp::AppContext &c) { mw(c)->switchPage("space"); } })
 WP_REGISTER_COMMAND({ "shell.page.webtoon", QT_TRANSLATE_NOOP("wp::Commands", "Webtoon Page"),
     "Window/Pages", 106, {}, [](const wp::AppContext &c) { mw(c)->switchPage("webtoon"); } })
 WP_REGISTER_COMMAND({ "shell.page.slides", QT_TRANSLATE_NOOP("wp::Commands", "Slides Page"),

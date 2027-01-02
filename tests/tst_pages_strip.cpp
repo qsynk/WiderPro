@@ -72,6 +72,22 @@ struct Strip {
 class TestPagesStrip : public QObject {
     Q_OBJECT
 private slots:
+    // A timeline that opens or closes below must not push the page down or up.
+    void theUpperEdgeStaysWhenTheCanvasGetsHigher()
+    {
+        Strip s(3);
+        const QPointF at = s.view->mapToStage({ 300, 24 });
+        for (const int height : { 420, 900, 800 }) {
+            s.view->resize(600, height);
+            QTRY_COMPARE(s.view->height(), height);
+            QVERIFY(QLineF(s.view->mapToStage({ 300, 24 }), at).length() < 0.01);
+        }
+        // Wider: still in the middle.
+        s.view->resize(900, 800);
+        QTRY_COMPARE(s.view->width(), 900);
+        QVERIFY(QLineF(s.view->mapToStage({ 450, 24 }), at).length() < 0.01);
+    }
+
     void gripMakesThePartHigher()
     {
         Strip s(3);

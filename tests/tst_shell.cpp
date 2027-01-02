@@ -21,6 +21,7 @@
 #include "app/shell/CutInfoDialog.h"
 #include "app/shell/PageManager.h"
 #include "app/shell/PanelHost.h"
+#include "panels/PanelRegistry.h"
 
 #include <QAbstractButton>
 #include "app/shell/RadialMenu.h"
@@ -308,6 +309,47 @@ private slots:
         pages.switchTo("export");
         QCOMPARE(PageManager::storedCurrentPage(storage), QStringLiteral("export"));
         QVERIFY(spy.count() >= 5);
+    }
+
+    // Shortcuts, the command search and connected apps go by these.
+    void everyWorkspaceHasACommand()
+    {
+        QStringList missing;
+        for (const PageDef &page : PageManager::builtinPages()) {
+            const QString id = QStringLiteral("shell.page.") + page.id;
+            const auto &all = CommandRegistry::commands();
+            if (std::none_of(all.begin(), all.end(), [&](const CommandInfo &c) { return c.id == id; }))
+                missing << id;
+        }
+        QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
+    }
+
+    void everyPanelHasAnIconOfItsOwn()
+    {
+        QStringList plain;
+        for (const PanelInfo &panel : PanelRegistry::panels())
+            if (panelIconName(panel.id) == QLatin1String("cspui/panel-generic"))
+                plain << panel.id;
+        QVERIFY2(plain.isEmpty(), qPrintable(plain.join(QStringLiteral(", "))));
+    }
+
+    // From the settings, a connected app or a second window: one rule.
+    void theWindowFollowsTheThemeSetting()
+    {
+        Preferences *prefs = Preferences::instance();
+        const QString before = prefs->theme();
+        prefs->setTheme(QStringLiteral("dark"));
+        Theme::apply(QStringLiteral("dark"));
+        QSignalSpy spy(ThemeNotifier::instance(), &ThemeNotifier::themeChanged);
+        prefs->setValue(QStringLiteral("appearance/theme"), QStringLiteral("light"));
+        QCOMPARE(Theme::current(), QStringLiteral("light"));
+        QVERIFY(Theme::colors().window.lightness() > 128);
+        QCOMPARE(spy.count(), 1);
+        Theme::setAccentHue(120);
+        QCOMPARE(spy.count(), 2);
+        Theme::setAccentHue(-1);
+        prefs->setTheme(before);
+        Theme::apply(before);
     }
 
     void aColumnShrinksToIconsAndOpensPanelsAsCards()

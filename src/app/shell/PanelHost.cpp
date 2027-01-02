@@ -130,7 +130,6 @@ QString panelIconName(const QString &id)
         { "toolproperties", "tool" },
         { "timesheet", "timeline" },
         { "xsheet", "timeline" },
-        { "functions", "effects" },
         { "substitutions", "library" },
         { "colourModel", "colourmodel" },
     };

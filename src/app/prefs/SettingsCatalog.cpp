@@ -298,11 +298,7 @@ QVector<Setting> settingsCatalog()
         themeNames << Theme::displayName(t);
     choice("general.theme", WP_T("Theme"), themeNames, 0,
         [themes]() { return std::max(0, int(themes.indexOf(prefs()->theme()))); },
-        [themes](int i) {
-            const QString t = themes.value(i, themes.first());
-            prefs()->setTheme(t);
-            Theme::apply(t);
-        },
+        [themes](int i) { prefs()->setTheme(themes.value(i, themes.first())); },
         {}, WP_T("dark light midnight colour"));
     widget("general.accent", WP_T("Accent colour"), accentWidget, {}, WP_T("hue theme color"));
     QStringList scales;

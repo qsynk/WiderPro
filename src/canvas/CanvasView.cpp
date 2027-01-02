@@ -1978,6 +1978,11 @@ void CanvasView::resizeEvent(QResizeEvent *event)
         // Panels open and close beside the canvas: a page that filled it keeps
         // filling it. A place the user went to stays in the middle anyway.
         fitCamera();
+    } else if (isScrolled() && m_lastSize.isValid() && event->size().height() != m_lastSize.height()) {
+        // What is read from top to bottom stays where it is at the upper edge.
+        m_pan.ry() -= (event->size().height() - m_lastSize.height()) / 2.0;
+        viewMoved();
+        emit viewChanged();
     }
     // Hidden widgets (grab(), offscreen export) can receive repeated resize
     // events with an unchanged size; only a real size change drops the caches.

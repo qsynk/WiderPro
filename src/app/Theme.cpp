@@ -363,7 +363,6 @@ int Theme::accentHue()
 void Theme::setAccentHue(int hue)
 {
     Preferences::instance()->setValue("appearance/accentHue", std::clamp(hue, -1, 359));
-    apply(current());
 }
 
 QColor Theme::accentForHue(int hue)
@@ -383,12 +382,21 @@ int Theme::fontSize()
 void Theme::setFontSize(int points)
 {
     Preferences::instance()->setValue("appearance/fontSize", points <= 0 ? 0 : std::clamp(points, 8, 20));
-    apply(current());
 }
 
 ThemeNotifier *ThemeNotifier::instance()
 {
-    static ThemeNotifier *notifier = new ThemeNotifier();
+    static ThemeNotifier *notifier = []() {
+        auto *n = new ThemeNotifier();
+        // Whoever changes the setting, the window follows at once.
+        QObject::connect(Preferences::instance(), &Preferences::changed, n, [](const QString &key) {
+            if (key == QLatin1String("appearance/theme"))
+                Theme::apply(Preferences::instance()->theme());
+            else if (key == QLatin1String("appearance/accentHue") || key == QLatin1String("appearance/fontSize"))
+                Theme::apply(Theme::current());
+        });
+        return n;
+    }();
     return notifier;
 }
 
