@@ -68,6 +68,8 @@ public:
     // at once; true means the save is under way. saveAsPath() waits for it. The
     // document is bound to the path only if saving succeeds.
     bool saveAsPath(const QString &path);
+    // As Save As, for a connected app: projectSaved() tells how it went.
+    void saveQuietly(const QString &path) { startSave(path, false, true); }
     bool waitForSaves(); // False when a save failed or was cancelled
     static QString untitledAutosavePath();
     // Offers the autosave of an unsaved scene; `only`: that file and no other.
@@ -107,6 +109,9 @@ public:
 protected:
     void closeEvent(QCloseEvent *event) override;
 
+signals:
+    void projectSaved(const QString &path, bool ok, const QString &error);
+
 private:
     void setupCanvas();
     void setupTopBar();
@@ -129,7 +134,7 @@ public:
     void finishAutosave();
 
 private:
-    bool startSave(const QString &path, bool numbered);
+    bool startSave(const QString &path, bool numbered, bool quiet = false);
     void saveFinished(const ProjectSaver::Result &result);
     QString claimUntitledAutosave(OpenProject &project);
     ProjectSaver *m_saver = nullptr;

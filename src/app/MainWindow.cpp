@@ -1096,7 +1096,7 @@ void MainWindow::forgetAutosave(OpenProject &project)
     project.untitledLock.reset();
 }
 
-bool MainWindow::startSave(const QString &path, bool numbered)
+bool MainWindow::startSave(const QString &path, bool numbered, bool quiet)
 {
     std::shared_ptr<Scene> copy = m_doc->scene().snapshot();
     copy->name = QFileInfo(path).completeBaseName();
@@ -1107,6 +1107,7 @@ bool MainWindow::startSave(const QString &path, bool numbered)
     request.document = m_tabs->front().number;
     request.cache = m_tabs->front().cache;
     request.numbered = numbered;
+    request.quiet = quiet;
     showStatus(tr("Saving..."));
     m_saver->save(std::move(request));
     return true;
@@ -1146,9 +1147,11 @@ void MainWindow::saveFinished(const ProjectSaver::Result &result)
             showStatus(tr("Save cancelled"));
         } else {
             showStatus(tr("Not saved"));
-            QMessageBox::warning(this, tr("Save Scene"),
-                tr("Could not save %1.\n%2").arg(info.fileName(), result.error));
+            if (!request.quiet)
+                QMessageBox::warning(this, tr("Save Scene"),
+                    tr("Could not save %1.\n%2").arg(info.fileName(), result.error));
         }
+        emit projectSaved(request.path, false, result.error);
         return;
     }
     QFile::remove(request.path + QStringLiteral(".autosave"));
@@ -1162,8 +1165,10 @@ void MainWindow::saveFinished(const ProjectSaver::Result &result)
         recent::saveThumbnail(*shown, frame, path);
     });
     showStatus(tr("Saved %1").arg(info.fileName()));
-    if (!project)
+    if (!project) {
+        emit projectSaved(request.path, true, {});
         return;
+    }
     forgetAutosave(*project);
     ProjectSession *aside = project->session.get();
     (aside ? *aside->scene : m_doc->scene()).name = request.scene->name;
@@ -1178,6 +1183,7 @@ void MainWindow::saveFinished(const ProjectSaver::Result &result)
     else
         undo->resetClean();
     emit m_tabs->changed();
+    emit projectSaved(request.path, true, {});
 }
 
 void MainWindow::saveThumbnailLater(int frame, const QString &path)

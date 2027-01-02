@@ -347,6 +347,24 @@ each as a timeline of its own. Layers and lines stay what they are.
 
 `checkpoint [NAME]`, `restore NAME` and `checkpoints` go back in the undo history.
 
+### Saving the project
+
+`save PATH` gives the project that file, as Save As in the window does: PATH is
+absolute (`/...`, `C:/...`, `~/...`, spaces allowed, quotes optional) or a name
+for the MCP folder; `.wpro` is added and missing folders are made. The answer
+comes once it is written. `save` alone writes the project's file again. A file
+that is there and is not this project's needs `replace` at the end. `save copy
+NAME` writes a new copy into the MCP folder and leaves the project as it is.
+After `save PATH` the project is saved by itself 20 seconds after the last
+change (never during a stroke, drag or script): `autosave on [SECONDS]|off`.
+`open PATH` takes the same paths; `render PATH.png` too (numbered, nothing is
+replaced).
+
+Free paths are for connections of this computer only. A client of the public
+internet address stays inside the MCP folder. The person can keep all clients
+inside it: Connected Apps, Files, "Apps on this computer may save and open
+anywhere".
+
 ## Reproduce the line test
 
 Run `ctest --test-dir build -R '^tst_agent_' --output-on-failure`, then

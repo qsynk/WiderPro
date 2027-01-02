@@ -1431,7 +1431,7 @@ QString syntaxMore(const QString &topic)
                 "NAME.jpg|psd|svg|tga|tif|exr|cels [A-B] pictures, NAME.xdts|csv|pdf the timesheet, NAME.oca|tnz|wpkg for "
                 "other studios, NAME.cbz|epub [rtl] a comic book, NAME.png|jpg|pdf strip [height=1280], NAME.pdf|png slides, NAME.pdf storyboard. import "
                 "NAME.ext brings in a picture (sequence for numbered ones, fill, linked), a comic book, film, psd (cels|flatten), clip, xdts, "
-                "tnz, oca, fla, wpkg, a colour set or brushes. save NAME.wpro a copy of the project; "
+                "tnz, oca, fla, wpkg, a colour set or brushes. save PATH the project gets this file (save: again; autosave on 20|off; save copy NAME); "
                 "new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48] starts a project, open NAME.wpro opens one, "
                 "each in a tab of its own (discard at the end: in place of the one in front); wp_get projects lists the tabs, "
                 "tab N|NAME shows one, close [N] [discard] closes one; bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] "

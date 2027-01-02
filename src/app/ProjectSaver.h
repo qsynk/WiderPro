@@ -36,6 +36,7 @@ public:
         bool numbered = false; // Never replaces a file
         // What was written of this project last; that of the saver when empty.
         std::shared_ptr<io::SaveCache> cache;
+        bool quiet = false; // Asked by a connected app: no message box
     };
     struct Result {
         Request request;

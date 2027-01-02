@@ -6,6 +6,8 @@
 #include "agent/Check.h"
 #include "agent/Mcp.h"
 
+#include "agent/Save.h"
+
 #include "agent/CleanOps.h"
 #include "agent/Controls.h"
 #include "agent/Ids.h"
@@ -20,6 +22,7 @@
 #include "agent/NodeOps.h"
 #include "app/MainWindow.h"
 #include "app/PlaybackController.h"
+#include "app/Preferences.h"
 #include "app/tabs/ProjectTabs.h"
 #include "app/SessionState.h"
 #include "core/Document.h"
@@ -198,6 +201,11 @@ McpSession::~McpSession()
     qApp->removeEventFilter(this);
 }
 
+bool McpSession::mayUseAnyPlace() const
+{
+    return !m_remote && Preferences::instance()->value(QStringLiteral("mcp/anywhere"), true).toBool();
+}
+
 QString McpSession::revision() const
 {
     return QStringLiteral("r%1.%2").arg(m_project->name).arg(m_ctx.doc->editSerial());
@@ -231,6 +239,7 @@ void McpSession::start(std::unique_ptr<Job> job, bool wait, Done done)
     m_done = std::move(done);
     if (m_job->editsScene()) {
         m_project->editor = this;
+        m_ctx.doc->setProperty("wpAgentEditing", true);
         qApp->installEventFilter(this);
     }
     // Pictures and files are made on another thread: look now and then.
@@ -247,8 +256,10 @@ void McpSession::finishJob()
 {
     m_timer.stop();
     qApp->removeEventFilter(this);
-    if (m_project->editor == this)
+    if (m_project->editor == this) {
         m_project->editor = nullptr;
+        m_ctx.doc->setProperty("wpAgentEditing", false);
+    }
     const auto job = std::move(m_job);
     const auto done = std::exchange(m_done, {});
     if (done)
@@ -343,8 +354,13 @@ Reply McpSession::project(const QString &op, QStringList words)
         return bad(QStringLiteral("the open project has changes that are not saved. run file.save or save NAME first, or add discard at the end"));
     const quint64 before = window ? window->tabs()->front().number : 0;
     if (op == QLatin1String("open")) {
+        path = userPath(path);
+        if (!path.endsWith(QStringLiteral(".") + io::kProjectExtension, Qt::CaseInsensitive))
+            path += QStringLiteral(".") + io::kProjectExtension;
         QFileInfo file(path);
-        if (file.isRelative())
+        if (!mayUseAnyPlace())
+            file = QFileInfo(insideFolder(path));
+        else if (!isFullPath(path))
             file = QFileInfo(QDir(filesFolder()).filePath(path));
         if (!file.isFile() || file.suffix().compare(QLatin1String(io::kProjectExtension), Qt::CaseInsensitive) != 0)
             return bad(QStringLiteral("no project \"%1\". files lists the MCP folder").arg(path.left(200)));
@@ -446,9 +462,12 @@ Reply McpSession::bring(const QString &words)
     const auto parts = form.match(words);
     if (!parts.hasMatch())
         return bad(QStringLiteral("bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] [still] [pages=1-5]"));
-    QFileInfo file(parts.captured(1));
-    if (file.isRelative())
-        file = QFileInfo(QDir(filesFolder()).filePath(parts.captured(1)));
+    const QString wanted = userPath(parts.captured(1));
+    QFileInfo file(wanted);
+    if (!mayUseAnyPlace())
+        file = QFileInfo(insideFolder(wanted));
+    else if (!isFullPath(wanted))
+        file = QFileInfo(QDir(filesFolder()).filePath(wanted));
     pageimport::Options o;
     o.at = m_ctx.doc->currentFrame();
     int first = 1, last = 1 << 30;
@@ -595,9 +614,23 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
             const QString said = checkpoint(op, line.section(QLatin1Char(' '), 1).trimmed(), &error);
             return finished(textResult(said, error));
         }
+        if (op == QLatin1String("autosave")) {
+            const Reply r = autosaveOperation(m_ctx, line, mayUseAnyPlace());
+            return finished(textResult(r.text, r.error));
+        }
+        const bool copy = line.startsWith(QLatin1String("save copy "));
+        if (op == QLatin1String("save") && !copy) {
+            QString why;
+            auto job = saveProject(m_ctx, line, mayUseAnyPlace(), revision(), &why);
+            if (!job)
+                return finished(textResult(why, true));
+            return start(std::move(job), wait, finished);
+        }
         if (isFileOperation(op)) {
             QString why;
-            auto job = files(m_ctx, line, revision(), &why);
+            setFreePaths(mayUseAnyPlace());
+            auto job = files(m_ctx, copy ? QStringLiteral("save ") + line.mid(10) : line, revision(), &why);
+            setFreePaths(false);
             if (!job)
                 return finished(textResult(why, true));
             if (op == QLatin1String("import"))
@@ -657,6 +690,8 @@ QJsonObject McpSession::get(const QString &what)
         const QString path = doc.filePath();
         out += QStringLiteral(" \"%1\"%2").arg(path.isEmpty() ? QStringLiteral("untitled") : QFileInfo(path).completeBaseName(),
             doc.isModified() ? QStringLiteral(" unsaved") : QString());
+        if (autosaves(doc))
+            out += QStringLiteral(" autosave");
         if (op == QLatin1String("context"))
             out += QStringLiteral(" %1 definitions log %2..%3")
                        .arg(m_memory.poses.size())

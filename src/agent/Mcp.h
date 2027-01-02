@@ -32,6 +32,9 @@ public:
     QJsonObject call(const QString &name, const QJsonObject &args);
 
     bool isBusy() const { return bool(m_job); }
+    // The client came through the public internet address: it stays inside the
+    // files folder, whatever it sends.
+    void setRemote(bool remote) { m_remote = remote; }
 
 private:
     using Done = std::function<void(const QJsonObject &)>;
@@ -54,6 +57,8 @@ private:
 
     AppContext m_ctx;
     bool m_initialized = false;
+    bool m_remote = false;
+    bool mayUseAnyPlace() const;
     QStringList m_recent;
     int m_step = 0;
     Memory m_memory;

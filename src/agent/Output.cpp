@@ -255,12 +255,40 @@ namespace {
 
 } // namespace
 
+namespace {
+    bool s_freePaths = false;
+}
+
+void setFreePaths(bool on) { s_freePaths = on; }
+
+QString userPath(QString text)
+{
+    text = text.trimmed();
+    if (text.size() > 1 && (text.startsWith(QLatin1Char('"')) || text.startsWith(QLatin1Char('\'')))
+        && text.endsWith(text.front()))
+        text = text.mid(1, text.size() - 2);
+    if (text.startsWith(QLatin1String("~/")))
+        text = QDir::homePath() + text.mid(1);
+    return QDir::fromNativeSeparators(text);
+}
+
+bool isFullPath(const QString &path)
+{
+    // Also as Windows writes it, so that a wrong one is not taken for a name.
+    return QDir::isAbsolutePath(path) || (path.size() > 2 && path[1] == QLatin1Char(':') && path[0].isLetter());
+}
+
 QString freshPath(const QString &name, const QString &suffix)
 {
-    const QString folder = filesFolder();
-    if (folder.isEmpty() || !QDir().mkpath(folder))
+    QString folder = filesFolder();
+    const bool full = isFullPath(name);
+    if (folder.isEmpty() || (full && !s_freePaths))
         return {};
-    QString base = cleanName(name);
+    if (full)
+        folder = QFileInfo(name).absolutePath();
+    if (!QDir().mkpath(folder))
+        return {};
+    QString base = cleanName(full ? QFileInfo(name).fileName() : name);
     if (base.endsWith(suffix, Qt::CaseInsensitive))
         base.chop(suffix.size());
     if (base.isEmpty())
@@ -625,6 +653,16 @@ std::unique_ptr<Job> files(const AppContext &ctx, const QString &line, const QSt
     }
     if (words.isEmpty())
         return wrong(QStringLiteral("%1 NAME ...: wp_help files").arg(op));
+    if (op == QLatin1String("render")) {
+        // A full path may have spaces: it ends with its suffix.
+        static const QRegularExpression form(QStringLiteral("^render\\s+[\"']?(.+?\\.[A-Za-z0-9]{2,5})[\"']?(\\s+.*|)$"));
+        if (const auto m = form.match(line.trimmed()); m.hasMatch() && isFullPath(userPath(m.captured(1)))) {
+            if (!s_freePaths)
+                return wrong(QStringLiteral("this connection may only write into the MCP folder"));
+            words = { userPath(m.captured(1)) };
+            words += m.captured(2).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        }
+    }
     if (op == QLatin1String("import"))
         return importFile(ctx, line, error);
     if (op == QLatin1String("render")
@@ -746,7 +784,8 @@ std::unique_ptr<Job> files(const AppContext &ctx, const QString &line, const QSt
         return wrong(QStringLiteral("%1x%2 is too large (16384 on a side, 140 megapixels)").arg(std::lround(w)).arg(std::lround(h)));
     QStringList paths;
     for (int f = from; f <= to; ++f) {
-        const QString base = QFileInfo(cleanName(name)).completeBaseName();
+        const QString base = isFullPath(name) ? QFileInfo(name).absolutePath() + QLatin1Char('/') + QFileInfo(name).completeBaseName()
+                                              : QFileInfo(cleanName(name)).completeBaseName();
         const QString path = freshPath(from == to ? base : QStringLiteral("%1.%2").arg(base).arg(f, 4, 10, QLatin1Char('0')), QStringLiteral(".png"));
         if (path.isEmpty())
             return wrong(QStringLiteral("render NAME.png: the folder %1 cannot be written").arg(filesFolder()));

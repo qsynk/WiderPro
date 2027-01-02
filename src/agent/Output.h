@@ -43,6 +43,12 @@ std::unique_ptr<Job> inBackground(std::function<QJsonObject(const std::atomic<bo
 // is read or written, and nothing that exists is replaced.
 QString filesFolder(); // Empty: the user does not allow files
 void setFilesFolder(const QString &path);
+// A path as a person writes it: quotes off, "~/" is the home folder.
+QString userPath(QString text);
+bool isFullPath(const QString &path);
+// While a connection of this computer is served and the person allows it,
+// pictures may be written at any place.
+void setFreePaths(bool on);
 bool isFileOperation(const QString &verb);
 // A path in the folder that does not exist yet; empty: not possible.
 QString freshPath(const QString &name, const QString &suffix);

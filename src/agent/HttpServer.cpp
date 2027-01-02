@@ -418,6 +418,8 @@ namespace {
             // this one alive if a tool enters a nested event loop.
             const auto known = clients.find(id);
             auto client = init ? std::make_shared<McpSession>(context) : known == clients.end() ? nullptr : known->session;
+            if (client && init)
+                client->setRemote(access == Access::Public);
             if (!client)
                 return refuse("404 Not Found");
             if (!init)

@@ -343,8 +343,12 @@ void showConnections(const AppContext &ctx)
     files->setObjectName("mcpFiles");
     files->setChecked(prefs().value("mcp/files", true).toBool());
     v->addWidget(files);
+    auto *anywhere = new kit::Toggle(tr("Apps on this computer may save and open anywhere"));
+    anywhere->setObjectName("mcpAnywhere");
+    anywhere->setChecked(prefs().value("mcp/anywhere", true).toBool());
+    v->addWidget(anywhere);
     const CopyRow folder = copyRow(v, "mcpFolder", tr("Choose..."));
-    v->addWidget(note(tr("Only this folder is used. Pictures in it can be used to draw after. Files that exist are never replaced or deleted."), body));
+    v->addWidget(note(tr("Pictures and files for apps are in this folder, and they are never replaced or deleted. Apps on this computer may also save a project or a picture at a path they name."), body));
 
     // More
     auto *more = new kit::Section(tr("More"));
@@ -460,6 +464,7 @@ void showConnections(const AppContext &ctx)
         prefs().setValue("mcp/files", on);
         refresh();
     });
+    QObject::connect(anywhere, &QCheckBox::toggled, dialog, [](bool on) { prefs().setValue("mcp/anywhere", on); });
     QObject::connect(folder.copy, &QPushButton::clicked, dialog, [=]() {
         const QString path = QFileDialog::getExistingDirectory(dialog, tr("Folder for Connected Apps"), filesFolder());
         if (!path.isEmpty())

@@ -123,7 +123,8 @@ std::unique_ptr<Job> exportFile(const AppContext &ctx, QStringList words, const 
         return wrong(QStringLiteral("x0.05..: 16384 on a side at most"));
     // A folder for what is many files, a file for the rest.
     const bool folder = suffix == QLatin1String("oca") || suffix == QLatin1String("tnz") || suffix == QLatin1String("cels");
-    const QString path = freshPath(folder ? QFileInfo(name).completeBaseName() + QLatin1Char('-') + suffix : name,
+    const QString path = freshPath(folder ? (isFullPath(name) ? QFileInfo(name).absolutePath() + QLatin1Char('/') : QString()) + QFileInfo(name).completeBaseName()
+                + QLatin1Char('-') + suffix : name,
         folder ? QString() : QLatin1Char('.') + suffix);
     if (path.isEmpty())
         return wrong(QStringLiteral("the folder %1 cannot be written").arg(filesFolder()));
