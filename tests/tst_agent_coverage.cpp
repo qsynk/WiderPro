@@ -113,6 +113,7 @@ const QHash<QString, QString> &sameAsCommand()
         { "file.savePackage", "render pack2.wpkg" },
         { "insert.3d.file", "help:3d" },
         { "insert.3d.text", "help:3d" },
+        { "insert.3d.export", "help:3d" },
         { "layer.celPlayback", "ly Line\nplayback pingpong" },
         { "layer.exportSets", "layerset save Flats\nlayerset render" },
         { "layer.newCorrection", "ly Line\ncorrection director AB" },

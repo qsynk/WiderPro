@@ -1,5 +1,7 @@
 #include "tools/inkpaint/TextTool.h"
 
+#include "agent/PathText.h"
+
 #include "app/Theme.h"
 #include "canvas/CanvasView.h"
 #include "core/TextSource.h"
@@ -63,6 +65,9 @@ lettering::TextStyle TextTool::Settings::style() const
     s.ruby = ruby;
     s.combineDigits = combineDigits;
     s.edge = edge;
+    s.features = features;
+    s.curve = curve;
+    s.shape = shape;
     return s;
 }
 
@@ -114,6 +119,9 @@ namespace {
         s.tracking = from.tracking;
         s.upper = from.upper;
         s.edge = from.edge;
+        s.features = from.features;
+        s.curve = from.curve;
+        s.shape = from.shape;
         return s;
     }
 }
@@ -165,11 +173,70 @@ bool TextTool::commitText(const QString &text, const QPointF &stagePos)
     return writeText(text, stagePos);
 }
 
+void TextTool::followLineAt(const QPointF &stagePos)
+{
+    m_settings.curve.clear();
+    m_settings.shape.clear();
+    Document *doc = document();
+    const Drawing *d = doc ? doc->currentDrawing() : nullptr;
+    const Layer *layer = doc ? doc->currentLayer() : nullptr;
+    if (!m_settings.follow || !d || !layer)
+        return;
+    bool ok = false;
+    const QTransform toLocal = layer->worldTransform(doc->currentFrame()).inverted(&ok);
+    if (!ok)
+        return;
+    const QPointF at = toLocal.map(stagePos);
+    const double near = std::max(12.0, m_settings.size * 0.4);
+    const VectorStroke *line = nullptr, *around = nullptr;
+    double best = near, smallest = 1e300;
+    for (const ArtContent &art : d->art)
+        for (const VectorStroke &s : art.strokes) {
+            if (s.points.size() < 2)
+                continue;
+            QPolygonF poly;
+            for (const StrokePoint &p : s.points)
+                poly << p.pos;
+            for (int i = 0; i + 1 < poly.size(); ++i) {
+                const QPointF v = poly[i + 1] - poly[i];
+                const double n = QPointF::dotProduct(v, v);
+                const double t = n > 0 ? std::clamp(QPointF::dotProduct(at - poly[i], v) / n, 0.0, 1.0) : 0;
+                if (const double far = QLineF(at, poly[i] + v * t).length(); far < best) {
+                    best = far;
+                    line = &s;
+                }
+            }
+            const bool closed = s.closed || QLineF(poly.first(), poly.last()).length() <= near;
+            const QRectF box = poly.boundingRect();
+            if (closed && poly.containsPoint(at, Qt::OddEvenFill) && box.width() * box.height() < smallest) {
+                smallest = box.width() * box.height();
+                around = &s;
+            }
+        }
+    const VectorStroke *chosen = line ? line : around;
+    if (!chosen)
+        return;
+    QPainterPath path(chosen->points.first().pos);
+    // Through the middles, as the line itself is drawn.
+    for (int i = 1; i < chosen->points.size(); ++i) {
+        const QPointF a = chosen->points[i - 1].pos, b = chosen->points[i].pos;
+        if (chosen->smooth && i + 1 < chosen->points.size())
+            path.quadTo(b, (b + chosen->points[i + 1].pos) / 2);
+        else
+            path.lineTo(b);
+        Q_UNUSED(a)
+    }
+    // Around the text's own origin, which is where the click was.
+    const QString data = agent::writePath(path.translated(-at), 1);
+    (line ? m_settings.curve : m_settings.shape) = data;
+}
+
 bool TextTool::writeText(const QString &text, const QPointF &stagePos)
 {
     auto *doc = document();
     if (!doc || text.trimmed().isEmpty())
         return false;
+    followLineAt(stagePos);
     QString error;
     if (!doc->canEditCurrentLayer(&error)) {
         showMessage(error);
@@ -498,6 +565,8 @@ void TextTool::openEditor(const QPointF &, const QPointF &stagePos)
     if (!canvas())
         return;
     m_anchorStage = stagePos;
+    m_settings.curve.clear();
+    m_settings.shape.clear();
     if (auto *doc = document()) {
         const Layer *l = doc->currentLayer();
         m_target = { doc->currentLayerUid(), doc->currentSubLayer(), doc->currentFrame(),
@@ -714,6 +783,8 @@ QWidget *TextTool::createOptionsWidget(QWidget *parent)
         m_settings.combineDigits = on;
         styleEditor();
     });
+    f->addCheck(tr("Follow lines"), m_settings.follow, [this](bool on) { m_settings.follow = on; },
+        tr("A click on a line writes along it; a click inside a closed line fills the shape."));
     f->addNote(tr("Ruby example: ｜東京《とうきょう》. Alt-click to start overlapping text. "
                   "Masks, selections and bitmap sub-layers use baked text."));
     f->addSection(tr("Font"));
@@ -729,6 +800,7 @@ QWidget *TextTool::createOptionsWidget(QWidget *parent)
         m_settings.lineSpacing = style->leading;
         m_settings.tracking = style->tracking;
         m_settings.edge = style->edge;
+        m_settings.features = style->features;
         styleEditor();
     });
     if (m_settings.family.isEmpty())
@@ -757,6 +829,8 @@ void TextTool::saveSettings(QSettings &s) const
     s.setValue("upper", m_settings.upper);
     s.setValue("edge", m_settings.edge);
     s.setValue("edgeColour", m_settings.edgeColour.name(QColor::HexArgb));
+    s.setValue("follow", m_settings.follow);
+    s.setValue("features", m_settings.features);
 }
 
 void TextTool::loadSettings(QSettings &s)
@@ -777,6 +851,8 @@ void TextTool::loadSettings(QSettings &s)
     m_settings.edge = std::clamp(s.value("edge", 0).toDouble(), 0.0, 40.0);
     if (const QColor c(s.value("edgeColour").toString()); c.isValid())
         m_settings.edgeColour = c;
+    m_settings.follow = s.value("follow", false).toBool();
+    m_settings.features = s.value("features").toString();
 }
 
 } // namespace wp

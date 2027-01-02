@@ -1,3 +1,4 @@
+#include "tools/ModifierKeys.h"
 #include "app/shell/ToolStrip.h"
 
 #include "app/Preferences.h"
@@ -157,6 +158,7 @@ void ToolOptionsView::rebuild()
         m_head->show();
     }
     QWidget *content = tool ? tool->createOptionsWidget(nullptr) : nullptr;
+    modkeys::addOptions(tool, content);
     if (!content) {
         auto *l = new QLabel(tool ? tool->description() : QString());
         l->setProperty("dim", true);

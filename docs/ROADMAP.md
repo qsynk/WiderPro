@@ -120,9 +120,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 97 | 2 | 7 | 88 |
-| Low | 61 | 7 | 11 | 43 |
-| All | 205 | 9 | 22 | 174 |
+| Medium | 97 | 2 | 4 | 91 |
+| Low | 61 | 5 | 8 | 48 |
+| All | 205 | 7 | 16 | 182 |
 
 ### High priority (47)
 
@@ -239,7 +239,7 @@ G199 remains deferred pending lesson content.
 | G136 | Light shading from volume and an animated light source | Harmony | ✅ | Volume Light animates a stage-space point light along a straight path over alpha or luminance relief. No cast shadows. |
 | G137 | Pencil-line texture that moves during holds | Harmony | ✅ | Stroke Modifiers → Pencil grain varies the texture of solid-colour vector strokes during holds, with adjustable scale and frame interval. Geometry stays fixed. |
 | G138 | Optimize palettes and drawings (remove unused, merge identical) | Harmony 25 | ✅ | Optimize Palettes and Drawings previews unused and duplicate entries before undoable cleanup. Chart anchors, different reference sets and animated strokes are protected against inappropriate merges. |
-| G139 | Clean-up check view, presets and batch clean-up queue | OpenToonz | 🔶 | Sub-layer presets exist; no clean-up check view or batch queue. |
+| G139 | Clean-up check view, presets and batch clean-up queue | OpenToonz | ✅ | Drawing > Check Drawings for Gaps and Specks looks through all cels for gaps in the lines, specks and unpainted areas, shows them one after the other and repairs what is safe (vector gaps get invisible lines, specks go, pinholes are painted). Gaps in painted lines are shown for closing by hand. MCP: cleanup, cleanup fix. |
 | G140 | Scan straight into timesheet cells (TWAIN, feeder, crop box) | OpenToonz, RETAS | ✅ | [Scan into Cells](SCAN-TO-CELLS.md) on Windows supports TWAIN source selection, feeder batches, preview, cropping, blank skipping and one-step undo. Physical scanner verification pending. |
 | G141 | Pick a fill colour from an onion-skinned drawing | OpenToonz | ✅ | Dropper and Paint can sample original colours from onion skins, including held cels, registered transforms and looped frames. |
 | G142 | Match lines (merge a correction line pass into a cel) | OpenToonz | ✅ | Layer → Corrections → Match Lines merges correction artwork into target cels with transform mapping, selection clipping, optional hold splitting and undo. |
@@ -268,7 +268,7 @@ G199 remains deferred pending lesson content.
 | G171 | Canvas-only full-screen toggle | Procreate | ✅ | Canvas-Only Mode (Shift+Tab) and Canvas-Only Full Screen (F11) restore previous panel and window visibility on exit. |
 | G172 | Content-aware fill | Photoshop | ✅ | Drawing → Bitmap Filters → Content-Aware Fill matches surrounding texture on the active bitmap. Supports feathered selections, layer transforms, cancellation and undo. Up to 16 MP of source and 1 MP selected. |
 | G190 | Playback honesty: cache-fill bar, real-time indicator, reduced-resolution preview | Krita forum, r/ClipStudio | 🔶 | Frames ready to play show on the ruler, and while playing the canvas says how many frames a second are really shown. Reduced-resolution preview is open. |
-| G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | 🔶 | Per-drawing undo exists, but history is session-only; no restore of one cel's earlier state. |
+| G191 | Per-drawing version history (restore any earlier state of one cel) | Toon Boom forum | ✅ | Earlier versions of each drawing are kept in the project within a limit (20 MB by default): Drawing > Earlier Versions of Drawing lists them with pictures and puts one back as one step. MCP: get versions, version keep/back/forget/limit. |
 | G192 | Save integrity check and missing-file warning | OpenToonz group | ✅ | Native saves check embedded image encoding and complete writes. Opening verifies SHA-256 when present and reports missing linked sources across timelines. Packages use ZIP CRCs. |
 | G193 | Adobe Animate .fla/.xfl import | Cartoon Brew | 🔶 | File → Import → Adobe Animate imports modern ZIP FLA and XFL as layered raster cels with holds, transforms and basic symbols. No legacy binary FLA, text, audio or tween interpolation. Native-project validation pending. |
 | G194 | Cycle onion skin (first frame shows the last, for loops) | Krita bug 458862 | ✅ | Onion Skin → Cycle across first and last frames wraps the scene once, skips duplicate targets and uses the same neighbours for display and colour picking. Adjacent cut previews resume when disabled. |
@@ -277,7 +277,7 @@ G199 remains deferred pending lesson content.
 | G197 | Selection survives view tools and tool switches; outline visible on dark art | OpenToonz group | ✅ | A selection stays across view tools and tool switches; its outline has a light edge under the dashes, so it shows on dark art. |
 | G198 | Render-cost profiler per layer and effect | Toon Boom forum | ✅ | Render Profiler reports frame, layer and effect timings, complexity and parallel rendering limits at three scales. |
 | G199 | Guided lessons for genga, douga and shiage inside the app | Procreate Dreams review, TVPaint forum | ⬜ | Start from the help dialog, adding a lesson page. |
-| G200 | Role workspaces (douga, shiage) showing only that role's tools | ITmedia, Toon Boom forum | 🔶 | Page workspaces save layout per page; no role-based tool filtering. |
+| G200 | Role workspaces (douga, shiage) showing only that role's tools | ITmedia, Toon Boom forum | ✅ | Workspaces for key animation, in-between, painting and effects (Window > Pages): each shows only the tools and panels of that step; other tools keep their keys. MCP: workspace role-key, role-inbetween, role-paint or role-effects. |
 | G201 | Clear no-generative-AI, local-data policy | Cartoon Brew | ✅ | Help → Local Data & AI Policy describes offline operation, local storage, telemetry and generative AI policy. |
 
 ### Low priority (61)
@@ -313,18 +313,18 @@ G199 remains deferred pending lesson content.
 | G71 | Exposure sheet as CSV | CSP | ✅ | Timeline → Export Timesheet as CSV writes UTF-8 rows for exposure timing, marks, retakes, dialogue and notes. See [exposure sheet fields](TIMESHEET-CSV.md). |
 | G72 | Timelapse recording | CSP | ✅ | File → Timelapse Recording captures edits locally on request. Pause, resume, discard and export GIF or APNG. Temporary takes are limited to 1,800 frames, 128 MiB of compressed data and 960 px on the longest side. |
 | G76 | Quick Access palette | CSP | ✅ | Quick Access panel (Window menu): the commands and tools the artist chose, in a grid; right click to move or remove. |
-| G77 | Per-tool modifier key settings | CSP | ⬜ | Start from the canvas pointer handler and the preferences storage. |
+| G77 | Per-tool modifier key settings | CSP | ✅ | Tool options > Modifier keys: what Shift, Ctrl, Alt and Space do while the pen goes down, per tool (own, nothing, move/turn/zoom view, brush size, borrow another tool); the canvas says it while a key is held. Alt picks colours with brush, pencil and bucket. MCP: modifiers. |
 | G78 | Information palette with work time | CSP | ✅ | Information panel: canvas, length, layers, file size and the time worked on the project (counted while there is input, saved with the project; MCP: wp_get scene). |
-| G79 | Item Bank and Sub View image list | CSP | 🔶 | Thumbnail browser exists for layer templates only; no image bank or Sub View. |
+| G79 | Item Bank and Sub View image list | CSP | ✅ | The Library keeps pictures, textures, tones, brushes, palettes, 3D objects, looks, symbols and templates on the computer; the Reference panel holds a list of pictures to leaf through (Left/Right), also a whole folder. MCP: material ..., reference add/next/show. |
 | G80 | Companion mode (phone as remote) | CSP | ⬜ | Start from the document signals as the state source to mirror. |
-| G81 | Material asset store and sharing | CSP | 🔶 | Library of layer templates, and brushes shared as files (`.wpbrushset`); no material store. |
+| G81 | Material asset store and sharing | CSP | ✅ | Library > Computer: folders, tags, search, favourites, filter by kind, drag to the canvas, import of folders, and a folder exported as one file (.wpmat) that others can import. No online store. MCP: material list/use/tag/keep/import/export. |
 | G85 | WebP and BMP export | CSP | ✅ | File → Export Current Frame as Image writes lossless WebP with optional transparency or opaque BMP on the scene background. Both support cancellation before committing the output. |
 | G86 | PDF and ibisPaint import | CSP | ⬜ | Start from raster import into layers, with the timesheet PDF writer as reference. |
 | G87 | Export presets and watermark | CSP | ✅ | Save, load and delete named export presets. Flattened exports support a text watermark with five positions, three colours and adjustable opacity. Layered PSD and cel outputs keep their original artwork. |
 | G107 | Delete outside selection | CSP | ✅ | Selection > Delete Outside Selection, on every visible drawing shown; paint and fills are cut at the edge, vector strokes go when wholly outside. |
 | G108 | Rotate or flip the whole document permanently | CSP | ✅ | Scene > Rotate Canvas: quarter and half turns and mirroring of drawings, masks, movements, camera and paper of this page (guides stay). |
 | G109 | Move canvas to line up with light-table references | CSP | ⬜ | Start from the stage-to-view mapping and the view options. |
-| G110 | Split timeline view | CSP | ⬜ | Start from the timeline panel, with a second view on the same document. |
+| G110 | Split timeline view | CSP | ✅ | Timeline > Second Timeline View (or the button in the timeline bar) shows another part of the scene beside the first, with its own zoom and place. MCP: timeline split [frame] [width] | off. |
 | G111 | Timeline labels over a frame range, with camera-instruction presets | CSP | ✅ | Camera instructions over a stretch of frames show on the timeline; right click the ruler for PAN, T.U., T.B., Follow, fades, Shake or own words (the timesheet's camera column; MCP: note). |
 | G112 | Eyedropper source modes, skip draft or locked layers, loupe | CSP | ✅ | Dropper sources include reference layers and unlocked final art, with a loupe. |
 | G155 | Move all drawings to one layer, or each to its own layer | TVPaint | ✅ | Layer > Each Drawing to Its Own Layer, and a folder of layers back into one layer, timing kept. |
@@ -336,7 +336,7 @@ G199 remains deferred pending lesson content.
 | G175 | Grain modes and metallic brush materials | Procreate | 🔶 | Grain has modes, contrast, and moves with the stroke or stays on the paper; no metal materials. |
 | G176 | Colour to alpha (any colour becomes transparent) | Krita, SAI | ✅ | Colour to Transparent applies the existing Colour to Alpha effect to a drawing. |
 | G177 | Transform mask (editable transform on a bitmap layer) | Krita | 🔶 | Layers have keyframed transforms; no transform mask keeping editable pixels. |
-| G178 | Text on a path or in a shape, OpenType features | Krita 5.2 | 🔶 | Plain multi-line text with alignment and spacing; no text-on-path or OpenType. |
+| G178 | Text on a path or in a shape, OpenType features | Krita 5.2 | ✅ | Text tool > Follow lines: a click on a line writes along it, inside a closed line the words wrap to the shape. Font features (ligatures, kerning, small capitals, figures, fractions, alternates, swashes) in the font options. MCP: txt ... along= inside= features=. |
 | G179 | Layer list shows opacity and blend inline; favourite blend modes | Krita | 🔶 | Rows of the layer list show blend mode and opacity (bar and percent) when they differ from plain. Favourite blend modes are open. |
 | G180 | Pen hover gestures and precise slider drag | Procreate | 🔶 | Dragging a number with the pen away from its row, or with Shift, moves it finely. Hover gestures are open. |
 | G181 | AI disturbance on export (protects posted art from AI training) | ibisPaint X | ⬜ | Start from the export writers as a post-process step before writing. |

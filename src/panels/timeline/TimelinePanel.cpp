@@ -7,6 +7,8 @@
 #include "app/sound/SoundPlayer.h"
 #include "canvas/CanvasView.h"
 #include "app/Preferences.h"
+#include "app/CommandRegistry.h"
+#include "app/MainWindow.h"
 #include "app/Theme.h"
 #include "core/Timesheet.h"
 #include "panels/timeline/CelClipboard.h"
@@ -14,6 +16,9 @@
 #include "widgets/OptionsForm.h"
 #include "widgets/kit/Kit.h"
 
+#include <utility>
+#include <QScrollBar>
+#include <QSplitter>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QPainter>
@@ -60,7 +65,12 @@ TimelinePanel::TimelinePanel(const AppContext &ctx, QWidget *parent)
     root->setSpacing(0);
     m_view = new TimelineView(m_doc, m_playback, this);
     root->addWidget(new CameraSwitchTrack(m_doc, m_view, this));
-    root->addWidget(m_view, 1);
+    m_views = new QSplitter(Qt::Horizontal, this);
+    m_views->setChildrenCollapsible(false);
+    m_views->setHandleWidth(5);
+    m_views->addWidget(m_view);
+    m_canvas = ctx.canvas;
+    root->addWidget(m_views, 1);
     m_bar = makeBar();
     root->addWidget(m_bar);
     if (ctx.canvas)
@@ -103,6 +113,8 @@ TimelinePanel::TimelinePanel(const AppContext &ctx, QWidget *parent)
         });
     }
     Preferences *prefs = Preferences::instance();
+    if (prefs->value("timeline/split", false).toBool())
+        setSplit(true);
     m_autoHeight = prefs->value("timeline/autoHeight", false).toBool();
     m_maxRows = std::clamp(prefs->value("timeline/maxRows", 6).toInt(), 1, 30);
     m_openHeight = std::clamp(prefs->value("timeline/openHeight", 0).toInt(), 0, 4000);
@@ -123,6 +135,49 @@ void TimelinePanel::refreshCels()
     m_celButtons->setVisible(range && !multi);
     m_drawingButtons->setVisible(!range && !multi);
     m_paste->setEnabled(!cels::clipboard().isEmpty());
+}
+
+void TimelinePanel::setSplit(bool on)
+{
+    if (on == isSplit() || !m_doc)
+        return;
+    Preferences *prefs = Preferences::instance();
+    prefs->setValue(QStringLiteral("timeline/split"), on);
+    if (m_split) {
+        const QSignalBlocker block(m_split);
+        m_split->setChecked(on);
+    }
+    if (!on) {
+        prefs->setValue(QStringLiteral("timeline/splitWidth"), m_second->frameWidth());
+        delete std::exchange(m_second, nullptr);
+        m_view->setMinimumWidth(0);
+        return;
+    }
+    m_second = new TimelineView(m_doc, m_playback, this);
+    m_second->setSecond();
+    m_second->setFrameWidth(prefs->value("timeline/splitWidth", m_view->frameWidth()).toInt());
+    m_views->addWidget(m_second);
+    m_second->show();
+    m_view->setMinimumWidth(m_view->treeWidth() + kit::px(80));
+    m_second->setMinimumWidth(kit::px(80));
+    m_views->setStretchFactor(0, 3);
+    m_views->setStretchFactor(1, 2);
+    m_views->setSizes({ 3000, 2000 });
+    // Rows stay side by side.
+    connect(m_view->verticalBar(), &QScrollBar::valueChanged, m_second->verticalBar(), &QScrollBar::setValue);
+    connect(m_second->verticalBar(), &QScrollBar::valueChanged, m_view->verticalBar(), &QScrollBar::setValue);
+    connect(m_view, &TimelineView::rowHeightChanged, m_second, &TimelineView::setRowHeight);
+    connect(m_second, &TimelineView::rowHeightChanged, m_view, &TimelineView::setRowHeight);
+    connect(m_second, &TimelineView::frameWidthChanged, this,
+        [](int w) { Preferences::instance()->setValue(QStringLiteral("timeline/splitWidth"), w); });
+    if (m_canvas)
+        connect(m_canvas, &CanvasView::cachedFramesChanged, m_second,
+            [view = m_second, canvas = m_canvas]() { view->setReadyFrames(canvas->cachedFrames()); });
+    // The far end: what the first view does not show.
+    QTimer::singleShot(0, m_second, [this] {
+        if (m_second && !m_second->property("wpPlaced").toBool())
+            m_second->showFrom(m_view->firstShownFrame() + m_view->gridViewport().width() / m_view->frameWidth());
+    });
 }
 
 kit::IconButton *TimelinePanel::button(const char *command, const QString &iconName, const QString &tip)
@@ -304,6 +359,11 @@ QWidget *TimelinePanel::makeBar()
         m_zoom->setValue(w);
     });
     h->addWidget(m_zoom);
+    m_split = button(nullptr, QStringLiteral("actions/split-view"),
+        tr("Second view: another part of the scene beside this one, with its own zoom"));
+    m_split->setCheckable(true);
+    connect(m_split, &QToolButton::toggled, this, &TimelinePanel::setSplit);
+    h->addWidget(m_split);
     m_options = button(nullptr, QStringLiteral("actions/settings"), tr("Timeline Options"));
     connect(m_options, &QToolButton::clicked, this, &TimelinePanel::openOptions);
     h->addWidget(m_options);
@@ -394,6 +454,22 @@ void TimelinePanel::refresh()
 WP_REGISTER_PANEL({ "timeline", QT_TRANSLATE_NOOP("wp::Panels", "Timeline"),
     Qt::BottomDockWidgetArea, true, 10, "bottom", [](const AppContext &ctx, QWidget *parent) -> QWidget * {
         return new TimelinePanel(ctx, parent);
+    } })
+
+WP_REGISTER_COMMAND({ "timeline.split", QT_TRANSLATE_NOOP("wp::Commands", "Second Timeline View"), "Timeline", 905,
+    {},
+    [](const AppContext &ctx) {
+        auto *window = qobject_cast<MainWindow *>(ctx.window);
+        if (!window)
+            return;
+        window->showPanel(QStringLiteral("timeline"));
+        if (auto *panel = window->findChild<TimelinePanel *>())
+            panel->setSplit(!panel->isSplit());
+    },
+    {},
+    [](const AppContext &ctx) {
+        const auto *panel = ctx.window ? ctx.window->findChild<TimelinePanel *>() : nullptr;
+        return panel && panel->isSplit();
     } })
 
 } // namespace wp

@@ -2,6 +2,7 @@
 // changed ones are never missed, and a failed or damaged save costs nothing.
 
 #include "LargeProject.h"
+#include "core/DrawingHistory.h"
 #include "core/Document.h"
 #include "io/ProjectContainer.h"
 
@@ -11,6 +12,7 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QtTest>
 
 #ifdef Q_OS_UNIX
@@ -171,6 +173,10 @@ private slots:
     // Every way a drawing can change, on the same cache, through undo and redo.
     void noChangeIsMissed()
     {
+        // What is counted here are the drawings, not their earlier states.
+        const qint64 kept = DrawingHistory::limit();
+        DrawingHistory::setLimit(0);
+        const auto back = qScopeGuard([kept] { DrawingHistory::setLimit(kept); });
         Document doc;
         doc.resetScene(varied());
         io::SaveCache cache;

@@ -22,6 +22,11 @@ struct TextStyle {
     bool ruby = false;
     bool combineDigits = true;
     double edge = 0.0; // Width of an outline around the letters; 0: none
+    // Features of the font that are switched on or off: "smcp liga=0 ss01".
+    QString features;
+    // Path data around the origin (like "M0 0C10 0 20 5 30 5"). `curve`: the
+    // words run along it, one line. `shape`: they wrap inside it.
+    QString curve, shape;
 };
 
 // The inside of a shape that words have to stay in: half extents around the

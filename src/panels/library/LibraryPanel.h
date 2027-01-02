@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Types.h"
+#include "panels/PanelRegistry.h"
 #include "panels/library/LibraryStore.h"
 
 #include <QHash>
@@ -37,7 +38,10 @@ public:
     LibraryPanel(Document *doc, QWidget *parent = nullptr);
 
     void refresh();
+    // The window and canvas, for what needs them (3D objects, dialogs).
+    void setContext(const AppContext &ctx) { m_ctx = ctx; }
     void showTab(const QString &id); // "project" or "computer"
+    void showGroup(const QString &group); // Of materials on the computer; empty: all
     void openFolder(const QString &folder);
     QStringList names() const; // As listed
     void takeFiles(const QList<QUrl> &urls);
@@ -66,8 +70,14 @@ private:
     void rename(const library::Entry &entry, const QString &name);
     void addCurrent();
     void newFolder();
+    void useEntry(const library::Entry &entry);
+    void editTags(const library::Entry &entry);
+    void keep(const QString &what);
+    void fillMore(QMenu *menu);
     void say(const QString &text);
 
+    AppContext m_ctx;
+    kit::Chips *m_groups = nullptr;
     QPointer<Document> m_doc;
     QString m_dir; // On the computer
     QString m_folder; // In the project

@@ -53,6 +53,27 @@ void addLetterRows(OptionsForm &form, lettering::TextStyle &style,
         [&style](double v) { style.leading = v / 100; });
     slider(tr("Letter spacing"), -10, 60, style.tracking, tr(" %"), [&style](double v) { style.tracking = v; });
     slider(tr("Letter outline"), 0, 40, style.edge, tr(" px"), [&style](double v) { style.edge = v; });
+    // What the font can do besides; a font without it does nothing.
+    form.addSection(tr("Font features"), true);
+    const auto feature = [&form, &style, changed, check](const QString &label, const QString &tag, int unset) {
+        const QStringList words = style.features.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        const bool on = unset ? !words.contains(tag + QStringLiteral("=0")) : words.contains(tag);
+        check(label, on, [&style, tag, unset](bool now) {
+            QStringList kept = style.features.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            kept.removeAll(tag);
+            kept.removeAll(tag + QStringLiteral("=0"));
+            if (now != bool(unset))
+                kept << (now ? tag : tag + QStringLiteral("=0"));
+            style.features = kept.join(QLatin1Char(' '));
+        });
+    };
+    feature(tr("Ligatures"), QStringLiteral("liga"), 1);
+    feature(tr("Kerning"), QStringLiteral("kern"), 1);
+    feature(tr("Small capitals"), QStringLiteral("smcp"), 0);
+    feature(tr("Old-style figures"), QStringLiteral("onum"), 0);
+    feature(tr("Fractions"), QStringLiteral("frac"), 0);
+    feature(tr("Alternate forms"), QStringLiteral("salt"), 0);
+    feature(tr("Swashes"), QStringLiteral("swsh"), 0);
 }
 
 } // namespace wp

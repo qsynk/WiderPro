@@ -30,6 +30,13 @@ namespace library {
             SymbolFile,
             TemplateFile,
             Builtin,
+            // Further materials (Materials.h).
+            Picture,
+            Palette,
+            Brush,
+            Tone,
+            Look,
+            Model,
         };
         Kind kind = Kind::Folder;
         QString name;

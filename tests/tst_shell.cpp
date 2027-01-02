@@ -20,6 +20,7 @@
 #include "app/shell/PaletteSources.h"
 #include "app/shell/CutInfoDialog.h"
 #include "app/shell/PageManager.h"
+#include "app/shell/Roles.h"
 #include "app/shell/PanelHost.h"
 #include "panels/PanelRegistry.h"
 
@@ -315,7 +316,7 @@ private slots:
     void everyWorkspaceHasACommand()
     {
         QStringList missing;
-        for (const PageDef &page : PageManager::builtinPages()) {
+        for (const PageDef &page : PageManager::builtinPages() + roles::pages()) {
             const QString id = QStringLiteral("shell.page.") + page.id;
             const auto &all = CommandRegistry::commands();
             if (std::none_of(all.begin(), all.end(), [&](const CommandInfo &c) { return c.id == id; }))
@@ -445,7 +446,7 @@ private slots:
         QCOMPARE(pages.currentPage(), QStringLiteral("composite"));
         pages.switchTo("animate");
         pages.saveCurrent();
-        QCOMPARE(pages.pages().size(), 11);
+        QCOMPARE(pages.pages().size(), PageManager::builtinPages().size() + roles::pages().size());
         for (auto area : { PanelHost::Area::Left, PanelHost::Area::Right, PanelHost::Area::Bottom })
             QVERIFY(host.groups(area).isEmpty());
     }

@@ -5,6 +5,7 @@
 #include "render/gpu/Presentation.h"
 #include "canvas/CameraPath.h"
 #include "canvas/PagePictures.h"
+#include "tools/ModifierKeys.h"
 #include "tools/symbols/SymbolEditing.h"
 #include "canvas/StripControls.h"
 #include "canvas/gestures/TouchGestures.h"
@@ -2004,7 +2005,7 @@ ToolEvent CanvasView::makeEvent(const QPointF &viewPos, Qt::MouseButton button,
     e.stagePos = mapToStage(viewPos);
     e.button = button;
     e.buttons = buttons;
-    e.modifiers = mods;
+    e.modifiers = mods & ~m_eaten;
     e.timestampMs = QDateTime::currentMSecsSinceEpoch();
     if (m_fingerPressure >= 0) {
         e.rawPressure = float(m_fingerPressure);
@@ -2035,11 +2036,42 @@ void CanvasView::setHover(const QPointF &viewPos)
 bool CanvasView::startNavigation(
     const QPointF &pos, Qt::MouseButton button, Qt::KeyboardModifiers mods)
 {
+    m_eaten = {};
+    // One of Shift, Ctrl, Alt or Space held: what the user set for this tool.
+    QString held;
+    const int single = m_spaceDown ? (mods & Qt::ControlModifier ? -1 : int(modkeys::Key::Space))
+                                   : modkeys::singleKey(mods);
+    if (button == Qt::LeftButton && single >= 0 && tool())
+        held = modkeys::action(tool()->id(), modkeys::Key(single));
+    if (!held.isEmpty() && held != QLatin1String("own")) {
+        const auto eat = [&] {
+            m_eaten = mods & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+        };
+        if (held.startsWith(QLatin1String("use:"))) {
+            const QString id = held.mid(4);
+            eat();
+            if (m_tools && m_tools->tool(id) && tool()->id() != id) {
+                m_borrowedFrom = tool()->id();
+                m_tools->setCurrentTool(id);
+            }
+            return false; // The stroke goes to the borrowed tool
+        }
+        if (held == QLatin1String("nothing")) {
+            eat();
+            return false;
+        }
+    }
     Nav nav = Nav::None;
-    if (button == Qt::MiddleButton
-        || (button == Qt::LeftButton && m_spaceDown && !(mods & Qt::ControlModifier)))
+    if (button == Qt::MiddleButton || held == QLatin1String("pan"))
         nav = Nav::Pan;
-    else if (button == Qt::LeftButton && (mods & Qt::ControlModifier) && (mods & Qt::AltModifier))
+    else if (held == QLatin1String("rotate"))
+        nav = Nav::Rotate;
+    else if (held == QLatin1String("zoom"))
+        nav = Nav::Zoom;
+    else if (held == QLatin1String("size") && tool()->hasBrushSize()) {
+        nav = Nav::Size;
+        m_navSizeStart = tool()->brushSize();
+    } else if (button == Qt::LeftButton && (mods & Qt::ControlModifier) && (mods & Qt::AltModifier))
         nav = Nav::Rotate;
     else if (button == Qt::LeftButton && m_spaceDown && (mods & Qt::ControlModifier))
         nav = Nav::Zoom;
@@ -2112,6 +2144,13 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
         setZoomAt(m_navZoomStart * factor, m_navStart);
         return;
     }
+    case Nav::Size:
+        // The outline stays where the drag began.
+        if (Tool *t = tool())
+            t->setBrushSize(std::clamp(m_navSizeStart + (pos.x() - m_navStart.x()) / viewScale(), 1.0,
+                t->brushSizeMaximum()));
+        update();
+        return;
     case Nav::None:
         break;
     }
@@ -2165,6 +2204,7 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
                                    event->modifiers()),
                 event));
     }
+    restoreTool();
 }
 
 void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
@@ -2222,6 +2262,7 @@ bool CanvasView::penButtonPress(const QTabletEvent &event, const QPointF &pos, Q
 
 void CanvasView::restoreTool()
 {
+    m_eaten = {};
     if (m_borrowedFrom.isEmpty())
         return;
     const QString id = std::exchange(m_borrowedFrom, QString());
@@ -2287,6 +2328,7 @@ void CanvasView::tabletEvent(QTabletEvent *event)
             return;
         if (startNavigation(pos, e.button, event->modifiers()))
             return;
+        e.modifiers &= ~m_eaten;
         if (e.button == Qt::LeftButton && enterPage(pos))
             return;
         e.stagePos = mapToStage(pos); // It may be another page now
@@ -2527,6 +2569,18 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
             flipAdvance(event->key() == Qt::Key_Right ? 1 : -1);
             return;
         }
+    }
+    // Says what the key does here, when it was given a meaning of its own.
+    const int held = event->key() == Qt::Key_Shift ? int(modkeys::Key::Shift)
+        : event->key() == Qt::Key_Control          ? int(modkeys::Key::Ctrl)
+        : event->key() == Qt::Key_Alt              ? int(modkeys::Key::Alt)
+                                                   : -1;
+    if (Tool *t = tool(); t && held >= 0 && !event->isAutoRepeat()) {
+        const QString what = modkeys::action(t->id(), modkeys::Key(held));
+        if (what != QLatin1String("own") && what != QLatin1String("nothing"))
+            t->showMessage(tr("%1: %2").arg(modkeys::keyName(modkeys::Key(held)),
+                               modkeys::actionName(what, t->toolManager())),
+                1500);
     }
     if (Tool *t = tool(); t && t->keyPress(event))
         return;

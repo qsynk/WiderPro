@@ -68,6 +68,13 @@ public:
     int rowHeight() const { return m_rowHeight; }
     // Rows from 32 up show the drawings in the cells.
     void setRowHeight(int height);
+    // A second view beside the first, on the same project: no layer names, its
+    // own zoom and place, and it stays there while the playhead moves.
+    void setSecond();
+    bool isSecond() const { return m_second; }
+    int firstShownFrame() const;
+    void showFrom(int frame); // Puts `frame` at the left edge
+    QScrollBar *verticalBar() const { return m_vbar; }
     bool cellAt(const QPoint &pos, int *row, int *frame) const;
     void ensureFrameVisible(int frame);
     void ensureLayerVisible(Uid layer); // Scrolls its row into the view
@@ -129,6 +136,7 @@ public:
 
 signals:
     void frameWidthChanged(int width);
+    void rowHeightChanged(int height);
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -237,6 +245,7 @@ private:
 
     int m_frameWidth = 16;
     int m_treeWidth = 232;
+    bool m_second = false;
     int m_rowHeight = 36;
     CelThumbs *m_thumbs;
     bool m_pictures = true, m_seconds = false, m_follow = true, m_scrubDrawings = false;
@@ -281,6 +290,10 @@ public:
     bool isCollapsed() const { return m_collapsed; }
     void setCollapsed(bool on);
     void setAutoHeight(bool on, int maxRows);
+    // The second view of the same project, for long scenes; null when not split.
+    TimelineView *secondView() const { return m_second; }
+    bool isSplit() const { return m_second != nullptr; }
+    void setSplit(bool on);
     // Height of the panel that shows the layers there are, up to the limit.
     int fittingHeight() const;
 
@@ -311,6 +324,10 @@ private:
     QPointer<Document> m_doc;
     QPointer<PlaybackController> m_playback;
     TimelineView *m_view;
+    TimelineView *m_second = nullptr;
+    QSplitter *m_views = nullptr;
+    CanvasView *m_canvas = nullptr;
+    kit::IconButton *m_split = nullptr;
     kit::IconButton *m_play = nullptr, *m_loop = nullptr, *m_autoKey = nullptr;
     QToolButton *m_time = nullptr;
     QSlider *m_zoom = nullptr;

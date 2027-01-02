@@ -1,8 +1,12 @@
+#include "agent/MaterialOps.h"
+#include "agent/VersionOps.h"
+#include "agent/ViewOps.h"
 #include "agent/RigAgent.h"
 #include "agent/CameraOps.h"
 #include "agent/Check.h"
 #include "agent/Mcp.h"
 
+#include "agent/CleanOps.h"
 #include "agent/Controls.h"
 #include "agent/Ids.h"
 #include "agent/Journal.h"
@@ -65,7 +69,7 @@ namespace {
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
                 "Several: a; b. scene (default), check, projects, pages, shots, sound, symbols, rig, nodes, layers, "
-                "layer ID, frame, objs [LAYER], obj ID, poses, brush ID, tool, cam, prefs, caps, mem, texts, 3d.",
+                "layer ID, frame, objs [LAYER], obj ID, poses, brush ID, tool, cam, prefs, caps, mem, texts, 3d, versions (earlier states of this drawing).",
                 { { "what", text } }),
             tool("wp_see",
                 "Picture of a frame. size 64..2048; count, step: more frames; region \"x y w h\" of 1000 or \"... px\"; "
@@ -73,7 +77,7 @@ namespace {
                 "changes); strip: webtoon around this part.",
                 { { "frame", number }, { "size", number }, { "count", number }, { "step", number },
                     { "region", text }, { "layer", text }, { "node", text }, { "grid", number }, { "ref", text },
-                    { "strip", QJsonObject { { "type", "boolean" } } } }),
+                    { "strip", QJsonObject { { "type", "boolean" } } }, { "version", number } }),
             tool("wp_help",
                 "The language. Topics: art cut layers brushes selection shading animation rig comic nodes lettering 3d files "
                 "desktop settings tools cmds panels brush fx gen.",
@@ -576,6 +580,16 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
     const QString line = script.trimmed();
     const QString op = line.section(QRegularExpression(QStringLiteral("\\s")), 0, 0);
     if (!line.contains(QLatin1Char('\n'))) {
+        if (const auto view = viewOperation(m_ctx, line))
+            return finished(textResult(view->text, view->error));
+        if (const auto cleaned = cleanOperation(doc, line, 1000))
+            return finished(textResult(cleaned->text, cleaned->error));
+        if (const auto material = materialOperation(m_ctx, line, 1000))
+            return finished(textResult(material->text, material->error));
+        if (op == QLatin1String("version")) {
+            const Reply r = versionOperation(doc, line);
+            return finished(textResult(r.text, r.error));
+        }
         if (op.startsWith(QLatin1String("checkpoint")) || op == QLatin1String("restore")) {
             bool error = false;
             const QString said = checkpoint(op, line.section(QLatin1Char(' '), 1).trimmed(), &error);
@@ -656,6 +670,10 @@ QJsonObject McpSession::get(const QString &what)
     }
     if (op == QLatin1String("cam"))
         return textResult(describeCamera(doc).text);
+    if (op == QLatin1String("versions")) {
+        const Reply r = listVersions(doc);
+        return textResult(r.text, r.error);
+    }
     if (op == QLatin1String("rig"))
         return textResult(describeRig(doc));
     if (op == QLatin1String("symbols")) {
@@ -824,6 +842,8 @@ void McpSession::run(const QString &name, const QJsonObject &args, bool wait, Do
         return done(log(args));
     if (name == QLatin1String("wp_see")) {
         m_seenProject = m_project->number;
+        if (args.contains("version"))
+            return done(versionPicture(*m_ctx.doc, args.value("version").toInt(), args.value("size").toInt()));
         // The same question about an unchanged project has the same answer:
         // the last few are kept, for all clients together. A file that a
         // picture is compared with may change, so those are drawn again.
