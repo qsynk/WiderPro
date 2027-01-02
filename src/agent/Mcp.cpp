@@ -153,6 +153,16 @@ public:
     QPointer<McpSession> editor; // Is in the middle of a script
     QMap<QString, Checkpoint> checkpoints;
     QList<Answered> answered;
+    // Calls that wait for their turn, the oldest first. One line for all
+    // clients: each has one call under way at most, so they take turns.
+    struct Waiting {
+        QPointer<McpSession> who;
+        QJsonObject args;
+        std::function<void(const QJsonObject &)> done;
+        QElapsedTimer since;
+    };
+    QList<Waiting> waiting;
+    QTimer turn;
 
 private:
     explicit Project(Document *doc)
@@ -196,6 +206,15 @@ McpSession::McpSession(AppContext context)
 
 McpSession::~McpSession()
 {
+    if (m_project && m_project->turn.isActive()) {
+        // Somebody else looks after the line.
+        m_project->turn.disconnect();
+        for (const Project::Waiting &entry : std::as_const(m_project->waiting))
+            if (entry.who && entry.who != this) {
+                connect(&m_project->turn, &QTimer::timeout, entry.who.data(), &McpSession::pump);
+                break;
+            }
+    }
     if (m_job)
         m_job->cancel(QStringLiteral("the connection closed"));
     qApp->removeEventFilter(this);
@@ -211,20 +230,77 @@ QString McpSession::revision() const
     return QStringLiteral("r%1.%2").arg(m_project->name).arg(m_ctx.doc->editSerial());
 }
 
+McpSession::Wait McpSession::blocker() const
+{
+    if (QWidget *dialog = QApplication::activeModalWidget())
+        return isForPersonOnly(dialog) ? Wait::PersonDialog : Wait::CommandDialog;
+    if (QApplication::mouseButtons() != Qt::NoButton)
+        return Wait::Pen;
+    if (m_ctx.playback && m_ctx.playback->isPlaying())
+        return Wait::Playing;
+    if (m_project->editor && m_project->editor != this)
+        return Wait::Script;
+    return Wait::No;
+}
+
+// For a call that cannot wait (call()).
 QString McpSession::busyReason() const
 {
     const QString later = QStringLiteral(". Nothing was changed, send it again in a second or two");
-    if (QApplication::activeModalWidget())
-        return isForPersonOnly(QApplication::activeModalWidget())
-            ? QStringLiteral("busy: a dialog is open that only the user may answer") + later
-            : QStringLiteral("busy: a dialog is open in WiderPro. win shows it and answers it. Nothing was changed");
-    if (QApplication::mouseButtons() != Qt::NoButton)
-        return QStringLiteral("busy: the user is drawing or dragging") + later;
-    if (m_ctx.playback && m_ctx.playback->isPlaying())
-        return QStringLiteral("busy: the animation is playing") + later;
-    if (m_project->editor && m_project->editor != this)
-        return QStringLiteral("busy: another client is drawing") + later;
+    switch (blocker()) {
+    case Wait::No: return {};
+    case Wait::PersonDialog:
+        return QStringLiteral("busy: a dialog is open that only the user may answer") + later;
+    case Wait::CommandDialog:
+        return QStringLiteral("busy: a dialog is open in WiderPro. win shows it and answers it. Nothing was changed");
+    case Wait::Pen: return QStringLiteral("busy: the user is drawing or dragging") + later;
+    case Wait::Playing: return QStringLiteral("busy: the animation is playing") + later;
+    case Wait::Script: return QStringLiteral("busy: another client is drawing") + later;
+    }
     return {};
+}
+
+void McpSession::leave()
+{
+    if (!m_project)
+        return;
+    // Taken out first: dropping an entry may drop the session itself.
+    QList<Project::Waiting> gone;
+    for (qsizetype i = m_project->waiting.size() - 1; i >= 0; --i)
+        if (m_project->waiting.at(i).who == this)
+            gone << m_project->waiting.takeAt(i);
+}
+
+void McpSession::pump()
+{
+    Project &project = *m_project;
+    while (!project.waiting.isEmpty()) {
+        Project::Waiting &head = project.waiting.first();
+        if (!head.who) {
+            project.waiting.removeFirst();
+            continue;
+        }
+        const Wait why = head.who->blocker();
+        if (why == Wait::Script || why == Wait::Pen)
+            return;
+        if (why == Wait::Playing) {
+            // It is given a while to end, then stopped.
+            if (head.since.elapsed() < 5000)
+                return;
+            head.who->m_ctx.playback->stop();
+        }
+        if (why == Wait::PersonDialog) {
+            if (head.since.elapsed() < 30000)
+                return;
+            const Project::Waiting given = project.waiting.takeFirst();
+            given.done(textResult(given.who->busyReason(), true));
+            continue;
+        }
+        const Project::Waiting next = project.waiting.takeFirst();
+        next.who->m_resumed = true;
+        next.who->edit(next.args, false, next.done);
+    }
+    project.turn.stop();
 }
 
 // ---- Long work ----------------------------------------------------------------------
@@ -523,8 +599,25 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
         const Reply r = operateWindow(line.mid(3).trimmed());
         return done(textResult(r.text, r.error));
     }
-    if (const QString why = busyReason(); !why.isEmpty())
-        return done(textResult(why, true));
+    const bool turn = std::exchange(m_resumed, false);
+    const Wait why = blocker();
+    // A dialog of a command is for the client to answer, not to wait for.
+    if (wait || why == Wait::CommandDialog) {
+        if (why != Wait::No)
+            return done(textResult(busyReason(), true));
+    } else if (why != Wait::No || (!turn && !m_project->waiting.isEmpty())) {
+        if (m_project->waiting.size() >= 32)
+            return done(textResult(QStringLiteral("busy: 32 calls are already waiting. Nothing was changed, send it again later"), true));
+        Project::Waiting entry { this, args, std::move(done), {} };
+        entry.since.start();
+        m_project->waiting.append(std::move(entry));
+        if (!m_project->turn.isActive()) {
+            m_project->turn.disconnect();
+            connect(&m_project->turn, &QTimer::timeout, this, &McpSession::pump);
+            m_project->turn.start(8);
+        }
+        return;
+    }
     const QString request = script.trimmed();
     if (!request.contains(QLatin1Char('\n'))
         && (request.startsWith(QLatin1String("new ")) || request.startsWith(QLatin1String("open "))
@@ -828,8 +921,8 @@ QJsonObject McpSession::get(const QString &what)
     if (op == QLatin1String("caps"))
         // One key=value a line.
         return textResult(QStringLiteral("version=%1\nlanguage=2\nproject=%2\npage=0..1000 (grid), y down\n"
-                                         "canvas=%3x%4\nlayers=vec,ras\nscript_letters=400000\nmarks=20000\n"
-                                         "points=400000\nsee_size=2048\nrender_side=16384\nrender_pixels=140000000\n"
+                                         "canvas=%3x%4\nlayers=vec,ras\nscript_letters=8000000\nmarks=250000\n"
+                                         "points=6000000\nsee_size=2048\nrender_side=16384\nrender_pixels=140000000\n"
                                          "colour=sRGB 8 bit, alpha\nfiles=%5")
                               .arg(QCoreApplication::applicationVersion(), revision())
                               .arg(scene.width)

@@ -25,7 +25,7 @@ namespace wp::agent::http {
 namespace {
 
     constexpr int headerLimit = 16 * 1024;
-    constexpr int bodyLimit = 512 * 1024;
+    constexpr int bodyLimit = 4 * 1024 * 1024;
     constexpr int connectionLimit = 16;
     constexpr int headerTimeout = 2000; // ms, until the request has shown the token
     constexpr int bodyTimeout = 15000;

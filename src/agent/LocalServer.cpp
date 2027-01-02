@@ -14,7 +14,7 @@
 namespace wp::agent {
 namespace {
 
-    constexpr qint64 maxLine = 512 * 1024;
+    constexpr qint64 maxLine = 8 * 1024 * 1024;
     constexpr int kMostClients = 8;
 
     // The clients that start the helper program. Each has a session of its own;
@@ -47,6 +47,10 @@ namespace {
                 socket->setReadBufferSize(maxLine + 1);
                 m_clients.insert(socket, { std::make_shared<McpSession>(m_ctx) });
                 connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
+                    if (const auto it = m_clients.constFind(socket); it != m_clients.constEnd()) {
+                        const auto session = it->session;
+                        session->leave();
+                    }
                     m_clients.remove(socket);
                     socket->deleteLater();
                 });

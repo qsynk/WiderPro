@@ -22,6 +22,7 @@
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
 
+#include "render/MachineMemory.h"
 #include <QRegularExpression>
 #include <QThread>
 
@@ -32,7 +33,9 @@
 namespace wp::agent {
 namespace {
 
-    constexpr int kMaxScript = 400000, kMaxMarks = 20000, kMaxSamples = 400000;
+    // Far above what anyone sends: a script is run in slices, as one undo step, and
+    // what limits it is the memory of the machine.
+    constexpr int kMaxScript = 8000000, kMaxMarks = 250000, kMaxSamples = 6000000;
     constexpr int kMaxPoses = 128, kMaxPoseMarks = 2048;
 
         QString tr(const char *text)
@@ -320,6 +323,8 @@ QString Script::addMark(Mark mark)
                 .arg(lo)
                 .arg(hi)
                 .arg(m_grid);
+    if (m_total % 2000 == 1999 && machine::isLow())
+        return QStringLiteral("the computer is short of memory after %1 marks. Split the script").arg(m_total);
     m_samples += mark.sampleCount();
     if (++m_total > (m_pose ? kMaxPoseMarks : kMaxMarks) || m_samples > kMaxSamples)
         return QStringLiteral("too much for one script (limits: %1 marks, %2 points). Split it")
@@ -1135,7 +1140,8 @@ bool Script::step(int ms)
                     m_ctx.canvas->repaint();
                 const qint64 cost = m_repaint.elapsed() - before;
                 m_repaint.restart();
-                m_nextRepaint = m_live ? 0 : std::max<qint64>(40, 5 * cost);
+                // A page that takes long to paint is shown when the script is done.
+                m_nextRepaint = m_live ? 0 : cost > 30 ? std::numeric_limits<qint64>::max() : std::max<qint64>(100, 5 * cost);
             }
             if (!m_marking)
                 ++m_mark;

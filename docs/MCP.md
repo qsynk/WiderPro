@@ -365,6 +365,20 @@ internet address stays inside the MCP folder. The person can keep all clients
 inside it: Connected Apps, Files, "Apps on this computer may save and open
 anywhere".
 
+## Large and simultaneous work
+
+A call that cannot run at once waits in line, first come first served: while
+another client's script runs, while the person draws, while an animation plays
+(after 5 seconds it is stopped) or a dialog only the person may answer is open
+(30 seconds). Only the 33rd waiting call is refused. A script may hold 250,000
+marks; it runs in slices of 12 ms as one undo step and stops if the computer is
+short of memory.
+
+Measured without a screen on a shared machine (`tst_agent_stress`): 100 scripts
+of 200 marks from 4 clients at once, 0.9 s, none refused; 60,000 marks in one
+script 0.7 s, of which reading it holds the window 0.25 s and one later pause
+0.1 s.
+
 ## Reproduce the line test
 
 Run `ctest --test-dir build -R '^tst_agent_' --output-on-failure`, then

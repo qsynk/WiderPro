@@ -74,7 +74,7 @@ int main(int argc, char **argv)
     while (std::getline(std::cin, line)) {
         if (line.empty())
             continue;
-        if (line.size() >= 512 * 1024)
+        if (line.size() >= 8 * 1024 * 1024)
             return 2;
         const auto bytes = QByteArray::fromStdString(line);
         const auto msg = QJsonDocument::fromJson(bytes).object();

@@ -32,6 +32,8 @@ public:
     QJsonObject call(const QString &name, const QJsonObject &args);
 
     bool isBusy() const { return bool(m_job); }
+    // The client went away: what of it still waits in line is dropped.
+    void leave();
     // The client came through the public internet address: it stays inside the
     // files folder, whatever it sends.
     void setRemote(bool remote) { m_remote = remote; }
@@ -47,7 +49,11 @@ private:
     void finishJob();
     bool eventFilter(QObject *watched, QEvent *event) override; // While a job edits
     QString revision() const;
+    // What a call has to wait for, in the order of patience.
+    enum class Wait { No, Script, Pen, Playing, CommandDialog, PersonDialog };
+    Wait blocker() const;
     QString busyReason() const;
+    void pump(); // Takes the calls that wait in line
     QJsonObject get(const QString &what);
     QJsonObject log(const QJsonObject &args) const;
     QString checkpoint(const QString &op, const QString &name, bool *error);
@@ -58,6 +64,7 @@ private:
     AppContext m_ctx;
     bool m_initialized = false;
     bool m_remote = false;
+    bool m_resumed = false; // Its turn has come
     bool mayUseAnyPlace() const;
     QStringList m_recent;
     int m_step = 0;
