@@ -1,13 +1,33 @@
 # WiderPro
 
-A professional 2D animation application for studio-quality Japanese anime production
-(layout → genga → douga → shiage → satsuei), traditional hand-drawn animation and
-compositing, built with **C++20** and **Qt 6** (Qt Widgets).
+A drawing and animation program for hand-drawn anime, comics, webtoons and illustration,
+with 3D and compositing in the same window. Built with **C++20**, **Qt 6** and **Rust**.
+It runs on Windows and Linux, on x64 and ARM64, and is made to stay quick on computers
+without a graphics card.
 
-> **Status:** private, in active development (v2 feature set). Highlights: vector and
-> bitmap drawing with pressure, cel sub-layers, timeline, X-sheet and Japanese timesheet,
-> satsuei effects and generators, PSD/PSB, OpenToonz, XDTS and OpenEXR interchange, and a
-> canvas that stays interactive on 1000+ layer cuts. See `docs/ROADMAP.md`.
+![A street and a posed figure in the 3D workspace](docs/pictures/3d.png)
+
+> **Status:** in active development. What is done and what is open:
+> [docs/ROADMAP.md](docs/ROADMAP.md). To try it, take the newest green run of the
+> [Actions tab](../../actions) and download the package for your computer under
+> **Artifacts** (GitHub asks you to sign in for that).
+
+**What is in it**
+
+- **Draw** with vector and bitmap brushes, pen pressure and tilt, a brush studio, brushes
+  that run along the line, screentones, rulers, and symmetry.
+- **Animate** on a timeline, an X-sheet or a Japanese timesheet: onion skin, in-betweens,
+  bones for drawn characters, symbols, a camera that can follow things, sound and lip sync.
+- **Comics and webtoons:** panels, balloons with text that stays text, effect lines,
+  strips of any length, and export as pictures, PDF, CBZ or EPUB. **Slides** can be presented.
+- **3D** in every kind of project: pose figures, build and import models, turn a view into
+  a drawing with lines and shade layers. [Guide](docs/3D.md)
+- **Compositing** with effect layers or with nodes. [Guide](docs/NODES.md)
+- **Connected apps:** an assistant that speaks MCP can do what a person can do in the
+  program. [Guide](docs/MCP.md)
+- Opens and writes PSD/PSB, OpenEXR, XDTS, CSV timesheets, GIF, APNG, WebP, MP4, and more.
+
+Each kind of project has an interface of its own; **Studio** shows everything at once.
 
 ## Working with layers
 
@@ -306,23 +326,18 @@ Set `WIDERPRO_CPU_ONLY=1` before launch to recover from driver problems.
 Hardware MP4 encoding has its own setting and needs a compatible FFmpeg
 installation. See the [GPU guide and Windows checklist](docs/GPU-PERFORMANCE.md).
 
-## Connect a local drawing agent
+## Connect an assistant or another program
 
-Open **Window → MCP Settings** and choose the transport your client supports.
+Open **Window → Connected Apps (MCP)** and turn on **Apps on this computer may use
+WiderPro**. No key is needed on the same computer. For a chat application on the internet,
+turn on the second switch: WiderPro makes an address and shows a code to sign in with.
+[Setup and examples](docs/MCP.md)
 
-- **HTTP** — Click **Start HTTP**. Use **Copy URL** and **Copy bearer token**
-  for a Streamable HTTP client on this computer. The [HTTP guide](docs/MCP-HTTP.md)
-  covers preferred ports, Codex and JSON configuration.
-- **Local helper (stdio)** — Click **Start local access**, then **Copy
-  configuration**. Add the configuration to your desktop MCP client.
-  [Setup and drawing examples](docs/MCP.md) cover the helper and animation tools.
+A connected app can see and change the open projects, so use one you trust. Two things
+stay with you: agreeing to recordings, and deciding who has access.
 
-Both options start off. A connected client can read images and edit the
-current scene. Use a trusted client and keep credentials private. Stop
-each active transport in the status bar or switch projects to end both.
-
-**Window → Training Data** controls separate, optional local recording.
-Recordings are unencrypted. Review artwork and notes before sharing exports.
+**Window → Training Data** controls separate, optional recording on this computer.
+Recordings are unencrypted. Review artwork and notes before you share exports.
 
 ## Supported platforms
 
@@ -334,8 +349,9 @@ Recordings are unencrypted. Review artwork and notes before sharing exports.
 | Linux (glibc 2.35+, e.g. Ubuntu 22.04+) | x86_64 | `.AppImage` | `ubuntu-22.04` |
 | Linux (glibc 2.38+, e.g. Ubuntu 24.04+) | ARM64 | `.AppImage` | `ubuntu-24.04-arm` |
 
-Every push to `main` builds all five on GitHub Actions. Download them from the run's
-**Artifacts** section on the [Actions tab](../../actions). Pushing a tag such as `v0.1.0`
+Every push to `main` builds the Windows and Linux packages on GitHub Actions. Download them
+from the run's **Artifacts** section on the [Actions tab](../../actions). The macOS package
+is paused at the moment and built only on request. Pushing a tag such as `v0.1.0`
 also publishes them as a GitHub Release.
 
 Builds are not code-signed yet:
@@ -399,6 +415,7 @@ src/                      Application code (layout and rules: docs/ARCHITECTURE.
   io/                     Project files, import/export, studio formats
   app/                    Main window, shell (pages, palette, radial menu), preferences
   widgets/                Reusable widgets
+rust/                     Rust crates: effects, undo, project files, brushes, 3D, sound...
 tests/                    Qt Test unit tests (run headless)
 docs/                     Architecture, design, roadmap, performance plan, research
 resources/
@@ -412,6 +429,5 @@ scripts/package-linux.sh  Builds the AppImage
 
 ## Licensing note
 
-WiderPro is a private, personal project that is not distributed. GPL code (including
-Blender's core for the 3D work) may be used. Qt is linked dynamically and its libraries
-ship as separate files.
+The source can be read by everybody, but a licence has not been chosen yet. Qt is linked
+dynamically and its libraries ship as separate files.
