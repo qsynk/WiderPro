@@ -35,16 +35,16 @@ private slots:
         auto push = original, pinch = original, expand = original, twirl = original,
              reverse = original;
         QVERIFY(geom::liquifyDab(push, { .5, .5 }, { 5, 0 }, 25, 1, Mode::Push));
-        QCOMPARE(push.image.pixel(40, 40), original.image.pixel(35, 40));
+        QCOMPARE(push.image().pixel(40, 40), original.image().pixel(35, 40));
         QVERIFY(geom::liquifyDab(pinch, { .5, .5 }, { }, 25, 1, Mode::Pinch));
         QVERIFY(geom::liquifyDab(expand, { .5, .5 }, { }, 25, 1, Mode::Expand));
-        QVERIFY(qRed(pinch.image.pixel(50, 40)) > 150);
-        QVERIFY(qRed(expand.image.pixel(50, 40)) < 150);
+        QVERIFY(qRed(pinch.image().pixel(50, 40)) > 150);
+        QVERIFY(qRed(expand.image().pixel(50, 40)) < 150);
         QVERIFY(geom::liquifyDab(twirl, { .5, .5 }, { }, 25, 1, Mode::Twirl));
         QVERIFY(geom::liquifyDab(reverse, { .5, .5 }, { }, 25, -1, Mode::Twirl));
-        QVERIFY(qGreen(twirl.image.pixel(50, 40)) < 120);
-        QVERIFY(qGreen(reverse.image.pixel(50, 40)) > 120);
-        QCOMPARE(twirl.image.pixel(12, 12), original.image.pixel(12, 12));
+        QVERIFY(qGreen(twirl.image().pixel(50, 40)) < 120);
+        QVERIFY(qGreen(reverse.image().pixel(50, 40)) > 120);
+        QCOMPARE(twirl.image().pixel(12, 12), original.image().pixel(12, 12));
         QVERIFY(!geom::liquifyDab(twirl, { .5, .5 }, { }, 5000, 1, Mode::Twirl));
     }
     void liquifyStroke()
@@ -67,20 +67,20 @@ private slots:
         finish.stagePos = { 8, 0 };
         t->press(start);
         t->move(finish);
-        QVERIFY(art().image != original.image);
+        QVERIFY(art().image() != original.image());
         t->cancel();
-        QCOMPARE(art().image, original.image);
+        QCOMPARE(art().image(), original.image());
         QCOMPARE(doc.undoStack()->index(), index);
         t->press(start);
         t->release(finish);
-        QVERIFY(art().image != original.image);
+        QVERIFY(art().image() != original.image());
         QCOMPARE(doc.undoStack()->index(), index + 1);
         doc.undoStack()->undo();
-        QCOMPARE(art().image, original.image);
+        QCOMPARE(art().image(), original.image());
         doc.currentLayer()->locked = true;
         t->press(start);
         t->release(finish);
-        QCOMPARE(art().image, original.image);
+        QCOMPARE(art().image(), original.image());
     }
     void rigidPins()
     {
@@ -120,7 +120,7 @@ private slots:
             t->release(e);
         };
         pose();
-        QCOMPARE(art().image, original.image);
+        QCOMPARE(art().image(), original.image());
         t->cancel();
         QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
         QVERIFY(!t->keyPress(&enter));
@@ -129,9 +129,9 @@ private slots:
         QVERIFY(t->wantsKey(&enter));
         QVERIFY(t->keyPress(&enter));
         QCOMPARE(doc.undoStack()->index(), index + 1);
-        QVERIFY(art().image != original.image);
+        QVERIFY(art().image() != original.image());
         doc.undoStack()->undo();
-        QCOMPARE(art().image, original.image);
+        QCOMPARE(art().image(), original.image());
         QCOMPARE(art().origin, original.origin);
     }
     void penAndQuickMask()
@@ -224,7 +224,7 @@ private slots:
         path.addRect(-3, -3, 6, 6);
         const auto mask = SelectionMask::fromPath(path);
         auto alpha = [](const BitmapCanvas &b, int x) {
-            return qAlpha(b.image.pixel(b.toPixel({ double(x), 0 }).toPoint()));
+            return qAlpha(b.image().pixel(b.toPixel({ double(x), 0 }).toPoint()));
         };
         const auto inside = selectionOutline(mask, 2, Alignment::Inside, Qt::red);
         const auto outside = selectionOutline(mask, 2, Alignment::Outside, Qt::red);

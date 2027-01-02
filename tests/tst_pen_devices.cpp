@@ -99,7 +99,7 @@ private slots:
         QCOMPARE(s.tools->currentTool()->id(), QStringLiteral("pencil")); // Back again
         const auto &b = s.doc.currentDrawing()->art[int(s.doc.currentArtLayer())].bitmap;
         const QPointF mid = b.toPixel(s.canvas->mapToStage({ 260, 200 }));
-        QCOMPARE(qAlpha(b.image.pixel(mid.toPoint())), 0);
+        QCOMPARE(qAlpha(b.image().pixel(mid.toPoint())), 0);
     }
 
     void sideButtons()
@@ -137,7 +137,7 @@ private slots:
         s.stroke(Qt::LeftButton, 170);
         const auto &b = s.doc.currentDrawing()->art[int(s.doc.currentArtLayer())].bitmap;
         const QPointF shown = b.toPixel(s.canvas->mapToStage({ 260, 200 }));
-        QVERIFY(qAlpha(b.image.pixel(shown.toPoint())) > 100);
+        QVERIFY(qAlpha(b.image().pixel(shown.toPoint())) > 100);
     }
 
     void eachDeviceItsCurve()

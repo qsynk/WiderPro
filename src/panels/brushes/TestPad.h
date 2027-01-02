@@ -27,7 +27,7 @@ public:
     bool isDark() const { return m_dark; }
     void clear();
     // What has been drawn, without the ground.
-    const QImage &drawing() const { return m_canvas.image; }
+    const QImage &drawing() const { return m_canvas.image(); }
 
     QSize sizeHint() const override { return { 360, 360 }; }
     QSize minimumSizeHint() const override { return { 220, 180 }; }

@@ -261,7 +261,7 @@ namespace {
         p.drawImage(0, 0, picture);
         p.end();
         BitmapCanvas &canvas = d.layer(ArtLayer::Line).bitmap;
-        canvas.image = image;
+        canvas.setImage(image);
         canvas.origin = whole.topLeft();
         return d;
     }

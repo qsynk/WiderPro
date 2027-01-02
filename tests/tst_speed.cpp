@@ -71,7 +71,7 @@ QVector<Uid> setUp(Document &doc)
         l->artMode.fill(ArtMode::Bitmap);
         BitmapCanvas &b = l->drawings.at(name).layer(ArtLayer::Line).bitmap;
         b.ensureCovers(QRectF(-width / 2.0, -height / 2.0, width, height));
-        QPainter p(&b.image);
+        QPainter p(&b.edit());
         p.fillRect(QRectF(width / 4.0 + i * 300, height / 4.0 + i * 150, 800, 500),
             QColor(60 * i, 120, 200, 140));
     }
@@ -125,7 +125,7 @@ void setUpCels(Document &doc, int layers, int drawings, int frames)
                 = doc.scene().findLayer(ids[i])->drawings.at(name).layer(ArtLayer::Line).bitmap;
             const QPointF at((i * 173) % 1500 - 850 + d * 12, (i * 97) % 700 - 450);
             b.ensureCovers(QRectF(at, QSizeF(360, 320)));
-            QPainter p(&b.image);
+            QPainter p(&b.edit());
             p.setRenderHint(QPainter::Antialiasing);
             p.setBrush(QColor(8 * i, 200 - 5 * i, 130 + 10 * d));
             p.setPen(QPen(Qt::black, 3));
@@ -174,7 +174,7 @@ private slots:
             current->mask.emplace();
             BitmapCanvas &b = current->mask->art.bitmap;
             b.ensureCovers(QRectF(-100, -100, 200, 200));
-            b.image.fill(Qt::black);
+            b.edit().fill(Qt::black);
             break;
         }
         case 3:

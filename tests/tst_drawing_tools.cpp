@@ -153,11 +153,11 @@ private slots:
         BitmapCanvas &bm = art(doc).bitmap;
         QVERIFY(!bm.isNull());
         const QPoint px = bm.toPixel(QPointF(0, 0)).toPoint();
-        QVERIFY(qAlpha(bm.image.pixel(px)) > 200);
+        QVERIFY(qAlpha(bm.image().pixel(px)) > 200);
         QVERIFY(art(doc).strokes.isEmpty());
         doc.undoStack()->undo();
         QVERIFY(!hasDrawing(doc) || art(doc).bitmap.isNull()
-            || qAlpha(art(doc).bitmap.image.pixel(px)) == 0);
+            || qAlpha(art(doc).bitmap.image().pixel(px)) == 0);
     }
 
     void eraserSplitsStroke()
@@ -250,19 +250,19 @@ private slots:
         BitmapCanvas &bm = art(doc).bitmap;
         const QPoint centre = bm.toPixel(QPointF(0, 0)).toPoint();
         const QPoint outside = bm.toPixel(QPointF(25, 0)).toPoint();
-        QVERIFY(qAlpha(bm.image.pixel(centre)) > 200);
+        QVERIFY(qAlpha(bm.image().pixel(centre)) > 200);
 
         auto *eraser = makeTool<EraserTool>(doc);
         eraser->settings().size = 12;
         eraser->settings().hardness = 1.0;
         eraser->settings().pressureSize = false;
         drag(*eraser, { { -4, 0 }, { 4, 0 } });
-        QCOMPARE(qAlpha(art(doc).bitmap.image.pixel(centre)), 0);
-        QVERIFY(qAlpha(art(doc).bitmap.image.pixel(outside)) > 200);
+        QCOMPARE(qAlpha(art(doc).bitmap.image().pixel(centre)), 0);
+        QVERIFY(qAlpha(art(doc).bitmap.image().pixel(outside)) > 200);
         doc.undoStack()->undo();
-        QVERIFY(qAlpha(art(doc).bitmap.image.pixel(centre)) > 200);
+        QVERIFY(qAlpha(art(doc).bitmap.image().pixel(centre)) > 200);
         doc.undoStack()->redo();
-        QCOMPARE(qAlpha(art(doc).bitmap.image.pixel(centre)), 0);
+        QCOMPARE(qAlpha(art(doc).bitmap.image().pixel(centre)), 0);
     }
 
     void strokeToolInvisible()

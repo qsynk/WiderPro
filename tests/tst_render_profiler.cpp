@@ -26,9 +26,8 @@ private slots:
         Drawing d1;
         d1.name = QStringLiteral("1");
         d1.layer(ArtLayer::Line).bitmap.origin = QPointF(-80, -60);
-        d1.layer(ArtLayer::Line).bitmap.image
-            = QImage(160, 120, QImage::Format_ARGB32_Premultiplied);
-        d1.layer(ArtLayer::Line).bitmap.image.fill(QColor(20, 20, 20, 255));
+        d1.layer(ArtLayer::Line).bitmap.setImage(QImage(160, 120, QImage::Format_ARGB32_Premultiplied));
+        d1.layer(ArtLayer::Line).bitmap.edit().fill(QColor(20, 20, 20, 255));
         base->drawings[QStringLiteral("1")] = d1;
         base->exposure[0] = QStringLiteral("1");
 
@@ -37,9 +36,8 @@ private slots:
         Drawing d2;
         d2.name = QStringLiteral("1");
         d2.layer(ArtLayer::Line).bitmap.origin = QPointF(-80, -60);
-        d2.layer(ArtLayer::Line).bitmap.image
-            = QImage(160, 120, QImage::Format_ARGB32_Premultiplied);
-        d2.layer(ArtLayer::Line).bitmap.image.fill(QColor(255, 220, 80, 255));
+        d2.layer(ArtLayer::Line).bitmap.setImage(QImage(160, 120, QImage::Format_ARGB32_Premultiplied));
+        d2.layer(ArtLayer::Line).bitmap.edit().fill(QColor(255, 220, 80, 255));
         fxLayer->drawings[QStringLiteral("1")] = d2;
         fxLayer->exposure[0] = QStringLiteral("1");
 

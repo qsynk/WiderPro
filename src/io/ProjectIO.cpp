@@ -327,7 +327,7 @@ namespace {
             o["strokes"] = strokes;
         }
         if (!a.bitmap.isNull()) {
-            o["bitmap"] = QJsonObject { { "png", imageToBase64(a.bitmap.image) },
+            o["bitmap"] = QJsonObject { { "png", imageToBase64(a.bitmap.image()) },
                 { "origin", pointToJson(a.bitmap.origin) }, { "scale", a.bitmap.scale } };
         }
         return o;
@@ -361,7 +361,7 @@ namespace {
             a.strokes.push_back(strokeFromJson(v.toObject()));
         const QJsonObject bo = o.value("bitmap").toObject();
         if (!bo.isEmpty()) {
-            a.bitmap.image = imageFromBase64(bo.value("png").toString());
+            a.bitmap.setImage(imageFromBase64(bo.value("png").toString()));
             a.bitmap.origin = pointFromJson(bo.value("origin"));
             const double sc = bo.value("scale").toDouble(1.0);
             // Zero, negative or non-finite scales would divide by zero in Drawing::ensureCovers.

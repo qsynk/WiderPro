@@ -21,8 +21,8 @@ private slots:
         auto *d = doc.editableDrawing();
         QVERIFY(d);
         auto &bitmap = d->layer(ArtLayer::Line).bitmap;
-        bitmap.image = QImage(80, 60, QImage::Format_ARGB32_Premultiplied);
-        bitmap.image.fill(QColor(255, 0, 0, 160));
+        bitmap.setImage(QImage(80, 60, QImage::Format_ARGB32_Premultiplied));
+        bitmap.edit().fill(QColor(255, 0, 0, 160));
         bitmap.origin = QPointF(-40, -30);
         doc.exposeDrawing(doc.currentLayerUid(), 0, 8, d->name);
         gpu::Options o;

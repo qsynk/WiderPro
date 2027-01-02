@@ -473,7 +473,7 @@ void checkPalette(const Scene &scene, const Layer &l, const Drawing &d, int fram
 
     if (art.bitmap.isNull())
         return;
-    const QImage img = art.bitmap.image.convertToFormat(QImage::Format_ARGB32);
+    const QImage img = art.bitmap.image().convertToFormat(QImage::Format_ARGB32);
     qint64 bad = 0;
     QRgb example = 0;
     QRgb lastGood = 0, lastBad = 0;

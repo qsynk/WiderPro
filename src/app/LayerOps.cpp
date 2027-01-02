@@ -393,7 +393,7 @@ namespace {
     {
         if (!art.strokes.isEmpty() || !art.fills.isEmpty())
             return true;
-        const QImage &image = art.bitmap.image;
+        const QImage &image = art.bitmap.image();
         for (int y = 0; y < image.height(); ++y) {
             const auto *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
             if (std::any_of(line, line + image.width(), [](QRgb p) { return qAlpha(p) != 0; }))

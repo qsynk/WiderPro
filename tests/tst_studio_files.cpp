@@ -99,7 +99,7 @@ void addBitmapLayer(Scene &scene, const QString &name, const QImage &img, const 
     layer->artMode[int(ArtLayer::Colour)] = ArtMode::Bitmap;
     Drawing d;
     d.name = QStringLiteral("1");
-    d.layer(ArtLayer::Colour).bitmap.image = img;
+    d.layer(ArtLayer::Colour).bitmap.setImage(img);
     d.layer(ArtLayer::Colour).bitmap.origin = origin;
     layer->drawings[d.name] = d;
     layer->exposure = QVector<QString>(scene.frameCount, QStringLiteral("1"));
@@ -332,7 +332,7 @@ private slots:
         const Drawing *d = face->drawingAt(0);
         QVERIFY(d);
         const BitmapCanvas &bm = d->layer(ArtLayer::Colour).bitmap;
-        QCOMPARE(bm.image.size(), QSize(20, 20));
+        QCOMPARE(bm.size(), QSize(20, 20));
         QCOMPARE(bm.origin, QPointF(10 - 50, 10 - 30));
         QCOMPARE(scene.root->children[1]->name, QStringLiteral("BG"));
         QCOMPARE(rep.layers, 3);
@@ -423,8 +423,8 @@ private slots:
         Layer *l = doc.scene().root->children[0].get();
         QCOMPARE(l->name, QStringLiteral("flat"));
         const BitmapCanvas &bm = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
-        QCOMPARE(bm.image.size(), QSize(20, 20));
-        QCOMPARE(bm.image.pixelColor(10, 10), QColor(0, 0, 255));
+        QCOMPARE(bm.size(), QSize(20, 20));
+        QCOMPARE(bm.image().pixelColor(10, 10), QColor(0, 0, 255));
     }
 
     // ---- OpenToonz ---------------------------------------------------------------------------
@@ -508,9 +508,9 @@ private slots:
         QCOMPARE(a->drawingNameAt(2), QStringLiteral("2"));
         QCOMPARE(a->drawingNameAt(3), QStringLiteral("2"));
         const BitmapCanvas &bm = a->findDrawing(QStringLiteral("1"))->layer(ArtLayer::Colour).bitmap;
-        QCOMPARE(bm.image.size(), QSize(32, 16));
-        QCOMPARE(bm.image.pixelColor(3, 3), QColor(255, 0, 0));
-        QCOMPARE(a->findDrawing(QStringLiteral("2"))->layer(ArtLayer::Colour).bitmap.image.pixelColor(3, 3),
+        QCOMPARE(bm.size(), QSize(32, 16));
+        QCOMPARE(bm.image().pixelColor(3, 3), QColor(255, 0, 0));
+        QCOMPARE(a->findDrawing(QStringLiteral("2"))->layer(ArtLayer::Colour).bitmap.image().pixelColor(3, 3),
             QColor(0, 255, 0));
         // B is a PLI level: placeholders with the right names.
         QCOMPARE(int(b->drawings.size()), 4);
@@ -851,7 +851,7 @@ private slots:
             // Two drawings share identical bitmaps (deduplicated in the package).
             if (i == 3)
                 img = solidBitmap(17, 8, QColor(20, 50, 90, 200));
-            d.layer(ArtLayer::Colour).bitmap.image = img;
+            d.layer(ArtLayer::Colour).bitmap.setImage(img);
             d.layer(ArtLayer::Colour).bitmap.origin = QPointF(-8, -4);
             layer->drawings[d.name] = d;
         }
@@ -905,9 +905,9 @@ private slots:
         QCOMPARE(d2.layer(ArtLayer::Line).strokes.size(), 1);
         QCOMPARE(d2.layer(ArtLayer::Line).strokes[0].points.size(), 6);
         QCOMPARE(d2.layer(ArtLayer::Colour).fills.size(), 1);
-        QCOMPARE(d2.layer(ArtLayer::Colour).bitmap.image.size(), QSize(18, 8));
-        QVERIFY(d2.layer(ArtLayer::Colour).bitmap.image
-            == scene->root->children[0]->drawings.at(QStringLiteral("2")).layer(ArtLayer::Colour).bitmap.image);
+        QCOMPARE(d2.layer(ArtLayer::Colour).bitmap.size(), QSize(18, 8));
+        QVERIFY(d2.layer(ArtLayer::Colour).bitmap.image()
+            == scene->root->children[0]->drawings.at(QStringLiteral("2")).layer(ArtLayer::Colour).bitmap.image());
         QCOMPARE(l->drawingNameAt(9), QStringLiteral("3"));
     }
 

@@ -169,7 +169,7 @@ void putDrawing(Layer &layer, const QString &name, const Flat &flat, const Impor
     Drawing d;
     d.name = name;
     BitmapCanvas &bm = d.layer(ctx.art).bitmap;
-    bm.image = flat.img;
+    bm.setImage(flat.img);
     bm.scale = ctx.scale;
     bm.origin = (QPointF(flat.pos) - ctx.centre) * ctx.scale;
     layer.drawings[name] = d;

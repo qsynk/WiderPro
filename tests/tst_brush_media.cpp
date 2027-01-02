@@ -14,8 +14,8 @@ namespace {
 BitmapCanvas blank(int w = 400, int h = 200)
 {
     BitmapCanvas c;
-    c.image = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
-    c.image.fill(Qt::transparent);
+    c.setImage(QImage(w, h, QImage::Format_ARGB32_Premultiplied));
+    c.edit().fill(Qt::transparent);
     return c;
 }
 
@@ -77,12 +77,12 @@ private slots:
         p.wetEdgeWidth = 8;
         stroke(wet, p, { { 60, 100 }, { 340, 100 } });
         const auto alpha = [](const BitmapCanvas &c, int x, int y) {
-            return qAlpha(c.image.pixel(x, y));
+            return qAlpha(c.image().pixel(x, y));
         };
         // The middle stays, the rim gets denser and darker.
         QCOMPARE(alpha(wet, 200, 100), alpha(flat, 200, 100));
         QVERIFY(alpha(wet, 200, 72) > alpha(flat, 200, 72) + 20);
-        QVERIFY(qBlue(wet.image.pixelColor(200, 72).rgba()) < qBlue(flat.image.pixelColor(200, 72).rgba()));
+        QVERIFY(qBlue(wet.image().pixelColor(200, 72).rgba()) < qBlue(flat.image().pixelColor(200, 72).rgba()));
         // Nothing outside what was painted.
         QCOMPARE(alpha(wet, 200, 60), 0);
     }
@@ -98,17 +98,17 @@ private slots:
         // One picture is 64 px long at size 32: dark for 16, then 48 of bar.
         int painted = 0, empty = 0;
         for (int x = 90; x < 346; ++x) {
-            const int a = qAlpha(c.image.pixel(x, 100));
+            const int a = qAlpha(c.image().pixel(x, 100));
             painted += a > 240;
             empty += a < 15;
         }
         QVERIFY2(painted > 180 && painted < 200, qPrintable(QString::number(painted)));
         QVERIFY2(empty > 52 && empty < 72, qPrintable(QString::number(empty)));
         // Across: half the width of the brush.
-        QCOMPARE(qAlpha(c.image.pixel(20 + 64 + 40, 85)), 0);
-        QVERIFY(qAlpha(c.image.pixel(20 + 64 + 40, 94)) > 240);
+        QCOMPARE(qAlpha(c.image().pixel(20 + 64 + 40, 85)), 0);
+        QVERIFY(qAlpha(c.image().pixel(20 + 64 + 40, 94)) > 240);
         // It runs to where the pen stopped.
-        QVERIFY(qAlpha(c.image.pixel(377, 100)) > 200 || qAlpha(c.image.pixel(345, 100)) > 200);
+        QVERIFY(qAlpha(c.image().pixel(377, 100)) > 200 || qAlpha(c.image().pixel(345, 100)) > 200);
     }
 
     void aRibbonFollowsABend()
@@ -131,7 +131,7 @@ private slots:
         // Every place along the arc is painted, and evenly: no seams.
         for (int i = 5; i <= 85; ++i) {
             const double a = i * 3.14159265 / 180;
-            const int alpha = qAlpha(c.image.pixel(int(150 + 100 * std::cos(a)), int(150 + 100 * std::sin(a))));
+            const int alpha = qAlpha(c.image().pixel(int(150 + 100 * std::cos(a)), int(150 + 100 * std::sin(a))));
             QVERIFY2(alpha >= 125 && alpha <= 130, qPrintable(QStringLiteral("%1 at %2").arg(alpha).arg(i)));
         }
     }
@@ -145,8 +145,8 @@ private slots:
         stroke(glaze, p, there_and_back);
         p.build = BrushPreset::Build::BuildUp;
         stroke(pile, p, there_and_back);
-        QVERIFY(qAlpha(glaze.image.pixel(180, 100)) <= 103);
-        QVERIFY(qAlpha(pile.image.pixel(180, 100)) > 180);
+        QVERIFY(qAlpha(glaze.image().pixel(180, 100)) <= 103);
+        QVERIFY(qAlpha(pile.image().pixel(180, 100)) > 180);
         p.build = BrushPreset::Build::StrongGlaze;
         p.flow = 0.1;
         p.spacing = 1.0;
@@ -154,7 +154,7 @@ private slots:
         p.build = BrushPreset::Build::Glaze;
         BitmapCanvas weak = blank();
         stroke(weak, p, { { 60, 100 }, { 300, 100 } });
-        QVERIFY(qAlpha(strong.image.pixel(100, 100)) > qAlpha(weak.image.pixel(100, 100)) * 2);
+        QVERIFY(qAlpha(strong.image().pixel(100, 100)) > qAlpha(weak.image().pixel(100, 100)) * 2);
     }
 
     void theNewSettingsAreKept()

@@ -129,9 +129,9 @@ bool Job::run()
                 continue;
             if (!(b.scale > 0) || !std::isfinite(b.scale) || !std::isfinite(b.origin.x())
                 || !std::isfinite(b.origin.y())
-                || qint64(b.image.width()) * b.image.height() > 40000000)
+                || qint64(b.width()) * b.height() > 40000000)
                 return false;
-            QImage rgba = b.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+            QImage rgba = b.image().convertToFormat(QImage::Format_RGBA8888_Premultiplied);
             if (rgba.isNull())
                 return false;
             if (!selection.isEmpty()) {

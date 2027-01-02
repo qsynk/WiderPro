@@ -404,7 +404,7 @@ private slots:
         half.setAlpha(128);
         img.setPixelColor(2, 2, half);
         img.setPixelColor(3, 3, Qt::blue);
-        d.layer(ArtLayer::Colour).bitmap.image = img;
+        d.layer(ArtLayer::Colour).bitmap.setImage(img);
         doc.setDrawing(l->uid, d, QStringLiteral("test"));
 
         ReplaceColourCard card(&doc, from);
@@ -418,13 +418,13 @@ private slots:
         QCOMPARE(doc.undoStack()->count(), steps + 1);
         const Drawing &after = l->drawings.at(name);
         QCOMPARE(after.layer(ArtLayer::Line).strokes[0].color, to);
-        const QImage &out = after.layer(ArtLayer::Colour).bitmap.image;
+        const QImage &out = after.layer(ArtLayer::Colour).bitmap.image();
         QCOMPARE(out.pixelColor(1, 1).rgb(), green.rgb());
         QCOMPARE(out.pixelColor(2, 2).alpha(), 128);
         QCOMPARE(out.pixelColor(3, 3), QColor(Qt::blue));
         QCOMPARE(card.countNow().pixels, qint64(0));
         doc.undoStack()->undo();
-        QCOMPARE(l->drawings.at(name).layer(ArtLayer::Colour).bitmap.image.pixelColor(1, 1), red);
+        QCOMPARE(l->drawings.at(name).layer(ArtLayer::Colour).bitmap.image().pixelColor(1, 1), red);
     }
 
     void linkUnlinkAndCollect()
@@ -441,7 +441,7 @@ private slots:
         d.layer(ArtLayer::Line).strokes.push_back(strokeWith(odd));
         QImage img(20, 20, QImage::Format_ARGB32_Premultiplied);
         img.fill(QColor(90, 40, 10));
-        d.layer(ArtLayer::Colour).bitmap.image = img;
+        d.layer(ArtLayer::Colour).bitmap.setImage(img);
         doc.setDrawing(l->uid, d, QStringLiteral("test"));
         auto line = [&](int i) { return l->drawings.at(name).layer(ArtLayer::Line).strokes[i].color; };
 
@@ -554,7 +554,7 @@ private slots:
         Drawing d = l->drawings.at(name);
         QImage img(8, 8, QImage::Format_ARGB32_Premultiplied);
         img.fill(p.swatches.at(5).color);
-        d.layer(ArtLayer::Colour).bitmap.image = img;
+        d.layer(ArtLayer::Colour).bitmap.setImage(img);
         doc.setDrawing(l->uid, d, QStringLiteral("test"));
         SwatchCard card(&doc, p.uid, red);
         card.countUseNow();

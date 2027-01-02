@@ -41,7 +41,7 @@ namespace {
         *strokes += int(art.strokes.size());
         *fills += int(art.fills.size());
         if (!art.bitmap.isNull())
-            *bitmapPixels += qint64(art.bitmap.image.width()) * art.bitmap.image.height();
+            *bitmapPixels += qint64(art.bitmap.width()) * art.bitmap.height();
     }
 
 } // namespace

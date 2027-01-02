@@ -67,8 +67,8 @@ private slots:
             all = all.united(s.bounds());
         QVERIFY2(all.height() > 600 && all.height() < 1080 && std::abs(all.center().x()) < 200,
             qPrintable(QString::number(all.height())));
-        QVERIFY(painted(paint(*colours).image) > painted(paint(*shade).image));
-        QVERIFY(painted(paint(*shade).image) > 0);
+        QVERIFY(painted(paint(*colours).image()) > painted(paint(*shade).image()));
+        QVERIFY(painted(paint(*shade).image()) > 0);
         doc.undoStack()->undo();
         QVERIFY(!doc.layer(group));
         QVERIFY(doc.layer(solid)->visible);
@@ -86,12 +86,12 @@ private slots:
         // Beside the cube, on the floor, not only on the cube itself.
         const BitmapCanvas &dark = paint(*shadow), &body = paint(*colours);
         int beside = 0;
-        for (int y = 0; y < dark.image.height(); y += 2)
-            for (int x = 0; x < dark.image.width(); x += 2) {
-                if (!qAlpha(dark.image.pixel(x, y)))
+        for (int y = 0; y < dark.height(); y += 2)
+            for (int x = 0; x < dark.width(); x += 2) {
+                if (!qAlpha(dark.image().pixel(x, y)))
                     continue;
                 const QPoint in = (QPointF(x, y) + dark.origin - body.origin).toPoint();
-                beside += !body.image.rect().contains(in) || !qAlpha(body.image.pixel(in));
+                beside += !body.rect().contains(in) || !qAlpha(body.image().pixel(in));
             }
         QVERIFY2(beside > 500, qPrintable(QString::number(beside)));
     }

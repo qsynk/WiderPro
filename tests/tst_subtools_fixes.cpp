@@ -152,13 +152,13 @@ private slots:
             Drawing d = *fx.drawing();
             BitmapCanvas &bc = d.subArt[fx.sub].bitmap;
             bc.ensureCovers(QRectF(0, 0, 100, 100));
-            bc.image.fill(Qt::red);
+            bc.edit().fill(Qt::red);
             fx.doc.setDrawing(fx.layer->uid, d, QStringLiteral("setup"));
         }
         auto *t = fx.tool<EraserTool>();
         QVERIFY(t->eraseLasso({ { -500, -500 }, { 500, -500 }, { 500, 500 }, { -500, 500 } }));
         const BitmapCanvas &bc = fx.drawing()->subArt[fx.sub].bitmap;
-        QCOMPARE(bc.image.pixelColor(bc.image.width() / 2, bc.image.height() / 2).alpha(), 0);
+        QCOMPARE(bc.image().pixelColor(bc.width() / 2, bc.height() / 2).alpha(), 0);
     }
 
     void contourEditorUsesSubLayerArt()
@@ -210,12 +210,12 @@ private slots:
         {
             Drawing d = *fx.drawing();
             BitmapCanvas &bc = d.layer(ArtLayer::Line).bitmap;
-            bc.image = QImage();
+            bc.setImage(QImage());
             bc.ensureCovers(QRectF(0, 0, 300, 200));
-            bc.image.fill(Qt::transparent);
+            bc.edit().fill(Qt::transparent);
             for (int y = 50; y < 100; ++y)
                 for (int x = 50; x < 100; ++x)
-                    bc.image.setPixelColor(bc.toPixel(QPointF(x, y)).toPoint(), Qt::red);
+                    bc.edit().setPixelColor(bc.toPixel(QPointF(x, y)).toPoint(), Qt::red);
             fx.doc.setDrawing(fx.layer->uid, d, QStringLiteral("setup"));
         }
         // An earlier undoable step to undo and redo.
@@ -288,7 +288,7 @@ private slots:
             Drawing d = *fx.drawing();
             BitmapCanvas &bc = d.subArt[fx.sub].bitmap;
             bc.ensureCovers(QRectF(0, 0, 100, 100));
-            bc.image.fill(Qt::red);
+            bc.edit().fill(Qt::red);
             fx.doc.setDrawing(fx.layer->uid, d, QStringLiteral("setup"));
         }
         auto *t = fx.tool<SelectTool>();
@@ -298,7 +298,7 @@ private slots:
         QVERIFY(t->hasSelection());
         QVERIFY(t->deleteSelection());
         const BitmapCanvas &bc = fx.drawing()->subArt[fx.sub].bitmap;
-        QCOMPARE(bc.image.pixelColor(bc.image.width() / 2, bc.image.height() / 2).alpha(), 0);
+        QCOMPARE(bc.image().pixelColor(bc.width() / 2, bc.height() / 2).alpha(), 0);
     }
 
     void paintToolFillsSubLayerRegion()

@@ -195,7 +195,7 @@ namespace {
                 Renderer::drawDrawing(p, borderOf(white, {}), PaletteList());
             }
         }
-        mask.art.bitmap.image = img;
+        mask.art.bitmap.setImage(img);
         mask.art.bitmap.origin = box.topLeft();
         return mask;
     }

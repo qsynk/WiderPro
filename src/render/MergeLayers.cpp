@@ -266,10 +266,10 @@ bool bake(Document &doc, const Job &job, const Layer *space, const Progress &pro
         const QRect content = contentRect(img);
         if (!content.isEmpty()) {
             BitmapCanvas bc;
-            bc.image = img.copy(content);
+            bc.setImage(img.copy(content));
             bc.origin = QPointF(local.left() + content.x() * scale, local.top() + content.y() * scale);
             bc.scale = scale;
-            budget += qint64(bc.image.sizeInBytes());
+            budget += qint64(bc.image().sizeInBytes());
             if (budget > kMaxMergeBytes) {
                 failure = tr("The merged art is too large to hold in memory. Merge fewer layers or "
                              "frames at a time.");

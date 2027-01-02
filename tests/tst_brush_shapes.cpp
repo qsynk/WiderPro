@@ -15,8 +15,8 @@ namespace {
 BitmapCanvas blankCanvas(int w = 400, int h = 120)
 {
     BitmapCanvas c;
-    c.image = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
-    c.image.fill(Qt::transparent);
+    c.setImage(QImage(w, h, QImage::Format_ARGB32_Premultiplied));
+    c.edit().fill(Qt::transparent);
     return c;
 }
 
@@ -66,7 +66,7 @@ int painted(const QImage &img)
     return n;
 }
 
-int alpha(const BitmapCanvas &c, int x, int y) { return qAlpha(c.image.pixel(x, y)); }
+int alpha(const BitmapCanvas &c, int x, int y) { return qAlpha(c.image().pixel(x, y)); }
 
 } // namespace
 
@@ -101,11 +101,11 @@ private slots:
         p.scatterAlong = true;
         BitmapCanvas many = blankCanvas();
         line(p, many);
-        QVERIFY(painted(many.image) > painted(one.image) * 3);
+        QVERIFY(painted(many.image()) > painted(one.image()) * 3);
         // The same chance gives the same picture.
         BitmapCanvas again = blankCanvas();
         line(p, again);
-        QCOMPARE(again.image, many.image);
+        QCOMPARE(again.image(), many.image());
     }
 
     void aSecondColourMixesIn()
@@ -115,7 +115,7 @@ private slots:
         p.secondMix = 0.5;
         BitmapCanvas c = blankCanvas();
         line(p, c, QColor(255, 0, 0));
-        const QColor got = c.image.pixelColor(30, 60);
+        const QColor got = c.image().pixelColor(30, 60);
         QVERIFY(std::abs(got.red() - 128) < 3);
         QVERIFY(std::abs(got.blue() - 128) < 3);
         // By chance: stamps differ among themselves.
@@ -123,7 +123,7 @@ private slots:
         p.secondJitter = 1.0;
         BitmapCanvas d = blankCanvas();
         line(p, d, QColor(255, 0, 0));
-        QVERIFY(d.image.pixelColor(30, 60) != d.image.pixelColor(70, 60));
+        QVERIFY(d.image().pixelColor(30, 60) != d.image().pixelColor(70, 60));
     }
 
     void grainModesAndContrast()
@@ -162,7 +162,7 @@ private slots:
         line(p, moving);
         // Fixed to the page, stamps at 30 and 70 are cut differently; moving
         // with the stroke, every stamp is cut the same way.
-        auto slice = [](const BitmapCanvas &c, int at) { return c.image.copy(at - 10, 50, 20, 20); };
+        auto slice = [](const BitmapCanvas &c, int at) { return c.image().copy(at - 10, 50, 20, 20); };
         QVERIFY(slice(fixed, 30) != slice(fixed, 70));
         QCOMPARE(slice(moving, 30), slice(moving, 70));
     }
@@ -176,7 +176,7 @@ private slots:
         for (const BrushPreset *p : nature + comic) {
             BitmapCanvas c = blankCanvas();
             line(*p, c);
-            QVERIFY2(painted(c.image) > 100, qPrintable(p->id));
+            QVERIFY2(painted(c.image()) > 100, qPrintable(p->id));
             const auto back = BrushPreset::fromJson(p->toJson());
             QVERIFY(back);
             QCOMPARE(back->tip.imageCount(), p->tip.imageCount());

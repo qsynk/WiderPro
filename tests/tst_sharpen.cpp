@@ -98,16 +98,16 @@ private slots:
                 cmd.run(AppContext { &doc });
             }
         QCOMPARE(doc.undoStack()->count(), 1);
-        QCOMPARE(qRed(bitmap().image.pixel(2, 1)), 70);
-        QCOMPARE(qRed(bitmap().image.pixel(3, 1)), 170);
-        QCOMPARE(qRed(bitmap().image.pixel(4, 1)), 90);
-        auto changed = bitmap().image;
+        QCOMPARE(qRed(bitmap().image().pixel(2, 1)), 70);
+        QCOMPARE(qRed(bitmap().image().pixel(3, 1)), 170);
+        QCOMPARE(qRed(bitmap().image().pixel(4, 1)), 90);
+        auto changed = bitmap().image();
         doc.setCurrentFrame(1);
-        QCOMPARE(bitmap().image, changed);
+        QCOMPARE(bitmap().image(), changed);
         doc.undoStack()->undo();
-        QCOMPARE(bitmap().image, edge());
+        QCOMPARE(bitmap().image(), edge());
         doc.undoStack()->redo();
-        QCOMPARE(bitmap().image, changed);
+        QCOMPARE(bitmap().image(), changed);
         QVERIFY(doc.hasSelection());
     }
 };

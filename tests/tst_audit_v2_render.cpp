@@ -41,9 +41,9 @@ Layer *bitmapLayer(Document &doc, const QColor &c, const QRect &rect, Uid parent
     const QString name = doc.createDrawing(l->uid, 0);
     doc.exposeDrawing(l->uid, 0, doc.scene().frameCount - 1, name);
     BitmapCanvas &bm = l->findDrawing(name)->layer(ArtLayer::Line).bitmap;
-    bm.image = QImage(kSize, kSize, QImage::Format_ARGB32_Premultiplied);
-    bm.image.fill(Qt::transparent);
-    QPainter p(&bm.image);
+    bm.setImage(QImage(kSize, kSize, QImage::Format_ARGB32_Premultiplied));
+    bm.edit().fill(Qt::transparent);
+    QPainter p(&bm.edit());
     p.setCompositionMode(QPainter::CompositionMode_Source);
     p.fillRect(rect, c);
     p.end();
@@ -236,7 +236,7 @@ private slots:
             DrawingEdit edit(doc.get());
             QVERIFY(edit.begin(&why));
             edit.art().bitmap.ensureCovers(QRectF(0, 0, 10, 10));
-            edit.art().bitmap.image.fill(Qt::black);
+            edit.art().bitmap.edit().fill(Qt::black);
             const int before = doc->undoStack()->count();
             edit.commit(QStringLiteral("mask"));
             QCOMPARE(doc->undoStack()->count(), before + 1);
@@ -514,18 +514,18 @@ private slots:
     void shapesAndTextOnRevealAllMasksRemoveMarks()
     {
         ArtContent art;
-        art.bitmap.image = QImage(kSize, kSize, QImage::Format_ARGB32_Premultiplied);
-        art.bitmap.image.fill(Qt::black);
+        art.bitmap.setImage(QImage(kSize, kSize, QImage::Format_ARGB32_Premultiplied));
+        art.bitmap.edit().fill(Qt::black);
         art.bitmap.origin = QPointF(0, 0);
         art.bitmap.scale = 1.0;
         QPainterPath path;
         path.addRect(10, 10, 20, 20);
         paintops::paintPathIntoBitmap(art, path, Qt::black, true);
-        QCOMPARE(qAlpha(art.bitmap.image.pixel(20, 20)), 0);
-        QCOMPARE(qAlpha(art.bitmap.image.pixel(40, 40)), 255);
+        QCOMPARE(qAlpha(art.bitmap.image().pixel(20, 20)), 0);
+        QCOMPARE(qAlpha(art.bitmap.image().pixel(40, 40)), 255);
         QPen pen(Qt::black, 4);
         paintops::strokePathIntoBitmap(art, path, pen, Qt::black, false, true);
-        QCOMPARE(qAlpha(art.bitmap.image.pixel(10, 20)), 0);
+        QCOMPARE(qAlpha(art.bitmap.image().pixel(10, 20)), 0);
     }
 
     // --- P1.24 -----------------------------------------------------------------------

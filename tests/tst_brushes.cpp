@@ -251,8 +251,8 @@ private slots:
     void rasterStrokePaintsAndErases()
     {
         BitmapCanvas canvas;
-        canvas.image = QImage(200, 100, QImage::Format_ARGB32_Premultiplied);
-        canvas.image.fill(Qt::transparent);
+        canvas.setImage(QImage(200, 100, QImage::Format_ARGB32_Premultiplied));
+        canvas.edit().fill(Qt::transparent);
         BrushPreset pen = BrushPreset::defaultPen();
         pen.size = 10;
         RasterBrushStroke stroke(pen, Qt::black, 1.0);
@@ -268,7 +268,7 @@ private slots:
         const QRectF changed = stroke.takeChangedRect();
         QVERIFY(changed.contains(QPointF(100, 50)));
         QVERIFY(stroke.takeChangedRect().isEmpty());
-        const int painted = paintedPixels(canvas.image);
+        const int painted = paintedPixels(canvas.image());
         QVERIFY(painted > 1000);
 
         BrushPreset eraser = pen;
@@ -280,7 +280,7 @@ private slots:
         s.pos = QPointF(110, 50);
         erase.add(s);
         erase.end();
-        QVERIFY(paintedPixels(canvas.image) < painted);
+        QVERIFY(paintedPixels(canvas.image()) < painted);
     }
 
     void everyBuiltinBrushHasAPreview()

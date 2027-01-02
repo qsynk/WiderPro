@@ -880,8 +880,8 @@ double LayerMask::coverageAt(const QPointF &maskPos) const
     if (!b.isNull()) {
         const QPointF px = b.toPixel(maskPos);
         const int x = int(std::floor(px.x())), y = int(std::floor(px.y()));
-        if (x >= 0 && y >= 0 && x < b.image.width() && y < b.image.height())
-            marked = qAlpha(b.image.pixel(x, y)) / 255.0;
+        if (x >= 0 && y >= 0 && x < b.width() && y < b.height())
+            marked = qAlpha(b.image().pixel(x, y)) / 255.0;
     }
     return outsideVisible ? 1.0 - marked : marked;
 }

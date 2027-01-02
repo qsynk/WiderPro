@@ -50,16 +50,16 @@ void TestPad::fit()
 {
     const qreal dpr = devicePixelRatioF();
     const QSize px(std::max(1, int(width() * dpr)), std::max(1, int(height() * dpr)));
-    if (m_canvas.image.width() >= px.width() && m_canvas.image.height() >= px.height())
+    if (m_canvas.width() >= px.width() && m_canvas.height() >= px.height())
         return;
-    const bool fresh = m_canvas.image.isNull();
-    QImage grown(px.expandedTo(m_canvas.image.size()), QImage::Format_ARGB32_Premultiplied);
+    const bool fresh = m_canvas.isNull();
+    QImage grown(px.expandedTo(m_canvas.size()), QImage::Format_ARGB32_Premultiplied);
     grown.fill(Qt::transparent);
     if (!fresh) {
         QPainter p(&grown);
-        p.drawImage(0, 0, m_canvas.image);
+        p.drawImage(0, 0, m_canvas.image());
     }
-    m_canvas.image = grown;
+    m_canvas.setImage(grown);
     m_canvas.origin = QPointF(0, 0);
     m_canvas.scale = 1.0 / dpr;
     if (fresh)
@@ -72,8 +72,8 @@ void TestPad::fillBackdrop()
     if (b != BrushBlend::Smudge && b != BrushBlend::Blur && b != BrushBlend::Erase
         && m_preset.mixing <= 0)
         return;
-    QPainter p(&m_canvas.image);
-    const int w = m_canvas.image.width(), h = m_canvas.image.height();
+    QPainter p(&m_canvas.edit());
+    const int w = m_canvas.width(), h = m_canvas.height();
     const QColor bars[] = { QColor(214, 92, 78), QColor(82, 140, 204), QColor(232, 186, 70) };
     for (int i = 0; i < 3; ++i)
         p.fillRect(QRect(w * (2 * i + 1) / 7, 0, w / 7, h), bars[i]);
@@ -130,8 +130,8 @@ void TestPad::paintEvent(QPaintEvent *)
     ground.addRoundedRect(rect(), 8, 8);
     p.setClipPath(ground);
     p.fillRect(rect(), m_dark ? QColor(34, 35, 40) : QColor(250, 249, 245));
-    if (!m_canvas.image.isNull())
-        p.drawImage(m_canvas.bounds(), m_canvas.image);
+    if (!m_canvas.isNull())
+        p.drawImage(m_canvas.bounds(), m_canvas.image());
 }
 
 void TestPad::resizeEvent(QResizeEvent *event)

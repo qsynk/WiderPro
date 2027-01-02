@@ -384,7 +384,7 @@ fillops::ItemOp pegOp(const PegAlignOptions &opt, const std::shared_ptr<Shared> 
         };
         if (src.isNull())
             return skip(tr("This bitmap layer is empty."));
-        const PegDetection det = detectPegHoles(src.image, opt.peg);
+        const PegDetection det = detectPegHoles(src.image(), opt.peg);
         if (!det.found)
             return skip(det.error);
         const QPointF centreLocal = src.toLocal(det.centre);
@@ -398,7 +398,7 @@ fillops::ItemOp pegOp(const PegAlignOptions &opt, const std::shared_ptr<Shared> 
             // A pure move shares the pixels; give them their own identity so
             // the fill machinery sees the bitmap as changed.
             if (!a.bitmap.isNull() && a.bitmap.origin != origin)
-                a.bitmap.image.detach();
+                a.bitmap.edit().detach();
         };
         for (ArtContent &a : d.art)
             move(a);
@@ -417,7 +417,7 @@ std::optional<PegDetection> detectCurrent(const Document &doc, const PegOptions 
     const BitmapCanvas *bm = currentBitmap(doc);
     if (!bm || bm->isNull())
         return std::nullopt;
-    return detectPegHoles(bm->image, options);
+    return detectPegHoles(bm->image(), options);
 }
 
 std::optional<QPointF> currentCentreLocal(const Document &doc, const PegOptions &options)
@@ -647,12 +647,12 @@ bool placeOnLineArt(Drawing &d, const fillops::TargetInfo &t, const BitmapCanvas
     if (!merged.ensureCovers(result.bounds()))
         return false;
     {
-        QPainter p(&merged.image);
+        QPainter p(&merged.edit());
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);
         const QPointF at = (result.origin - merged.origin) / merged.scale;
         const double k = result.scale / merged.scale;
-        p.drawImage(QRectF(at, QSizeF(result.image.width() * k, result.image.height() * k)),
-            result.image);
+        p.drawImage(QRectF(at, QSizeF(result.width() * k, result.height() * k)),
+            result.image());
     }
     dst = merged;
     return true;
@@ -669,13 +669,13 @@ fillops::ItemOp cleanOp(const CleanOptions &opt, const std::shared_ptr<Shared> &
             r.error = tr("This bitmap layer is empty.");
             return r;
         }
-        QImage out = cleanScan(src.image, opt);
+        QImage out = cleanScan(src.image(), opt);
         if (out.isNull()) {
             r.error = tr("The scan is too large to clean up.");
             return r;
         }
         BitmapCanvas result;
-        result.image = out;
+        result.setImage(out);
         result.origin = src.origin;
         result.scale = src.scale;
         if (opt.toLineArt && !t.subLayer) {
@@ -816,17 +816,17 @@ fillops::ItemOp separateOp(const SeparateOptions &opt, const std::array<QColor, 
             return r;
         }
         const QColor cols[3] = { colours[0], colours[1], colours[2] };
-        SeparatedImages sep = separateColourLines(src.image, opt, cols);
+        SeparatedImages sep = separateColourLines(src.image(), opt, cols);
         if (sep.line.isNull()) {
             r.error = tr("The scan is too large to separate.");
             return r;
         }
         BitmapCanvas line;
-        line.image = sep.line;
+        line.setImage(sep.line);
         line.origin = src.origin;
         line.scale = src.scale;
         BitmapCanvas trace = line;
-        trace.image = sep.trace;
+        trace.setImage(sep.trace);
         {
             QMutexLocker lock(&sh->mutex);
             sh->primary += sep.colourPixels;
@@ -839,7 +839,7 @@ fillops::ItemOp separateOp(const SeparateOptions &opt, const std::array<QColor, 
         }
         // Always handed to the commit, even when empty, so an earlier trace is replaced.
         if (sep.colourPixels <= 0)
-            trace.image = QImage(); // Nothing to trace: clears an earlier trace on commit
+            trace.setImage(QImage()); // Nothing to trace: clears an earlier trace on commit
         d.subArt[kPendingTrace].bitmap = trace;
         r.recoloured = 1;
         return r;

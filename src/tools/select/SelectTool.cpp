@@ -957,10 +957,10 @@ QImage SelectTool::regionImage(QRectF *localRect) const
         return {};
     const QTransform l2p = localToPixel(bc);
     const QPainterPath px = l2p.map(m_region);
-    const QRect box = px.boundingRect().toAlignedRect().intersected(bc.image.rect());
+    const QRect box = px.boundingRect().toAlignedRect().intersected(bc.rect());
     if (box.isEmpty())
         return {};
-    QImage sub = bc.image.copy(box).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QImage sub = bc.image().copy(box).convertToFormat(QImage::Format_ARGB32_Premultiplied);
     QImage mask(box.size(), QImage::Format_ARGB32_Premultiplied);
     mask.fill(Qt::transparent);
     {
@@ -999,7 +999,7 @@ bool SelectTool::liftRegion(bool clearPixels)
     if (clearPixels) {
         BitmapCanvas &bc = m_edit.art().bitmap;
         const QPainterPath px = localToPixel(bc).map(m_region);
-        QPainter p(&bc.image);
+        QPainter p(&bc.edit());
         p.setCompositionMode(QPainter::CompositionMode_Clear);
         p.fillPath(px, Qt::black);
         p.end();
@@ -1024,7 +1024,7 @@ void SelectTool::commitFloating(const QString &text)
         const QRectF mapped = m_floatXform.mapRect(m_floatRect);
         bc.ensureCovers(mapped.adjusted(-2, -2, 2, 2));
         if (!bc.isNull()) {
-            QPainter p(&bc.image);
+            QPainter p(&bc.edit());
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             p.setRenderHint(QPainter::Antialiasing, true);
             p.setTransform(m_floatXform * localToPixel(bc));
@@ -1105,7 +1105,7 @@ bool SelectTool::deleteBitmapRegion()
     }
     BitmapCanvas &bc = edit.art().bitmap;
     if (!bc.isNull()) {
-        QPainter p(&bc.image);
+        QPainter p(&bc.edit());
         p.setCompositionMode(QPainter::CompositionMode_Clear);
         p.fillPath(localToPixel(bc).map(m_region), Qt::black);
     }

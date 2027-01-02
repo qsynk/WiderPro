@@ -157,7 +157,7 @@ namespace {
                 map *= ctx.canvas->stageToView();
             const QSize size = ctx.canvas ? ctx.canvas->size() : QSize();
             message->setText(tr("Preparing preview…"));
-            watcher.setFuture(QtConcurrent::run([src = b.image, values = v, size, map] {
+            watcher.setFuture(QtConcurrent::run([src = b.image(), values = v, size, map] {
                 return makeImages(src, values, size, map);
             }));
         }
@@ -197,7 +197,7 @@ namespace {
             committing = true;
             if (v.op == Operation::Remove || (v.op == Operation::Match && !v.above)) {
                 Drawing d = *original;
-                d.layer(slot).bitmap.image = result.main;
+                d.layer(slot).bitmap.setImage(result.main);
                 doc.setDrawing(l->uid, d, title);
             } else {
                 auto add = [&](const QString &name, const QImage &image, BlendMode mode) {

@@ -64,27 +64,27 @@ FillPreview::Result difference(const ArtContent &before, const ArtContent &after
     }
 
     const BitmapCanvas &now = after.bitmap, &was = before.bitmap;
-    if (now.isNull() || (now.image.cacheKey() == was.image.cacheKey() && now.origin == was.origin))
+    if (now.isNull() || (now.key() == was.key() && now.origin == was.origin))
         return out;
     // Where the old pixels sit inside the new ones.
     const QPoint shift = was.isNull()
         ? QPoint()
         : ((was.origin - now.origin) / now.scale).toPoint();
-    QImage diff(now.image.size(), QImage::Format_ARGB32_Premultiplied);
+    QImage diff(now.size(), QImage::Format_ARGB32_Premultiplied);
     if (diff.isNull())
         return out;
     diff.fill(Qt::transparent);
     int l = diff.width(), r = -1, top = diff.height(), bottom = -1;
     for (int y = 0; y < diff.height(); ++y) {
-        const QRgb *a = reinterpret_cast<const QRgb *>(now.image.constScanLine(y));
+        const QRgb *a = reinterpret_cast<const QRgb *>(now.image().constScanLine(y));
         const int oy = y - shift.y();
-        const QRgb *b = !was.isNull() && oy >= 0 && oy < was.image.height()
-            ? reinterpret_cast<const QRgb *>(was.image.constScanLine(oy))
+        const QRgb *b = !was.isNull() && oy >= 0 && oy < was.height()
+            ? reinterpret_cast<const QRgb *>(was.image().constScanLine(oy))
             : nullptr;
         QRgb *d = reinterpret_cast<QRgb *>(diff.scanLine(y));
         for (int x = 0; x < diff.width(); ++x) {
             const int ox = x - shift.x();
-            const QRgb old = b && ox >= 0 && ox < was.image.width() ? b[ox] : 0;
+            const QRgb old = b && ox >= 0 && ox < was.width() ? b[ox] : 0;
             if (a[x] == old)
                 continue;
             d[x] = qAlpha(a[x]) ? a[x] : old; // Erased pixels show what goes

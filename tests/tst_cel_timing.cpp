@@ -134,8 +134,8 @@ private slots:
         doc.setCurrentFrame(0);
         for (auto *l : { top, bottom }) {
             auto &b = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
-            b.image = QImage(10, 10, QImage::Format_ARGB32_Premultiplied);
-            b.image.fill(Qt::red);
+            b.setImage(QImage(10, 10, QImage::Format_ARGB32_Premultiplied));
+            b.edit().fill(Qt::red);
             b.origin = { -5, -5 };
         }
         top->transform.channel(Channel::PosX).setBaseValue(3);

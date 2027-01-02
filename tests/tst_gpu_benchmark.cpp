@@ -106,7 +106,7 @@ private slots:
             stroke.add({ { 10. + i * 3, 100. + 30. * std::sin(.05 * i) }, (i % 100 + 1) * .01 });
         stroke.end();
         qInfo() << "500 pressure samples, raster work ms" << ms(t);
-        QVERIFY(!bitmap.image.isNull());
+        QVERIFY(!bitmap.isNull());
     }
     void planes()
     {
@@ -209,7 +209,7 @@ private slots:
         doc.setSceneSettings(1920, 1080, 24, 2, Qt::white);
         auto &bitmap = doc.editableDrawing()->layer(ArtLayer::Line).bitmap;
         bitmap.origin = { -960, -540 };
-        bitmap.image = img;
+        bitmap.setImage(img);
         LayerEffect effect;
         effect.type = E::Blur;
         effect.mask.emplace();

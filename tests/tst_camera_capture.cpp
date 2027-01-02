@@ -181,10 +181,10 @@ private slots:
         QCOMPARE(doc.currentFrame(), 4);
         QCOMPARE(doc.undoStack()->count(), before + 2);
         const auto &bitmap = layer->drawingAt(2)->layer(ArtLayer::Colour).bitmap;
-        QCOMPARE(bitmap.image.pixelColor(0, 0), QColor(Qt::red));
+        QCOMPARE(bitmap.image().pixelColor(0, 0), QColor(Qt::red));
         QCOMPARE(bitmap.scale, 200. / 6);
         QCOMPARE(bitmap.origin, QPointF(-4 * bitmap.scale, -100));
-        QCOMPARE(layer->drawingAt(3)->layer(ArtLayer::Colour).bitmap.image.pixelColor(0, 0),
+        QCOMPARE(layer->drawingAt(3)->layer(ArtLayer::Colour).bitmap.image().pixelColor(0, 0),
             QColor(Qt::blue));
         camera.send();
         QTRY_VERIFY(camera.pending.image.isNull());
@@ -200,7 +200,7 @@ private slots:
         QCOMPARE(layer->drawings.size(), size_t(1));
         doc.undoStack()->redo();
         doc.undoStack()->redo();
-        QCOMPARE(layer->drawingAt(3)->layer(ArtLayer::Colour).bitmap.image.pixelColor(1, 1),
+        QCOMPARE(layer->drawingAt(3)->layer(ArtLayer::Colour).bitmap.image().pixelColor(1, 1),
             QColor(Qt::blue));
     }
 
@@ -235,7 +235,7 @@ private slots:
         camera.send();
         QTRY_VERIFY(shutter(dialog)->isEnabled());
         const auto name = doc.createDrawing(layer->uid, 0);
-        auto &art = layer->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image;
+        auto &art = layer->drawingAt(0)->layer(ArtLayer::Colour).bitmap.edit();
         art = QImage(4, 4, QImage::Format_RGB32);
         art.fill(Qt::yellow);
         const auto before = art.copy();
@@ -243,7 +243,7 @@ private slots:
         shutter(dialog)->click();
         QCOMPARE(doc.undoStack()->count(), count);
         QCOMPARE(layer->exposure.at(0), name);
-        QCOMPARE(layer->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image, before);
+        QCOMPARE(layer->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image(), before);
     }
 
     void orientationAndLastFrame()
@@ -261,7 +261,7 @@ private slots:
         camera.pending = { image, 90, true, {} };
         QTRY_VERIFY(shutter(dialog)->isEnabled());
         shutter(dialog)->click();
-        const auto &saved = doc.currentDrawing()->layer(ArtLayer::Colour).bitmap.image;
+        const auto &saved = doc.currentDrawing()->layer(ArtLayer::Colour).bitmap.image();
         QCOMPARE(saved.size(), QSize(3, 2));
         QCOMPARE(saved.pixelColor(0, 0), QColor(Qt::red));
         QCOMPARE(saved.pixelColor(0, 1), QColor(Qt::green));

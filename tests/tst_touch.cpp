@@ -101,7 +101,7 @@ private slots:
         // From where the finger came down, not from where it was clearly a line.
         const auto &b = s.doc.currentDrawing()->art[int(s.doc.currentArtLayer())].bitmap;
         const QPointF start = b.toPixel(s.canvas->mapToStage({ 301, 300 }));
-        QVERIFY(qAlpha(b.image.pixel(start.toPoint())) > 100);
+        QVERIFY(qAlpha(b.image().pixel(start.toPoint())) > 100);
     }
 
     void oneFingerMovesThePageWhenChosen()

@@ -64,9 +64,9 @@ int alphaAt(const BitmapCanvas &bm, QPointF local)
 {
     const QPointF px = bm.toPixel(local);
     const int x = int(std::floor(px.x())), y = int(std::floor(px.y()));
-    if (bm.image.isNull() || x < 0 || y < 0 || x >= bm.image.width() || y >= bm.image.height())
+    if (bm.isNull() || x < 0 || y < 0 || x >= bm.width() || y >= bm.height())
         return 0;
-    return qAlpha(bm.image.convertToFormat(QImage::Format_ARGB32_Premultiplied).pixel(x, y));
+    return qAlpha(bm.image().convertToFormat(QImage::Format_ARGB32_Premultiplied).pixel(x, y));
 }
 
 QString writeCut(const QString &dir, const QString &name, int frames, double fps, int w, int h,
@@ -130,21 +130,21 @@ private slots:
         bc.scale = 1.0;
         const QRectF tile(-50, -40, 100, 80);
         QVERIFY(wrap::padForWrap(bc, tile, 10));
-        QCOMPARE(bc.image.size(), QSize(120, 100));
+        QCOMPARE(bc.size(), QSize(120, 100));
         QCOMPARE(bc.origin, QPointF(-60, -50));
         BitmapCanvas before = bc;
         // A pixel written in the right padding (x = 55, y = 0) belongs at x = -45.
-        QImage img = bc.image;
+        QImage img = bc.image();
         img.setPixel(QPoint(115, 50), qRgba(255, 0, 0, 255)); // local (55, 0)
-        bc.image = img;
+        bc.setImage(img);
         wrap::foldToTile(bc, before, tile);
-        QCOMPARE(bc.image.size(), QSize(100, 80));
+        QCOMPARE(bc.size(), QSize(100, 80));
         QCOMPARE(bc.origin, tile.topLeft());
         QCOMPARE(alphaAt(bc, QPointF(-45, 0)), 255);
         int painted = 0;
-        for (int y = 0; y < bc.image.height(); ++y)
-            for (int x = 0; x < bc.image.width(); ++x)
-                painted += qAlpha(bc.image.pixel(x, y)) > 0;
+        for (int y = 0; y < bc.height(); ++y)
+            for (int x = 0; x < bc.width(); ++x)
+                painted += qAlpha(bc.image().pixel(x, y)) > 0;
         QCOMPARE(painted, 1);
     }
 
@@ -166,7 +166,7 @@ private slots:
         paint(true);
         for (const QPointF &p : wrapped)
             wrapAlpha->push_back(alphaAt(bitmap(), p));
-        QCOMPARE(bitmap().image.size(), QSize(kTile, kTile)); // Folded back to exactly one tile
+        QCOMPARE(bitmap().size(), QSize(kTile, kTile)); // Folded back to exactly one tile
         QCOMPARE(m_doc->undoStack()->count(), 1);
         paint(false);
         for (const QPointF &p : reference)
@@ -229,22 +229,22 @@ private slots:
         BitmapCanvas &bm = bitmap();
         bm.scale = 1.0;
         bm.origin = QPointF(-e, -e);
-        bm.image = QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied);
-        bm.image.fill(QColor(0, 0, 255));
+        bm.setImage(QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied));
+        bm.edit().fill(QColor(0, 0, 255));
         // Default (select, text, close gap...): the bitmap is not padded, commit does not fold.
         DrawingEdit plain(m_doc);
         QString err;
         QVERIFY(plain.begin(&err, false));
-        QCOMPARE(bitmap().image.size(), QSize(kTile, kTile));
+        QCOMPARE(bitmap().size(), QSize(kTile, kTile));
         plain.cancel();
-        QCOMPARE(bitmap().image.size(), QSize(kTile, kTile));
+        QCOMPARE(bitmap().size(), QSize(kTile, kTile));
         // Painting tools opt in: padded while editing, folded back exactly on commit and cancel.
         DrawingEdit paint(m_doc);
         paint.setWrapPadding(true);
         QVERIFY(paint.begin(&err, false));
-        QVERIFY(bitmap().image.width() > kTile);
+        QVERIFY(bitmap().width() > kTile);
         paint.cancel();
-        QCOMPARE(bitmap().image.size(), QSize(kTile, kTile));
+        QCOMPARE(bitmap().size(), QSize(kTile, kTile));
         QVERIFY(paint.begin(&err, false));
         paint.abandon();
         paint.setWrapPadding(false);
@@ -258,8 +258,8 @@ private slots:
         BitmapCanvas &bm = bitmap();
         bm.scale = 1.0;
         bm.origin = QPointF(-e, -e);
-        bm.image = QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied);
-        bm.image.fill(QColor(0, 0, 255));
+        bm.setImage(QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied));
+        bm.edit().fill(QColor(0, 0, 255));
         QImage out(400, 400, QImage::Format_ARGB32_Premultiplied);
         out.fill(Qt::transparent);
         {
@@ -283,12 +283,12 @@ private slots:
         BitmapCanvas &bm = bitmap();
         bm.scale = 1.0;
         bm.origin = QPointF(-e, -e);
-        bm.image = QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied);
-        bm.image.fill(QColor(0, 0, 255));
+        bm.setImage(QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied));
+        bm.edit().fill(QColor(0, 0, 255));
         auto *eraser = tool<EraserTool>();
         dab(*eraser, QPointF(e - 4, 0));
         const BitmapCanvas &after = bitmap();
-        QCOMPARE(after.image.size(), QSize(kTile, kTile));
+        QCOMPARE(after.size(), QSize(kTile, kTile));
         QCOMPARE(alphaAt(after, QPointF(e - 6, 0)), 0); // Erased at the dab
         QCOMPARE(alphaAt(after, QPointF(-e + 3, 0)), 0); // And on the other side
         QCOMPARE(alphaAt(after, QPointF(-e + 60, 0)), 255); // Elsewhere untouched
@@ -308,7 +308,7 @@ private slots:
             BitmapCanvas &bc = fillops::targetArt(d, t).bitmap;
             bc.scale = 1.0;
             bc.ensureCovers(QRectF(80, -10, 40, 20));
-            QPainter p(&bc.image);
+            QPainter p(&bc.edit());
             p.setCompositionMode(QPainter::CompositionMode_Source);
             p.fillRect(QRectF(bc.toPixel(QPointF(90, -10)), bc.toPixel(QPointF(110, 10))),
                 QColor(255, 0, 0));
@@ -322,7 +322,7 @@ private slots:
                      op, nullptr, &why),
             qPrintable(why));
         const BitmapCanvas &bm = bitmap();
-        QCOMPARE(bm.image.size(), QSize(kTile, kTile));
+        QCOMPARE(bm.size(), QSize(kTile, kTile));
         QCOMPARE(alphaAt(bm, QPointF(95, 0)), 255); // Inside the tile
         QCOMPARE(alphaAt(bm, QPointF(-e + 5, 0)), 255); // Wrapped part (x 100..110 -> -100..-90)
         QCOMPARE(alphaAt(bm, QPointF(-e + 15, 0)), 0);
@@ -335,10 +335,10 @@ private slots:
         BitmapCanvas &bm = bitmap();
         bm.scale = 1.0;
         bm.origin = QPointF(-e, -e);
-        bm.image = QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied);
-        bm.image.fill(Qt::transparent);
+        bm.setImage(QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied));
+        bm.edit().fill(Qt::transparent);
         {
-            QPainter p(&bm.image);
+            QPainter p(&bm.edit());
             p.fillRect(QRect(150, 90, 20, 20), QColor(255, 0, 0)); // local x -50..-30? no: 150-100=50..70
         }
         // Local x 50..70, y -10..10 is red; the tile spans -100..100.
@@ -377,9 +377,9 @@ private slots:
         BitmapCanvas &bm = bitmap();
         bm.scale = 1.0;
         bm.origin = QPointF(-e, -e);
-        bm.image = QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied);
-        bm.image.fill(Qt::transparent);
-        QPainter(&bm.image).fillRect(QRect(150, 90, 20, 20), QColor(0, 160, 0));
+        bm.setImage(QImage(kTile, kTile, QImage::Format_ARGB32_Premultiplied));
+        bm.edit().fill(Qt::transparent);
+        QPainter(&bm.edit()).fillRect(QRect(150, 90, 20, 20), QColor(0, 160, 0));
         CanvasView::setCacheVerification(true);
         auto off = qScopeGuard([] { CanvasView::setCacheVerification(false); });
         const int before = CanvasView::cacheMismatches();

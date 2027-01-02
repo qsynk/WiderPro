@@ -71,7 +71,7 @@ namespace {
 bool liquifyDab(BitmapCanvas &canvas, QPointF centre, QPointF delta, double radius, double strength,
     LiquifyMode mode)
 {
-    if (canvas.image.format() != QImage::Format_ARGB32_Premultiplied || !(canvas.scale > 0)
+    if (canvas.image().format() != QImage::Format_ARGB32_Premultiplied || !(canvas.scale > 0)
         || !(radius > 0) || radius / canvas.scale > 2048 || !std::isfinite(strength)
         || !std::isfinite(centre.x()) || !std::isfinite(centre.y()) || !std::isfinite(delta.x())
         || !std::isfinite(delta.y()) || strength == 0
@@ -87,10 +87,10 @@ bool liquifyDab(BitmapCanvas &canvas, QPointF centre, QPointF delta, double radi
     const auto r = radius / canvas.scale;
     const QRect rect = QRectF(c - QPointF(r, r), QSizeF(r * 2, r * 2))
                            .toAlignedRect()
-                           .intersected(canvas.image.rect());
+                           .intersected(canvas.rect());
     // Copy just the dab and interpolation margin, never a full canvas per input sample.
     const auto sourceArea = rect.adjusted(-2, -2, 2, 2);
-    const auto src = canvas.image.copy(sourceArea);
+    const auto src = canvas.image().copy(sourceArea);
     if (src.isNull())
         return false;
     delta /= canvas.scale;
@@ -99,7 +99,7 @@ bool liquifyDab(BitmapCanvas &canvas, QPointF centre, QPointF delta, double radi
         delta *= r * .45 / len;
     bool changed = false;
     for (int y = rect.top(); y <= rect.bottom(); ++y) {
-        auto *dst = reinterpret_cast<QRgb *>(canvas.image.scanLine(y));
+        auto *dst = reinterpret_cast<QRgb *>(canvas.edit().scanLine(y));
         for (int x = rect.left(); x <= rect.right(); ++x) {
             const auto d = QPointF(x + .5, y + .5) - c;
             const double t = 1 - QPointF::dotProduct(d, d) / (r * r);

@@ -187,19 +187,19 @@ namespace {
                     name += '_';
                 drawing.name = name;
                 auto &bitmap = drawing.layer(ArtLayer::Colour).bitmap;
-                auto error = image(file, bitmap.image);
+                auto error = image(file, bitmap.edit());
                 if (!error.isEmpty())
                     return error;
-                bitmap.origin = pos - centre(size) - centre(bitmap.image.size());
+                bitmap.origin = pos - centre(size) - centre(bitmap.size());
                 if (alpha != 1) {
-                    budget -= qint64(bitmap.image.width()) * bitmap.image.height();
+                    budget -= qint64(bitmap.width()) * bitmap.height();
                     if (budget < 0)
                         return tr("Too much image data in the OCA package.");
-                    QPainter p(&bitmap.image);
+                    QPainter p(&bitmap.edit());
                     if (!p.isActive())
                         return tr("Could not apply frame opacity.");
                     p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-                    p.fillRect(bitmap.image.rect(), QColor::fromRgbF(0, 0, 0, alpha));
+                    p.fillRect(bitmap.rect(), QColor::fromRgbF(0, 0, 0, alpha));
                 }
                 layer.drawings.emplace(name, std::move(drawing));
                 names.emplace(key, name);

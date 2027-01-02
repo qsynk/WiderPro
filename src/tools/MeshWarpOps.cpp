@@ -38,9 +38,9 @@ bool apply(DrawingEdit &edit, const ArtContent &original, const geom::MeshGrid &
     if (!original.bitmap.isNull()) {
         BitmapCanvas src = original.bitmap;
         if (previewFactor > 1) {
-            src.image = src.image.scaled(std::max(1, src.image.width() / previewFactor),
-                std::max(1, src.image.height() / previewFactor), Qt::IgnoreAspectRatio,
-                Qt::SmoothTransformation);
+            src.setImage(src.image().scaled(std::max(1, src.width() / previewFactor),
+                std::max(1, src.height() / previewFactor), Qt::IgnoreAspectRatio,
+                Qt::SmoothTransformation));
             src.scale = original.bitmap.scale * previewFactor;
         }
         BitmapCanvas out;

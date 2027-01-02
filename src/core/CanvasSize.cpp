@@ -44,13 +44,13 @@ namespace {
         auto &b = art.bitmap;
         if (!b.isNull()) {
             if (factor != 1) {
-                const int w = std::max(1, qRound(b.image.width() * factor));
-                const int h = std::max(1, qRound(b.image.height() * factor));
+                const int w = std::max(1, qRound(b.width() * factor));
+                const int h = std::max(1, qRound(b.height() * factor));
                 if (w > 32767 || h > 32767 || qint64(w) * h > 64 * 1024 * 1024
                     || (remaining -= qint64(w) * h * 4) < 0)
                     return false;
-                b.image = b.image.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-                if (b.image.isNull())
+                b.setImage(b.image().scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+                if (b.isNull())
                     return false;
             }
             b.origin = b.origin * factor + offset;

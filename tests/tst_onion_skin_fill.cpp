@@ -72,9 +72,9 @@ QColor sampleBitmap(const BitmapCanvas &bm, const QPointF &local)
     if (bm.isNull())
         return {};
     const QPoint px = bm.toPixel(local).toPoint();
-    if (!bm.image.rect().contains(px))
+    if (!bm.rect().contains(px))
         return {};
-    return QColor::fromRgba(qUnpremultiply(bm.image.pixel(px)));
+    return QColor::fromRgba(qUnpremultiply(bm.image().pixel(px)));
 }
 
 } // namespace
@@ -552,9 +552,9 @@ private slots:
             BitmapCanvas bm = makeBitmapRect(box, fill, Qt::black);
             // Vertical black divider at x = 0 (pixel x = 40..41) separates left & right zones.
             const QRgb blk = qPremultiply(QColor(Qt::black).rgba());
-            for (int y = 0; y < bm.image.height(); ++y) {
-                bm.image.setPixel(39, y, blk);
-                bm.image.setPixel(40, y, blk);
+            for (int y = 0; y < bm.height(); ++y) {
+                bm.edit().setPixel(39, y, blk);
+                bm.edit().setPixel(40, y, blk);
             }
             return bm;
         };

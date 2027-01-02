@@ -34,7 +34,7 @@ void paint(Document &doc, int width, int height, int layers, int drawings, const
             const QPointF at((i * 211 + d * 17) % std::max(1, width - size.width()) - width / 2.0,
                 (i * 137 + d * 11) % std::max(1, height - size.height()) - height / 2.0);
             b.ensureCovers(QRectF(at, size));
-            QPainter p(&b.image);
+            QPainter p(&b.edit());
             p.setBrush(QColor(40 * i % 255, 120, 200, 200));
             p.drawEllipse(QRectF(b.toPixel(at), size));
         }
@@ -49,7 +49,7 @@ qint64 pictureBytes(const Document &doc)
     doc.scene().forEachLayer([&](Layer *l) {
         for (const auto &[name, drawing] : l->drawings)
             for (const ArtContent &art : drawing.art)
-                bytes += art.bitmap.image.sizeInBytes();
+                bytes += art.bitmap.image().sizeInBytes();
     });
     return bytes;
 }

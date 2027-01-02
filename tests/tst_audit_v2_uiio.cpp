@@ -135,16 +135,16 @@ private slots:
         }
         const Drawing ok = io::drawingFromJson(drawingWithBitmap(0.5, smallPngBase64()));
         QCOMPARE(ok.art[0].bitmap.scale, 0.5);
-        QCOMPARE(ok.art[0].bitmap.image.size(), QSize(4, 4));
+        QCOMPARE(ok.art[0].bitmap.size(), QSize(4, 4));
     }
 
     void base64ImageDimensionsAreCapped()
     {
         const QString huge = QString::fromLatin1(pngClaiming(60000, 60000).toBase64());
         const Drawing d = io::drawingFromJson(drawingWithBitmap(1.0, huge));
-        QVERIFY(d.art[0].bitmap.image.isNull());
+        QVERIFY(d.art[0].bitmap.isNull());
         const QString wide = QString::fromLatin1(pngClaiming(2000000000u, 1).toBase64());
-        QVERIFY(io::drawingFromJson(drawingWithBitmap(1.0, wide)).art[0].bitmap.image.isNull());
+        QVERIFY(io::drawingFromJson(drawingWithBitmap(1.0, wide)).art[0].bitmap.isNull());
     }
 
     void layerFromJsonDepthIsCapped()

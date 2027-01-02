@@ -179,7 +179,7 @@ void Marker::viaLayer(ArtContent &art, const Style &style, const QRectF &area,
     if (!canvas.ensureCovers(wide) || canvas.isNull())
         return;
     const QTransform px = toPixels(canvas);
-    const QRect part = px.mapRect(wide).toAlignedRect() & canvas.image.rect();
+    const QRect part = px.mapRect(wide).toAlignedRect() & canvas.rect();
     if (part.isEmpty())
         return;
     QImage layer(part.size(), QImage::Format_ARGB32_Premultiplied);
@@ -207,7 +207,7 @@ void Marker::viaLayer(ArtContent &art, const Style &style, const QRectF &area,
         p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
         p.drawImage(0, 0, mask);
     }
-    QPainter p(&canvas.image);
+    QPainter p(&canvas.edit());
     p.setCompositionMode(composition(style.mode, m_place.lockAlpha));
     p.setOpacity(style.opacity);
     p.drawImage(part.topLeft(), layer);
@@ -288,7 +288,7 @@ void Marker::drawLine(ArtContent &art, const Mark &mark)
         if (i > 0 || points.size() == 1)
             paintPencilPiece(own, a.pos, widthAt(a), b.pos, widthAt(b), solid);
     }
-    viaLayer(art, over, area, [&own](QPainter &p) { p.drawImage(own.bounds(), own.image); });
+    viaLayer(art, over, area, [&own](QPainter &p) { p.drawImage(own.bounds(), own.image()); });
 }
 
 void Marker::drawShape(ArtContent &art, const Mark &mark)
@@ -368,7 +368,7 @@ void Marker::drawShape(ArtContent &art, const Mark &mark)
     if (style.soft <= 0 && !style.clip) {
         if (!art.bitmap.ensureCovers(area) || art.bitmap.isNull())
             return;
-        QPainter p(&art.bitmap.image);
+        QPainter p(&art.bitmap.edit());
         p.setRenderHint(QPainter::Antialiasing);
         p.setCompositionMode(composition(style.mode, m_place.lockAlpha));
         p.setTransform(toPixels(art.bitmap));

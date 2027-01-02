@@ -267,7 +267,7 @@ QString commit(Document &doc, const Plan &plan, const Batch &batch)
         while (exposure.contains(d.name) || layer->findDrawing(d.name))
             d.name += '_';
         auto &bitmap = d.layer(ArtLayer::Line).bitmap;
-        bitmap.image = page;
+        bitmap.setImage(page);
         if (plan.fit)
             bitmap.scale = std::min(size.width() / page.width(), size.height() / page.height());
         bitmap.origin = QPointF(-page.width() * .5, -page.height() * .5) * bitmap.scale;

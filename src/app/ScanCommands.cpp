@@ -96,8 +96,8 @@ QImage currentBitmap(const AppContext &c, double *scale)
     if (!d)
         return {};
     const wp::Uid sub = c.doc->currentSubLayer();
-    QImage img = sub ? (d->subArt.count(sub) ? d->subArt.at(sub).bitmap.image : QImage())
-                     : d->layer(c.doc->currentArtLayer()).bitmap.image;
+    QImage img = sub ? (d->subArt.count(sub) ? d->subArt.at(sub).bitmap.image() : QImage())
+                     : d->layer(c.doc->currentArtLayer()).bitmap.image();
     return img;
 }
 

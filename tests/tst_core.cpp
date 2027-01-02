@@ -225,7 +225,7 @@ private slots:
         f.path.addEllipse(QPointF(5, 5), 20, 10);
         d->layer(ArtLayer::Colour).fills.push_back(f);
         d->layer(ArtLayer::Underlay).bitmap.ensureCovers(QRectF(0, 0, 10, 10));
-        d->layer(ArtLayer::Underlay).bitmap.image.fill(Qt::red);
+        d->layer(ArtLayer::Underlay).bitmap.edit().fill(Qt::red);
         doc.setChannelValue(l->uid, Channel::Rotation, 5, 45);
         doc.modifyGuides("guide",
             [](QVector<Guide> &g) { g.push_back(Guide::create(Guide::Type::Perspective2)); });

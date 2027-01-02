@@ -30,8 +30,8 @@ private slots:
         d.createDrawing(layer->uid, 1);
         auto &b = layer->drawingAt(1)->layer(ArtLayer::Colour).bitmap;
         b.origin = { -8, -8 };
-        b.image = QImage(16, 16, QImage::Format_ARGB32_Premultiplied);
-        b.image.fill(QColor(255, 0, 0, 128));
+        b.setImage(QImage(16, 16, QImage::Format_ARGB32_Premultiplied));
+        b.edit().fill(QColor(255, 0, 0, 128));
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         ExportSettings s;

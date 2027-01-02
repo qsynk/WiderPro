@@ -161,8 +161,8 @@ void MeshTransformTool::preview()
         return;
     int factor = 1;
     if (!m_origArt.bitmap.isNull())
-        factor = std::max(1, int(std::ceil(double(std::max(m_origArt.bitmap.image.width(),
-                                                m_origArt.bitmap.image.height()))
+        factor = std::max(1, int(std::ceil(double(std::max(m_origArt.bitmap.width(),
+                                                m_origArt.bitmap.height()))
             / kPreviewTargetPx)));
     meshwarp::apply(m_edit, m_origArt, m_grid, m_sampling, factor);
     requestRepaint();

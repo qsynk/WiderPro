@@ -85,13 +85,13 @@ private slots:
             for (const FillRegion &f : art.fills)
                 inside |= f.path.contains(QPointF(0, 0));
             if (!art.bitmap.isNull())
-                inside |= qAlpha(art.bitmap.image.pixel(art.bitmap.toPixel({ 0, 0 }).toPoint())) > 128;
+                inside |= qAlpha(art.bitmap.image().pixel(art.bitmap.toPixel({ 0, 0 }).toPoint())) > 128;
         }
         QVERIFY(inside);
         // Art that was there before, away from the stroke, is left exactly as it was.
         if (ArtMode(mode) == ArtMode::Bitmap) {
             const BitmapCanvas &now = d.currentDrawing()->layer(ArtLayer::Line).bitmap;
-            QCOMPARE(qAlpha(now.image.pixel(now.toPixel({ -130, -100 }).toPoint())), 100);
+            QCOMPARE(qAlpha(now.image().pixel(now.toPixel({ -130, -100 }).toPoint())), 100);
         }
     }
 };

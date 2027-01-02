@@ -98,8 +98,8 @@ Layer *solidLayer(Document &doc, const QRectF &rect, const QColor &color, Uid pa
     const QString name = doc.createDrawing(l->uid, 0);
     doc.exposeDrawing(l->uid, 0, doc.scene().frameCount - 1, name);
     BitmapCanvas &b = l->findDrawing(name)->layer(ArtLayer::Colour).bitmap;
-    b.image = QImage(rect.size().toSize(), QImage::Format_ARGB32_Premultiplied);
-    b.image.fill(color);
+    b.setImage(QImage(rect.size().toSize(), QImage::Format_ARGB32_Premultiplied));
+    b.edit().fill(color);
     b.origin = rect.topLeft();
     b.scale = 1.0;
     doc.notifyLayersChanged();
@@ -247,7 +247,7 @@ private slots:
             joined);
         group->effects.first().enabled = false;
         QCOMPARE(frame(doc), original);
-        QCOMPARE(left->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image.size(), QSize(40, 40));
+        QCOMPARE(left->drawingAt(0)->layer(ArtLayer::Colour).bitmap.size(), QSize(40, 40));
     }
 
     void liquidShapesVectorArt()
@@ -635,8 +635,8 @@ private slots:
         const QString second = doc.createDrawing(matte->uid, 12);
         doc.exposeDrawing(matte->uid, 12, 23, second);
         BitmapCanvas &b = matte->findDrawing(second)->layer(ArtLayer::Colour).bitmap;
-        b.image = QImage(60, 60, QImage::Format_ARGB32_Premultiplied);
-        b.image.fill(Qt::black);
+        b.setImage(QImage(60, 60, QImage::Format_ARGB32_Premultiplied));
+        b.edit().fill(Qt::black);
         b.origin = QPointF(-60, -30);
         b.scale = 1.0;
         Layer *a = solidLayer(doc, QRectF(-50, -20, 100, 40), Qt::white);
@@ -698,8 +698,8 @@ private slots:
         auto paintMatte = [&](const QColor &c, const QRectF &r) {
             Drawing d = *matte->drawingAt(0);
             BitmapCanvas &b = d.layer(ArtLayer::Colour).bitmap;
-            b.image = QImage(r.size().toSize(), QImage::Format_ARGB32_Premultiplied);
-            b.image.fill(c);
+            b.setImage(QImage(r.size().toSize(), QImage::Format_ARGB32_Premultiplied));
+            b.edit().fill(c);
             b.origin = r.topLeft();
             doc.setDrawing(matte->uid, d, QStringLiteral("Edit matte"));
         };
@@ -723,8 +723,8 @@ private slots:
         const QString second = doc.createDrawing(matte->uid, 20);
         doc.exposeDrawing(matte->uid, 20, 39, second);
         BitmapCanvas &b = matte->findDrawing(second)->layer(ArtLayer::Colour).bitmap;
-        b.image = QImage(30, 30, QImage::Format_ARGB32_Premultiplied);
-        b.image.fill(Qt::black);
+        b.setImage(QImage(30, 30, QImage::Format_ARGB32_Premultiplied));
+        b.edit().fill(Qt::black);
         b.origin = QPointF(30, -10);
         doc.notifyLayersChanged();
         doc.setCurrentLayer(layers[18]->uid);
@@ -804,7 +804,7 @@ private slots:
         QCOMPARE(at(img, -20, -20), QColor(0, 0, 255));
         QCOMPARE(at(img, 30, -20), QColor(1, 2, 3));
         // The bitmap itself is unchanged.
-        QCOMPARE(exact->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image.pixelColor(5, 5), src);
+        QCOMPARE(exact->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image().pixelColor(5, 5), src);
     }
 
     void colourOverrideKeepsTheLayerCacheable()
@@ -859,7 +859,7 @@ private slots:
             const QString n = doc.createDrawing(l->uid, i * 2);
             doc.exposeDrawing(l->uid, i * 2, i * 2 + 1, n);
             BitmapCanvas &b = l->findDrawing(n)->layer(ArtLayer::Colour).bitmap;
-            b.image = solidImage(20, 20, qRgba(255, 255, 255, 255));
+            b.setImage(solidImage(20, 20, qRgba(255, 255, 255, 255)));
             b.origin = QPointF(0, 0);
             b.scale = 1.0;
             names << n;
@@ -874,7 +874,7 @@ private slots:
         QCOMPARE(r.drawings, 2);
         QCOMPARE(r.layers, 1);
         auto red = [&](int i) {
-            return qRed(l->findDrawing(names[i])->layer(ArtLayer::Colour).bitmap.image.pixel(5, 5));
+            return qRed(l->findDrawing(names[i])->layer(ArtLayer::Colour).bitmap.image().pixel(5, 5));
         };
         QCOMPARE(red(0), 100);
         QCOMPARE(red(1), 100);
@@ -902,7 +902,7 @@ private slots:
         QVERIFY(bb.bounds().width() > boundsBefore.width());
         QVERIFY(bb.bounds().contains(boundsBefore));
         const QPointF outside = QPointF(-2, 10); // Just outside the old edge
-        QVERIFY(qAlpha(bb.image.pixel(int(bb.toPixel(outside).x()), int(bb.toPixel(outside).y()))) > 0);
+        QVERIFY(qAlpha(bb.image().pixel(int(bb.toPixel(outside).x()), int(bb.toPixel(outside).y()))) > 0);
 
         // Non-image effects and locked layers are refused / skipped.
         QVERIFY(!applyFilterToCels(doc, { l->uid }, -1, -1,
@@ -928,7 +928,7 @@ private slots:
         f.path.addRect(QRectF(0, 0, 10, 10));
         d->layer(ArtLayer::Colour).fills.push_back(f);
         BitmapCanvas &bm = d->layer(ArtLayer::Colour).bitmap;
-        bm.image = solidImage(10, 10, qRgba(255, 0, 0, 255));
+        bm.setImage(solidImage(10, 10, qRgba(255, 0, 0, 255)));
         bm.origin = QPointF(10, -5); // Covers (10..20, -5..5)
         bm.scale = 1.0;
         l->findDrawing(n2)->layer(ArtLayer::Line).strokes.push_back(s);
@@ -957,7 +957,7 @@ private slots:
         QCOMPARE(d->layer(ArtLayer::Line).strokes[0].points[1].pos, QPointF(60, 0));
         QCOMPARE(d->layer(ArtLayer::Line).strokes[0].width, 8.0f);
         QCOMPARE(d->layer(ArtLayer::Colour).bitmap.scale, 2.0);
-        QCOMPARE(d->layer(ArtLayer::Colour).bitmap.image.size(), QSize(10, 10));
+        QCOMPARE(d->layer(ArtLayer::Colour).bitmap.size(), QSize(10, 10));
         QCOMPARE(d->layer(ArtLayer::Colour).bitmap.bounds(), QRectF(20, -10, 20, 20));
         doc.undoStack()->undo();
 
@@ -973,11 +973,11 @@ private slots:
         QVERIFY(std::abs(b.bounds().center().x()) < 1.0);
         QVERIFY(std::abs(b.bounds().center().y() - 15) < 1.0);
         const QPointF px = b.toPixel(QPointF(0, 15));
-        QCOMPARE(qAlpha(b.image.pixel(int(px.x()), int(px.y()))), 255);
-        QCOMPARE(qRed(b.image.pixel(int(px.x()), int(px.y()))), 255);
+        QCOMPARE(qAlpha(b.image().pixel(int(px.x()), int(px.y()))), 255);
+        QCOMPARE(qRed(b.image().pixel(int(px.x()), int(px.y()))), 255);
         const QPointF away = b.toPixel(QPointF(15, 0)); // Where the square was
-        QVERIFY(away.x() < 0 || away.y() < 0 || away.x() >= b.image.width() || away.y() >= b.image.height()
-            || qAlpha(b.image.pixel(int(away.x()), int(away.y()))) == 0);
+        QVERIFY(away.x() < 0 || away.y() < 0 || away.x() >= b.width() || away.y() >= b.height()
+            || qAlpha(b.image().pixel(int(away.x()), int(away.y()))) == 0);
         doc.undoStack()->undo();
 
         // Locked layers are skipped.
@@ -1031,7 +1031,7 @@ private slots:
             const QString n = doc.createDrawing(l->uid, 0);
             doc.exposeDrawing(l->uid, 0, 0, n);
             BitmapCanvas &b = l->findDrawing(n)->layer(ArtLayer::Colour).bitmap;
-            b.image = solidImage(40, 40, qRgba(255, 255, 255, 255));
+            b.setImage(solidImage(40, 40, qRgba(255, 255, 255, 255)));
             b.origin = QPointF(0, 0);
             b.scale = 1.0;
             LayerEffect e = LayerEffect::create(type);
@@ -1047,7 +1047,7 @@ private slots:
             const QPointF past = type == LayerEffect::Type::RadialBlur ? QPointF(45, 20) : QPointF(20, 46);
             const QPointF px = nb.toPixel(past);
             QVERIFY(nb.bounds().contains(past));
-            QVERIFY2(qAlpha(nb.image.pixel(int(px.x()), int(px.y()))) > 0,
+            QVERIFY2(qAlpha(nb.image().pixel(int(px.x()), int(px.y()))) > 0,
                 type == LayerEffect::Type::RadialBlur ? "radial" : "spin");
         }
     }

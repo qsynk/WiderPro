@@ -46,10 +46,10 @@ std::unique_ptr<Scene> varied()
     scene->guides.append(guide);
     Layer *top = scene->drawingLayers().first();
     top->mask = LayerMask {};
-    top->mask->art.bitmap.image = speckle(40, 30, 2);
+    top->mask->art.bitmap.setImage(speckle(40, 30, 2));
     LayerEffect blur = LayerEffect::create(LayerEffect::Type::Blur);
     blur.mask = LayerMask {};
-    blur.mask->art.bitmap.image = speckle(16, 16, 3);
+    blur.mask->art.bitmap.setImage(speckle(16, 16, 3));
     top->effects.append(blur);
     Drawing &d = top->drawings.begin()->second;
     d.mark = DrawingMark::Key;
@@ -61,9 +61,9 @@ std::unique_ptr<Scene> varied()
     sub.uid = 77;
     sub.name = "rough";
     top->subLayers.append(sub);
-    d.subArt[77].bitmap.image = speckle(20, 8, 5);
+    d.subArt[77].bitmap.setImage(speckle(20, 8, 5));
     d.subArt[77].bitmap.origin = { -10.5, 2 };
-    d.layer(ArtLayer::Line).bitmap.image = speckle(64, 48, 6);
+    d.layer(ArtLayer::Line).bitmap.setImage(speckle(64, 48, 6));
     d.layer(ArtLayer::Line).bitmap.scale = 2;
     VectorStroke &s = d.layer(ArtLayer::Line).strokes.first();
     s.modifiers.boil = 2;
@@ -197,9 +197,9 @@ private slots:
         edit([](Drawing &d) { d.layer(ArtLayer::Line).strokes[1].width = 9; });
         edit([](Drawing &d) { d.layer(ArtLayer::Line).strokes[1].points[2].pos.rx() += 1; });
         edit([](Drawing &d) { d.layer(ArtLayer::Line).strokes.removeLast(); });
-        edit([](Drawing &d) { d.layer(ArtLayer::Line).bitmap.image.setPixel(1, 1, 0xff00ff00); });
+        edit([](Drawing &d) { d.layer(ArtLayer::Line).bitmap.edit().setPixel(1, 1, 0xff00ff00); });
         edit([](Drawing &d) { d.layer(ArtLayer::Line).bitmap.origin.rx() += 3; });
-        edit([](Drawing &d) { d.subArt[77].bitmap.image.fill(Qt::red); });
+        edit([](Drawing &d) { d.subArt[77].bitmap.edit().fill(Qt::red); });
         edit([](Drawing &d) { d.mark = DrawingMark::Breakdown; });
         edit([](Drawing &d) { d.pivot.ry() += 1; });
         edit([](Drawing &d) { d.references[0].opacity = .9; });
@@ -209,11 +209,11 @@ private slots:
                 a.clear(); // A cleared canvas
         });
         // Painting straight into the bitmap of the live scene, after a snapshot.
-        layer()->findDrawing(name)->layer(ArtLayer::Line).bitmap.image = speckle(9, 9, 11);
+        layer()->findDrawing(name)->layer(ArtLayer::Line).bitmap.setImage(speckle(9, 9, 11));
         save();
         {
             const auto held = doc.scene().snapshot();
-            QPainter p(&layer()->findDrawing(name)->layer(ArtLayer::Line).bitmap.image);
+            QPainter p(&layer()->findDrawing(name)->layer(ArtLayer::Line).bitmap.edit());
             p.fillRect(0, 0, 4, 4, Qt::black);
         }
         QCOMPARE(save(), 2);

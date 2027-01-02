@@ -60,7 +60,7 @@ std::unique_ptr<Layer> buildLayer(const clip::ClipLayer &src, const Ctx &ctx)
     d.name = dn;
     if (!src.image.isNull()) {
         BitmapCanvas &bm = d.layer(ArtLayer::Colour).bitmap;
-        bm.image = src.image;
+        bm.setImage(src.image);
         bm.scale = ctx.scale;
         bm.origin = (QPointF(src.pos) - ctx.centre) * ctx.scale;
     }

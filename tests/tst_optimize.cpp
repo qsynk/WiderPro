@@ -35,8 +35,8 @@ Drawing makeBitmapDrawing(const QString &name, const QColor &fill)
     Drawing d;
     d.name = name;
     d.layer(ArtLayer::Line).bitmap.origin = QPointF(-10, -10);
-    d.layer(ArtLayer::Line).bitmap.image = QImage(20, 20, QImage::Format_ARGB32_Premultiplied);
-    d.layer(ArtLayer::Line).bitmap.image.fill(fill);
+    d.layer(ArtLayer::Line).bitmap.setImage(QImage(20, 20, QImage::Format_ARGB32_Premultiplied));
+    d.layer(ArtLayer::Line).bitmap.edit().fill(fill);
     return d;
 }
 

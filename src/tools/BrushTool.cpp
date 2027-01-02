@@ -517,7 +517,7 @@ void BrushTool::fillEnclosed()
         bitmap.ensureCovers(path.boundingRect().adjusted(-2, -2, 2, 2));
         if (bitmap.isNull())
             return;
-        QPainter p(&bitmap.image);
+        QPainter p(&bitmap.edit());
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
         p.scale(1.0 / bitmap.scale, 1.0 / bitmap.scale);

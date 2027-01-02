@@ -348,14 +348,14 @@ private slots:
         {
             Drawing d = *fx.drawing();
             BitmapCanvas &bc = d.layer(ArtLayer::Line).bitmap;
-            bc.image = QImage();
+            bc.setImage(QImage());
             bc.ensureCovers(QRectF(0, 0, 300, 200));
             QVERIFY(!bc.isNull());
-            bc.image.fill(Qt::transparent);
+            bc.edit().fill(Qt::transparent);
             for (int y = 50; y < 100; ++y)
                 for (int x = 50; x < 100; ++x) {
                     const QPoint px = bc.toPixel(QPointF(x, y)).toPoint();
-                    bc.image.setPixelColor(px, Qt::red);
+                    bc.edit().setPixelColor(px, Qt::red);
                 }
             fx.doc.setDrawing(fx.layer->uid, d, QStringLiteral("setup"));
         }
@@ -369,14 +369,14 @@ private slots:
         QVERIFY(!t->hasFloating());
         const BitmapCanvas &bc = fx.art().bitmap;
         auto alphaAt = [&](double x, double y) {
-            return bc.image.pixelColor(bc.toPixel(QPointF(x, y)).toPoint()).alpha();
+            return bc.image().pixelColor(bc.toPixel(QPointF(x, y)).toPoint()).alpha();
         };
         QCOMPARE(alphaAt(75, 75), 0);
         QVERIFY(alphaAt(175, 75) > 200);
         // One undo step brings the pixels back (lift + drop commit together).
         fx.doc.undoStack()->undo();
         const BitmapCanvas &bc2 = fx.art().bitmap;
-        QVERIFY(bc2.image.pixelColor(bc2.toPixel(QPointF(75, 75)).toPoint()).alpha() > 200);
+        QVERIFY(bc2.image().pixelColor(bc2.toPixel(QPointF(75, 75)).toPoint()).alpha() > 200);
     }
 
     void contourEditorMovesAndDeletesPoints()
@@ -640,15 +640,15 @@ private slots:
         Drawing d = *fx.drawing();
         BitmapCanvas &bc = d.layer(ArtLayer::Line).bitmap;
         bc.ensureCovers(QRectF(0, 0, 100, 100));
-        bc.image.fill(Qt::blue);
+        bc.edit().fill(Qt::blue);
         fx.doc.setDrawing(fx.layer->uid, d, QStringLiteral("setup"));
         auto *t = fx.tool<CutterTool>();
         QPainterPath area;
         area.addRect(QRectF(10, 10, 30, 30));
         QVERIFY(t->cutArea(area));
         const BitmapCanvas &after = fx.art().bitmap;
-        QCOMPARE(after.image.pixelColor(after.toPixel(QPointF(20, 20)).toPoint()).alpha(), 0);
-        QVERIFY(after.image.pixelColor(after.toPixel(QPointF(60, 60)).toPoint()).alpha() > 200);
+        QCOMPARE(after.image().pixelColor(after.toPixel(QPointF(20, 20)).toPoint()).alpha(), 0);
+        QVERIFY(after.image().pixelColor(after.toPixel(QPointF(60, 60)).toPoint()).alpha() > 200);
         QVERIFY(!QApplication::clipboard()->image().isNull());
     }
 

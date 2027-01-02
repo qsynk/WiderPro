@@ -408,7 +408,7 @@ private slots:
         const Drawing *d = paint->drawingAt(0);
         QVERIFY(d);
         const BitmapCanvas &bm = d->art[int(ArtLayer::Colour)].bitmap;
-        QCOMPARE(bm.image.size(), QSize(256, 200));
+        QCOMPARE(bm.size(), QSize(256, 200));
         QCOMPARE(bm.origin, QPointF(-150, -100)); // Canvas centre is the stage origin
         QCOMPARE(paint->artMode[int(ArtLayer::Colour)], ArtMode::Bitmap);
         const Layer *folder = top[1].get();

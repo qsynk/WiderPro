@@ -28,8 +28,8 @@ private slots:
         l->name = "Ink / 筆";
         l->visible = false;
         auto &b = l->drawingAt(0)->art[0].bitmap;
-        b.image = QImage(4, 4, QImage::Format_ARGB32_Premultiplied);
-        b.image.fill(Qt::red);
+        b.setImage(QImage(4, 4, QImage::Format_ARGB32_Premultiplied));
+        b.edit().fill(Qt::red);
         l->transform.channels[0].setKey(3, 0);
         l->transform.channels[0].setKey(4, 10);
         QVERIFY(!io::exportOca(s, path, [](int n, int) { return n < 3; }).isEmpty());

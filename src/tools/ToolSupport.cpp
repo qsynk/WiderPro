@@ -75,7 +75,7 @@ void DrawingEdit::prepare(Document *doc)
     Drawing *d = l && l->isDrawingLayer() ? l->drawingAt(doc->currentFrame()) : nullptr;
     const BitmapCanvas *bm = bitmapOf(d, doc->currentArtLayer(), doc->currentSubLayer());
     if (bm && !bm->isNull() && !l->wrapAround)
-        shadowOf(bm->image);
+        shadowOf(bm->image());
 }
 
 const BitmapCanvas &DrawingEdit::beforeBitmap() const
@@ -94,7 +94,7 @@ bool DrawingEdit::shadowedMatches() const
 {
     const BitmapCanvas &was = beforeBitmap();
     const BitmapCanvas &now = art().bitmap;
-    return m_shadowed && was.origin == now.origin && was.image.size() == now.image.size();
+    return m_shadowed && was.origin == now.origin && was.size() == now.size();
 }
 
 void DrawingEdit::restoreBitmap()
@@ -103,7 +103,7 @@ void DrawingEdit::restoreBitmap()
         return;
     BitmapCanvas &bm = art().bitmap;
     if (m_tracking && shadowedMatches())
-        copyPixels(bm.image, beforeBitmap().image, pixelsTouched(bm, m_written));
+        copyPixels(bm.edit(), beforeBitmap().image(), pixelsTouched(bm, m_written));
     else
         bm = beforeBitmap();
 }
@@ -112,12 +112,12 @@ void DrawingEdit::keepShadow(const QRect &pixels)
 {
     const Drawing *d = drawing();
     const BitmapCanvas *bm = bitmapOf(const_cast<Drawing *>(d), m_artLayer, m_subLayer);
-    if (!bm || pixels.isEmpty() || shadow.image.size() != bm->image.size()) {
+    if (!bm || pixels.isEmpty() || shadow.image.size() != bm->size()) {
         shadow.of = 0; // It grew, say: copied anew while the pen hovers
         return;
     }
-    copyPixels(shadow.image, bm->image, pixels);
-    shadow.of = bm->image.cacheKey();
+    copyPixels(shadow.image, bm->image(), pixels);
+    shadow.of = bm->key();
 }
 
 bool DrawingEdit::begin(QString *error, bool createIfEmpty)
@@ -276,7 +276,7 @@ bool DrawingEdit::begin(QString *error, bool createIfEmpty)
         const BitmapCanvas *live = bitmapOf(drawing(), m_artLayer, m_subLayer);
         BitmapCanvas *kept = bitmapOf(&*m_before, m_artLayer, m_subLayer);
         if (live && kept && !live->isNull()) {
-            kept->image = shadowOf(live->image);
+            kept->setImage(shadowOf(live->image()));
             m_shadowed = true;
         }
     }
@@ -294,7 +294,7 @@ void DrawingEdit::foldWrap()
     auto fold = [&](BitmapCanvas &now, const BitmapCanvas &was) {
         if (now.isNull())
             return;
-        if (!was.isNull() && now.image.cacheKey() == was.image.cacheKey())
+        if (!was.isNull() && now.key() == was.key())
             return; // Untouched
         wrap::foldToTile(now, was, m_wrapTile);
     };
@@ -388,14 +388,14 @@ void DrawingEdit::enforceAlphaLock()
         if (now.isNull())
             return;
         if (!was || was->bitmap.isNull()) {
-            now.image.fill(Qt::transparent); // Nothing was there, so nothing may appear
+            now.edit().fill(Qt::transparent); // Nothing was there, so nothing may appear
             return;
         }
         if (std::abs(was->bitmap.scale - now.scale) > 1e-9)
             return;
         const QPointF off = (now.origin - was->bitmap.origin) / now.scale;
         const QPoint offset(int(std::lround(off.x())), int(std::lround(off.y())));
-        restoreAlpha(now.image, now.image.rect(), was->bitmap.image, offset);
+        restoreAlpha(now.edit(), now.rect(), was->bitmap.image(), offset);
     };
     for (int a = 0; a < kArtLayerCount; ++a) {
         if (l->artMode[size_t(a)] != ArtMode::Bitmap)
@@ -419,7 +419,7 @@ bool drawingIsBlank(const Drawing &d)
     auto blank = [](const ArtContent &a) {
         if (!a.fills.isEmpty() || !a.strokes.isEmpty())
             return false;
-        const QImage &img = a.bitmap.image;
+        const QImage &img = a.bitmap.image();
         if (img.isNull())
             return true;
         const QImage argb = img.format() == QImage::Format_ARGB32_Premultiplied
@@ -668,9 +668,9 @@ void DrawingEdit::cancel()
         BitmapCanvas *was = bitmapOf(&*m_before, m_artLayer, m_subLayer);
         if (live && was && m_tracking && shadowedMatches()) {
             // Only what the stroke painted goes back, in place.
-            copyPixels(live->image, was->image, pixelsTouched(*live, m_written));
-            was->image = live->image;
-            shadow.of = live->image.cacheKey();
+            copyPixels(live->edit(), was->image(), pixelsTouched(*live, m_written));
+            was->setImage(live->image());
+            shadow.of = live->key();
         } else if (m_shadowed) {
             shadow.of = 0; // The drawing takes the copy itself
         }

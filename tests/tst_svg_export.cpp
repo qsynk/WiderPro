@@ -20,8 +20,8 @@ private slots:
         auto *l = s.drawingLayers().first();
         doc.createDrawing(l->uid, 0);
         auto &a = l->drawingAt(0)->art[0];
-        a.bitmap.image = QImage(2, 2, QImage::Format_ARGB32_Premultiplied);
-        a.bitmap.image.fill(Qt::blue);
+        a.bitmap.setImage(QImage(2, 2, QImage::Format_ARGB32_Premultiplied));
+        a.bitmap.edit().fill(Qt::blue);
         QVERIFY(!io::exportSvg(s, 0, path).isEmpty());
         FillRegion f;
         f.path.addRect(-5, -5, 10, 10);

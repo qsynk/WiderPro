@@ -321,14 +321,14 @@ bool maskFromSelection(Document &doc)
     if (w <= 0 || h <= 0 || qint64(w) * h > 100'000'000)
         return false;
     BitmapCanvas &b = m.art.bitmap;
-    b.image = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
-    if (b.image.isNull())
+    b.setImage(QImage(w, h, QImage::Format_ARGB32_Premultiplied));
+    if (b.isNull())
         return false; // Out of memory: the layer is left untouched
     b.origin = QPointF(x0, y0);
     b.scale = 1.0;
     const SelectionMask &sel = doc.selection();
     for (int y = 0; y < h; ++y) {
-        QRgb *row = reinterpret_cast<QRgb *>(b.image.scanLine(y));
+        QRgb *row = reinterpret_cast<QRgb *>(b.edit().scanLine(y));
         for (int x = 0; x < w; ++x) {
             int v = sel.valueAt(toStage.map(QPointF(x0 + x + 0.5, y0 + y + 0.5)));
             if (outside)

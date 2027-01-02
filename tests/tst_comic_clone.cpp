@@ -19,9 +19,9 @@ void prepare(Document &doc)
     Drawing d;
     d.name = "1";
     BitmapCanvas &bc = d.layer(ArtLayer::Line).bitmap;
-    bc.image = QImage(400, 200, QImage::Format_ARGB32_Premultiplied);
-    bc.image.fill(Qt::white);
-    QPainter p(&bc.image);
+    bc.setImage(QImage(400, 200, QImage::Format_ARGB32_Premultiplied));
+    bc.edit().fill(Qt::white);
+    QPainter p(&bc.edit());
     p.fillRect(80, 80, 40, 40, Qt::black);
     p.fillRect(200, 0, 200, 200, QColor(100, 100, 140));
     p.end();

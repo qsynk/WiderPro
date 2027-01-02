@@ -138,7 +138,7 @@ private slots:
         auto *saved = copy->findLayer(layer->uid);
         QVERIFY(saved && saved->drawingAt(5));
         QCOMPARE(saved->exposure, after);
-        QCOMPARE(saved->drawingAt(5)->layer(ArtLayer::Line).bitmap.image.pixelColor(1, 1),
+        QCOMPARE(saved->drawingAt(5)->layer(ArtLayer::Line).bitmap.image().pixelColor(1, 1),
             QColor(Qt::blue));
     }
     void protectedTargets()
@@ -342,7 +342,7 @@ private slots:
         auto *layer = doc.currentLayer();
         QCOMPARE(layer->drawings.size(), 1u);
         QVERIFY(layer->drawingAt(2));
-        QCOMPARE(layer->drawingAt(2)->layer(ArtLayer::Line).bitmap.image.size(), QSize(9, 9));
+        QCOMPARE(layer->drawingAt(2)->layer(ArtLayer::Line).bitmap.size(), QSize(9, 9));
         QCOMPARE(doc.undoStack()->count(), 1);
     }
     void cancelDialog_data()

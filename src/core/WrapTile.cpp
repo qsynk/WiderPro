@@ -57,7 +57,7 @@ QImage foldedTile(const BitmapCanvas &before, const QRectF &tile)
     const QSize tp = tilePixels(tile, before.scale);
     QImage out(tp, QImage::Format_ARGB32_Premultiplied);
     out.fill(Qt::transparent);
-    const QImage src = argb(before.image);
+    const QImage src = argb(before.image());
     const QPoint off = gridOffset(before, tile);
     // Fast path: the image lies inside one tile.
     const QRect inTile(0, 0, tp.width(), tp.height());
@@ -120,7 +120,7 @@ bool padForWrap(BitmapCanvas &bc, const QRectF &tile, int marginPx)
         for (int x = x0; x < out.width(); x += tp.width())
             p.drawImage(QPoint(x, y), tileImg);
     p.end();
-    bc.image = out;
+    bc.setImage(out);
     bc.scale = scale;
     bc.origin = tile.topLeft() - QPointF(mx * scale, my * scale);
     return true;
@@ -138,7 +138,7 @@ void foldToTile(BitmapCanvas &now, const BitmapCanvas &before, const QRectF &til
     }
     QImage result = base;
     result.detach();
-    const QImage src = argb(now.image);
+    const QImage src = argb(now.image());
     const QPoint off = gridOffset(now, tile);
     bool changed = false;
     // Two passes: copies outside the tile first, so the tile itself wins.
@@ -163,7 +163,7 @@ void foldToTile(BitmapCanvas &now, const BitmapCanvas &before, const QRectF &til
         }
     }
     (void)changed;
-    now.image = result;
+    now.setImage(result);
     now.origin = tile.topLeft();
 }
 

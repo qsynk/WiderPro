@@ -33,7 +33,7 @@ class TestPaintColour : public QObject {
     static QColor pixel(Document &doc, double x, double y)
     {
         const auto &b = bitmap(doc);
-        return b.image.pixelColor(b.toPixel({ x, y }).toPoint());
+        return b.image().pixelColor(b.toPixel({ x, y }).toPoint());
     }
     static paint::Gradient ramp()
     {
@@ -169,9 +169,9 @@ private slots:
         setup(doc);
         doc.createDrawing(doc.currentLayerUid(), 0);
         auto &b = bitmap(doc);
-        b.image = QImage(2, 1, QImage::Format_ARGB32_Premultiplied);
-        b.image.setPixelColor(0, 0, QColor(0, 0, 0, 128));
-        b.image.setPixelColor(1, 0, QColor(200, 200, 200));
+        b.setImage(QImage(2, 1, QImage::Format_ARGB32_Premultiplied));
+        b.edit().setPixelColor(0, 0, QColor(0, 0, 0, 128));
+        b.edit().setPixelColor(1, 0, QColor(200, 200, 200));
         auto g = ramp();
         g.mode = paint::Mode::Invert;
         QVERIFY(paint::apply(doc, g).isEmpty());
@@ -246,15 +246,15 @@ private slots:
         QCOMPARE(paint::interpolate(Qt::red, Qt::blue, .5, false).green(), 0);
         auto dab = [](const BrushPreset &preset, QColor back) {
             BitmapCanvas b;
-            b.image = QImage(80, 80, QImage::Format_ARGB32_Premultiplied);
-            b.image.fill(back);
+            b.setImage(QImage(80, 80, QImage::Format_ARGB32_Premultiplied));
+            b.edit().fill(back);
             RasterBrushStroke brush(preset, Qt::red, 1.);
             PenSample s;
             s.pressure = 1;
             s.pos = { 40, 40 };
             brush.begin(b, s);
             brush.end();
-            return b.image.pixelColor(40, 40);
+            return b.image().pixelColor(40, 40);
         };
         p.paintAmount = 1;
         const auto pixel = dab(p, Qt::transparent);

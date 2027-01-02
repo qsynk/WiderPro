@@ -232,7 +232,7 @@ namespace {
                     QString key = QString::number(start + age + 1);
                     drawing.name = key;
                     auto &bitmap = drawing.layer(ArtLayer::Colour).bitmap;
-                    bitmap.image = cell.image;
+                    bitmap.setImage(cell.image);
                     bitmap.origin = QPointF(cell.offset)
                         - QPointF(scene.size.width() / 2., scene.size.height() / 2.);
                     layer.drawings.emplace(key, std::move(drawing));

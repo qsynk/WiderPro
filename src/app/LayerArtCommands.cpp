@@ -56,7 +56,7 @@ namespace {
         if (change == Change::Recolour) {
             if (art.bitmap.isNull())
                 return true;
-            QImage &image = art.bitmap.image;
+            QImage &image = art.bitmap.edit();
             if (image.sizeInBytes() > remaining)
                 return false;
             remaining -= image.sizeInBytes();

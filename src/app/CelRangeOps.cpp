@@ -70,7 +70,7 @@ namespace {
             : std::clamp(e.params.value(QStringLiteral("amount"), 20).toDouble(), 0.0, 100.0) / 100.0;
         if (extent <= 0)
             return 0;
-        const double w = b.image.width(), h = b.image.height();
+        const double w = b.width(), h = b.height();
         double maxR = 0;
         for (const QPointF &c : { QPointF(0, 0), QPointF(w, 0), QPointF(0, h), QPointF(w, h) })
             maxR = std::max(maxR, std::hypot(c.x() - centrePx.x(), c.y() - centrePx.y()));
@@ -94,7 +94,7 @@ namespace {
                 (effect.params.value(QStringLiteral("centerY")).toDouble() - b.origin.y()) * ppu);
             pad = int(std::clamp(std::ceil(centreBlurReachPx(b, effect, centrePx)) + 2.0, 0.0, 1024.0));
         }
-        QImage img(b.image.width() + 2 * pad, b.image.height() + 2 * pad,
+        QImage img(b.width() + 2 * pad, b.height() + 2 * pad,
             QImage::Format_ARGB32_Premultiplied);
         if (img.isNull())
             return false;
@@ -102,14 +102,14 @@ namespace {
         {
             QPainter p(&img);
             p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.drawImage(pad, pad, b.image);
+            p.drawImage(pad, pad, b.image());
         }
         // Drawing units to pixels: the blur centre is given in drawing units.
         const QTransform toPixel(ppu, 0, 0, ppu, -b.origin.x() * ppu + pad, -b.origin.y() * ppu + pad);
         Renderer::applyEffect(img, effect, ppu, 0, &toPixel, true);
         if (img.isNull())
             return false;
-        b.image = img;
+        b.setImage(img);
         b.origin -= QPointF(pad, pad) * b.scale;
         return true;
     }
@@ -221,9 +221,9 @@ void transformArt(ArtContent &art, const QTransform &t)
         QPainter p(&out);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.setTransform(srcToLocal * t * localToDest);
-        p.drawImage(0, 0, b.image);
+        p.drawImage(0, 0, b.image());
     }
-    b.image = out;
+    b.setImage(out);
     b.origin = target.topLeft();
 }
 

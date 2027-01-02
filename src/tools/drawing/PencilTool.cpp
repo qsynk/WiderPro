@@ -363,10 +363,10 @@ void PencilTool::clipOverflow(const QRectF &localRect)
     const BitmapCanvas &snapshot = m_edit.beforeBitmap();
     const auto cov = stayinside::coverage(m_overflow, m_edit.localToStage());
     const QRectF pr = QRectF(bm.toPixel(localRect.topLeft()), bm.toPixel(localRect.bottomRight())).normalized();
-    const int x0 = std::max(0, int(std::floor(pr.left())) - 1), x1 = std::min(bm.image.width() - 1, int(std::ceil(pr.right())) + 1);
-    const int y0 = std::max(0, int(std::floor(pr.top())) - 1), y1 = std::min(bm.image.height() - 1, int(std::ceil(pr.bottom())) + 1);
+    const int x0 = std::max(0, int(std::floor(pr.left())) - 1), x1 = std::min(bm.width() - 1, int(std::ceil(pr.right())) + 1);
+    const int y0 = std::max(0, int(std::floor(pr.top())) - 1), y1 = std::min(bm.height() - 1, int(std::ceil(pr.bottom())) + 1);
     for (int y = y0; y <= y1; ++y) {
-        QRgb *row = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+        QRgb *row = reinterpret_cast<QRgb *>(bm.edit().scanLine(y));
         for (int x = x0; x <= x1; ++x) {
             const QPointF local = bm.toLocal(QPointF(x + 0.5, y + 0.5));
             const double c = std::clamp(cov(local), 0.0, 1.0);
@@ -376,8 +376,8 @@ void PencilTool::clipOverflow(const QRectF &localRect)
             if (!snapshot.isNull()) {
                 const QPointF sp = snapshot.toPixel(local);
                 const int sx = int(std::floor(sp.x())), sy = int(std::floor(sp.y()));
-                if (sx >= 0 && sy >= 0 && sx < snapshot.image.width() && sy < snapshot.image.height())
-                    before = reinterpret_cast<const QRgb *>(snapshot.image.constScanLine(sy))[sx];
+                if (sx >= 0 && sy >= 0 && sx < snapshot.width() && sy < snapshot.height())
+                    before = reinterpret_cast<const QRgb *>(snapshot.image().constScanLine(sy))[sx];
             }
             const QRgb cur = row[x];
             auto lerp = [c](int a, int b) { return int(std::lround(a + (b - a) * c)); };

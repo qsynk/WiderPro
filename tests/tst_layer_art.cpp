@@ -37,8 +37,8 @@ Layer *solid(Document &doc, QColor colour)
     const QString name = doc.createDrawing(l->uid, 0);
     doc.exposeDrawing(l->uid, 0, 3, name);
     auto &b = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
-    b.image = QImage(24, 24, QImage::Format_ARGB32_Premultiplied);
-    b.image.fill(colour);
+    b.setImage(QImage(24, 24, QImage::Format_ARGB32_Premultiplied));
+    b.edit().fill(colour);
     b.origin = { -12, -12 };
     return l;
 }
@@ -197,7 +197,7 @@ private slots:
         QCOMPARE(center(doc), QColor(200, 150, 100));
         doc.undoStack()->redo();
         QCOMPARE(center(doc), QColor(Qt::white));
-        lower->drawingAt(0)->layer(ArtLayer::Line).bitmap.image.fill(QColor(5, 5, 5, 100));
+        lower->drawingAt(0)->layer(ArtLayer::Line).bitmap.edit().fill(QColor(5, 5, 5, 100));
         QCOMPARE(center(doc).alpha(), 0);
     }
 
@@ -225,7 +225,7 @@ private slots:
         QCOMPARE(doc.undoStack()->index(), steps + 1);
         doc.undoStack()->undo();
         QVERIFY(!upper->drawingAt(0)->isEmpty());
-        QCOMPARE(lower->drawingAt(0)->layer(ArtLayer::Line).bitmap.image.pixelColor(12, 12),
+        QCOMPARE(lower->drawingAt(0)->layer(ArtLayer::Line).bitmap.image().pixelColor(12, 12),
             QColor(Qt::red));
     }
 
@@ -306,7 +306,7 @@ private slots:
         auto alpha = [](Layer *l) {
             const auto &bm = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
             const auto p = bm.toPixel({ 0, 0 }).toPoint();
-            return bm.image.pixelColor(p).alpha();
+            return bm.image().pixelColor(p).alpha();
         };
         ToolEvent e;
         tool.press(e);

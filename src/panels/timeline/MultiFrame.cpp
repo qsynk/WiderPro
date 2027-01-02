@@ -92,9 +92,9 @@ int recolour(Document &doc)
         for (FillRegion &f : art.fills)
             f.color = id;
         if (!art.bitmap.isNull()) {
-            QPainter p(&art.bitmap.image);
+            QPainter p(&art.bitmap.edit());
             p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            p.fillRect(art.bitmap.image.rect(), colour);
+            p.fillRect(art.bitmap.rect(), colour);
         }
     });
 }

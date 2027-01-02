@@ -39,9 +39,9 @@ QColor sampleBitmap(const BitmapCanvas &bm, const QPointF &local)
         return QColor(0, 0, 0, 0);
     const QPoint px(
         int(std::floor(bm.toPixel(local).x())), int(std::floor(bm.toPixel(local).y())));
-    if (!bm.image.rect().contains(px))
+    if (!bm.rect().contains(px))
         return QColor(0, 0, 0, 0);
-    return QColor::fromRgba(qUnpremultiply(bm.image.pixel(px)));
+    return QColor::fromRgba(qUnpremultiply(bm.image().pixel(px)));
 }
 
 // Builds a rough 120x80 bitmap line drawing centered at (0,0) with:
@@ -405,8 +405,8 @@ private slots:
         // A failed second cel must leave the first cel and all key strokes intact.
         auto &line = layer->drawingAt(4)->layer(ArtLayer::Line).bitmap;
         const auto small = line;
-        line.image = QImage(4100, 60, QImage::Format_ARGB32_Premultiplied);
-        line.image.fill(Qt::black);
+        line.setImage(QImage(4100, 60, QImage::Format_ARGB32_Premultiplied));
+        line.edit().fill(Qt::black);
         const int before = doc.undoStack()->index();
         const auto failure = bakeAndRemoveMask(doc, opts);
         QVERIFY(!failure.applied);

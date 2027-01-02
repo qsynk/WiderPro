@@ -39,12 +39,12 @@ namespace {
             part.bitmap = rest.bitmap;
             clipBitmapToSelection(part.bitmap, nullptr, selection, toStage);
             const BitmapCanvas whole = rest.bitmap;
-            rest.bitmap.image.fill(Qt::transparent);
+            rest.bitmap.edit().fill(Qt::transparent);
             clipBitmapToSelection(rest.bitmap, &whole, selection, toStage);
-            if (part.bitmap.image != QImage() && ArtContent { {}, {}, part.bitmap }.isEmpty())
+            if (part.bitmap.image() != QImage() && ArtContent { {}, {}, part.bitmap }.isEmpty())
                 part.bitmap = BitmapCanvas();
             else
-                any = any || whole.image != rest.bitmap.image;
+                any = any || whole.image() != rest.bitmap.image();
         }
         return any;
     }

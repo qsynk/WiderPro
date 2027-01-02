@@ -437,8 +437,8 @@ private slots:
         // Paint an actual stroke with the imported preset and check pixels were laid down.
         BitmapCanvas canvas;
         canvas.origin = QPointF(-50, -50);
-        canvas.image = QImage(100, 100, QImage::Format_ARGB32_Premultiplied);
-        canvas.image.fill(Qt::transparent);
+        canvas.setImage(QImage(100, 100, QImage::Format_ARGB32_Premultiplied));
+        canvas.edit().fill(Qt::transparent);
 
         RasterBrushStroke stroke(*imported, QColor(200, 20, 40), 1.0);
         stroke.setRandomSeed(1);
@@ -447,9 +447,9 @@ private slots:
         stroke.end();
 
         int painted = 0;
-        for (int y = 0; y < canvas.image.height(); ++y)
-            for (int x = 0; x < canvas.image.width(); ++x)
-                if (qAlpha(canvas.image.pixel(x, y)) > 128)
+        for (int y = 0; y < canvas.height(); ++y)
+            for (int x = 0; x < canvas.width(); ++x)
+                if (qAlpha(canvas.image().pixel(x, y)) > 128)
                     ++painted;
         QVERIFY2(painted > 200, "Imported .sut brush did not paint expected pixels");
 

@@ -60,7 +60,7 @@ LayerMask filterMaskFromSelection(
     bool ok = true;
     const QTransform stageToMask = linked ? layer.worldTransform(frame).inverted(&ok) : QTransform();
     if (!ok || stageToMask.isIdentity()) {
-        mask.art.bitmap.image = src;
+        mask.art.bitmap.setImage(src);
         mask.art.bitmap.origin = sel.origin;
         mask.art.bitmap.scale = selScale;
         return mask;
@@ -77,7 +77,7 @@ LayerMask filterMaskFromSelection(
     const QTransform localToMaskPix = QTransform::fromTranslate(-mask.art.bitmap.origin.x(), -mask.art.bitmap.origin.y())
         * QTransform::fromScale(1.0 / mask.art.bitmap.scale, 1.0 / mask.art.bitmap.scale);
 
-    QPainter p(&mask.art.bitmap.image);
+    QPainter p(&mask.art.bitmap.edit());
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     p.setCompositionMode(QPainter::CompositionMode_Source);
     p.setTransform(srcToStage * stageToMask * localToMaskPix);

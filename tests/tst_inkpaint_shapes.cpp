@@ -615,7 +615,7 @@ private slots:
         auto pixelAt = [&](double x, double y) {
             const BitmapCanvas &bm = art(ArtLayer::Line).bitmap;
             const QPointF p = bm.toPixel(QPointF(x, y));
-            return bm.image.pixelColor(int(p.x()), int(p.y()));
+            return bm.image().pixelColor(int(p.x()), int(p.y()));
         };
         QCOMPARE(pixelAt(0, 0).alpha(), 0);
         QVERIFY(paint.applyAt({ 0, 0 }));
@@ -649,7 +649,7 @@ private slots:
         drag(e, { -40, -40 }, { 40, 40 });
         const BitmapCanvas &bm = art(ArtLayer::Line).bitmap;
         const QPointF c = bm.toPixel(QPointF(0, 0));
-        QCOMPARE(bm.image.pixelColor(int(c.x()), int(c.y())).alpha(), 255);
+        QCOMPARE(bm.image().pixelColor(int(c.x()), int(c.y())).alpha(), 255);
         QCOMPARE(strokes(), 0);
     }
 };
