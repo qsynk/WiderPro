@@ -51,7 +51,8 @@ public:
     static constexpr int kCameraBase = 100;
     static const QVector<Channel> &cameraChannels(); // PosX, PosY, ScaleX (zoom), Rotation
     static int cameraChannelId(Channel c); // -1 when not a camera channel
-    static bool isCameraChannel(int id) { return id >= kCameraBase; }
+    static constexpr int kRigBase = 200;
+    static bool isCameraChannel(int id) { return id >= kCameraBase && id < kRigBase; }
     static Channel channelOf(int id);
     static QString channelLabel(int id);
     static QColor channelColor(int id);

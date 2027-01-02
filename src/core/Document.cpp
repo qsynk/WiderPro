@@ -1,3 +1,4 @@
+#include "core/rig/Rig.h"
 #include "core/UndoCost.h"
 #include "core/Document.h"
 
@@ -1267,6 +1268,17 @@ void Document::insertKeyframe(Uid uid, int frame)
 void Document::removeKeyframes(Uid uid, int frame)
 {
     Layer *l = m_scene->findLayer(uid);
+    if (l && l->rig && l->rig->frames().contains(frame)) {
+        Rig r = *l->rig;
+        for (auto &joint : r.joints)
+            joint.keys.removeKeysAt(frame);
+        beginMacro(tr("Delete Keyframe"));
+        setRig(uid, r, tr("Delete Keyframe"));
+        if (l->transform.hasKeyAt(frame))
+            modifyTransform(uid, tr("Delete Keyframe"), [&](LayerTransform &t) { t.removeKeysAt(frame); });
+        endMacro();
+        return;
+    }
     if (!l || !l->transform.hasKeyAt(frame))
         return;
     modifyTransform(uid, tr("Delete Keyframe"), [&](LayerTransform &t) { t.removeKeysAt(frame); });

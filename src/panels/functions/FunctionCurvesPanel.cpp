@@ -1,5 +1,6 @@
 // Function Curves: graph editor for layer and camera transform channels.
 
+#include "core/rig/Rig.h"
 #include "widgets/KeyUtil.h"
 #include "panels/functions/FunctionCurvesPanel.h"
 
@@ -798,6 +799,8 @@ int FunctionCurvesPanel::cameraChannelId(Channel c)
 
 Channel FunctionCurvesPanel::channelOf(int id)
 {
+    if (id >= kRigBase)
+        return Channel::Rotation;
     if (id >= kCameraBase)
         return cameraChannels().value(id - kCameraBase, Channel::PosX);
     return Channel(std::clamp(id, 0, kChannelCount - 1));
@@ -815,6 +818,8 @@ QColor FunctionCurvesPanel::channelColor(int id)
     static const char *colors[] = { "#f0616d", "#5fcf80", "#5aa9f5", "#f2b84b", "#b58cf2",
         "#4fd1c5", "#f08c4b", "#c4d65c", "#e879b9", "#9aa5b8", "#ff7b72", "#7ee787", "#79c0ff",
         "#ffa657" };
+    if (id >= kRigBase)
+        return QColor(QLatin1String(colors[(id - kRigBase) % 10]));
     const int idx = isCameraChannel(id) ? 10 + std::clamp(id - kCameraBase, 0, 3)
                                         : std::clamp(id, 0, 9);
     return QColor(QLatin1String(colors[idx]));
@@ -992,6 +997,12 @@ QVector<int> FunctionCurvesPanel::listedChannels() const
     if (hasLayer())
         for (int i = 0; i < kChannelCount; ++i)
             ids.push_back(i);
+    if (hasLayer()) {
+        const auto &rig = m_doc->layer(m_layerUid)->rig;
+        if (rig)
+            for (int i = 0; i < rig->joints.size(); ++i)
+                ids.push_back(kRigBase + i);
+    }
     for (int i = 0; i < cameraChannels().size(); ++i)
         ids.push_back(kCameraBase + i);
     return ids;
@@ -1016,13 +1027,18 @@ LayerTransform *FunctionCurvesPanel::transformFor(int id) const
 
 const AnimatedValue *FunctionCurvesPanel::animatedValue(int id) const
 {
+    if (id >= kRigBase && hasLayer()) {
+        const auto &rig = m_doc->layer(m_layerUid)->rig;
+        const int i = id - kRigBase;
+        return rig && i < rig->joints.size() ? &rig->joints[i].keys.channel(Channel::Rotation) : nullptr;
+    }
     LayerTransform *t = transformFor(id);
     return t ? &t->channel(channelOf(id)) : nullptr;
 }
 
 bool FunctionCurvesPanel::canEdit(int id) const
 {
-    if (!transformFor(id))
+    if (!animatedValue(id))
         return false;
     if (isCameraChannel(id))
         return true;
@@ -1035,7 +1051,11 @@ bool FunctionCurvesPanel::edit(int id, const QString &text,
 {
     if (!canEdit(id))
         return false;
-    if (isCameraChannel(id))
+    if (id >= kRigBase) {
+        Rig r = *m_doc->layer(m_layerUid)->rig;
+        fn(r.joints[id - kRigBase].keys);
+        m_doc->setRig(m_layerUid, r, text, mergeKey);
+    } else if (isCameraChannel(id))
         m_doc->modifyCamera(text, fn, mergeKey);
     else
         m_doc->modifyTransform(m_layerUid, text, fn, mergeKey);
@@ -1157,7 +1177,8 @@ void FunctionCurvesPanel::rebuildList()
             parent = layerGroup;
         }
         auto *item = new QTreeWidgetItem(parent);
-        item->setText(0, channelLabel(id));
+        item->setText(0, id >= kRigBase ? m_doc->layer(m_layerUid)->rig->joints[id - kRigBase].name
+                                           : channelLabel(id));
         item->setData(0, kIdRole, id);
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
         QPixmap sw(10, 10);
@@ -1222,7 +1243,7 @@ void FunctionCurvesPanel::refresh()
         return;
     Layer *curLayer = m_doc->currentLayer();
     const Uid cur = curLayer ? curLayer->uid : 0;
-    if (cur != m_layerUid) {
+    if (cur != m_layerUid || listedChannels().size() != m_items.size()) {
         m_layerUid = cur;
         m_selection.clear();
         m_visible.clear();
@@ -1310,9 +1331,16 @@ void FunctionCurvesPanel::selectKeys(const QVector<KeyId> &keys, bool add)
     bool camera = !keys.isEmpty() && isCameraChannel(keys.first().channel);
     if (add && !m_selection.empty() && selectionIsCamera() != camera && !keys.isEmpty())
         add = false; // Never mix layer and camera keys
+    // Each joint owns a separate set of curves and a separate undo target.
+    if (add && !m_selection.empty() && !keys.isEmpty()
+        && std::max(m_selection.begin()->channel, keys.first().channel) >= kRigBase
+        && m_selection.begin()->channel != keys.first().channel)
+        add = false;
     if (!add)
         m_selection.clear();
     for (const KeyId &k : keys) {
+        if (std::max(k.channel, keys.first().channel) >= kRigBase && k.channel != keys.first().channel)
+            continue;
         if (isCameraChannel(k.channel) != camera && !m_selection.empty())
             continue;
         const AnimatedValue *av = animatedValue(k.channel);
@@ -1435,7 +1463,8 @@ void FunctionCurvesPanel::setStep(int step)
     edit(ids.first(), tr("Set Key Step"),
         [&](LayerTransform &t) {
             for (int id : ids)
-                chan(t, id).setStep(step);
+                if (id == ids.first() || (id < kRigBase && ids.first() < kRigBase))
+                    chan(t, id).setStep(step);
         },
         {});
     updateActions();
