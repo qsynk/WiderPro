@@ -1,3 +1,4 @@
+#include "agent/MaterialOps.h"
 #include "agent/VersionOps.h"
 #include "agent/ViewOps.h"
 #include "agent/RigAgent.h"
@@ -565,6 +566,8 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
             return finished(textResult(view->text, view->error));
         if (const auto cleaned = cleanOperation(doc, line, 1000))
             return finished(textResult(cleaned->text, cleaned->error));
+        if (const auto material = materialOperation(m_ctx, line, 1000))
+            return finished(textResult(material->text, material->error));
         if (op == QLatin1String("version")) {
             const Reply r = versionOperation(doc, line);
             return finished(textResult(r.text, r.error));

@@ -121,8 +121,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
 | Medium | 97 | 2 | 5 | 90 |
-| Low | 61 | 6 | 11 | 44 |
-| All | 205 | 8 | 20 | 177 |
+| Low | 61 | 6 | 9 | 46 |
+| All | 205 | 8 | 18 | 179 |
 
 ### High priority (47)
 
@@ -315,9 +315,9 @@ G199 remains deferred pending lesson content.
 | G76 | Quick Access palette | CSP | ✅ | Quick Access panel (Window menu): the commands and tools the artist chose, in a grid; right click to move or remove. |
 | G77 | Per-tool modifier key settings | CSP | ⬜ | Start from the canvas pointer handler and the preferences storage. |
 | G78 | Information palette with work time | CSP | ✅ | Information panel: canvas, length, layers, file size and the time worked on the project (counted while there is input, saved with the project; MCP: wp_get scene). |
-| G79 | Item Bank and Sub View image list | CSP | 🔶 | Thumbnail browser exists for layer templates only; no image bank or Sub View. |
+| G79 | Item Bank and Sub View image list | CSP | ✅ | The Library keeps pictures, textures, tones, brushes, palettes, 3D objects, looks, symbols and templates on the computer; the Reference panel holds a list of pictures to leaf through (Left/Right), also a whole folder. MCP: material ..., reference add/next/show. |
 | G80 | Companion mode (phone as remote) | CSP | ⬜ | Start from the document signals as the state source to mirror. |
-| G81 | Material asset store and sharing | CSP | 🔶 | Library of layer templates, and brushes shared as files (`.wpbrushset`); no material store. |
+| G81 | Material asset store and sharing | CSP | ✅ | Library > Computer: folders, tags, search, favourites, filter by kind, drag to the canvas, import of folders, and a folder exported as one file (.wpmat) that others can import. No online store. MCP: material list/use/tag/keep/import/export. |
 | G85 | WebP and BMP export | CSP | ✅ | File → Export Current Frame as Image writes lossless WebP with optional transparency or opaque BMP on the scene background. Both support cancellation before committing the output. |
 | G86 | PDF and ibisPaint import | CSP | ⬜ | Start from raster import into layers, with the timesheet PDF writer as reference. |
 | G87 | Export presets and watermark | CSP | ✅ | Save, load and delete named export presets. Flattened exports support a text watermark with five positions, three colours and adjustable opacity. Layered PSD and cel outputs keep their original artwork. |

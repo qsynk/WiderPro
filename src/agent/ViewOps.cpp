@@ -1,8 +1,14 @@
 #include "agent/ViewOps.h"
 
 #include "app/MainWindow.h"
+#include "agent/Output.h"
 #include "core/Document.h"
+#include "panels/library/LibraryOps.h"
+#include "panels/reference/ReferencePanel.h"
 #include "panels/timeline/TimelinePanel.h"
+
+#include <QDir>
+#include <QFileInfo>
 
 namespace wp::agent {
 
@@ -37,6 +43,51 @@ namespace {
         return { QStringLiteral("ok"), false };
     }
 
+    // reference add NAME... | next | prev | show N | remove | list
+    Reply reference(const AppContext &ctx, const QString &line)
+    {
+        const Reply usage { QStringLiteral("reference add NAME (a file or folder of the files folder or the library) | "
+                                           "next | prev | show N | remove | list"), true };
+        auto *window = qobject_cast<MainWindow *>(ctx.window);
+        if (window)
+            window->showPanel(QStringLiteral("reference"));
+        auto *panel = ctx.window ? ctx.window->findChild<ReferencePanel *>() : nullptr;
+        if (!panel)
+            return { QStringLiteral("there is no reference panel"), true };
+        const QString what = line.section(QLatin1Char(' '), 1, 1);
+        const QString rest = line.section(QLatin1Char(' '), 2).trimmed();
+        if (what == QLatin1String("add") && !rest.isEmpty()) {
+            // Only from the two folders a client may name.
+            const QString clean = QDir::cleanPath(rest);
+            if (QDir::isAbsolutePath(clean) || clean.startsWith(QLatin1String("..")))
+                return usage;
+            for (const QString &root : { filesFolder(), library::ensureLibraryFolder() })
+                if (const QString file = QDir(root).filePath(clean); !root.isEmpty() && QFileInfo::exists(file)) {
+                    const int n = panel->addFiles({ file });
+                    return { QStringLiteral("ok %1 added, %2 in the list").arg(n).arg(panel->count()), false };
+                }
+            return { QStringLiteral("no picture or folder \"%1\"").arg(rest.left(80)), true };
+        }
+        bool ok = false;
+        const int n = rest.toInt(&ok);
+        if (what == QLatin1String("next") || what == QLatin1String("prev")) {
+            panel->step(what == QLatin1String("next") ? 1 : -1);
+        } else if (what == QLatin1String("show") && ok && n >= 1 && n <= panel->count()) {
+            panel->showPicture(n - 1);
+        } else if (what == QLatin1String("remove")) {
+            panel->closeCurrent();
+        } else if (what == QLatin1String("list")) {
+            QStringList rows;
+            for (int i = 0; i < panel->count() && i < 200; ++i)
+                rows << QStringLiteral("%1%2 %3").arg(i + 1).arg(i == panel->current() ? QStringLiteral("*") : QString(),
+                    QFileInfo(panel->path(i)).fileName());
+            return { rows.isEmpty() ? QStringLiteral("none") : rows.join(QLatin1Char('\n')), false };
+        } else {
+            return usage;
+        }
+        return { QStringLiteral("ok %1 of %2").arg(panel->current() + 1).arg(panel->count()), false };
+    }
+
 } // namespace
 
 std::optional<Reply> viewOperation(const AppContext &ctx, const QString &line)
@@ -44,6 +95,8 @@ std::optional<Reply> viewOperation(const AppContext &ctx, const QString &line)
     const QStringList w = line.simplified().split(QLatin1Char(' '));
     if (w.value(0) == QLatin1String("timeline"))
         return timeline(ctx, w);
+    if (w.value(0) == QLatin1String("reference"))
+        return reference(ctx, line.simplified());
     return {};
 }
 

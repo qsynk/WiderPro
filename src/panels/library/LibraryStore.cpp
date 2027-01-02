@@ -5,6 +5,7 @@
 #include "io/ProjectIO.h"
 #include "panels/library/BuiltinSymbols.h"
 #include "panels/library/LibraryOps.h"
+#include "panels/library/Materials.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -115,11 +116,16 @@ QVector<Entry> computerEntries(const QString &root, const QString &dir)
     const QDir d(dir);
     for (const QFileInfo &fi : d.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase))
         out << Entry { Entry::Kind::Folder, fi.fileName(), fi.absoluteFilePath(), 0, {}, 0 };
-    const QStringList filter { QStringLiteral("*.") + QLatin1String(kSymbolExtension),
-        QStringLiteral("*.") + QLatin1String(io::kTemplateExtension) };
-    for (const QFileInfo &fi : d.entryInfoList(filter, QDir::Files, QDir::Name | QDir::IgnoreCase))
-        out << Entry { isSymbolFile(fi.fileName()) ? Entry::Kind::SymbolFile : Entry::Kind::TemplateFile,
-            fi.completeBaseName(), fi.absoluteFilePath(), 0, {}, 0 };
+    for (const QFileInfo &fi : d.entryInfoList(QDir::Files, QDir::Name | QDir::IgnoreCase)) {
+        const auto kind = kindOfFile(fi.fileName());
+        // The picture of a layer template is not a material of its own.
+        if (!kind
+            || (*kind == Entry::Kind::Picture
+                && QFileInfo::exists(d.filePath(fi.completeBaseName() + QLatin1Char('.')
+                    + QLatin1String(io::kTemplateExtension)))))
+            continue;
+        out << Entry { *kind, fi.completeBaseName(), fi.absoluteFilePath(), 0, {}, 0 };
+    }
     return out;
 }
 
@@ -148,8 +154,14 @@ Layer *put(Document &doc, const Entry &entry, const QPointF *stage, QString *err
         return putScene(doc, io::loadScene(entry.path, error), stage, error);
     case Entry::Kind::TemplateFile:
         return insertTemplate(&doc, entry.path, error);
-    default:
+    case Entry::Kind::Folder:
+    case Entry::Kind::Model: // Comes in through the window (SpaceInsert)
         return nullptr;
+    default: {
+        Layer *made = nullptr;
+        use(doc, entry, stage, error, &made);
+        return made;
+    }
     }
 }
 
@@ -175,9 +187,12 @@ QString keep(const Scene &scene, Uid symbol, const QString &dir, QString *error)
 QMimeData *dragData(const Scene &scene, const Entry &entry)
 {
     auto *mime = new QMimeData;
-    if (entry.kind == Entry::Kind::TemplateFile || entry.kind == Entry::Kind::SymbolFile)
+    // Files travel as files: the canvas knows pictures, brushes and models.
+    if (entry.kind != Entry::Kind::Folder && entry.kind != Entry::Kind::Symbol
+        && entry.kind != Entry::Kind::Builtin)
         mime->setUrls({ QUrl::fromLocalFile(entry.path) });
-    if (entry.kind != Entry::Kind::Folder && entry.kind != Entry::Kind::TemplateFile) {
+    if (entry.kind == Entry::Kind::Symbol || entry.kind == Entry::Kind::SymbolFile
+        || entry.kind == Entry::Kind::Builtin) {
         if (const std::unique_ptr<Scene> pack = load(scene, entry))
             mime->setData(QLatin1String(kSymbolMime),
                 QJsonDocument(io::sceneToJson(*pack)).toJson(QJsonDocument::Compact));
@@ -190,10 +205,11 @@ bool takesDrag(const QMimeData *mime)
     if (mime->hasFormat(QLatin1String(kSymbolMime)))
         return true;
     for (const QUrl &url : mime->urls())
-        if (url.isLocalFile()
-            && (isSymbolFile(url.toLocalFile())
-                || url.toLocalFile().endsWith(QLatin1Char('.') + QLatin1String(io::kTemplateExtension))))
-            return true;
+        if (url.isLocalFile())
+            if (const auto kind = kindOfFile(url.toLocalFile()))
+                if (*kind == Entry::Kind::SymbolFile || *kind == Entry::Kind::TemplateFile
+                    || *kind == Entry::Kind::Palette || *kind == Entry::Kind::Tone || *kind == Entry::Kind::Look)
+                    return true;
     return false;
 }
 
@@ -205,8 +221,11 @@ Layer *drop(Document &doc, const QMimeData *mime, const QPointF &stage, QString 
     }
     for (const QUrl &url : mime->urls()) {
         const QString path = url.toLocalFile();
+        const auto kind = kindOfFile(path);
+        if (!kind)
+            continue;
         Entry entry;
-        entry.kind = isSymbolFile(path) ? Entry::Kind::SymbolFile : Entry::Kind::TemplateFile;
+        entry.kind = *kind;
         entry.path = path;
         return put(doc, entry, &stage, error);
     }
