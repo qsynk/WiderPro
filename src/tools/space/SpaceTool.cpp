@@ -557,7 +557,7 @@ void SpaceTool::press(const ToolEvent &e)
     refresh();
     const QPointF at = e.viewPos;
     const bool other = e.button == Qt::RightButton || (e.modifiers & Qt::AltModifier);
-    if (!m_scene.space() || m_scene.items().isEmpty()) {
+    if (offersNew()) {
         for (const auto &[kind, box] : emptyButtons()) {
             if (!box.contains(at))
                 continue;
@@ -1222,6 +1222,15 @@ void SpaceTool::paintCube(QPainter &p)
     }
 }
 
+// Nothing in 3D yet. A 3D layer that is only hidden (after "turn into
+// drawing") does not count: the card would cover the new drawing.
+bool SpaceTool::offersNew() const
+{
+    if (!m_scene.space())
+        return !viewLayer(*document());
+    return m_scene.items().isEmpty();
+}
+
 QVector<QPair<QString, QRectF>> SpaceTool::emptyButtons() const
 {
     const double w = kit::px(132), h = kit::px(96), gap = kit::px(12);
@@ -1420,7 +1429,7 @@ void SpaceTool::paintOverlay(QPainter &p, const CanvasView &)
     refresh();
     p.setRenderHint(QPainter::Antialiasing);
     const auto &c = Theme::colors();
-    if (!m_scene.space() || m_scene.items().isEmpty()) {
+    if (offersNew()) {
         const auto buttons = emptyButtons();
         QRectF all = buttons.first().second.united(buttons.last().second).adjusted(-16, -44, 16, 16);
         p.setPen(Qt::NoPen);

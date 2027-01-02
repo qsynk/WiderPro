@@ -200,6 +200,7 @@ private:
     QRectF cubeRect() const;
     int cubeFace(const QPointF &at) const;
     QVector<QPair<QString, QRectF>> emptyButtons() const;
+    bool offersNew() const;
     void paintGrid(QPainter &p);
     void paintJoints(QPainter &p);
     void paintGizmo(QPainter &p);

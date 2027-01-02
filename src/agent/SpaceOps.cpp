@@ -9,6 +9,8 @@
 #include "app/space/SpaceWhere.h"
 #include "core/Document.h"
 #include "core/Scene.h"
+#include "tools/Tool.h"
+#include "tools/ToolManager.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -163,6 +165,9 @@ namespace {
         if (verb == "draw") {
             if (!space::turnIntoDrawing(doc, layer, &error))
                 return bad(error);
+            // As the button does: on to drawing.
+            if (ctx.tools && ctx.tools->currentTool() && ctx.tools->currentTool()->id() == QLatin1String("space"))
+                ctx.tools->setCurrentTool(QStringLiteral("brush"));
             return { QStringLiteral("ok") };
         }
         if (verb == "guides") {
@@ -206,7 +211,6 @@ namespace {
             const int id = w.size() > 1 ? find(*now, w[1], false).value("id").toInt() : 0;
             return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), id, nullptr, nullptr, 0.86, space::targetArea(doc, layer)));
         }
-        Q_UNUSED(ctx);
         return apply(rest);
     }
 
