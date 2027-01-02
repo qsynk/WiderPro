@@ -22,7 +22,9 @@ public:
 
     // The pointer is at `stage`; `op` is what a click there would do.
     void request(Document *doc, const QPointF &stage, fillops::Refer refer,
-        const fillops::ItemOp &op);
+        const fillops::ItemOp &op, std::shared_ptr<QVector<QLineF>> lines = { },
+        bool dragging = false);
+    const QVector<QLineF> &helpers() const { return m_helpers; }
     void clear();
     // Changed pixels (tinted), placed in stage coordinates. Null: nothing.
     const QImage &image() const { return m_image; }
@@ -40,6 +42,8 @@ signals:
 private:
     void start();
 
+    QVector<QLineF> m_helpers;
+    std::shared_ptr<QVector<QLineF>> m_lines;
     QTimer m_wait;
     QPointer<Document> m_doc;
     fillops::ItemOp m_op;
@@ -47,6 +51,8 @@ private:
     QPointF m_at;
     QImage m_image;
     QPointF m_origin;
+    quint64 m_dragEpoch = 0;
+    bool m_dragging = false;
     quint64 m_generation = 0;
     quint64 m_serial = 0;
     bool m_running = false;

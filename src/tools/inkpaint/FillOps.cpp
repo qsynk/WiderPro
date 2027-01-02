@@ -75,6 +75,9 @@ paintops::Params paramsFor(const TargetInfo &t, const FillSettings &s)
 {
     paintops::Params p;
     p.mode = s.mode;
+    p.region = s.region;
+    p.frame = t.toLocal.map(s.frame);
+    p.toStage = t.toStage;
     p.color = s.color;
     const double scale = std::max(1e-6, t.stageScale);
     p.gapClose = s.gapStage / scale;
@@ -531,7 +534,7 @@ QImage narrowFillMask(const QImage &image, const QImage &region, int width)
 }
 
 ReferRegion referRegion(const QImage &imageIn, const QPointF &origin, const QPointF &seedStage,
-    int tolerance, int closeGap, int areaScale, int narrow)
+    int tolerance, int closeGap, int areaScale, int narrow, const paintops::RegionOptions &options)
 {
     ReferRegion out;
     if (imageIn.isNull()) {
@@ -548,20 +551,18 @@ ReferRegion referRegion(const QImage &imageIn, const QPointF &origin, const QPoi
         return out;
     }
     const bool transparent = qAlpha(image.pixel(seed)) < 8;
-    selops::WandOptions o;
-    o.tolerance = tolerance;
-    o.closeGap = closeGap;
-    o.areaScale = 0;
-    o.antialias = false;
-    SelectionMask m = selops::wandFromImage(image, seed, o, origin);
+    const QImage mask = paintops::colourRegion(image, seed, tolerance, closeGap, options,
+        QTransform::fromTranslate(origin.x(), origin.y()));
+    SelectionMask m = SelectionMask::fromImage(grayToAlpha(mask), origin);
     if (m.isEmpty()) {
         out.error = tr("Nothing to fill here.");
         return out;
     }
     const QRectF b = m.bounds();
-    if (b.left() <= origin.x() + 0.5 || b.top() <= origin.y() + 0.5
-        || b.right() >= origin.x() + image.width() - 0.5
-        || b.bottom() >= origin.y() + image.height() - 0.5) {
+    if (!options.outside && !options.similar
+        && (b.left() <= origin.x() + 0.5 || b.top() <= origin.y() + 0.5
+            || b.right() >= origin.x() + image.width() - 0.5
+            || b.bottom() >= origin.y() + image.height() - 0.5)) {
         out.error = tr("This area is not closed. Close the gap or raise the tolerance.");
         return out;
     }
@@ -570,7 +571,7 @@ ReferRegion referRegion(const QImage &imageIn, const QPointF &origin, const QPoi
         const QImage widened = narrowFillMask(image, region, narrow);
         m = SelectionMask::fromImage(grayToAlpha(widened), origin, 1.0);
     }
-    const int grow = (transparent ? 1 : 0) + areaScale;
+    const int grow = (transparent && !options.darkest ? 1 : 0) + areaScale;
     if (grow > 0)
         m = m.grown(grow);
     else if (grow < 0)
@@ -706,7 +707,7 @@ paintops::Result referBitmapFill(ArtContent &art, const TargetInfo &t, const Fil
         return r;
     }
     const ReferRegion region = referRegion(c.referImage, c.referOrigin, stage, s.tolerance,
-        int(std::lround(s.gapStage)), s.areaScale, s.narrow);
+        int(std::lround(s.gapStage)), s.areaScale, s.narrow, s.region);
     if (!region.error.isEmpty()) {
         r.error = region.error;
         return r;

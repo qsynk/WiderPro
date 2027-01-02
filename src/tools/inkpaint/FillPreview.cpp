@@ -122,20 +122,20 @@ FillPreview::FillPreview(QObject *parent)
     connect(&m_wait, &QTimer::timeout, this, &FillPreview::start);
 }
 
-void FillPreview::request(
-    Document *doc, const QPointF &stage, fillops::Refer refer, const fillops::ItemOp &op)
+void FillPreview::request(Document *doc, const QPointF &stage, fillops::Refer refer,
+    const fillops::ItemOp &op, std::shared_ptr<QVector<QLineF>> lines, bool dragging)
 {
     if (!doc) {
         clear();
         return;
     }
     // Still over the area that is shown: nothing to do.
-    if (!m_image.isNull() && m_serial == doc->editSerial()) {
+    if (!dragging && !m_image.isNull() && m_serial == doc->editSerial()) {
         const QPoint px = (stage - m_origin).toPoint();
         if (m_image.rect().contains(px) && qAlpha(m_image.pixel(px)))
             return;
     }
-    if (!m_image.isNull()) {
+    if (!dragging && !m_image.isNull()) {
         m_image = QImage();
         emit changed();
     }
@@ -144,13 +144,22 @@ void FillPreview::request(
     m_refer = refer;
     m_op = op;
     ++m_generation;
-    m_wait.start();
+    if (!dragging || !m_dragging)
+        ++m_dragEpoch;
+    m_dragging = dragging;
+    m_lines = lines;
+    m_wait.setInterval(dragging ? 16 : 90);
+    if (!dragging || !m_wait.isActive())
+        m_wait.start();
 }
 
 void FillPreview::clear()
 {
     ++m_generation;
+    ++m_dragEpoch;
+    m_dragging = false;
     m_wait.stop();
+    m_helpers.clear();
     if (m_image.isNull())
         return;
     m_image = QImage();
@@ -176,16 +185,18 @@ void FillPreview::start()
     const fillops::ItemOp op = m_op;
     m_running = true;
     auto *watcher = new QFutureWatcher<Result>(this);
-    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, generation]() {
-        watcher->deleteLater();
-        m_running = false;
-        if (generation != m_generation)
-            return;
-        const Result r = watcher->result();
-        m_image = r.image;
-        m_origin = r.origin;
-        emit changed();
-    });
+    connect(watcher, &QFutureWatcher<Result>::finished, this,
+        [this, watcher, generation, epoch = m_dragEpoch, lines = m_lines]() {
+            watcher->deleteLater();
+            m_running = false;
+            if (generation != m_generation && (!m_dragging || epoch != m_dragEpoch))
+                return;
+            const Result r = watcher->result();
+            m_helpers = lines ? *lines : QVector<QLineF>();
+            m_image = r.image;
+            m_origin = r.origin;
+            emit changed();
+        });
     watcher->setFuture(QtConcurrent::run([job, op]() {
         const fillops::FillOutcome outcome = fillops::runPrepared(*job, op);
         if (outcome.changed.isEmpty())

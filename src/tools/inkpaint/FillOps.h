@@ -92,7 +92,8 @@ struct ReferRegion {
 // tolerance, gaps up to `closeGap` px closed, narrow gaps filled, then grown by
 // the one pixel that tucks under anti-aliased lines plus `areaScale`.
 ReferRegion referRegion(const QImage &image, const QPointF &origin, const QPointF &seedStage,
-    int tolerance, int closeGap, int areaScale, int narrow);
+    int tolerance, int closeGap, int areaScale, int narrow,
+    const paintops::RegionOptions &options = { });
 
 // Paints, recolours or erases the bitmap of `art` where `region` (stage) covers it.
 // Paint colours go under existing pixels. Returns false when nothing changed.
@@ -111,6 +112,8 @@ struct FillSettings {
     int narrow = 0; // Also fill gaps narrower than this (px); 0 = off
     double recolourTolStage = 0.0; // Clicking this close to a vector line recolours it
     bool recolourStrokes = true;
+    paintops::RegionOptions region;
+    QPolygonF frame;
 };
 
 // Everything a worker needs; built on the GUI thread, then only read.

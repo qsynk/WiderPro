@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Document.h"
+#include "tools/inkpaint/ColourFill.h"
 
 #include <QPen>
 #include <QPolygonF>
@@ -37,6 +38,9 @@ struct Params {
     bool ownBoundaries = true;
     // Set from another thread to stop a long lasso early.
     const std::atomic<bool> *cancel = nullptr;
+    RegionOptions region;
+    QTransform toStage;
+    QPolygonF frame;
 };
 
 struct Result {
