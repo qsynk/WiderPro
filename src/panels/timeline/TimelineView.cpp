@@ -1,3 +1,4 @@
+#include "core/rig/Rig.h"
 #include "panels/timeline/SoundRows.h"
 #include "widgets/KeyUtil.h"
 #include "panels/timeline/TimelinePanel.h"
@@ -565,7 +566,7 @@ void TimelineView::paintCel(
     double textLeft = block.left() + 3;
     if (m_pictures && m_rowHeight >= 32 && block.width() >= 24) {
         const QSize size(int(block.height() * 4 / 3), int(block.height()));
-        const QPixmap pm = m_thumbs->get(l, name, size);
+        const QPixmap pm = m_thumbs->get(l, name, size, from);
         p.save();
         p.setClipPath(shape, Qt::IntersectClip);
         const QRectF where(block.left(), block.top(), std::min(block.width(), double(size.width())), size.height());
@@ -804,7 +805,7 @@ void TimelineView::paintGrid(QPainter &p) const
             }
         }
         // Keyframes
-        const QList<int> keys = l->transform.keyFrames();
+        const QList<int> keys = rig::keys(*l);
         if (!keys.isEmpty()) {
             p.setRenderHint(QPainter::Antialiasing, true);
             const double cy = l->isDrawingLayer() ? y + m_rowHeight - 6.0 : y + m_rowHeight / 2.0;
@@ -1045,17 +1046,9 @@ bool TimelineView::moveKeyframe(Uid layer, int from, int to)
         return false;
     Layer *l = m_doc->scene().findLayer(layer);
     to = clampFrame(to);
-    if (!l || from == to || !l->transform.hasKeyAt(from))
+    if (!l || from == to || !rig::hasKey(*l, from))
         return false;
-    m_doc->modifyTransform(layer, tr("Move Keyframe"), [from, to](LayerTransform &t) {
-        for (AnimatedValue &v : t.channels) {
-            if (!v.hasKey(from))
-                continue;
-            if (v.hasKey(to))
-                v.removeKey(to);
-            v.moveKey(from, to);
-        }
-    });
+    rig::moveKeys(*m_doc, *l, from, to);
     return true;
 }
 
@@ -1188,7 +1181,7 @@ bool TimelineView::eventFilter(QObject *watched, QEvent *e)
 bool TimelineView::keyHit(int row, int frame, const QPoint &) const
 {
     const Layer *l = layerAtRow(row);
-    return l && l->transform.hasKeyAt(frame);
+    return l && rig::hasKey(*l, frame);
 }
 
 QRect TimelineView::fillHandleRect() const
@@ -2315,7 +2308,7 @@ void TimelineView::showCellMenu(const QPoint &globalPos, int row, int frame)
         interp->addAction(tr(ii.text), [doc, forKeyLayers, i]() {
             forKeyLayers(tr("Set Interpolation"), [doc, i](Uid u, int f) {
                 const Layer *ly = doc->scene().findLayer(u);
-                if (ly && ly->transform.hasKeyAt(f))
+                if (ly && rig::hasKey(*ly, f))
                     doc->setKeyInterpolation(u, f, i);
             });
         });

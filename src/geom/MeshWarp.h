@@ -20,6 +20,9 @@ struct MeshGrid {
     int cols = 4;
     int rows = 4;
     QVector<QPointF> points;
+    // Dense whole-cel meshes split each cell on its top-left to bottom-right
+    // diagonal. The selection tool keeps its bilinear patches by default.
+    bool triangles = false;
 
     static MeshGrid regular(const QRectF &rect, int cols, int rows);
     bool isValid() const;
@@ -41,7 +44,7 @@ enum class Sampling { Bilinear, Bicubic };
 // canvas grows to hold the result (null result and false when it would be
 // absurdly large). The pixel grid (scale and phase) is kept.
 bool warpBitmap(const BitmapCanvas &src, const MeshGrid &grid, Sampling sampling, BitmapCanvas &out,
-    const std::function<double(const QPointF &)> &coverage = {});
+    const std::function<double(const QPointF &)> &coverage = {}, const QRectF &clip = {});
 
 // Maps stroke points and fill paths of `art` through the mesh (stroke widths
 // are kept; long fill segments are subdivided so they bend with the mesh).

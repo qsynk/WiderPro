@@ -770,6 +770,7 @@ dependencies = [
  "wp-colour",
  "wp-fx",
  "wp-project",
+ "wp-rig",
  "wp-sound",
  "wp-trace",
  "wp-undo",
@@ -789,6 +790,14 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "zstd",
+]
+
+[[package]]
+name = "wp-rig"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rayon",
 ]
 
 [[package]]

@@ -1,3 +1,4 @@
+#include "agent/RigAgent.h"
 #include "agent/Wpl.h"
 
 #include "agent/Ids.h"
@@ -801,7 +802,7 @@ QString Script::read(const QString &text)
             m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0,
                 m_style.ink };
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op) || isSoundOperation(op)) {
+        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op) || isSoundOperation(op) || isRigOperation(op)) {
             m_steps << Step { m_line, {}, line, 0 };
             // It works on what is current then.
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
@@ -983,7 +984,8 @@ bool Script::step(int ms)
             const bool symbol = isSymbolOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool comics = isComicOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool sound = isSoundOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page || camera || letters || symbol || comics || sound)
+            const bool rig = isRigOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page || camera || letters || symbol || comics || sound || rig)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -1000,6 +1002,8 @@ bool Script::step(int ms)
                 r = letterOperation(m_ctx, s.operation, m_grid, s.ink, &m_made);
             else if (sound)
                 r = soundOperation(m_ctx, s.operation);
+            else if (rig)
+                r = rigOperation(m_doc, s.operation, where.frame, m_grid);
             else if (symbol)
                 r = symbolOperation(m_ctx, s.operation, where.frame, m_grid);
             else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
@@ -1252,12 +1256,13 @@ QString syntax()
         "MARK; z IDS top|bottom|up|down; cp IDS dx dy; rm IDS.\n"
         "Comics: panel X1 Y1 X2 Y2, tone, lines focus|speed (wp_help comic).\n"
         "Also: fx+ ID key=v, mask hide|show ... mask end, check (only test), live.\n"
-        "More: wp_help layers|brushes|shading|animation|lettering|files|desktop.");
+        "More: wp_help layers|brushes|shading|animation|rig|lettering|files|desktop.");
 }
 
 QString syntaxMore(const QString &topic)
 {
     static const QMap<QString, QString> all {
+        { "rig", rigHelp() },
         { "layers",
             QStringLiteral(
                 "ly+ NAME vec|ras options makes a layer on top; vec holds lines and fills you can edit by id, ras "

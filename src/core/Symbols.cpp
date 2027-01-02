@@ -118,7 +118,7 @@ namespace {
             if (l.type == LayerType::Instance)
                 if (const Scene *inner = find(scene, l.instance.symbol))
                     frames = std::max(frames, inner->frameCount);
-            if (l.type == LayerType::Generator)
+            if (l.rig || l.type == LayerType::Generator)
                 frames = std::max(frames, scene.frameCount);
             const QList<int> keys = l.transform.keyFrames();
             if (!keys.isEmpty())
@@ -224,7 +224,7 @@ namespace {
             return out;
         const bool moves = [&] {
             for (const Layer *l = &layer; l; l = l->parent)
-                if (l->transform.isAnimated())
+                if (l->rig || l->transform.isAnimated())
                     return true;
             return false;
         }();
@@ -319,7 +319,7 @@ bool isStill(const Scene &scene, const SymbolInstance &instance)
         return true;
     bool moves = false;
     each(*sym->root, [&](const Layer &l) {
-        if (l.transform.isAnimated() || l.type == LayerType::Generator
+        if (l.rig || l.transform.isAnimated() || l.type == LayerType::Generator
             || l.type == LayerType::Adjustment || !l.effects.isEmpty())
             moves = true;
         if (l.isDrawingLayer()) {

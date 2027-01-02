@@ -6,6 +6,7 @@
 mod brush;
 mod colour;
 mod project;
+mod rig;
 mod sound;
 mod space;
 mod trace;

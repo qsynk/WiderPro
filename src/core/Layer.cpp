@@ -1,3 +1,4 @@
+#include "core/rig/Rig.h"
 #include "core/Layer.h"
 
 #include "core/Scene.h"
@@ -427,10 +428,14 @@ std::unique_ptr<Layer> Layer::takeChild(int index)
 QTransform Layer::worldTransform(double frame) const
 {
     QTransform t = transform.matrixAt(frame);
+    if (rigidJoint >= 0)
+        t *= wp::rig::attachment(*this, int(frame));
     double depth = transform.channel(Channel::PosZ).valueAt(frame);
     const Layer *top = this;
     for (const Layer *p = parent; p; p = p->parent) {
         t = t * p->transform.matrixAt(frame);
+        if (p->rigidJoint >= 0)
+            t *= wp::rig::attachment(*p, int(frame));
         depth += p->transform.channel(Channel::PosZ).valueAt(frame);
         top = p;
     }
@@ -607,6 +612,8 @@ std::unique_ptr<Layer> cloneTree(
     c->tagColor = src.tagColor;
     c->blend = src.blend;
     c->transform = src.transform;
+    c->rig = src.rig;
+    c->rigidJoint = src.rigidJoint;
     c->effects = src.effects;
     c->generator = src.generator;
     c->instance = src.instance;

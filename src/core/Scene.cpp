@@ -1,5 +1,6 @@
 #include "core/Scene.h"
 #include "core/Symbols.h"
+#include "core/rig/Rig.h"
 
 #include <QCoreApplication>
 #include <QSet>
@@ -236,7 +237,7 @@ int Scene::contentEnd() const
                 end = f;
                 break;
             }
-        const QList<int> keys = l->transform.keyFrames();
+        const QList<int> keys = rig::keys(*l);
         for (int k : keys)
             if (k > end && k < frameCount)
                 end = k;

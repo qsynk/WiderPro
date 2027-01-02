@@ -119,6 +119,8 @@ public:
     CellSelection effectiveCellSelection() const;
 
     Layer *layer(Uid uid) const; // Includes the root
+    void setRig(Uid uid, const Rig &rig, const QString &text, const QString &mergeKey = {});
+    void attachJoint(Uid uid, int joint);
     // Layers chosen together in the Layers panel (not undoable).
     QVector<Uid> layerSelection() const { return m_layerSelection; }
     void setLayerSelection(const QVector<Uid> &uids) { m_layerSelection = uids; }

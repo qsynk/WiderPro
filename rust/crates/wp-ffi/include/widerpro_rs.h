@@ -366,6 +366,40 @@ typedef struct WpSlice {
 WpSpace *wp_space_load_parts(const uint8_t *state, uint64_t len, const WpSlice *parts,
     uint32_t count, WpError *error);
 
+// 2D rigs. Points in drawing units, turns in clockwise radians. All calls
+// return one on success. The caller owns disjoint buffers for the call.
+typedef struct WpRigPoint { double x, y; } WpRigPoint;
+typedef struct WpBone {
+    WpRigPoint a, b;
+    int32_t parent, order;
+    double radius, low, high, turn, scale;
+} WpBone;
+typedef struct WpRigPose { WpRigPoint a, b; double turn, scale; } WpRigPose;
+typedef struct WpPin {
+    WpRigPoint goal;
+    int32_t end, links, bend, stretch, first, last;
+} WpPin;
+typedef struct WpSpring { double stiffness, damping, gravity, wind; } WpSpring;
+typedef struct WpRigGrid {
+    WpRigPoint origin;
+    double dx, dy;
+    int32_t width, height;
+} WpRigGrid;
+typedef struct WpWeights { uint32_t first, second; double mix, amount; } WpWeights;
+typedef struct WpRaster { int32_t width, height, x, y; } WpRaster;
+// n bones and poses. A non-null pin also updates the bones' local turns and scales.
+int32_t wp_rig_pose(WpBone *bones, int32_t n, const WpPin *pin, int32_t frame, WpRigPose *poses);
+int32_t wp_rig_step(const WpBone *bone, WpRigPose goal, WpRigPoint previous, WpRigPoint current,
+    WpSpring spring, double seconds, double *turn);
+// width * height vertices, each with one mask byte, weight pair and output point.
+int32_t wp_rig_bind(const WpBone *bones, int32_t n, WpRigGrid grid, const uint8_t *mask, WpWeights *out);
+int32_t wp_rig_grid(const WpBone *bones, const WpRigPose *poses, int32_t n, WpRigGrid grid,
+    const WpWeights *weights, WpRigPoint *out);
+// Tightly packed straight RGBA (8/16 bits per channel) or premultiplied with
+// alpha last (32/64 bits per pixel). Output may be a tile.
+int32_t wp_rig_warp(const void *src, WpRaster input, void *dst, WpRaster output, int32_t bits,
+    WpRigGrid grid, const WpRigPoint *nodes);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,3 +1,4 @@
+#include "core/rig/Rig.h"
 #include "io/ProjectIO.h"
 #include "core/Symbols.h"
 #include "io/ProjectContainer.h"
@@ -758,6 +759,10 @@ QJsonObject layerToJson(const Layer &l)
         { "visible", l.visible }, { "locked", l.locked }, { "expanded", l.expanded },
         { "shy", l.shy }, { "blend", int(l.blend) },
         { "transform", transformToJson(l.transform) } };
+    if (l.rig)
+        o["rig"] = rig::toJson(*l.rig);
+    if (l.rigidJoint >= 0)
+        o["rigidJoint"] = l.rigidJoint;
     if (!l.fileSource.isEmpty()) {
         o["fileSource"] = l.fileSource;
         o["fileDrawing"] = l.fileDrawing;
@@ -982,6 +987,9 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
         m.outsideVisible = mo.value("outsideVisible").toBool(true);
         l->mask = m;
     }
+    if (o.contains("rig"))
+        l->rig = rig::fromJson(o.value("rig").toObject());
+    l->rigidJoint = o.value("rigidJoint").toInt(-1);
     l->transform = transformFromJson(o.value("transform").toObject());
     for (const QJsonValue &v : o.value("effects").toArray())
         l->effects.push_back(effectFromJson(v.toObject()));
@@ -1393,6 +1401,10 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     }
     for (const QJsonValue &v : s.value("layers").toArray())
         scene->root->addChild(layerFromJson(v.toObject()));
+    if (!rig::validTree(*scene->root)) {
+        setError(error, tr("The character rig is damaged."));
+        return nullptr;
+    }
     scene->setFrameCount(scene->frameCount);
     scene->symbol = s.contains("symbol");
     scene->symbolId = idFromString(s.value("symbol").toString());

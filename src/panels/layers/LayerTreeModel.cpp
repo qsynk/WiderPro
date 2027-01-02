@@ -4,7 +4,7 @@
 
 #include "canvas/CanvasView.h"
 #include "render/Renderer.h"
-#include "tools/inkpaint/FillOps.h"
+#include "render/ThumbnailSource.h"
 
 #include <QTimer>
 #include <QCoreApplication>
@@ -45,6 +45,11 @@ LayerTreeModel::LayerTreeModel(Document *doc, QObject *parent)
     });
     connect(m_doc, &Document::layerChanged, this, [this](Uid uid) {
         invalidateThumb(uid);
+        if (const auto *parent = m_doc->layer(uid))
+            for (const auto &child : parent->children) {
+                invalidateThumb(child->uid);
+                emitRowChanged(child->uid);
+            }
         // Shy / name / type decide row membership under the filters.
         if (m_hideShy || isFiltered()) {
             const Layer *l = m_doc->layer(uid);
@@ -442,7 +447,9 @@ QPixmap LayerTreeModel::thumbnail(const Layer *layer)
         return {};
     const QString drawing = thumbnailName(m_doc->scene(), *layer, m_doc->currentFrame());
     Thumb &t = m_thumbs[layer->uid];
-    const bool fresh = t.valid && t.drawing == drawing && t.revision == revisionOf(layer->uid)
+    const bool fresh = (!(layer->rig || (layer->parent && layer->parent->rig))
+            || t.rigFrame == m_doc->currentFrame())
+        && t.valid && t.drawing == drawing && t.revision == revisionOf(layer->uid)
         && t.generation == m_generation;
     if (!fresh && !m_busy.contains(layer->uid) && !m_pending.contains(layer->uid)) {
         m_pending.push_back(layer->uid);
@@ -486,6 +493,7 @@ void LayerTreeModel::renderThumb(Node *node)
         m_thumbs.clear();
     Thumb stamp;
     stamp.drawing = thumbnailName(m_doc->scene(), *layer, m_doc->currentFrame());
+    stamp.rigFrame = m_doc->currentFrame();
     stamp.revision = revisionOf(layer->uid);
     stamp.generation = m_generation;
     stamp.valid = true;
@@ -512,23 +520,11 @@ void LayerTreeModel::renderThumb(Node *node)
         return;
     }
     // The worker gets copies of its own: artwork is shared until changed.
-    struct Job {
-        std::unique_ptr<Layer> layer;
-        Drawing drawing;
-        PaletteList palettes;
-    };
-    auto job = std::make_shared<Job>();
-    job->layer = std::make_unique<Layer>(LayerType::Drawing, layer->name);
-    job->layer->subLayers = layer->subLayers;
-    job->layer->artMode = layer->artMode;
-    job->layer->monochrome = layer->monochrome;
-    job->drawing = *d;
-    fillops::detachDrawingPaths(job->drawing);
-    job->palettes = m_doc->scene().palettes;
+    auto job = std::make_shared<ThumbnailSource>(*layer, *d, m_doc->scene().palettes);
     m_busy.insert(uid);
     m_pool.start([this, job, stamp, uid, size, dpr]() {
         QImage image = Renderer::renderThumbnail(
-            *job->layer, job->drawing, job->palettes, size, QColor(250, 250, 248));
+            job->layer, job->drawing, job->palettes, size, QColor(250, 250, 248), stamp.rigFrame);
         image.setDevicePixelRatio(dpr);
         QMetaObject::invokeMethod(
             this, [this, uid, stamp, image]() { storeThumb(uid, stamp, image); },

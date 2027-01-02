@@ -1,4 +1,5 @@
 #include "geom/MeshWarp.h"
+#include "widerpro_rs.h"
 
 #include <QtConcurrent/QtConcurrentMap>
 
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace wp::geom {
 
@@ -147,6 +149,51 @@ QRect contentRect(const QImage &img)
     return maxX < 0 ? QRect() : QRect(minX, minY, maxX - minX + 1, maxY - minY + 1);
 }
 
+bool warpTriangles(BitmapCanvas &b, const MeshGrid &g, const QRectF &clip)
+{
+    if (b.image.isNull())
+        return true;
+    if (!(b.scale > 0.))
+        return false;
+    QRectF target = g.warpedBounds();
+    if (!clip.isEmpty())
+        target = target.intersected(clip.adjusted(-2, -2, 2, 2));
+    if (target.isEmpty()) {
+        b.image = { };
+        return true;
+    }
+    QRectF pixels(b.toPixel(target.topLeft()), b.toPixel(target.bottomRight()));
+    if (!(std::abs(pixels.x()) < 1.e8 && std::abs(pixels.y()) < 1.e8 && pixels.width() < 32768
+            && pixels.height() < 32768))
+        return false;
+    const QRect rect = pixels.toAlignedRect();
+    if (qint64(rect.width()) * rect.height() > 64000000)
+        return false;
+    const bool deep = b.image.depth() == 64;
+    const auto format
+        = deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied;
+    auto input = b.image.convertToFormat(format);
+    if (input.bytesPerLine() != input.width() * (deep ? 8 : 4))
+        input = input.copy();
+    QImage output(rect.size(), format);
+    if (input.isNull() || output.isNull())
+        return false;
+    auto point = [](QPointF p) { return WpRigPoint { p.x(), p.y() }; };
+    QVector<WpRigPoint> nodes;
+    nodes.reserve(g.points.size());
+    for (auto v : g.points)
+        nodes << point(b.toPixel(v));
+    WpRigGrid grid { point(b.toPixel(g.rect.topLeft())), g.rect.width() / g.cols / b.scale,
+        g.rect.height() / g.rows / b.scale, g.cols + 1, g.rows + 1 };
+    if (!wp_rig_warp(input.constBits(), { input.width(), input.height(), 0, 0 }, output.bits(),
+            { rect.width(), rect.height(), rect.x(), rect.y() }, deep ? 64 : 32, grid,
+            nodes.constData()))
+        return false;
+    b.origin = b.toLocal(rect.topLeft());
+    b.image = std::move(output);
+    return !b.image.isNull();
+}
+
 } // namespace
 
 MeshGrid MeshGrid::regular(const QRectF &rect, int cols, int rows)
@@ -191,6 +238,9 @@ QPointF MeshGrid::map(const QPointF &p) const
     const int c = std::min(cols - 1, int(fx)), r = std::min(rows - 1, int(fy));
     const double u = fx - c, v = fy - r;
     const QPointF &a = at(c, r), &b = at(c + 1, r), &d = at(c, r + 1), &e = at(c + 1, r + 1);
+    if (triangles)
+        return u >= v ? a * (1 - u) + b * (u - v) + e * v
+                      : a * (1 - v) + d * (v - u) + e * u;
     return (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v;
 }
 
@@ -209,11 +259,13 @@ QRectF MeshGrid::warpedBounds() const
 }
 
 bool warpBitmap(const BitmapCanvas &src, const MeshGrid &grid, Sampling sampling, BitmapCanvas &out,
-    const std::function<double(const QPointF &)> &coverage)
+    const std::function<double(const QPointF &)> &coverage, const QRectF &clip)
 {
     out = src;
     if (src.isNull() || !grid.isValid())
         return true;
+    if (grid.triangles)
+        return !coverage && sampling == Sampling::Bilinear && warpTriangles(out, grid, clip);
     const double s = src.scale;
     const QImage srcImg = src.image.format() == QImage::Format_ARGB32_Premultiplied
         ? src.image

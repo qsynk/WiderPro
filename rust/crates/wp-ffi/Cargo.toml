@@ -18,5 +18,6 @@ serde_json.workspace = true
 wp-brush.workspace = true
 wp-trace.workspace = true
 wp-3d.workspace = true
+wp-rig.workspace = true
 wp-sound.workspace = true
 wp-colour.workspace = true

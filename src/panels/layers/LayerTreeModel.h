@@ -102,6 +102,7 @@ private:
         Uid parentUid;
     };
     struct Thumb {
+        int rigFrame = -1;
         QString drawing;
         quint64 revision = 0;
         quint64 generation = 0;

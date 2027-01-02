@@ -4,6 +4,9 @@
 #include "core/Document.h"
 #include "panels/layers/InstanceThumbnail.h"
 #include "render/Renderer.h"
+#include "render/ThumbnailSource.h"
+
+#include <memory>
 
 #include <QElapsedTimer>
 #include <QGuiApplication>
@@ -27,14 +30,21 @@ CelThumbs::CelThumbs(Document *doc, QObject *parent)
     if (!doc)
         return;
     connect(doc, &Document::drawingChanged, this, [this](Uid layer, const QString &name) {
-        const auto it = m_entries.find(Key { layer, name });
-        if (it != m_entries.end())
-            it->stale = true;
+        for (auto it = m_entries.begin(); it != m_entries.end(); ++it)
+            if (it.key().layer == layer && it.key().drawing == name)
+                it->stale = true;
     });
     auto all = [this]() {
         for (Entry &e : m_entries)
             e.stale = true;
     };
+    connect(doc, &Document::layerChanged, this, [this](Uid uid) {
+        const auto *parent = m_doc->layer(uid);
+        for (auto it = m_entries.begin(); it != m_entries.end(); ++it)
+            if (it.key().layer == uid || (parent && std::any_of(parent->children.begin(),
+                    parent->children.end(), [&](const auto &c) { return it.key().layer == c->uid; })))
+                it->stale = true;
+    });
     connect(doc, &Document::paletteChanged, this, all);
     connect(doc, &Document::documentReset, this, [this]() {
         m_entries.clear();
@@ -42,7 +52,7 @@ CelThumbs::CelThumbs(Document *doc, QObject *parent)
     });
 }
 
-QPixmap CelThumbs::get(const Layer *layer, const QString &asked, const QSize &size)
+QPixmap CelThumbs::get(const Layer *layer, const QString &asked, const QSize &size, int frame)
 {
     // An instance of a symbol has no drawing; its picture is the symbol's.
     const QString drawing = layer && layer->type == LayerType::Instance && m_doc
@@ -50,7 +60,10 @@ QPixmap CelThumbs::get(const Layer *layer, const QString &asked, const QSize &si
         : asked;
     if (!layer || drawing.isEmpty() || size.isEmpty())
         return {};
-    const Key key { layer->uid, drawing };
+    const bool rigged = layer->rig || (layer->parent && layer->parent->rig);
+    if (frame < 0 && m_doc)
+        frame = m_doc->currentFrame();
+    const Key key { layer->uid, drawing, rigged ? frame : -1 };
     Entry &e = m_entries[key];
     if (e.stale || e.size != size) {
         e.size = size;
@@ -70,7 +83,7 @@ void CelThumbs::work()
         m_timer.stop();
         return;
     }
-    if (CanvasView::anyBusy())
+    if (m_rendering || CanvasView::anyBusy())
         return; // The hand comes first; the next tick looks again
     QElapsedTimer clock;
     clock.start();
@@ -87,6 +100,28 @@ void CelThumbs::work()
             continue;
         }
         const double dpr = std::max(1.0, qGuiApp->devicePixelRatio());
+        if (key.frame >= 0) {
+            const auto job = std::make_shared<ThumbnailSource>(*l, *d, m_doc->scene().palettes);
+            m_rendering = true;
+            it->stale = false;
+            it->ticket = ++m_ticket;
+            m_pool.start([this, job, key, dpr, size = it->size, ticket = it->ticket] {
+                auto image = Renderer::renderThumbnail(job->layer, job->drawing, job->palettes,
+                    size * dpr, QColor(250, 250, 249), key.frame);
+                image.setDevicePixelRatio(dpr);
+                QMetaObject::invokeMethod(this, [this, key, size, ticket, image] {
+                    m_rendering = false;
+                    auto entry = m_entries.find(key);
+                    if (entry == m_entries.end() || entry->stale || entry->ticket != ticket
+                        || entry->size != size)
+                        return;
+                    entry->pixmap = QPixmap::fromImage(image);
+                    ++m_drawn;
+                    emit ready(key.layer);
+                }, Qt::QueuedConnection);
+            });
+            return;
+        }
         QImage img = instance
             ? instanceThumbnail(m_doc->scene(), *l, m_doc->currentFrame(), it->size * dpr,
                   QColor(250, 250, 249))
