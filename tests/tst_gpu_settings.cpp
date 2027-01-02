@@ -25,7 +25,7 @@ private slots:
         p->setValue("performance/codec", "unsupported");
         QCOMPARE(gpu::Options::load().api, QString("Auto"));
         QCOMPARE(gpu::Options::load().textureMiB, 0);
-        QCOMPARE(gpu::Options::load().frameMiB, 1024);
+        QCOMPARE(gpu::Options::load().frameMiB, 0); // By the computer's memory
         QCOMPARE(io::VideoChoice::load().codec, QString("h264"));
         PreferencesDialog dlg;
         dlg.showPage(PreferencesDialog::Performance);
@@ -47,7 +47,7 @@ private slots:
         for (auto *button : dlg.findChildren<QPushButton *>())
             if (button->text() == "Reset Defaults")
                 button->click();
-        QCOMPARE(gpu::Options::load().frameMiB, 1024);
+        QCOMPARE(gpu::Options::load().frameMiB, 0); // By the computer's memory
         QVERIFY(gpu::Options::load().enabled);
         QVERIFY(!io::VideoChoice::load().hardware);
     }

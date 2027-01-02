@@ -130,6 +130,9 @@ MainWindow::MainWindow(QWidget *parent)
     m_canvas = new CanvasView(m_doc);
     connect(m_playback, &PlaybackController::layerFrameOverride, m_canvas,
         &CanvasView::setFrameOverride);
+    connect(m_playback, &PlaybackController::playingChanged, m_canvas, [this](bool playing) {
+        m_canvas->setPlaying(playing, m_playback->firstPlayed(), m_playback->lastPlayed());
+    });
     m_tools = new ToolManager(m_doc, m_canvas, this);
     m_canvas->setToolManager(m_tools);
     m_tools->createActions(this);
@@ -342,7 +345,7 @@ void MainWindow::setupCanvas()
 
     QWidget *surface = m_canvas;
     const auto options = gpu::Options::load();
-    const auto devices = options.enabled && !gpu::supportedApis().isEmpty() ? gpu::detect() : gpu::Hardware();
+    const auto devices = options.enabled && !gpu::supportedApis().isEmpty() ? gpu::detectForCanvas() : gpu::Hardware();
     if (auto *presentation = gpu::Presentation::create(centre, devices, options)) {
         presentation->attach(m_canvas);
         surface = presentation;

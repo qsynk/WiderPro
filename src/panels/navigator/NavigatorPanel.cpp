@@ -317,6 +317,12 @@ void NavigatorPanel::renderInBackground()
 {
     if (!m_doc || thumbRect().isEmpty() || m_render.isRunning())
         return; // Still dirty: runs again when the current one is ready
+    // Not while one draws or moves the view; and the copy below would share the
+    // pictures with the pen, which then had to copy them at its next dab.
+    if (CanvasView::anyBusy()) {
+        m_debounce.start();
+        return;
+    }
     m_dirty = false;
     const int frame = m_doc->currentFrame();
     std::shared_ptr<Scene> copy = m_doc->scene().snapshotForFrame(frame);

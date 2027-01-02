@@ -2,6 +2,7 @@
 #include "app/Preferences.h"
 #include "io/export/ExportWriters.h"
 #include "io/export/VideoEncoding.h"
+#include "render/MachineMemory.h"
 #include "render/gpu/Presentation.h"
 #include "widgets/OptionsForm.h"
 
@@ -72,7 +73,8 @@ QWidget *PreferencesDialog::buildPerformance()
     automatic->setObjectName("autoBudget");
     auto *textures
         = budget(tr("Canvas textures"), "textureMiB", opts.textureMiB ? opts.textureMiB : 192);
-    budget(tr("Animation frames (RAM)"), "frameMiB", opts.frameMiB);
+    budget(tr("Animation frames (RAM)"), "frameMiB",
+        opts.frameMiB ? opts.frameMiB : machine::frameCacheMiB());
     auto inventory = std::make_shared<gpu::Hardware>();
     const auto refresh = [=] {
         const bool on = enabled->isChecked();
@@ -112,6 +114,18 @@ QWidget *PreferencesDialog::buildPerformance()
         ->setObjectName("mp4Codec");
     form->addNote(tr("FFmpeg must support the selected codec. If hardware fails, WiderPro retries "
                      "the same codec in software."));
+    form->addSection(tr("Memory"));
+    const int frames = opts.frameMiB ? opts.frameMiB : machine::frameCacheMiB();
+    auto *memory = form->addNote({});
+    memory->setObjectName("memoryUse");
+    const auto used = [memory, frames] {
+        memory->setText(tr("WiderPro uses %1 MB of the %2 GB in this computer now. Frames held ready for "
+                           "playing take at most %3 MB.")
+                            .arg(machine::usedBytes() >> 20)
+                            .arg(QString::number(double(machine::memoryBytes()) / (1 << 30), 'f', 0))
+                            .arg(frames));
+    };
+    used();
     form->addSection(tr("Diagnostics"));
     auto *log = new QPlainTextEdit;
     log->setObjectName("gpuDiagnostics");
@@ -127,7 +141,10 @@ QWidget *PreferencesDialog::buildPerformance()
     row->addWidget(copy);
     form->addFullWidthWidget(buttons);
     form->addStretch();
+    // The page asks the driver afresh; so does the next start.
+    gpu::forgetGraphicsCheck();
     auto load = [=] {
+        used();
         if (enabled->isChecked() && inventory->devices.isEmpty())
             *inventory = gpu::detect();
         refresh();

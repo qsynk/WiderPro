@@ -22,4 +22,10 @@ struct Hardware {
 };
 bool softwareRenderer(const QString &renderer);
 Hardware detect(); // GUI thread, no active rendering.
+// detect() for the canvas as the program starts. Asking the graphics driver
+// loads it (more than 70 MB and ten threads where it only draws in software),
+// so a computer that had no graphics chip to offer is not asked again for two
+// weeks, until the system changes, or the performance settings are opened.
+Hardware detectForCanvas();
+void forgetGraphicsCheck(); // Ask again at the next start
 }

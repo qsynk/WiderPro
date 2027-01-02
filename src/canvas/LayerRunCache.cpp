@@ -1,6 +1,7 @@
 #include "render/LayerBlend.h"
 #include "canvas/LayerRunCache.h"
 
+#include "render/MachineMemory.h"
 #include "core/Document.h"
 #include "core/EffectParams.h"
 #include "render/Effects.h"
@@ -280,7 +281,7 @@ const LayerRunCache::Run *LayerRunCache::run(const QVector<Leaf> &leaves, int fr
 
     const qsizetype need = target.sizeInBytes();
     qsizetype total = cachedBytes();
-    while (total + need > kBudgetBytes) {
+    while (total + need > budgetBytes()) {
         // Drop the least recently used run that this pass has not used.
         auto victim = m_runs.end();
         for (auto it = m_runs.begin(); it != m_runs.end(); ++it)
@@ -300,6 +301,13 @@ const LayerRunCache::Run *LayerRunCache::run(const QVector<Leaf> &leaves, int fr
     r.painted = paintedRect(r.image);
     r.lastUse = m_useCounter;
     return &*m_runs.insert(key, std::move(r));
+}
+
+qsizetype LayerRunCache::budgetBytes()
+{
+    static const auto bytes
+        = qsizetype(std::clamp<qint64>(machine::memoryBytes() / 32, qint64(64) << 20, qint64(512) << 20));
+    return bytes;
 }
 
 void LayerRunCache::clear()

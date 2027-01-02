@@ -1,8 +1,10 @@
 #include "panels/layers/LayerTreeModel.h"
 
+#include "canvas/CanvasView.h"
 #include "render/Renderer.h"
 #include "tools/inkpaint/FillOps.h"
 
+#include <QTimer>
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QMimeData>
@@ -460,6 +462,12 @@ void LayerTreeModel::processThumbnails()
 {
     // Most recently asked for first: those are on screen. Only as many as the
     // workers can take, so rows that scroll away can still be dropped.
+    // Not while one draws or moves the view: a worker would share the picture
+    // under the pen, which then had to copy all of it at its next dab.
+    if (CanvasView::anyBusy()) {
+        QTimer::singleShot(150, this, &LayerTreeModel::processThumbnails);
+        return;
+    }
     while (!m_pending.isEmpty() && m_busy.size() < m_pool.maxThreadCount()) {
         const Uid uid = m_pending.takeLast();
         if (Node *n = m_byUid.value(uid, nullptr))

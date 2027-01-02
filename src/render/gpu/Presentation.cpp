@@ -38,7 +38,7 @@ Options Options::load()
         return ok && n >= 32 && n <= 4096 ? n : def;
     };
     o.textureMiB = budget("textureMiB", 0);
-    o.frameMiB = budget("frameMiB", 1024);
+    o.frameMiB = budget("frameMiB", 0); // 0: by the computer's memory
     return o;
 }
 QStringList supportedApis()

@@ -5,6 +5,51 @@ independent of layer count, smooth scrubbing, real-time 24 fps playback,
 instant pan/zoom/rotate. GPU presentation is in place. The 3D viewport
 and node compositor remain future work.
 
+## Slow computers: measured limits (January 2027)
+
+Four shared cores, software drawing, noisy by a factor of two; medians. Each
+line is kept by a test with a limit (`tests/PerfSupport.h`).
+
+| What | Before | After | Test |
+|---|---|---|---|
+| Pen sample, 4K, plain layer | 0.05 ms | 0.05 ms | `tst_speed`, `tst_pen_latency` |
+| ... on a layer with a glow | 56 ms | 0.12 ms | `tst_speed` |
+| ... on a layer with a mask | 32 ms | 0.06 ms | `tst_speed` |
+| ... under a Multiply layer | 19 ms | 0.07 ms | `tst_speed` |
+| ... on a clipped layer | 22 ms | 0.07 ms | `tst_speed` |
+| ... with a blurred Screen layer above | 72 ms | 0.35 ms | `tst_speed` |
+| Pan / zoom / turn, up to 1000 layers, one core | 2 / 6 / 11 ms | same | `tst_speed` |
+| A held frame, 30 layers of cels at 1080p (drawing it: 23 ms) | 2 ms | 2-3 ms | `tst_speed` |
+| Memory of one held 1600x900 frame | 5.8 MB | 0.3 MB | `tst_speed` |
+| Most memory for held frames, 8 GB computer | 1024 MB | 300 MB | `tst_memory` |
+| Empty program with a window, no graphics chip (from the second start) | 173 MB | 101 MB | by hand |
+| Processor ticks in 5 s idle, and minimised | 0 | 0 | by hand |
+| Window shown after start, files cached | 0.23 s | 0.23 s | by hand |
+| Zoom blur of a small drawing at 1080p | 430 ms | 34 ms | `tst_effect_speed` |
+| Canvas while a setting of a spin blur is dragged, 1600x900 | 76 ms | 24 ms (half size until let go) | `tst_speed` |
+
+Memory of typical projects (`tst_memory`, without the graphics driver):
+
+| Project | Memory | of which pictures of drawings | Goal |
+|---|---|---|---|
+| Empty | 76 MB | 0 | below 120 |
+| A4 300 dpi, 30 painted layers | 375 MB | 343 MB (untouched parts take none) | below 600 |
+| Webtoon 800 x 30000, 100 painted layers | 550 MB | 569 MB | below 600 |
+| Animation, 500 bitmap cels | 806 MB | 1082 MB | below 600: **not met** |
+| Chapter of `tst_long_chapter` (a quarter built, vector), after drawing on | about 160 MB | none | below 600 |
+
+Slowest effects of the library at 1080p, full of art, default settings (ms):
+spin blur 500, zoom blur 470, painting 220, pencil 190, rough edges 170, polar
+110, extract lines 110, rim light 90, surface blur 90, watercolour edge 90.
+
+Still to do: pack drawings that are far from the playhead (the animation row);
+bitmaps in tiles, so that growing under the pen (10 ms a step at 4K here) and a
+shared picture cost nothing; AVX2 and tiles for the effects above.
+
+Drawing on a mixed layer renders a window around the pen with the reach of the
+effects (`render/EffectSpill.h`). Effects whose picture depends on all of it
+(grain, vignette, bloom, zoom blur, most distortions) still repaint in full.
+
 ## What the time is spent on (measured, December 2026)
 
 callgrind on a 600-layer full redraw (1280x720, one wide antialiased stroke

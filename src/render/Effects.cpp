@@ -873,6 +873,8 @@ namespace {
         }
     }
 
+    QRect paintedBounds(const QImage &img); // Below, with the effects that need it
+
     // Most samples per pixel, by quality (draft, good, best).
     constexpr int kBlurSamples[3] = { 8, 20, 48 };
 
@@ -907,6 +909,16 @@ namespace {
             sn[size_t(i)] = float(std::sin(extent * t));
         }
         const QImage src = img.copy();
+        // Samples off the art add nothing: a pixel whose ray or arc stays
+        // clear of it is clear, without taking a single sample. Art seldom
+        // fills the picture, so most pixels are done here.
+        const QRect painted = paintedBounds(src);
+        if (painted.isEmpty())
+            return;
+        const float left = painted.left() - 2.0f, right = painted.left() + painted.width() + 2.0f;
+        const float top = painted.top() - 2.0f, bottom = painted.top() + painted.height() + 2.0f;
+        const float nearest = float(1.0 - extent * 0.5), farthest = float(1.0 + extent * 0.5);
+        const float ec = float(std::cos(extent * 0.5)), es = float(std::sin(extent * 0.5));
         const float cx = float(c.x()), cy = float(c.y());
         const float inv = 1.0f / float(n);
         parallelRows(h, [&](int y0, int y1) {
@@ -914,6 +926,26 @@ namespace {
                 uint32_t *d = rowOf(img, y);
                 for (int x = 0; x < w; ++x) {
                     const float vx = x + 0.5f - cx, vy = y + 0.5f - cy;
+                    // The ends of what is sampled, and how far an arc bulges
+                    // beyond the straight line between them.
+                    float ax, ay, bx, by, bulge = 0;
+                    if (spin) {
+                        ax = cx + vx * ec + vy * es;
+                        ay = cy - vx * es + vy * ec;
+                        bx = cx + vx * ec - vy * es;
+                        by = cy + vx * es + vy * ec;
+                        bulge = std::sqrt(vx * vx + vy * vy) * (1.0f - ec);
+                    } else {
+                        ax = cx + vx * nearest;
+                        ay = cy + vy * nearest;
+                        bx = cx + vx * farthest;
+                        by = cy + vy * farthest;
+                    }
+                    if (std::max(ax, bx) + bulge < left || std::min(ax, bx) - bulge > right
+                        || std::max(ay, by) + bulge < top || std::min(ay, by) - bulge > bottom) {
+                        d[x] = 0;
+                        continue;
+                    }
                     float acc[4] = { 0, 0, 0, 0 };
                     for (int i = 0; i < n; ++i) {
                         float qx, qy;

@@ -5,6 +5,7 @@
 #include "app/ActionManager.h"
 #include "app/PlaybackController.h"
 #include "app/sound/SoundPlayer.h"
+#include "canvas/CanvasView.h"
 #include "app/Preferences.h"
 #include "app/Theme.h"
 #include "core/Timesheet.h"
@@ -62,6 +63,9 @@ TimelinePanel::TimelinePanel(const AppContext &ctx, QWidget *parent)
     root->addWidget(m_view, 1);
     m_bar = makeBar();
     root->addWidget(m_bar);
+    if (ctx.canvas)
+        connect(ctx.canvas, &CanvasView::cachedFramesChanged, m_view,
+            [view = m_view, canvas = ctx.canvas]() { view->setReadyFrames(canvas->cachedFrames()); });
 
     if (m_playback) {
         connect(m_playback, &PlaybackController::playingChanged, this, &TimelinePanel::refreshPlaying);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/pen/StrokePredictor.h"
+#include "canvas/FrameStore.h"
 #include "canvas/LayerRunCache.h"
 #include "core/Pages.h"
 #include "core/FlipSequence.h"
@@ -12,6 +13,7 @@
 #include <QList>
 #include <QPainterPath>
 #include <QPointer>
+#include <QThreadPool>
 #include <QTimer>
 #include <QTransform>
 #include <QWidget>
@@ -20,6 +22,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace wp {
@@ -88,6 +91,19 @@ public:
 
     // Forces the scene image to be redrawn on the next paint.
     void invalidate();
+    // A coarse picture is shown while a setting is dragged elsewhere and the
+    // sharp one would not keep up.
+    bool isDraft() const { return m_draft; }
+    // True while a pen or button is held on the canvas or the view is moving.
+    // Previews elsewhere (navigator, thumbnails) wait: the hand comes first.
+    bool isBusy() const;
+    static bool anyBusy();
+    // While the scene plays, frames to come are made ready in the background.
+    void setPlaying(bool playing, int first = 0, int last = 0);
+    // The frames held ready at the current view, unsorted.
+    QList<int> cachedFrames() const { return m_frames.frames(); }
+    qsizetype cachedFrameBytes() const { return m_frames.bytes(); }
+    void setFrameCacheBudget(qsizetype bytes);
     // The frame cache (tests and debugging; also WIDERPRO_NO_FRAME_CACHE=1).
     static void setFrameCacheEnabled(bool enabled);
     // Safety net for the render caches (also WIDERPRO_VERIFY_CACHES=1): every
@@ -95,6 +111,8 @@ public:
     // reported with qWarning and counted.
     static void setCacheVerification(bool on);
     static int cacheMismatches();
+    // Device pixels the last redraw of the current layer rendered (tests).
+    qint64 lastRenderedPixels() const { return m_partPixels; }
     // Everything the canvas shows under the overlays, rendered in one serial
     // pass without any cache (onion skins left out).
     QImage renderDirect() const;
@@ -132,6 +150,7 @@ public:
 
 signals:
     void viewChanged();
+    void cachedFramesChanged();
     void hoverPositionChanged(const QPointF &stagePos);
     void flipChanged(bool active);
 
@@ -168,7 +187,8 @@ private:
     void repaintOverlay();
     QRectF cursorArea() const;
     void repaintPointer();
-    bool partialPossible() const;
+    std::optional<int> partSpill() const;
+    QRect wholePixels(QRect area) const;
     // Drawing ahead: from the end of the drawn line to the pen and beyond.
     void followPen(const QPointF &viewPos, qint64 timeMs);
     void stopGuessing();
@@ -183,7 +203,7 @@ private:
     // The drawing layer shown at another frame (flip playback or a pinned cel).
     std::pair<Uid, int> shownOverride() const;
     void drawOnion(QPainter &p, const Scene &scene, int frame, const Layer *current) const;
-    QImage renderPreview() const;
+    QImage renderPreview(double scale = 1.0) const;
     void verifyShown(const QImage &shown);
     // The view moved (pan/zoom/rotate/mirror): show the cached images moved
     // along at once, and render properly once the view rests.
@@ -240,9 +260,16 @@ private:
     // Final pictures of frames rendered because the frame changed, for
     // scrubbing and playback. Cleared on any change to content, view,
     // options or current layer, so every entry shows the current state.
-    QHash<int, QImage> m_frames;
-    QList<int> m_frameOrder; // Oldest first
-    qsizetype m_frameBytes = 0;
+    FrameStore m_frames;
+    bool m_draft = false;
+    double m_fullMs = 0; // What the last whole render took
+    QTimer m_draftTimer; // Runs only while the picture is coarse
+    bool m_playing = false;
+    int m_playFirst = 0, m_playLast = 0;
+    quint64 m_cacheGeneration = 0; // Frames made for an older one are dropped
+    bool m_prefetching = false;
+    QThreadPool m_prefetchPool; // One thread, beside the interface
+    void prefetch();
     bool m_frameChanged = false; // The pending render is for a new frame
     void clearFrameCache();
     void storeFrame(int frame);
@@ -255,6 +282,8 @@ private:
     bool m_dirtyCurrent = false; // Re-render the current layer only
     QRect m_dirtyRect; // ... and only there (view pixels); empty: all of it
     bool m_renderedAll = false; // The last renderScene() redrew everything
+    int m_spill = 0; // How far beyond m_dirtyRect its effects look
+    qint64 m_partPixels = 0;
     QString m_borrowedFrom; // The tool chosen before such a stroke
     bool m_penSwallow = false; // The rest of this press has nothing to do
     StrokePredictor m_predictor;

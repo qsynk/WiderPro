@@ -12,7 +12,7 @@ struct Options {
     bool enabled = true;
     QString api = "Auto", device;
     int textureMiB = 0; // 0 = automatic
-    int frameMiB = 1024;
+    int frameMiB = 0; // 0 = automatic
     bool smooth = true;
     static Options load();
 };

@@ -16,6 +16,8 @@
 #include "app/Theme.h"
 #include "core/Document.h"
 #include "guides/GuideMath.h"
+#include "render/EffectSpill.h"
+#include "render/MachineMemory.h"
 #include "render/Renderer.h"
 #include "tools/ToolManager.h"
 #include "tools/inkpaint/FillOps.h"
@@ -25,6 +27,8 @@
 #include <QApplication>
 #include <QBackingStore>
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QGuiApplication>
 #include <QHash>
 #include <QKeyEvent>
 #include <QLineF>
@@ -32,6 +36,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
+#include <QThread>
+#include <QSet>
 #include <QTabletEvent>
 #include <QtMath>
 
@@ -44,6 +50,8 @@
 
 namespace wp {
 
+static const Scene *toolPreview(Tool *tool);
+
 namespace {
     // Logical pixels after which the screen's pixels line up again (1.5: 2),
     // so that a part can be redrawn exactly; 0 for an odd scale.
@@ -55,6 +63,12 @@ namespace {
         return 0;
     }
 
+    QList<const CanvasView *> &canvases()
+    {
+        static QList<const CanvasView *> list;
+        return list;
+    }
+
     constexpr double kMinZoom = 0.02;
     constexpr double kMaxZoom = 64.0;
 } // namespace
@@ -63,6 +77,10 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     : QWidget(parent)
     , m_doc(doc)
 {
+    canvases().append(this);
+    m_prefetchPool.setMaxThreadCount(1);
+    const int frameMiB = gpu::Options::load().frameMiB;
+    m_frames.setBudget(qsizetype(frameMiB ? frameMiB : machine::frameCacheMiB()) << 20);
     setObjectName(QStringLiteral("canvas"));
     setMouseTracking(true);
     setTabletTracking(true);
@@ -160,6 +178,16 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
         repaintOverlay();
     });
     placePages();
+    m_draftTimer.setSingleShot(true);
+    m_draftTimer.setInterval(80);
+    connect(&m_draftTimer, &QTimer::timeout, this, [this]() {
+        if (QGuiApplication::mouseButtons() != Qt::NoButton) {
+            m_draftTimer.start();
+            return;
+        }
+        m_draft = false;
+        invalidate();
+    });
     m_refineTimer.setSingleShot(true);
     m_refineTimer.setInterval(150);
     connect(&m_refineTimer, &QTimer::timeout, this, [this]() {
@@ -168,7 +196,21 @@ CanvasView::CanvasView(Document *doc, QWidget *parent)
     });
 }
 
-CanvasView::~CanvasView() = default;
+CanvasView::~CanvasView()
+{
+    m_prefetchPool.waitForDone();
+    canvases().removeOne(this);
+}
+
+bool CanvasView::isBusy() const
+{
+    return m_toolPressed || m_nav != Nav::None || m_refineTimer.isActive() || m_scrollTimer.isActive();
+}
+
+bool CanvasView::anyBusy()
+{
+    return std::any_of(canvases().cbegin(), canvases().cend(), [](const CanvasView *c) { return c->isBusy(); });
+}
 
 void CanvasView::setToolManager(ToolManager *tools)
 {
@@ -212,17 +254,22 @@ void CanvasView::invalidate()
 
 void CanvasView::clearFrameCache()
 {
+    ++m_cacheGeneration;
+    if (m_frames.isEmpty())
+        return;
     m_frames.clear();
-    m_frameOrder.clear();
-    m_frameBytes = 0;
+    emit cachedFramesChanged();
+}
+
+void CanvasView::setFrameCacheBudget(qsizetype bytes)
+{
+    clearFrameCache();
+    m_frames.setBudget(bytes);
 }
 
 void CanvasView::storeFrame(int frame)
 {
     if (!frameCacheFlag() || m_current.isNull())
-        return;
-    static const auto budget = qint64(gpu::Options::load().frameMiB) << 20;
-    if (m_current.sizeInBytes() > budget)
         return;
     QImage picture = m_below.isNull() ? m_current : m_below.copy();
     if (!m_below.isNull()) {
@@ -231,18 +278,89 @@ void CanvasView::storeFrame(int frame)
         if (!m_above.isNull())
             p.drawImage(QPointF(0, 0), m_above);
     }
-    if (const auto old = m_frames.constFind(frame); old != m_frames.cend()) {
-        m_frameBytes -= old->sizeInBytes();
-        m_frameOrder.removeOne(frame);
+    if (m_frames.put(frame, FrameStore::pack(picture), m_playing ? m_doc->currentFrame() : -1,
+            m_playLast - m_playFirst + 1))
+        emit cachedFramesChanged();
+}
+
+void CanvasView::setPlaying(bool playing, int first, int last)
+{
+    m_playing = playing;
+    m_playFirst = first;
+    m_playLast = std::max(first, last);
+    if (playing)
+        prefetch();
+}
+
+// Makes the next frame the playhead will come to and that is not held yet, from
+// a copy of the scene, on a thread of its own. One at a time.
+void CanvasView::prefetch()
+{
+    if (!m_playing || m_prefetching || !frameCacheFlag() || m_viewMoved || m_current.isNull()
+        || QThread::idealThreadCount() < 2)
+        return;
+    const ViewOptions &view = m_doc->viewOptions();
+    // What depends on the interface thread is left to it.
+    if (m_pages->isStrip() || m_doc->onionSkin().enabled || view.soloLayer || view.checkView != CheckView::None
+        || view.multiFrame || shownOverride().first != 0 || toolPreview(tool()) || m_blendPreview)
+        return;
+    const int count = m_playLast - m_playFirst + 1;
+    const int now = std::clamp(m_doc->currentFrame(), m_playFirst, m_playLast);
+    // No room left: only what comes sooner than the frame needed last pays off.
+    const qsizetype each = m_frames.isEmpty() ? 0 : m_frames.bytes() / m_frames.frames().size();
+    const bool full = m_frames.bytes() + each > m_frames.budget();
+    int latest = 0;
+    for (int f : m_frames.frames())
+        latest = std::max(latest, ((f - now) % count + count) % count);
+    int frame = -1;
+    for (int d = 1; d < count && frame < 0; ++d) {
+        const int f = m_playFirst + (now - m_playFirst + d) % count;
+        if (!m_frames.contains(f)) {
+            if (full && d > latest)
+                return;
+            frame = f;
+        }
     }
-    m_frameBytes += picture.sizeInBytes();
-    m_frames.insert(frame, std::move(picture));
-    m_frameOrder.push_back(frame);
-    while (m_frameBytes > budget && !m_frameOrder.isEmpty()) {
-        const int oldest = m_frameOrder.takeFirst();
-        m_frameBytes -= m_frames.value(oldest).sizeInBytes();
-        m_frames.remove(oldest);
-    }
+    if (frame < 0)
+        return;
+    std::shared_ptr<Scene> copy = m_doc->scene().snapshotForFrame(frame);
+    fillops::detachScenePaths(*copy);
+    const double dpr = devicePixelRatioF();
+    const QSize size(int(width() * dpr), int(height() * dpr));
+    Renderer::Options opt = renderOptions();
+    const QTransform xf = stageToView();
+    const bool smooth = m_zoom < 2.0;
+    const QColor pasteboard = Theme::colors().pasteboard;
+    m_prefetching = true;
+    m_prefetchPool.start([=, this, generation = m_cacheGeneration]() {
+        QImage img(size, QImage::Format_ARGB32_Premultiplied);
+        img.setDevicePixelRatio(dpr);
+        img.fill(pasteboard);
+        {
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, smooth);
+            p.setTransform(xf);
+            Renderer::paintCheckBackground(p, copy->cameraMatrixAt(frame).map(QPolygonF(copy->cameraRect())),
+                opt.checkView, copy->backgroundColor);
+            Renderer::drawLayer(p, *copy, *copy->root, frame, opt);
+        }
+        FrameStore::Packed packed = FrameStore::pack(img);
+        QMetaObject::invokeMethod(
+            this,
+            [this, frame, generation, packed]() {
+                m_prefetching = false;
+                bool kept = true;
+                if (generation == m_cacheGeneration) {
+                    kept = m_frames.put(frame, packed, m_doc->currentFrame(), m_playLast - m_playFirst + 1);
+                    if (kept)
+                        emit cachedFramesChanged();
+                }
+                if (kept)
+                    prefetch();
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void CanvasView::viewMoved()
@@ -591,42 +709,81 @@ static const Scene *toolPreview(Tool *tool)
 void CanvasView::onSceneChanged()
 {
     clearFrameCache(); // Content changed: every cached frame is outdated
-    // A change limited to the current layer only needs that layer redrawn.
+    // A change limited to the current layer only needs that layer redrawn, or,
+    // where layers are mixed into one picture, only the place it changed.
     const Uid scope = m_doc->changeScope();
-    if (scope && scope == m_doc->currentLayerUid() && m_split && m_splitLayer == scope && !m_dirty) {
+    const bool current = scope && scope == m_doc->currentLayerUid() && !m_dirty;
+    const bool split = current && m_split && m_splitLayer == scope;
+    const bool whole = current && !m_split && !m_current.isNull();
+    if (split || whole) {
         const QRectF area = m_doc->changeArea();
-        if (!area.isEmpty() && partialPossible() && (!m_dirtyCurrent || !m_dirtyRect.isEmpty())) {
-            // With room for the soft edge that scaling gives the pixels.
-            const int soft = 2 + int(std::ceil(m_zoom));
-            QRect part = stageToView().mapRect(area).toAlignedRect().adjusted(-soft, -soft, soft, soft);
-            if (const int step = wholePixelStep(devicePixelRatioF()); step > 1) {
-                const auto down = [step](int v) { return int(std::floor(double(v) / step)) * step; };
-                const auto up = [step](int v) { return int(std::ceil(double(v) / step)) * step; };
-                part = QRect(QPoint(down(part.left()), down(part.top())),
-                    QPoint(up(part.right() + 1) - 1, up(part.bottom() + 1) - 1));
+        const bool pending = m_dirtyCurrent && m_dirtyRect.isEmpty(); // All of it already
+        if (!area.isEmpty() && !pending) {
+            if (const auto spill = partSpill()) {
+                // With room for the soft edge that scaling gives the pixels.
+                const int soft = 2 + int(std::ceil(m_zoom));
+                QRect part = stageToView().mapRect(area).toAlignedRect().adjusted(-soft, -soft, soft, soft);
+                part = wholePixels(part.adjusted(-*spill, -*spill, *spill, *spill));
+                m_dirtyCurrent = true;
+                m_dirtyRect |= part;
+                m_spill = *spill;
+                if (!part.isEmpty())
+                    update(part);
+                return;
             }
-            part &= rect();
-            m_dirtyCurrent = true;
-            m_dirtyRect |= part;
-            if (!part.isEmpty())
-                update(part);
-            return;
         }
-        m_dirtyCurrent = true;
-    } else {
-        m_dirty = true;
     }
+    if (split)
+        m_dirtyCurrent = true;
+    else
+        m_dirty = true;
     m_dirtyRect = QRect();
+    // A slider dragged in a panel changes the scene many times a second: where
+    // a whole render cannot keep up, show it coarse and sharpen on release.
+    if (m_doc->changeArea().isEmpty() && !isBusy() && m_fullMs > 40
+        && QGuiApplication::mouseButtons() != Qt::NoButton) {
+        m_draft = true;
+        m_draftTimer.start();
+    }
     update();
 }
 
-// Only a plain layer can be redrawn in one place: effects, masks and the like
-// make their picture from all of it, and further than the change.
-bool CanvasView::partialPossible() const
+// The rectangle grown to where the screen's pixels line up, within the view.
+QRect CanvasView::wholePixels(QRect area) const
+{
+    if (const int step = wholePixelStep(devicePixelRatioF()); step > 1) {
+        const auto down = [step](int v) { return int(std::floor(double(v) / step)) * step; };
+        const auto up = [step](int v) { return int(std::ceil(double(v) / step)) * step; };
+        area = QRect(QPoint(down(area.left()), down(area.top())),
+            QPoint(up(area.right() + 1) - 1, up(area.bottom() + 1) - 1));
+    }
+    return area & rect();
+}
+
+// How far (view pixels) a change of the current layer can show beyond itself,
+// and how far the effects around it must look. None: only a whole repaint is
+// right.
+std::optional<int> CanvasView::partSpill() const
 {
     const Layer *l = m_doc->currentLayer();
-    return l && !m_viewMoved && wholePixelStep(devicePixelRatioF()) > 0 && !l->monochrome && !l->hasActiveMask()
-        && std::none_of(l->effects.begin(), l->effects.end(), [](const LayerEffect &e) { return e.enabled; });
+    // A repeated canvas shows the change elsewhere too; check views read the
+    // whole picture.
+    if (!l || m_viewMoved || wholePixelStep(devicePixelRatioF()) <= 0 || l->wrapAround
+        || m_doc->viewOptions().checkView != CheckView::None || toolPreview(tool()) || m_blendPreview)
+        return std::nullopt;
+    const double dpr = devicePixelRatioF();
+    const int frame = m_doc->currentFrame();
+    const double pixels = m_zoom * dpr;
+    std::optional<double> spill;
+    if (m_split) {
+        const double own = std::sqrt(std::abs(l->worldTransform(frame).determinant()));
+        spill = layerSpill(*l, frame, pixels * std::max(1.0, own));
+    } else {
+        spill = sceneSpill(m_doc->scene(), frame, pixels);
+    }
+    if (!spill || *spill > 4096)
+        return std::nullopt;
+    return int(std::ceil(*spill / dpr));
 }
 
 QRectF CanvasView::cursorArea() const
@@ -975,9 +1132,9 @@ void CanvasView::drawOnion(QPainter &p, const Scene &scene, int frame, const Lay
     }
 }
 
-QImage CanvasView::renderPreview() const
+QImage CanvasView::renderPreview(double scale) const
 {
-    const qreal dpr = devicePixelRatioF();
+    const qreal dpr = devicePixelRatioF() * scale;
     QImage img(QSize(int(width() * dpr), int(height() * dpr)), QImage::Format_ARGB32_Premultiplied);
     img.setDevicePixelRatio(dpr);
     img.fill(Theme::colors().pasteboard);
@@ -1078,34 +1235,86 @@ void CanvasView::renderScene()
         paint(p);
     };
 
-    // Only the current layer changed (drawing on it): redraw just that layer,
-    // without walking the scene. Equivalent to drawing it through the tree,
-    // since a split view has no composited parent. A change scoped to the
-    // current layer can only have changed its own blend mode, which would end
-    // the split (see canSplitAround).
-    if (m_split && !m_dirty && !viewChangedSinceLastRender && current
-        && m_splitLayer == current->uid && m_below.size() == px
-        && current->blend == BlendMode::Normal && !current->clipToBelow && !current->isClipBase()
-        && current->isEffectivelyVisible() && !m_doc->onionSkin().allLayers
-        && !treeReadsOtherLayers(*scene.root)) {
-        // Only where the pen painted, if the rest is still there.
-        const bool partial = !part.isEmpty() && m_current.size() == px && m_current.devicePixelRatio() == dpr;
-        if (!partial) {
-            ensure(m_current);
-            m_current.fill(Qt::transparent);
+    // Drawing changed one place: render just a window around it, with room for
+    // what the effects there look at, and put the changed part into the cache.
+    // Effects, masks and blend modes then cost by the size of that window, not
+    // of the view.
+    const bool sameCaches = !m_dirty && !viewChangedSinceLastRender && current && m_current.size() == px
+        && m_current.devicePixelRatio() == dpr;
+    const bool splitStays = m_split && m_splitLayer == (current ? current->uid : 0) && m_below.size() == px;
+    if (sameCaches && !part.isEmpty() && (!m_split || splitStays)) {
+        const QRect window = wholePixels(part.adjusted(-m_spill, -m_spill, m_spill, m_spill));
+        const QPoint at(int(std::lround(window.x() * dpr)), int(std::lround(window.y() * dpr)));
+        const QSize size(std::min(int(std::lround(window.width() * dpr)), px.width() - at.x()),
+            std::min(int(std::lround(window.height() * dpr)), px.height() - at.y()));
+        if (!size.isEmpty() && qint64(size.width()) * size.height() < qint64(px.width()) * px.height() * 3 / 4) {
+            QImage piece(size, QImage::Format_ARGB32_Premultiplied);
+            piece.setDevicePixelRatio(dpr);
+            piece.fill(m_split ? QColor(Qt::transparent) : Theme::colors().pasteboard);
+            const QTransform xf = stageToView() * QTransform::fromTranslate(-window.x(), -window.y());
+            QPainter p(&piece);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 2.0);
+            p.setTransform(xf);
+            Renderer::Options opt = base;
+            opt.filter = soloFilter;
+            const bool behind = m_doc->onionSkin().behind;
+            if (m_split) {
+                if (behind)
+                    drawOnion(p, scene, frame, current);
+                if (current->isEffectivelyVisible())
+                    Renderer::drawLayer(p, scene, *current, frame, opt);
+                if (!behind)
+                    drawOnion(p, scene, frame, current);
+            } else {
+                paintPaper(p, scene, frame);
+                // Skins "behind" lie just under the current layer.
+                if (behind && m_doc->onionSkin().enabled) {
+                    const QVector<LayerRunCache::Leaf> leaves = m_runCache.leaves(*m_doc);
+                    int cur = 0;
+                    while (cur < leaves.size() && leaves[cur].layer != current)
+                        ++cur;
+                    QSet<const Layer *> over;
+                    for (int i = cur; i < leaves.size(); ++i)
+                        over.insert(leaves[i].layer);
+                    Renderer::Options under = opt;
+                    under.filter = [&](const Layer &l) { return !over.contains(&l) && (!soloFilter || soloFilter(l)); };
+                    Renderer::drawLayer(p, scene, *scene.root, frame, under);
+                    drawOnion(p, scene, frame, current);
+                    under.filter = [&](const Layer &l) { return over.contains(&l) && (!soloFilter || soloFilter(l)); };
+                    Renderer::drawLayer(p, scene, *scene.root, frame, under);
+                } else {
+                    Renderer::drawLayer(p, scene, *scene.root, frame, opt);
+                    drawOnion(p, scene, frame, current);
+                }
+            }
+            p.end();
+            QPainter into(&m_current);
+            into.setCompositionMode(QPainter::CompositionMode_Source);
+            const QRect changed = part & window;
+            into.drawImage(QRectF(changed), piece,
+                QRectF((changed.x() - window.x()) * dpr, (changed.y() - window.y()) * dpr, changed.width() * dpr,
+                    changed.height() * dpr));
+            m_renderedAll = false;
+            m_partPixels = qint64(size.width()) * size.height();
+            m_dirtyCurrent = false;
+            return;
         }
+    }
+
+    // Only the current layer changed: redraw just that layer, without walking
+    // the scene. Equivalent to drawing it through the tree, since a split view
+    // has no composited parent. A change scoped to the current layer can only
+    // have changed its own blend mode, which would end the split (see
+    // canSplitAround).
+    m_partPixels = qint64(px.width()) * px.height();
+    if (m_split && sameCaches && splitStays && current->blend == BlendMode::Normal && !current->clipToBelow
+        && !current->isClipBase() && current->isEffectivelyVisible() && !m_doc->onionSkin().allLayers
+        && !treeReadsOtherLayers(*scene.root)) {
+        ensure(m_current);
+        m_current.fill(Qt::transparent);
         QPainter p;
         begin(m_current, p);
-        if (partial) {
-            m_renderedAll = false;
-            p.save();
-            p.resetTransform();
-            p.setClipRect(part);
-            p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.fillRect(part, Qt::transparent);
-            p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-            p.setTransform(stageToView());
-        }
         Renderer::Options opt = base;
         opt.filter = soloFilter;
         const bool behind = m_doc->onionSkin().behind;
@@ -1114,8 +1323,6 @@ void CanvasView::renderScene()
         Renderer::drawLayer(p, scene, *current, frame, opt);
         if (!behind)
             drawOnion(p, scene, frame, current);
-        if (partial)
-            p.restore();
         p.end();
         m_dirtyCurrent = false;
         return;
@@ -1350,28 +1557,31 @@ void CanvasView::paintEvent(QPaintEvent *event)
         = !scenePreview && m_viewMoved && !m_dirty && !m_dirtyCurrent && !m_current.isNull();
     // A frame shown before, with nothing changed since: one blit. The split
     // caches stay outdated (m_dirty stays set) until a real render.
+    QImage held;
     const QImage *cachedFrame = nullptr;
     if (!preview && !scenePreview && !overridden && m_dirty && !m_dirtyCurrent
         && frameCacheFlag()) {
         const qreal dpr = devicePixelRatioF();
-        auto it = m_frames.constFind(m_doc->currentFrame());
+        int frame = m_doc->currentFrame();
         static const bool reuseHolds = !qEnvironmentVariableIntValue("WIDERPRO_NO_HOLD_REUSE");
-        if (reuseHolds && it == m_frames.cend() && !m_frameOrder.isEmpty()
-            && sameExposure(*m_doc, m_runCache, m_frameOrder.last()))
-            it = m_frames.constFind(m_frameOrder.last());
-        if (it != m_frames.cend() && it->devicePixelRatio() == dpr
-            && it->size() == QSize(int(width() * dpr), int(height() * dpr))) {
-            cachedFrame = &*it;
-            if (m_frameOrder.last() != it.key()) {
-                m_frameOrder.removeOne(it.key());
-                m_frameOrder.append(it.key());
-            }
+        if (reuseHolds && !m_frames.contains(frame) && !m_frames.isEmpty()
+            && sameExposure(*m_doc, m_runCache, m_frames.lastUsed()))
+            frame = m_frames.lastUsed();
+        if (m_frames.contains(frame) && m_frames.dprOf(frame) == dpr
+            && m_frames.sizeOf(frame) == QSize(int(width() * dpr), int(height() * dpr))) {
+            held = m_frames.picture(frame);
+            cachedFrame = &held;
         }
     }
-    if (!cachedFrame && !preview && !scenePreview
+    const bool draft = m_draft && !preview && !scenePreview;
+    if (!cachedFrame && !preview && !scenePreview && !draft
         && (m_dirty || m_dirtyCurrent || m_viewMoved || m_current.isNull())) {
         const bool newFrame = m_frameChanged;
+        QElapsedTimer took;
+        took.start();
         renderScene();
+        if (m_renderedAll)
+            m_fullMs = took.nsecsElapsed() / 1e6;
         // Everything was redrawn although only a part was asked for (a cel got
         // pinned, say): show the rest too.
         if (m_renderedAll && !event->region().contains(rect()))
@@ -1380,8 +1590,10 @@ void CanvasView::paintEvent(QPaintEvent *event)
             storeFrame(m_doc->currentFrame());
     }
     m_frameChanged = false;
+    if (m_playing)
+        prefetch();
 
-    if (verifyFlag() && !preview && !scenePreview) {
+    if (verifyFlag() && !preview && !scenePreview && !draft) {
         if (cachedFrame) {
             verifyShown(*cachedFrame);
         } else if (m_below.isNull()) {
@@ -1403,6 +1615,8 @@ void CanvasView::paintEvent(QPaintEvent *event)
     QList<QImage> planes;
     if (scenePreview) {
         planes << renderPreview();
+    } else if (draft) {
+        planes << renderPreview(0.5); // A quarter of the pixels
     } else if (cachedFrame) {
         planes << *cachedFrame;
     } else {
@@ -1418,7 +1632,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
     QPoint offset;
     // While a strip scrolls, pictures of the pages fill what comes into view.
     const bool strip = preview && m_pages->isStrip();
-    const bool presented = surface && !strip && !sharedPainter() && isVisible()
+    const bool presented = surface && !strip && !draft && !sharedPainter() && isVisible()
         && backingStore() && redirected(&offset) == backingStore()->paintDevice()
         && surface->present(planes, transform, clear, preview);
     QPainter p(this);

@@ -60,6 +60,9 @@ public:
     QRect gridViewport() const;
     QRect treeViewport() const;
     int rulerHeight() const;
+    // Frames the canvas holds ready to play, marked under the ruler.
+    void setReadyFrames(const QList<int> &frames);
+    const QList<int> &readyFrames() const { return m_ready; }
     int rowHeight() const { return m_rowHeight; }
     // Rows from 32 up show the drawings in the cells.
     void setRowHeight(int height);
@@ -214,6 +217,7 @@ private:
     void paintCel(QPainter &p, const Layer *l, const QString &name, int from, int to, int y) const;
 
     SoundRows *m_soundRows = nullptr;
+    QList<int> m_ready;
     QPointer<Document> m_doc;
     QPointer<PlaybackController> m_playback;
     QVector<Layer *> m_rows;

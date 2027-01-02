@@ -1,5 +1,10 @@
 #include "Hardware.h"
 
+#include <memory>
+#include <algorithm>
+#include <QSysInfo>
+#include <QSettings>
+#include <QDateTime>
 #include <QGuiApplication>
 #include <QLibrary>
 #include <QThread>
@@ -231,5 +236,47 @@ Hardware detect()
     if (h.devices.isEmpty())
         h.issues << QObject::tr("No supported graphics context detected.");
     return h;
+}
+
+namespace {
+QString systemKey()
+{
+    return QSysInfo::prettyProductName() + u' ' + QSysInfo::kernelVersion() + u' ' + QString::fromLatin1(qVersion())
+        + u' ' + QGuiApplication::platformName();
+}
+QSettings *hardwareSettings()
+{
+    auto *s = new QSettings(QSettings::IniFormat, QSettings::UserScope, "qsynk", "WiderPro");
+    s->beginGroup("graphicsCheck");
+    return s;
+}
+} // namespace
+
+Hardware detectForCanvas()
+{
+    constexpr qint64 kTwoWeeks = 14 * 24 * 3600;
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const std::unique_ptr<QSettings> s(hardwareSettings());
+    const qint64 asked = s->value("none").toLongLong();
+    if (asked && now >= asked && now - asked < kTwoWeeks && s->value("system").toString() == systemKey()) {
+        Hardware h;
+        h.issues << QObject::tr("No graphics chip was found here lately. Using CPU rendering.");
+        return h;
+    }
+    Hardware h = detect();
+    const bool none = std::all_of(h.devices.cbegin(), h.devices.cend(), [](const Adapter &a) { return a.software; });
+    if (none && !h.devices.isEmpty()) {
+        s->setValue("none", now);
+        s->setValue("system", systemKey());
+    } else {
+        s->remove("none");
+    }
+    return h;
+}
+
+void forgetGraphicsCheck()
+{
+    const std::unique_ptr<QSettings> s(hardwareSettings());
+    s->remove("none");
 }
 }

@@ -842,6 +842,12 @@ void TimelineView::paintGrid(QPainter &p) const
     p.restore();
 }
 
+void TimelineView::setReadyFrames(const QList<int> &frames)
+{
+    m_ready = frames;
+    update(0, 0, width(), rulerHeight());
+}
+
 void TimelineView::paintRuler(QPainter &p) const
 {
     const ThemeColors &c = Theme::colors();
@@ -883,6 +889,10 @@ void TimelineView::paintRuler(QPainter &p) const
         p.drawText(QRect(x - 30, half - 2, fw + 60, half), Qt::AlignCenter,
             m_seconds ? secondsPlusFrames(fr, scene.fps) : QString::number(fr + 1));
     }
+    // Frames held ready to play.
+    for (int fr : m_ready)
+        if (fr >= f0 && fr <= f1)
+            p.fillRect(QRect(frameX(fr), rulerHeight() - 2, fw, 2), c.accent);
     // Scene end
     const int endX = frameX(scene.frameCount);
     p.fillRect(QRect(endX - 1, half, 2, half), c.warning);

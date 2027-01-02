@@ -1,5 +1,6 @@
 #include "panels/timeline/CelThumbs.h"
 
+#include "canvas/CanvasView.h"
 #include "core/Document.h"
 #include "render/Renderer.h"
 
@@ -64,6 +65,8 @@ void CelThumbs::work()
         m_timer.stop();
         return;
     }
+    if (CanvasView::anyBusy())
+        return; // The hand comes first; the next tick looks again
     QElapsedTimer clock;
     clock.start();
     while (!m_queue.isEmpty() && clock.elapsed() < kSliceMs) {

@@ -21,6 +21,9 @@ public:
 
     SoundPlayer *sound() const { return m_sound; }
     bool isPlaying() const { return m_playing; }
+    // The frames it goes through, inclusive.
+    int firstPlayed() const { return first(); }
+    int lastPlayed() const { return last(); }
     bool loop() const { return m_loop; }
     void setLoop(bool loop);
     // Optional play range (inclusive), kept in the scene. -1 = whole scene.

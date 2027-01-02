@@ -71,8 +71,9 @@ public:
     // frames than kMinHold, are drawn every frame.
     static constexpr int kMaxCelChanges = 2;
     static constexpr int kMinHold = 12;
-    // Memory for cached runs (all views of one canvas).
-    static constexpr qsizetype kBudgetBytes = qsizetype(512) * 1024 * 1024;
+    // Memory for cached runs (all views of one canvas): a thirtieth of the
+    // computer's, at most 512 MB.
+    static qsizetype budgetBytes();
 
 private:
     struct Classified {
