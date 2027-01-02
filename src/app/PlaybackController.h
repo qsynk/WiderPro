@@ -9,6 +9,7 @@
 namespace wp {
 
 class Document;
+class SoundPlayer;
 
 // Plays the scene at its frame rate by advancing the document's current frame.
 // Frames are dropped (not slowed down) when drawing can't keep up.
@@ -18,6 +19,7 @@ class PlaybackController : public QObject {
 public:
     explicit PlaybackController(Document *doc, QObject *parent = nullptr);
 
+    SoundPlayer *sound() const { return m_sound; }
     bool isPlaying() const { return m_playing; }
     bool loop() const { return m_loop; }
     void setLoop(bool loop);
@@ -58,10 +60,12 @@ signals:
 
 private:
     void tick();
+    void restartSound();
     int first() const;
     int last() const;
 
     Document *m_doc;
+    SoundPlayer *m_sound = nullptr;
     QTimer m_timer;
     QElapsedTimer m_clock;
     bool m_playing = false;

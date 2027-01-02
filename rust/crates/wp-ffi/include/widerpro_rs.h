@@ -85,6 +85,37 @@ typedef struct WpError {
     int32_t code; // 1 disk full, 2 not allowed, 3 newer, 4 damaged, 5 exists, 6 other
     char text[200];
 } WpError;
+
+// Sound. Positions count 48 kHz stereo frames, end points are exclusive.
+// All arrays belong to the caller. Keep sources alive during each call.
+typedef struct WpSound WpSound;
+typedef struct WpPeak { int16_t low, high; uint16_t rms; } WpPeak;
+typedef struct WpSpeech { uint16_t rms, shape; } WpSpeech;
+typedef struct WpSoundKey { uint64_t at; uint32_t gain; } WpSoundKey;
+typedef struct WpSoundClip {
+    const WpSound *source;
+    uint64_t start, from, to, fade_in, fade_out;
+    uint64_t fade_in_offset, fade_out_offset;
+    const WpSoundKey *keys; // Sorted by source position
+    int32_t key_count;
+    uint32_t gain; // Thousandths
+} WpSoundClip;
+typedef struct WpSoundTrack {
+    const WpSoundClip *clips;
+    int32_t count;
+    uint32_t gain;
+    int32_t mute, solo;
+} WpSoundTrack;
+WpSound *wp_sound_decode(const uint8_t *bytes, int64_t length, WpError *error);
+void wp_sound_free(const WpSound *source);
+uint64_t wp_sound_frames(const WpSound *source);
+WpPeak wp_sound_peak(const WpSound *source, uint64_t from, uint64_t to);
+// Writes frames * 2 interleaved values. Returns 1 on success.
+int32_t wp_sound_mix(const WpSoundTrack *tracks, int32_t count, uint64_t first,
+    int16_t *stereo, int32_t frames);
+// One picture frame of mixed audio. Shapes in order: closed, small, open, wide, round, teeth.
+WpSpeech wp_sound_speech(const int16_t *stereo, int32_t frames);
+
 typedef struct WpPacked WpPacked; // A compressed chunk
 typedef struct WpWriter WpWriter;
 typedef struct WpReader WpReader;

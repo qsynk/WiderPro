@@ -23,6 +23,7 @@ class QToolButton;
 namespace wp {
 
 class CelThumbs;
+class SoundRows;
 class PlaybackController;
 
 namespace kit {
@@ -184,6 +185,7 @@ private:
     CelParts celParts(int row, const Layer *l, int from, int to) const;
     void clickCell(int row, int frame);
     void loadOptions();
+    void scrubSound(int frame);
     int scrubFrame(int x) const;
     int flagAt(const QPoint &pos) const;
     std::pair<int, int> playSpan() const;
@@ -211,6 +213,7 @@ private:
     void paintRuler(QPainter &p) const;
     void paintCel(QPainter &p, const Layer *l, const QString &name, int from, int to, int y) const;
 
+    SoundRows *m_soundRows = nullptr;
     QPointer<Document> m_doc;
     QPointer<PlaybackController> m_playback;
     QVector<Layer *> m_rows;

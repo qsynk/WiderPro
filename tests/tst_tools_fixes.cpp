@@ -8,6 +8,7 @@
 #include "tools/annotate/NoteArt.h"
 #include "tools/shapes/ShapeTool.h"
 
+#include <QElapsedTimer>
 #include <QApplication>
 #include <QKeyEvent>
 #include <QLabel>
@@ -203,10 +204,17 @@ private slots:
         QVERIFY(target);
         const QKeyCombination combo = tm.actionFor(target->id())->shortcut()[0];
         auto holdAndRelease = [&](Qt::KeyboardModifiers releaseMods) {
-            tm.setCurrentTool(QStringLiteral("brush"));
-            QKeyEvent press(QEvent::KeyPress, combo.key(), combo.keyboardModifiers());
-            QApplication::sendEvent(&parent, &press);
-            tm.actionFor(target->id())->trigger(); // What the shortcut does
+            // Only what follows a key at once counts as its doing (250 ms). A
+            // busy machine can stall for longer: then the key is pressed again.
+            QElapsedTimer since;
+            do {
+                tm.setCurrentTool(QStringLiteral("brush"));
+                QTest::qWait(300); // Not a second press of the same key
+                since.start();
+                QKeyEvent press(QEvent::KeyPress, combo.key(), combo.keyboardModifiers());
+                QApplication::sendEvent(&parent, &press);
+                tm.actionFor(target->id())->trigger(); // What the shortcut does
+            } while (since.elapsed() > 200);
             QCOMPARE(tm.currentTool(), target);
             QTest::qWait(400); // Held past the spring-load threshold
             QKeyEvent rel(QEvent::KeyRelease, combo.key(), releaseMods);

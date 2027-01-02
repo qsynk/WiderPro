@@ -5,6 +5,7 @@
 
 mod brush;
 mod project;
+mod sound;
 mod space;
 mod trace;
 mod track;

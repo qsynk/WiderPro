@@ -1,3 +1,4 @@
+#include "io/export/MovieSound.h"
 #include "VideoEncoding.h"
 
 #include "ExportWriters.h"
@@ -142,7 +143,8 @@ QString lastEncoding()
     return last;
 }
 Encoding encodeMp4(const QString &ffmpeg, const QString &path, QSize size, double fps, int count,
-    const VideoChoice &choice, const NextFrame &image, const Sent &sent, const Stop &stop)
+    const VideoChoice &choice, const NextFrame &image, const Sent &sent, const Stop &stop,
+    const QString &sound)
 {
     Encoding out;
     auto stopped = [&] { return stop && stop(); };
@@ -174,7 +176,7 @@ Encoding encodeMp4(const QString &ffmpeg, const QString &path, QSize size, doubl
             return fail({ });
         FfmpegPipe pipe;
         pipe.setCancellation(stop);
-        bool ok = pipe.start(ffmpeg, arguments(e, size, fps, output));
+        bool ok = pipe.start(ffmpeg, MovieSound::attach(arguments(e, size, fps, output), sound, "aac"));
         for (int i = 0; ok && i < count; ++i) {
             if (stopped())
                 return fail({ });

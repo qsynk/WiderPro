@@ -7,6 +7,7 @@
 #include "core/Layer.h"
 #include "core/Palette.h"
 #include "core/Timesheet.h"
+#include "core/SoundTrack.h"
 
 #include <QColor>
 #include <QImage>
@@ -104,6 +105,7 @@ public:
     CameraRig rig; // Follow, further cameras
     QVector<Guide> guides;
     Timesheet timesheet;
+    SoundTracks sound;
     CutInfo cut;
     QVector<LayerSet> layerSets;
     ColourModel colourModel;

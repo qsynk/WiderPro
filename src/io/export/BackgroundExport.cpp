@@ -1,3 +1,4 @@
+#include "io/export/MovieSound.h"
 #include "io/export/QtVideo.h"
 #include "VideoEncoding.h"
 #include "io/export/BackgroundExport.h"
@@ -336,7 +337,7 @@ ExportOutcome runChunkedExport(const Scene &scene, const ExportSettings &s, int 
             return !cancel.load();
         };
         const auto stop = [&] { return cancel.load(); };
-        const auto result = encodeWithQt(s.path, size, scene.fps, last - first + 1, frame, sent, stop);
+        const auto result = encodeWithQt(s.path, size, scene.fps, last - first + 1, frame, sent, stop, scene.sound, first);
         if (result.cancelled) {
             out.cancelled = true;
             return out;
@@ -354,12 +355,20 @@ ExportOutcome runChunkedExport(const Scene &scene, const ExportSettings &s, int 
         out.ok = true;
         return out;
     }
+    MovieSound mix;
+    const auto soundError = mix.prepare(scene, first, last, [&] { return cancel.load(); });
+    if (cancel.load()) {
+        out.cancelled = true;
+        return out;
+    }
+    if (!soundError.isEmpty())
+        return fail(soundError);
     if (s.format == ExportFormat::VideoMp4) {
         const auto result = encodeMp4(ffmpeg, s.path, size, scene.fps, last - first + 1,
             VideoChoice::load(),
             [&](int i) { return QImageReader(frameCacheFile(cacheDir, first + i)).read(); },
             [&](int n) { report(n, 1); return !cancel.load(); },
-            [&] { return cancel.load(); });
+            [&] { return cancel.load(); }, mix.path());
         if (result.cancelled) {
             out.cancelled = true;
             return out;
@@ -376,7 +385,8 @@ ExportOutcome runChunkedExport(const Scene &scene, const ExportSettings &s, int 
         + QStringLiteral(".part.") + ext;
     QFile::remove(tmpOut);
     FfmpegPipe pipe;
-    if (!pipe.start(ffmpeg, ffmpegArguments(s.format, size, scene.fps, tmpOut)))
+    if (!pipe.start(ffmpeg, MovieSound::attach(ffmpegArguments(s.format, size, scene.fps, tmpOut),
+            mix.path(), s.format == ExportFormat::VideoMov ? "pcm_s16le" : "libopus")))
         return fail(pipe.error());
     for (int f = first; f <= last; ++f) {
         if (cancel.load()) {

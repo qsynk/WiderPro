@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QJsonArray>
+#include <QList>
 #include <QJsonDocument>
 #include <QMutex>
 #include <QRandomGenerator>
@@ -409,13 +410,36 @@ namespace {
 
     // A 3D layer. It says it is a clear solid colour, so that a program that
     // does not know 3D shows nothing rather than something else.
+    // A scene as text. It is asked for again and again while it stays the same:
+    // a recording writes the project down at every step.
+    QString packedSpace(const Scene3D &space)
+    {
+        static QMutex mutex;
+        static QList<std::pair<quint64, QString>> known;
+        const quint64 revision = space.revision();
+        {
+            const QMutexLocker lock(&mutex);
+            for (qsizetype i = 0; i < known.size(); ++i)
+                if (known[i].first == revision) {
+                    known.move(i, 0);
+                    return known.first().second;
+                }
+        }
+        const QString text = QString::fromLatin1(space.save().toBase64());
+        const QMutexLocker lock(&mutex);
+        known.prepend({ revision, text });
+        while (known.size() > 8)
+            known.removeLast();
+        return text;
+    }
+
     QJsonObject spaceToJson(const GeneratorSettings &g)
     {
         QJsonObject o { { "type", int(GeneratorSettings::Type::Solid) },
             { "params", QJsonObject { { "color", "#00000000" } } }, { "kind", "3d" } };
         o["space"] = hooks && hooks->spaceOut
             ? hooks->spaceOut(*g.space)
-            : QJsonObject { { "data", QString::fromLatin1(g.space->save().toBase64()) } };
+            : QJsonObject { { "data", packedSpace(*g.space) } };
         QJsonObject tracks;
         for (auto it = g.tracks.cbegin(); it != g.tracks.cend(); ++it)
             tracks[it.key()] = animatedToJson(*it);
@@ -1125,6 +1149,9 @@ QJsonObject sceneToJson(const Scene &scene)
         { "background", colorToString(scene.backgroundColor) }, { "palettes", palettes },
         { "camera", transformToJson(scene.camera) }, { "guides", guides }, { "layers", layers } };
     QJsonObject sceneObj = s;
+    // A recording is of what is drawn: it would pack the sound at every step.
+    if (!scene.sound.isEmpty() && !omitDrawings)
+        sceneObj["sound"] = detail::soundToJson(scene.sound, hooks ? hooks->soundOut : nullptr);
     {
         const CameraShake &cs = scene.cameraShake;
         sceneObj["cameraShake"]
@@ -1212,6 +1239,9 @@ std::unique_ptr<Scene> sceneFromJson(const QJsonObject &root, QString *error)
     }
     const QJsonObject s = root.value("scene").toObject();
     auto scene = std::make_unique<Scene>();
+    if (s.contains("sound") && !detail::readSound(s.value("sound").toObject(), scene->sound,
+            hooks ? hooks->soundIn : nullptr, error))
+        return nullptr;
     scene->timelineName = s.value("timelineName").toString(scene->timelineName).trimmed();
     if (scene->timelineName.isEmpty())
         scene->timelineName = QStringLiteral("Timeline 1");

@@ -29,6 +29,7 @@ namespace {
             copy->root->stage = copy.get();
             copy->guides = s.guides;
             copy->timesheet = s.timesheet;
+            copy->sound = s.sound;
             copy->marks = s.marks;
             copy->colourModel = s.colourModel;
         }

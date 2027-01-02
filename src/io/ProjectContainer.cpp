@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QMultiHash>
 #include <QMutex>
+#include <QSet>
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentMap>
 
@@ -24,7 +25,9 @@ namespace wp::io {
 namespace {
 
     // SpaceChunk: one part of a 3D scene (its settings, a mesh or a picture).
-    enum ChunkKind { MetaChunk = 1, DrawingChunk = 2, PictureChunk = 3, SpaceChunk = 4 };
+    // SoundChunk: a piece of a sound file as it was imported.
+    enum ChunkKind { MetaChunk = 1, DrawingChunk = 2, PictureChunk = 3, SpaceChunk = 4, SoundChunk = 5 };
+    constexpr qsizetype soundBlock = 16 * 1024 * 1024;
     enum PartKind { BytesPart = 0, NumbersPart = 1, PixelsPart = 2 };
 
     QString tr(const char *s)
@@ -139,6 +142,7 @@ namespace {
 struct SaveCache::Data {
     QMutex mutex;
     QMultiHash<size_t, SavedDrawing> drawings;
+    QHash<QString, Places> sounds;
     QHash<qint64, Places> pictures; // By QImage::cacheKey()
     QHash<quint64, Places> parts; // Of 3D scenes, by their names
 
@@ -167,6 +171,7 @@ void SaveCache::clear()
     m_data->drawings.clear();
     m_data->pictures.clear();
     m_data->parts.clear();
+    m_data->sounds.clear();
 }
 
 namespace {
@@ -334,11 +339,13 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
     QVector<SpacePiece> pieces;
     QHash<quint64, int> pieceOf;
     QJsonObject project;
+    detail::Sources sounds;
     {
         detail::Hooks hooks;
         hooks.pointsOut = &points;
         hooks.elementsOut = &elements;
         hooks.imagesOut = &art;
+        hooks.soundOut = &sounds;
         hooks.drawingOut = [&](const Drawing &d) -> QJsonValue {
             const auto keys = imageKeys(d);
             const size_t h = signature(d, keys);
@@ -484,6 +491,37 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
         const quint32 chunk = quint32(firstPiece + i);
         pieceList.append(reinterpret_cast<const char *>(&chunk), sizeof chunk);
     }
+    // A recording may be larger than the container's per-chunk limit.
+    const int firstSound = firstPiece + int(pieces.size());
+    QStringList soundKeys;
+    QJsonObject files;
+    for (auto it = sounds.cbegin(); it != sounds.cend(); ++it) {
+        const auto &bytes = (*it)->bytes;
+        QJsonArray chunks;
+        for (qsizetype at = 0; at < bytes.size(); at += soundBlock) {
+            if (!goOn())
+                return fail(tr("Cancelled."));
+            const QString key = it.key() + QString::number(chunks.size());
+            Places places;
+            {
+                const QMutexLocker lock(&cache.mutex);
+                places = cache.sounds.value(key);
+            }
+            if (!put(SoundChunk, places, {}, [&] {
+                    Packing p;
+                    const auto part = QByteArray::fromRawData(
+                        bytes.constData() + at, std::min(soundBlock, bytes.size() - at));
+                    p.packed = pack({ bytesPart(part) }, &p.error);
+                    return p;
+                }))
+                return false;
+            chunks.append(firstSound + int(soundKeys.size()));
+            soundKeys.append(key);
+        }
+        files[it.key()] = chunks;
+    }
+    if (!files.isEmpty())
+        project["soundFiles"] = files;
     {
         const QByteArray json = QJsonDocument(project).toJson(QJsonDocument::Compact);
         Packing meta;
@@ -497,7 +535,7 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
     }
 
     // Where everything lies now, before the writer is gone.
-    QVector<WpEntry> entries(drawings.size() + art.images.size() + pieces.size());
+    QVector<WpEntry> entries(firstSound + soundKeys.size());
     for (int i = 0; i < entries.size(); ++i)
         wp_writer_entry(writer.get(), uint32_t(i), &entries[i]);
     done = 1;
@@ -548,6 +586,13 @@ bool saveProject(const Scene &scene, const QString &path, const SaveOptions &opt
         cache.drawings = std::move(now);
         cache.pictures = std::move(pictures);
         cache.parts = std::move(parts);
+        QHash<QString, Places> saved;
+        for (int i = 0; i < soundKeys.size(); ++i) {
+            Places places = cache.sounds.value(soundKeys[i]);
+            addPlace(places, { target, entries[firstSound + i] });
+            saved.insert(soundKeys[i], places);
+        }
+        cache.sounds = std::move(saved);
     }
     if (options.stats)
         *options.stats = stats;
@@ -694,6 +739,37 @@ std::unique_ptr<Scene> loadProject(const QString &path, SaveCache *cache, QStrin
     if (!data.value("layers").isArray())
         return fail(tr("The project is missing its layer list."));
 
+    detail::Sources sounds;
+    QHash<QString, uint32_t> soundChunks;
+    const auto files = project.value("soundFiles").toObject();
+    QSet<uint32_t> used;
+    for (auto it = files.begin(); it != files.end(); ++it) {
+        QByteArray bytes;
+        int part = 0;
+        for (const auto &v : it.value().toArray()) {
+            const auto i = uint32_t(v.toInt(-1));
+            WpEntry entry {};
+            if (i >= count - 1 || used.contains(i) || !wp_reader_entry(reader.get(), i, &entry)
+                || entry.kind != SoundChunk || entry.raw > uint64_t(soundBlock + 1024))
+                return fail(tr("The sound track is damaged."));
+            used.insert(i);
+            const ChunkPtr chunk(wp_reader_read(reader.get(), i, &why), wp_chunk_free);
+            if (!chunk)
+                return fail(message(why));
+            const auto block = Parts(chunk.get()).bytes(0);
+            if (block.isEmpty() || block.size() > soundBlock || bytes.size() + block.size() > UINT32_MAX)
+                return fail(tr("Invalid sound size."));
+            bytes.append(block);
+            soundChunks.insert(it.key() + QString::number(part++), i);
+        }
+        auto audio = SoundSource::decode(std::move(bytes), error);
+        if (!audio)
+            return nullptr;
+        if (audio->id != it.key())
+            return fail(tr("The sound track is damaged."));
+        sounds.insert(it.key(), audio);
+    }
+
     // Pictures of the rest of the project.
     const auto points = parts.numbers(1), elements = parts.numbers(2);
     const QByteArray pictureList = parts.bytes(3);
@@ -756,6 +832,7 @@ std::unique_ptr<Scene> loadProject(const QString &path, SaveCache *cache, QStrin
         hooks.pointsIn = &points;
         hooks.elementsIn = &elements;
         hooks.imagesIn = &art;
+        hooks.soundIn = &sounds;
         hooks.drawingIn = [&](const QJsonObject &o) {
             Drawing d = decoded.value(o.value("chunk").toInt(-1)).drawing;
             d.name = o.value("name").toString();
@@ -797,6 +874,8 @@ std::unique_ptr<Scene> loadProject(const QString &path, SaveCache *cache, QStrin
             wp_reader_entry(reader.get(), i, &p.entry);
             return p;
         };
+        for (auto it = soundChunks.cbegin(); it != soundChunks.cend(); ++it)
+            c.sounds.insert(it.key(), { place(*it) });
         for (auto it = decoded.cbegin(); it != decoded.cend(); ++it) {
             if (!it->ok)
                 continue;

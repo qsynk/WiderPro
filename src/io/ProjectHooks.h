@@ -5,6 +5,7 @@
 
 #include "core/Scene3D.h"
 #include "io/ProjectIO.h"
+#include "io/SoundIO.h"
 
 #include <QDir>
 #include <QJsonValue>
@@ -18,6 +19,8 @@ namespace wp::io::detail {
 // Set for one thread while a ProjectIO function runs on it. A null member
 // leaves that part in the JSON.
 struct Hooks {
+    Sources *soundOut = nullptr;
+    const Sources *soundIn = nullptr;
     // Coordinates go here (five numbers for a stroke point, three for a path
     // element) and the JSON only says where.
     std::vector<double> *pointsOut = nullptr;

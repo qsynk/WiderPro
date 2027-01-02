@@ -231,6 +231,7 @@ public:
         const QString &mergeKey = {});
     void setSceneSettings(
         int width, int height, double fps, int frameCount, const QColor &background);
+    void setSound(const SoundTracks &tracks, const QString &text);
     void modifyTimesheet(const QString &text, const std::function<void(Timesheet &)> &fn,
         const QString &mergeKey = {});
     void setCutInfo(const CutInfo &info);
@@ -313,6 +314,7 @@ signals:
     void currentSubLayerChanged(wp::Uid subLayer);
     void editingMaskChanged(bool on);
     void timesheetChanged();
+    void soundChanged();
     void layerSetsChanged();
     void cutInfoChanged();
     void colourModelChanged();
