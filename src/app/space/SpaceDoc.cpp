@@ -94,6 +94,11 @@ Uid ensureLayer(Document &doc)
         doc.setCurrentLayer(there);
         return there;
     }
+    return addSpaceLayer(doc);
+}
+
+Uid addSpaceLayer(Document &doc)
+{
     // Under the layer drawn on, which then lies over the picture.
     Layer *current = doc.currentLayer();
     Uid parent = doc.rootLayer()->uid;
@@ -117,10 +122,10 @@ Uid ensureLayer(Document &doc)
 std::shared_ptr<const Scene3D> posed(const Layer &layer, double frame)
 {
     const GeneratorSettings &g = layer.generator;
-    if (!g.space || g.tracks.isEmpty())
+    if (!g.space || (g.tracks.isEmpty() && !g.space->runs()))
         return g.space;
     auto copy = g.space->clone();
-    QString all;
+    QString all = QStringLiteral("set frame %1\n").arg(frame);
     for (auto it = g.tracks.cbegin(); it != g.tracks.cend(); ++it)
         all += QStringLiteral("set %1 %2\n").arg(quoted(it.key()), num(it->valueAt(frame)));
     // All at once; where something no longer exists, one by one.
@@ -182,6 +187,15 @@ namespace {
                     out.insert(base + QLatin1String(what) + QLatin1Char('/') + QLatin1Char(axis[i]), n[i]);
             }
             out.insert(base + QStringLiteral("visible"), o.value(QLatin1String("visible")).toBool() ? 1 : 0);
+            // Faces: every shape there is to move, so that it can be keyed.
+            const QJsonObject weights = o.value(QLatin1String("weights")).toObject();
+            for (const QJsonValue &s : o.value(QLatin1String("shapes")).toArray())
+                out.insert(base + QStringLiteral("shape/") + s.toString(), weights.value(s.toString()).toDouble());
+            for (const QJsonValue &list : o.value(QLatin1String("expression_shapes")).toObject())
+                for (const QJsonValue &s : list.toArray()) {
+                    const QString shape = s.toArray().at(0).toString();
+                    out.insert(base + QStringLiteral("shape/") + shape, weights.value(shape).toDouble());
+                }
             if (!isFigure(o))
                 continue;
             for (const QJsonValue &bv : bones(space, o.value(QLatin1String("id")).toInt())) {
@@ -346,6 +360,63 @@ bool keyObject(Document &doc, Uid layer, int id)
     return true;
 }
 
+namespace {
+
+    const char *const kCameraPaths[] = { "cam/eye/x", "cam/eye/y", "cam/eye/z", "cam/target/x", "cam/target/y",
+        "cam/target/z", "cam/lens" };
+
+} // namespace
+
+bool keyCamera(Document &doc, Uid layer)
+{
+    const Layer *l = doc.scene().findLayer(layer);
+    if (!isSpaceLayer(l))
+        return false;
+    const int frame = doc.currentFrame();
+    const QMap<QString, double> all = values(*posed(*l, frame));
+    QMap<QString, AnimatedValue> tracks = l->generator.tracks;
+    for (const char *path : kCameraPaths) {
+        const QString name = QLatin1String(path);
+        auto track = tracks.find(name);
+        if (track == tracks.end())
+            track = tracks.insert(name, AnimatedValue(all.value(name)));
+        track->setKey(frame, all.value(name));
+    }
+    doc.modifyLayer(layer, QCoreApplication::translate("wp::Space", "Key View"),
+        [&](Layer &x) { x.generator.tracks = tracks; });
+    return true;
+}
+
+bool turntable(Document &doc, Uid layer)
+{
+    const Layer *l = doc.scene().findLayer(layer);
+    const int frames = doc.scene().frameCount;
+    if (!isSpaceLayer(l) || frames < 2)
+        return false;
+    const QMap<QString, double> all = values(*posed(*l, doc.currentFrame()));
+    const double x = all.value(QStringLiteral("cam/eye/x")) - all.value(QStringLiteral("cam/target/x"));
+    const double z = all.value(QStringLiteral("cam/eye/z")) - all.value(QStringLiteral("cam/target/z"));
+    QMap<QString, AnimatedValue> tracks = l->generator.tracks;
+    // Height, target and lens stay as they are now.
+    for (const char *path : kCameraPaths)
+        tracks.insert(QLatin1String(path), AnimatedValue(all.value(QLatin1String(path))));
+    // A key about every other frame of a short turn keeps the circle round.
+    const int steps = std::min(frames, 48);
+    AnimatedValue ex(all.value(QStringLiteral("cam/eye/x"))), ez(all.value(QStringLiteral("cam/eye/z")));
+    for (int i = 0; i < steps; ++i) {
+        const int at = int(std::lround(double(i) * frames / steps));
+        // The frame after the last would be the first again.
+        const double a = 2 * 3.14159265358979323846 * at / frames;
+        ex.setKey(at, all.value(QStringLiteral("cam/target/x")) + x * std::cos(a) + z * std::sin(a));
+        ez.setKey(at, all.value(QStringLiteral("cam/target/z")) - x * std::sin(a) + z * std::cos(a));
+    }
+    tracks.insert(QStringLiteral("cam/eye/x"), ex);
+    tracks.insert(QStringLiteral("cam/eye/z"), ez);
+    doc.modifyLayer(layer, QCoreApplication::translate("wp::Space", "Turntable"),
+        [&](Layer &x2) { x2.generator.tracks = tracks; });
+    return true;
+}
+
 bool removeKeys(Document &doc, Uid layer, int id)
 {
     const Layer *l = doc.scene().findLayer(layer);
@@ -411,7 +482,7 @@ void moveKeys(Document &doc, Uid layer, int from, int to)
 }
 
 QString framingScript(const Scene3D &space, const QSize &frame, int id, const double *azimuth,
-    const double *elevation, double fill)
+    const double *elevation, double fill, const QRectF &area)
 {
     Vec low { 1e30, 1e30, 1e30 }, high { -1e30, -1e30, -1e30 };
     const auto take = [&](const Vec &p) {
@@ -457,8 +528,15 @@ QString framingScript(const Scene3D &space, const QSize &frame, int id, const do
     const Vec right { std::cos(a), 0, -std::sin(a) };
     const Vec up = cross(back, right);
     const double lens = camera.value(QLatin1String("lens")).toDouble(45);
-    const double tall = 12.0 / lens * fill; // Half the picture, at 1 m, less a border
-    const double wide = tall * std::max(1, frame.width()) / std::max(1, frame.height());
+    // Into `area` of the picture: smaller by its height, and moved there with
+    // the camera's shift.
+    const double width = std::max(1, frame.width()), height = std::max(1, frame.height());
+    const QRectF in = area.isEmpty() ? QRectF(0, 0, width, height) : area;
+    const double tall = 12.0 / lens * fill * in.height() / height; // Half of it, at 1 m
+    const double wide = tall * in.width() / in.height();
+    const QString shift = QStringLiteral(" shift=%1,%2")
+                              .arg(num((width / 2 - in.center().x()) / height),
+                                  num((in.center().y() - height / 2) / height));
     double dist = 0.1, size = 0.01;
     for (int i = 0; i < 8; ++i) {
         const Vec c { i & 1 ? high[0] : low[0], i & 2 ? high[1] : low[1], i & 4 ? high[2] : low[2] };
@@ -468,10 +546,11 @@ QString framingScript(const Scene3D &space, const QSize &frame, int id, const do
         size = std::max(size, length(d));
     }
     if (camera.value(QLatin1String("ortho")).toDouble() > 0)
-        return QStringLiteral("cam target=%1 az=%2 el=%3 dist=%4 ortho=%5")
-            .arg(commas(middle), num(az), num(el), num(dist), num(size * 2.2));
-    return QStringLiteral("cam target=%1 az=%2 el=%3 dist=%4")
-        .arg(commas(middle), num(az), num(el), num(dist));
+        return QStringLiteral("cam target=%1 az=%2 el=%3 dist=%4 ortho=%5%6")
+            .arg(commas(middle), num(az), num(el), num(dist),
+                num(size * 2.2 * std::max(height / in.height(), height / in.width())), shift);
+    return QStringLiteral("cam target=%1 az=%2 el=%3 dist=%4%5")
+        .arg(commas(middle), num(az), num(el), num(dist), shift);
 }
 
 WpSpaceView frameView(const QSize &frame)

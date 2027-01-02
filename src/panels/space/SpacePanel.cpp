@@ -104,8 +104,18 @@ namespace {
                     for (const QJsonValue &m : object(*m_tool->scene().space(), m_tool->chosen()).value(QLatin1String("modifiers")).toArray())
                         out += m.toObject().value(QLatin1String("kind")).toString() + (m.toObject().value(QLatin1String("on")).toBool() ? "+" : "-");
             }
-            if (tab == QLatin1String("pose"))
+            if (tab == QLatin1String("pose")) {
                 out += m_tool->chosenBone() + QString::number(int(m_ctx.doc->scene().kind));
+                // Animations that are there or run change what the page holds.
+                if (const int figure = poseFigure(scene, m_tool->chosen()); figure && scene.space()) {
+                    const QJsonObject o = object(*scene.space(), figure);
+                    for (const QJsonValue &c : o.value(QLatin1String("clips")).toArray())
+                        out += c.toObject().value(QLatin1String("name")).toString() + QLatin1Char(';');
+                    const QJsonObject playing = o.value(QLatin1String("playing")).toObject();
+                    out += playing.value(QLatin1String("name")).toString()
+                        + (playing.value(QLatin1String("run")).isObject() ? QLatin1Char('>') : QLatin1Char('|'));
+                }
+            }
             return out;
         }
 

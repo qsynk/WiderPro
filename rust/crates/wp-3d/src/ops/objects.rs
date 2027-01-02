@@ -92,6 +92,16 @@ fn shape(a: &Args, kind: &str) -> Result<(Option<Mesh>, &'static str), String> {
             )?;
             (Some(mesh), "Shape")
         }
+        "lathe" => {
+            let profile = points2(a.get("pts").ok_or("a lathe needs pts=")?)?;
+            if !(2..=4000).contains(&profile.len()) {
+                return Err("a lathe needs 2 to 4000 points of distance,height".into());
+            }
+            let smooth = vec![true; profile.len()];
+            let mut mesh = prim::lathe(&profile, seg(32)?.min(128), &smooth, true);
+            prim::sharpen_corners(&mut mesh, &profile, 40.0);
+            (Some(mesh), "Turned")
+        }
         "empty" => (None, "Group"),
         _ => return Err(format!("unknown shape: {kind}")),
     })

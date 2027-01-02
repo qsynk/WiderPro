@@ -2,12 +2,16 @@
 
 #include "app/space/SpaceDoc.h"
 #include "app/space/SpaceDraw.h"
+#include "app/space/SpaceFromDrawing.h"
 #include "app/space/SpaceInsert.h"
 #include "app/space/SpaceMatch.h"
 #include "app/space/SpacePoses.h"
 #include "app/space/SpaceProps.h"
+#include "app/space/SpaceWhere.h"
 #include "core/Document.h"
 #include "core/Scene.h"
+#include "tools/Tool.h"
+#include "tools/ToolManager.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -15,6 +19,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QMap>
+#include <QRegularExpression>
 
 #include <cmath>
 
@@ -110,6 +115,16 @@ namespace {
                 return bad(error);
             return { QStringLiteral("ok") };
         }
+        // The drawing layer that is current, made solid.
+        if (verb == "pull" || verb == "turn") {
+            QString error;
+            const int made = verb == "pull" ? space::pullDrawing(doc, w.value(1).toDouble(), &error)
+                                            : space::turnDrawing(doc, &error);
+            if (!made)
+                return bad(error);
+            const auto now = space::posed(*doc.layer(space::activeLayer(doc)), doc.currentFrame());
+            return { QStringLiteral("ok \"%1\"").arg(space::object(*now, made).value("name").toString()) };
+        }
         if (verb == "load")
             return bad(QStringLiteral("3d load NAME must be a script of its own"));
 
@@ -140,6 +155,11 @@ namespace {
             if (wanted != "reset" && wanted != "mirror")
                 return bad(QStringLiteral("no pose \"%1\". wp_get 3d poses").arg(wanted.left(30)));
         }
+        if (verb == "turntable" || (verb == "key" && w.value(1) == "camera")) {
+            if (verb == "turntable" ? !space::turntable(doc, layer) : !space::keyCamera(doc, layer))
+                return bad(QStringLiteral("this needs an animation with frames"));
+            return { QStringLiteral("ok") };
+        }
         if (verb == "savepose" || verb == "key" || verb == "unkey") {
             const bool save = verb == "savepose";
             const QString name = save ? (w.size() > 2 ? w[1] : QString()) : w.value(1);
@@ -159,9 +179,33 @@ namespace {
                 return bad(error.isEmpty() ? QStringLiteral("3d keep OBJECT NAME") : error);
             return { QStringLiteral("ok own:%1").arg(w[2]) };
         }
+        if (verb == "paint") {
+            const int painted = space::paintDrawing(doc, &error);
+            if (!painted)
+                return bad(error);
+            return { QStringLiteral("ok %1 painted").arg(painted) };
+        }
+        if (verb == "export") {
+            const QString folder = filesFolder();
+            const QString file = w.value(1);
+            if (folder.isEmpty())
+                return bad(QStringLiteral("files are off: the user chooses an MCP folder in the settings"));
+            // A name only: nothing is written outside the chosen folder.
+            if (file.isEmpty() || file != QFileInfo(file).fileName() || file.startsWith(QLatin1Char('.'))
+                || file.contains(QLatin1Char('\\')) || !QDir().mkpath(folder))
+                return bad(QStringLiteral("3d export NAME.glb|obj|stl [selected]"));
+            QByteArray report;
+            const QString options = w.value(2) == "selected" ? QStringLiteral("selected=1") : QString();
+            if (!now->exportModel(QDir(folder).filePath(file), options, &report, &error))
+                return bad(error);
+            return { QStringLiteral("ok %1").arg(file) };
+        }
         if (verb == "draw") {
             if (!space::turnIntoDrawing(doc, layer, &error))
                 return bad(error);
+            // As the button does: on to drawing.
+            if (ctx.tools && ctx.tools->currentTool() && ctx.tools->currentTool()->id() == QLatin1String("space"))
+                ctx.tools->setCurrentTool(QStringLiteral("brush"));
             return { QStringLiteral("ok") };
         }
         if (verb == "guides") {
@@ -199,13 +243,16 @@ namespace {
                 if (!a || !e)
                     return bad(QStringLiteral("3d look front|back|left|right|top|bottom, or 3d look AZIMUTH ELEVATION"));
             }
-            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), 0, &az, &el));
+            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), 0, &az, &el, 0.86, space::targetArea(doc, layer)));
         }
         if (verb == "frame") {
             const int id = w.size() > 1 ? find(*now, w[1], false).value("id").toInt() : 0;
-            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), id, nullptr, nullptr));
+            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), id, nullptr, nullptr, 0.86, space::targetArea(doc, layer)));
         }
-        Q_UNUSED(ctx);
+        // A clip that runs goes by the frames of this project.
+        if (verb == "clip" && rest.contains(QRegularExpression(QStringLiteral(" (start|speed|loop|from|to|step)=")))
+            && !rest.contains(QLatin1String(" fps=")))
+            return apply(rest + QStringLiteral(" fps=%1").arg(doc.scene().fps));
         return apply(rest);
     }
 
@@ -263,6 +310,13 @@ Reply describeSpace(Document &doc, const QString &what)
                 joints << b.value("name").toString() + QLatin1Char(' ') + three(space::vecOf(b.value("head")));
             }
             out << QStringLiteral("joints (world metres): ") + joints.join("; ");
+            QStringList clips;
+            for (const QJsonValue &v : o.value("clips").toArray())
+                clips << QStringLiteral("\"%1\" %2s").arg(v.toObject().value("name").toString(), n2(v.toObject().value("length").toDouble()));
+            if (!clips.isEmpty())
+                out << QStringLiteral("clips: ") + clips.join(", ");
+            if (const QStringList faces = o.value("expression_shapes").toObject().keys(); !faces.isEmpty())
+                out << QStringLiteral("expressions: ") + faces.join(' ');
         } else {
             out << QStringLiteral("points %1 faces %2").arg(o.value("points").toInt()).arg(o.value("faces").toInt());
             int i = 0;
@@ -304,7 +358,12 @@ QString spaceHelp()
         "xf NAME pos= rot= scl=; obj -|dup|name|parent|hide NAME\n"
         "look front|top|AZ EL; frame [NAME]; cam az= el= dist= lens=; lt 2 az= el=; mat NAME color=#rrggbb steps=3; "
         "line width=3; env ground=1 sky=1\n"
-        "key [NAME]; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
+        "clip NAME CLIP start=FRAME speed=1 loop=1 from=S to=S step=2 (runs on the timeline; time=S still; none); "
+        "clip NAME copy OTHER; expr NAME happy 1; shape NAME smile .5\n"
+        "pull [DEPTH] / turn: the closed shapes of the current drawing layer made solid / turned round\n"
+        "paint: what is drawn on the current layer over a model goes onto its texture\n"
+        "export NAME.glb|obj|stl [selected] (into the MCP folder)\n"
+        "key [NAME]; key camera (at two frames: a walk, after cam eye= target=); turntable; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
         "model: obj sel NAME; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "
         "All engine operations work. wp_get 3d [NAME]; check with wp_see. Tool: set tool.grid|snap|drag.");
 }

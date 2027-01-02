@@ -139,3 +139,41 @@ fn picking_and_projecting() {
     assert!(hit.bone >= 0 && hit.bone_object == doll.state.sel.obj);
     wp_3d::apply(&mut doll, "sel obj none").unwrap();
 }
+
+#[test]
+fn paint_over_the_picture_goes_onto_what_shows_there() {
+    use wp_3d::render::{self, View};
+    let mut s = wp_3d::Space::new();
+    wp_3d::apply(
+        &mut s,
+        "obj + cube color=#808080 name=Box\nobj dup Box at=3,0,0\n\
+         cam eye=0,0,5 target=0,0,0 lens=48\nline on=0\nenv shadow=0",
+    )
+    .unwrap();
+    let mut view = View::new(200, 200);
+    view.flags = render::NO_LINES;
+    let shot = |s: &wp_3d::Space| render::render(s, &view, render::FLAT).unwrap().flat;
+    let before = shot(&s);
+    // A red stroke over the left half of the box, across its edge.
+    let mut paint = vec![0u32; 200 * 200];
+    for y in 90..110 {
+        for x in 20..100 {
+            paint[y * 200 + x] = 0xffff_0000;
+        }
+    }
+    assert_eq!(wp_3d::project::paint_onto(&mut s, &view, &paint, 256).unwrap(), 1);
+    let after = shot(&s);
+    let at = |p: &[u32], x: usize, y: usize| p[y * 200 + x];
+    assert_eq!(at(&after, 80, 100), 0xffff_0000);
+    assert_eq!(at(&after, 120, 100), at(&before, 120, 100), "not painted there");
+    assert_eq!(at(&after, 80, 70), at(&before, 80, 70));
+    assert_eq!(at(&after, 30, 100), 0, "beside the box there is still nothing");
+    // One face, not every face at once: the top, seen from above, has none.
+    wp_3d::apply(&mut s, "cam eye=0,5,0.01 target=0,0,0").unwrap();
+    assert!(!shot(&s).contains(&0xffff_0000));
+    wp_3d::apply(&mut s, "cam eye=0,0,5 target=0,0,0").unwrap();
+    // The copy keeps its own look, and the paint is saved.
+    assert_eq!(s.pictures.len(), 1);
+    let back = wp_3d::save::load(&wp_3d::save::save(&s)).unwrap();
+    assert_eq!(at(&shot(&back), 80, 100), 0xffff_0000);
+}

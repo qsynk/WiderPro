@@ -126,6 +126,8 @@ QImage renderSpace3D(
 QString space3dValues(const GeneratorSettings &settings, double frame)
 {
     QString out;
+    if (settings.space && settings.space->runs())
+        out = QStringLiteral("frame %1\n").arg(frame, 0, 'g', 12);
     for (auto it = settings.tracks.cbegin(); it != settings.tracks.cend(); ++it)
         out += it.key() + QLatin1Char(' ') + QString::number(it->valueAt(frame), 'g', 12)
             + QLatin1Char('\n');

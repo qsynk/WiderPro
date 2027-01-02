@@ -44,6 +44,7 @@ public:
 
     quint64 revision() const; // Different after every change
     quint64 hash() const; // From the contents
+    bool runs() const; // A clip runs with the timeline ("set frame N")
     // "outline", "object <id or name>", "mesh <id or name>", "selection".
     QJsonObject query(const QString &what, QString *error = nullptr) const;
 
@@ -60,6 +61,9 @@ public:
     // Letters of a font made solid, `height` and `depth` in metres.
     bool addText(const QString &text, const QFont &font, double height, double depth, double bevel,
         QString *error = nullptr);
+    // Puts a painting of the camera's picture onto the textures of what shows
+    // under it. Only for a copy nobody else holds yet. Objects painted, -1.
+    int paintOnto(const QImage &painting, int side, QString *error = nullptr);
     // Texture pictures. id 0 adds one; gives the id, 0 on failure.
     int setPicture(int id, const QImage &picture, QString *error = nullptr);
     QImage picture(int id) const;

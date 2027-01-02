@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPointF>
+#include <QRectF>
 #include <QSize>
 #include <QStringList>
 #include <QTransform>
@@ -50,6 +51,8 @@ Uid viewLayer(const Document &doc);
 // The 3D layer for new objects: the active one, or a new empty one under the
 // current drawing layer, so that one can draw over it. Made current.
 Uid ensureLayer(Document &doc);
+// A new empty 3D layer under the current one, made current.
+Uid addSpaceLayer(Document &doc);
 
 // The scene as it stands at `frame`, with the animated values applied. The
 // layer's own scene when nothing is animated (never change it in place).
@@ -79,6 +82,11 @@ bool keyObject(Document &doc, Uid layer, int object);
 bool removeKeys(Document &doc, Uid layer, int object);
 bool hasKeys(const Layer &layer, const Scene3D &space, int object);
 
+// Keys for the camera (place, what it looks at, lens) at the current frame:
+// two of them are a walk through the scene.
+bool keyCamera(Document &doc, Uid layer);
+// Keys that take the camera once round what it looks at, over all frames.
+bool turntable(Document &doc, Uid layer);
 // The keys of the 3D values of a layer, for the timeline.
 QList<int> keyFrames(const Layer &layer);
 bool hasKeyAt(const Layer &layer, int frame);
@@ -86,9 +94,10 @@ void moveKeys(Document &doc, Uid layer, int from, int to);
 
 // Turns the camera of the scene so that `object` (0: everything) fills the
 // picture, keeping the direction unless `azimuth`/`elevation` are given.
-// `fill`: how much of the picture the thing takes.
+// `fill`: how much of the picture the thing takes. `area`: the part of the
+// picture (pixels of the frame) it is to stand in; empty: all of it.
 QString framingScript(const Scene3D &space, const QSize &frame, int object, const double *azimuth,
-    const double *elevation, double fill = 0.86);
+    const double *elevation, double fill = 0.86, const QRectF &area = {});
 // A view of the camera frame size with the camera of the scene.
 WpSpaceView frameView(const QSize &frame);
 // From pixels of that view to the stage, for a 3D layer at `frame`.

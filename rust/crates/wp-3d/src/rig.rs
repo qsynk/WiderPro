@@ -131,6 +131,16 @@ fn locals(o: &Object, s: &Skeleton) -> Vec<Xf> {
         .collect()
 }
 
+/// Every bone's place in one moment of a clip, without the pose.
+pub fn clip_world(o: &Object, s: &Skeleton, name: &str, time: f64) -> Vec<Xf> {
+    let keyed = sample_clip(o, name, time);
+    chain(s, |i| {
+        let b = &s.bones[i];
+        let k = keyed.bones.get(&(i as u32)).copied().unwrap_or_default();
+        Xf::trs(k.shift.unwrap_or(b.pos), k.turn.unwrap_or(b.rot), k.size.unwrap_or(b.scl))
+    })
+}
+
 /// Every bone's place now, in the skeleton's space.
 pub fn bone_world(space: &Space, obj: u32) -> Vec<Xf> {
     let Ok(o) = space.object(obj) else { return Vec::new() };
@@ -713,6 +723,10 @@ pub fn apply(space: &mut Space, a: &Args) -> Result<(), String> {
             hand(space, obj, side, a.need(3, "the shape")?, a.f("amount", 1.0)?.clamp(0.0, 1.5))?;
         }
         "clip" => {
+            if a.word(2) == Some("copy") {
+                let from = crate::ops::object_ref(space, a.need(3, "the other object")?)?;
+                return crate::retarget::copy_clips(space, from, obj, a.get("name"));
+            }
             let name = unquote(a.need(2, "the clip")?).to_string();
             let o = space.object_mut(obj)?;
             if name == "none" {
@@ -730,7 +744,35 @@ pub fn apply(space: &mut Space, a: &Args) -> Result<(), String> {
                     None => None,
                 };
                 let time = a.f("time", 0.0)?;
-                o.playing = Some(Playing { name, time, mix });
+                // Any setting of the timeline makes the clip run with it.
+                let keys = ["start", "speed", "loop", "from", "to", "step", "fps"];
+                let run = if keys.iter().any(|k| a.get(k).is_some()) {
+                    let old = o.playing.as_ref().filter(|p| p.name == name).and_then(|p| p.run);
+                    let length = o.clips.iter().find(|c| c.name == name).map_or(0.0, |c| c.length);
+                    let was = old.unwrap_or(Run {
+                        start: 0.0,
+                        speed: 1.0,
+                        looping: true,
+                        from: 0.0,
+                        to: length,
+                        step: 1,
+                        fps: 24.0,
+                    });
+                    let from = a.f("from", was.from)?.clamp(0.0, length);
+                    Some(Run {
+                        start: a.f("start", was.start)?,
+                        speed: a.f("speed", was.speed)?.clamp(0.01, 100.0),
+                        looping: a.f("loop", f64::from(u8::from(was.looping)))? >= 0.5,
+                        from,
+                        to: a.f("to", was.to)?.clamp(from, length),
+                        step: a.f("step", f64::from(was.step))?.clamp(1.0, 12.0) as u32,
+                        fps: a.f("fps", was.fps)?.clamp(1.0, 240.0),
+                    })
+                } else {
+                    None
+                };
+                let time = run.map_or(time, |r| r.time(time * r.fps + r.start));
+                o.playing = Some(Playing { name, time, mix, run });
             }
         }
         "shape" => {

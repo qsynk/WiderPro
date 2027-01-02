@@ -4,8 +4,10 @@
 
 #include "app/ActionManager.h"
 #include "app/Theme.h"
+#include "app/space/SpaceDoc.h"
 #include "app/space/SpaceProps.h"
 #include "core/Document.h"
+#include "core/Scene.h"
 #include "widgets/kit/Panel.h"
 
 #include <QAction>
@@ -33,6 +35,7 @@ namespace {
             list();
             place();
             drawing();
+            camera();
             scenery();
         }
 
@@ -77,7 +80,25 @@ namespace {
             buttons({ { tr3d("Turn into drawing"), "space/draw", tr3d("Lines, colours and shade as layers you can edit"),
                           [this] { run("insert.3d.draw"); } },
                         { tr3d("Perspective guides"), "space/guides", tr3d("Vanishing points that agree with this view"),
-                            [this] { run("insert.3d.guides"); } } },
+                            [this] { run("insert.3d.guides"); } },
+                        { tr3d("Paint onto model"), "space/draw", tr3d("What you drew over the model becomes its texture"),
+                            [this] { run("insert.3d.paint"); } },
+                        { tr3d("Export 3D model..."), "space/file", tr3d("GLB or OBJ with textures and bones, for other programs"),
+                            [this] { run("insert.3d.export"); } } },
+                1);
+        }
+
+        // In an animation the view can move: a walk is two keyed views.
+        void camera()
+        {
+            if (document().scene().kind != ProjectKind::Animation)
+                return;
+            addSection(tr3d("Camera"));
+            buttons({ { tr3d("Key this view"), "space/key",
+                          tr3d("Keeps the view at this frame; turn or walk at another frame and key it too"),
+                          [this] { keyCamera(document(), m_tool.layer()); } },
+                        { tr3d("Turntable"), {}, tr3d("Once round what is seen, over the whole animation"),
+                            [this] { turntable(document(), m_tool.layer()); } } },
                 1);
         }
 
@@ -88,6 +109,10 @@ namespace {
                         { tr3d("Hand"), "space/hand", {}, [this] { run("insert.3d.hand"); } },
                         { tr3d("Cube"), "space/cube", {}, [this] { run("insert.3d.cube"); } },
                         { tr3d("Floor"), "space/floor", {}, [this] { run("insert.3d.plane"); } },
+                        { tr3d("Pull drawing"), "space/draw", tr3d("The closed shapes of the drawing layer, pulled into depth"),
+                            [this] { run("insert.3d.pull"); } },
+                        { tr3d("Turn drawing"), "space/draw", tr3d("The drawing turned round its upright middle: a vase, a cup, a lamp"),
+                            [this] { run("insert.3d.turned"); } },
                         { tr3d("3D text"), "space/text", {}, [this] { run("insert.3d.text"); } },
                         { tr3d("Model file"), "space/file", {}, [this] { run("insert.3d.file"); } } });
         }
@@ -225,7 +250,7 @@ namespace {
             const int id = m_tool.chosen();
             buttons({ { tr3d("Duplicate"), {}, {}, [this, id] { duplicate(id); } },
                         { tr3d("Delete"), {}, {}, [this, id] { act(line("-", id), tr3d("Delete Object")); } },
-                        { tr3d("On the floor"), {}, {}, [this, id] { act(line("ground", id), tr3d("Put on the Floor")); } } },
+                        { tr3d("To floor"), {}, {}, [this, id] { act(line("ground", id), tr3d("Put on the Floor")); } } },
                 3);
             const auto value = [this, id](int what, int axis) {
                 const Item *i = scene().item(id);

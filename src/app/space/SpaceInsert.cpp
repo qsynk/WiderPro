@@ -3,6 +3,7 @@
 #include "app/MainWindow.h"
 #include "app/StatusTask.h"
 #include "app/space/SpaceDoc.h"
+#include "app/space/SpaceWhere.h"
 #include "core/Document.h"
 #include "core/Scene.h"
 #include "tools/ToolManager.h"
@@ -85,11 +86,12 @@ namespace {
             return;
         const auto space = posed(*l, doc.currentFrame());
         const QSize frame(doc.scene().width, doc.scene().height);
+        const QRectF area = targetArea(doc, layer);
         QString script;
         if (first) {
             script = QStringLiteral("cam lens=50\n");
             auto lens = space->edited(script);
-            script += framingScript(lens ? *lens : *space, frame, 0, &azimuth, &elevation, fill);
+            script += framingScript(lens ? *lens : *space, frame, 0, &azimuth, &elevation, fill, area);
         } else {
             const WpSpaceView view = frameView(frame);
             const QJsonArray box = space::object(*space, object).value(QLatin1String("box")).toArray();
@@ -98,11 +100,11 @@ namespace {
                 const Vec a = vecOf(box.at(0)), b = vecOf(box.at(1));
                 const Vec c { i & 1 ? b[0] : a[0], i & 2 ? b[1] : a[1], i & 4 ? b[2] : a[2] };
                 double out[3];
-                seen = wp_space_project(space->handle(), &view, "", c.data(), out) && out[0] >= 0
-                    && out[1] >= 0 && out[0] <= view.width && out[1] <= view.height;
+                seen = wp_space_project(space->handle(), &view, "", c.data(), out)
+                    && area.adjusted(-1, -1, 1, 1).contains(out[0], out[1]);
             }
             if (!seen)
-                script = framingScript(*space, frame, 0, nullptr, nullptr);
+                script = framingScript(*space, frame, 0, nullptr, nullptr, 0.86, area);
         }
         if (!script.isEmpty())
             edit(doc, layer, script, say("Show New Object"));
@@ -114,7 +116,7 @@ namespace {
         QString *error, const Add &add)
     {
         doc.beginMacro(text);
-        const Uid layer = ensureLayer(doc);
+        const Uid layer = layerForNew(doc);
         const Layer *l = doc.scene().findLayer(layer);
         int made = 0;
         if (isSpaceLayer(l)) {
@@ -378,7 +380,7 @@ void importModels(
     job->done = done;
     if (!reading().running)
         reading().cancel = false;
-    job->layer = ensureLayer(*ctx.doc);
+    job->layer = layerForNew(*ctx.doc);
     next(job);
 }
 

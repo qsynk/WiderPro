@@ -1,8 +1,14 @@
 // Scenery made by the program, and objects of one's own.
 
+#include "agent/Mcp.h"
 #include "app/space/SpaceDoc.h"
+#include "app/space/SpaceFromDrawing.h"
+#include "app/space/SpaceInsert.h"
 #include "app/space/SpaceProps.h"
+#include "comic/Panels.h"
 #include "core/Document.h"
+#include "core/Scene.h"
+#include "render/Space3D.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -59,6 +65,147 @@ private slots:
         const double deskRight = space::vecOf(all.at(0).toObject().value("box").toArray().at(1))[0];
         const double chairLeft = space::vecOf(all.at(1).toObject().value("box").toArray().at(0))[0];
         QVERIFY(chairLeft > deskRight);
+    }
+
+    // A street that comes in round a figure: the figure stands on it and is
+    // not hidden by a house, also after framing everything.
+    void sceneryLeavesTheFigureInSight()
+    {
+        for (const char *prop : { "street", "room" }) {
+            Document doc;
+            const int figure = space::insertShape(doc, "mannequin");
+            QVERIFY(space::insertProp(doc, prop));
+            const Uid layer = space::activeLayer(doc);
+            const QSize frame(doc.scene().width, doc.scene().height);
+            const auto seen = [&] {
+                const auto now = space::posed(*doc.layer(layer), 0);
+                const WpSpaceView view = space::frameView(frame);
+                const double chest[3] = { 0, 1.2, 0 };
+                double on[3];
+                if (!wp_space_project(now->handle(), &view, "", chest, on))
+                    return false;
+                WpHit hit {};
+                WpError error {};
+                return wp_space_pick(now->handle(), &view, "", on[0], on[1], &hit, &error)
+                    && int(hit.object) == figure;
+            };
+            QVERIFY2(seen(), prop);
+            QVERIFY(space::edit(doc, layer,
+                space::framingScript(*space::posed(*doc.layer(layer), 0), frame, 0, nullptr, nullptr), "f"));
+            QVERIFY2(seen(), prop);
+        }
+    }
+
+    // In a comic panel a new figure stands inside the panel; another panel gets
+    // a 3D layer of its own.
+    void aNewThingStandsInThePanelOneWorksIn()
+    {
+        Document doc;
+        const double w = doc.scene().width, h = doc.scene().height;
+        const QRectF left(-w * 0.45, -h * 0.4, w * 0.35, h * 0.5),
+            right(w * 0.05, -h * 0.1, w * 0.4, h * 0.55); // The stage's middle is 0,0
+        const Uid first = comic::addPanel(doc, comic::Frame::rect(left));
+        const Uid second = comic::addPanel(doc, comic::Frame::rect(right));
+        for (const auto &[panel, box] : { std::pair(first, left), std::pair(second, right) }) {
+            doc.setCurrentLayer(comic::drawingLayerOf(doc, panel));
+            const int figure = space::insertShape(doc, "mannequin");
+            QVERIFY(figure);
+            const Uid layer = space::activeLayer(doc);
+            const Layer *folder = doc.layer(panel);
+            bool inside = false;
+            for (const Layer *l = doc.layer(layer); l; l = l->parent)
+                inside = inside || l == folder;
+            QVERIFY(inside);
+            const auto now = space::posed(*doc.layer(layer), 0);
+            const WpSpaceView view = space::frameView({ int(w), int(h) });
+            const QTransform stage = space::pictureToStage(doc, *doc.layer(layer), 0);
+            for (const QJsonValue &v : space::bones(*now, figure)) {
+                const space::Vec head = space::vecOf(v.toObject().value("head"));
+                double on[3];
+                QVERIFY(wp_space_project(now->handle(), &view, "", head.data(), on));
+                const QPointF at = stage.map(QPointF(on[0], on[1]));
+                QVERIFY2(box.adjusted(-2, -2, 2, 2).contains(at),
+                    qPrintable(QStringLiteral("%1 %2").arg(at.x()).arg(at.y())));
+            }
+        }
+    }
+
+    // A closed shape drawn on a layer becomes a solid where it was drawn, on
+    // the floor, in the colour it was filled with; the drawing is hidden.
+    void aDrawingBecomesASolidWhereItWas()
+    {
+        for (const bool round : { false, true }) {
+            Document doc;
+            const Uid drawing = doc.currentLayerUid();
+            const double w = doc.scene().width, h = doc.scene().height;
+            agent::McpSession session(AppContext { &doc });
+            const QJsonObject drawn = session.call("wp_do",
+                { { "script", QStringLiteral("col #c04030\nR %1 %2 %3 %4")
+                                      .arg(300 * 1000 / w).arg(200 * 1000 / h).arg(300 * 1000 / w).arg(500 * 1000 / h) } });
+            QVERIFY2(!drawn.value("isError").toBool(), "draw");
+            QString error;
+            const int made = round ? space::turnDrawing(doc, &error) : space::pullDrawing(doc, 0, &error);
+            QVERIFY2(made, qPrintable(error));
+            QVERIFY(!doc.layer(drawing)->visible);
+            const Uid layer = space::activeLayer(doc);
+            const auto scene = space::posed(*doc.layer(layer), 0);
+            const QJsonArray box = space::object(*scene, made).value("box").toArray();
+            QVERIFY(std::abs(space::vecOf(box.at(0))[1]) < 0.02);
+            const WpSpaceView view = space::frameView({ int(w), int(h) });
+            const auto picks = [&](double x, double y) {
+                WpHit hit {};
+                WpError why {};
+                return wp_space_pick(scene->handle(), &view, "", x, y, &hit, &why) && int(hit.object) == made;
+            };
+            QVERIFY(picks(450, 450));
+            QVERIFY(picks(330, 230));
+            QVERIFY(!picks(250, 450));
+            QVERIFY(!picks(450, 760));
+            doc.undoStack()->undo();
+            QVERIFY(doc.layer(drawing)->visible);
+            QVERIFY(!space::activeLayer(doc));
+        }
+    }
+
+    // What is painted over a model goes onto its texture, stays when the view
+    // turns, and comes back with undo.
+    void paintingOverAModelGoesOntoIt()
+    {
+        Document doc;
+        const double w = doc.scene().width, h = doc.scene().height;
+        const Uid drawing = doc.currentLayerUid();
+        const int cube = space::insertShape(doc, "cube");
+        QVERIFY(cube);
+        const Uid layer = space::activeLayer(doc);
+        doc.setCurrentLayer(drawing);
+        agent::McpSession session(AppContext { &doc });
+        const auto run = [&](const QString &script) {
+            const QJsonObject out = session.call("wp_do", { { "script", script } });
+            return !out.value("isError").toBool();
+        };
+        QVERIFY(run(QStringLiteral("col #ff0000\nR 400 400 200 200")));
+        const int steps = doc.undoStack()->index();
+        QString error;
+        QVERIFY2(space::paintDrawing(doc, &error), qPrintable(error));
+        QCOMPARE(doc.undoStack()->index(), steps + 1);
+        const auto red = [&](const QImage &img, int x, int y) {
+            const QColor c = img.pixelColor(x, y);
+            return c.red() > 120 && c.green() < 60 && c.blue() < 90;
+        };
+        const auto shot = [&] {
+            return renderSpace3D(*space::posed(*doc.layer(layer), 0), space::frameView({ int(w), int(h) }));
+        };
+        QVERIFY(red(shot(), int(w / 2), int(h / 2)));
+        // Saved with the scene.
+        const auto back = Scene3D::load(doc.layer(layer)->generator.space->save());
+        QVERIFY(back);
+        QVERIFY(red(renderSpace3D(*back, space::frameView({ int(w), int(h) })), int(w / 2), int(h / 2)));
+        doc.undoStack()->undo();
+        QVERIFY(!red(shot(), int(w / 2), int(h / 2)));
+        // Nothing drawn: a message and no step.
+        doc.undoStack()->redo();
+        QVERIFY(!space::paintDrawing(doc, &error));
+        QVERIFY(!error.isEmpty());
     }
 
     void onesOwnObjectIsKeptForEveryProject()
