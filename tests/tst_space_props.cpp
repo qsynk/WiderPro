@@ -1,8 +1,11 @@
 // Scenery made by the program, and objects of one's own.
 
 #include "app/space/SpaceDoc.h"
+#include "app/space/SpaceInsert.h"
 #include "app/space/SpaceProps.h"
+#include "comic/Panels.h"
 #include "core/Document.h"
+#include "core/Scene.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -59,6 +62,69 @@ private slots:
         const double deskRight = space::vecOf(all.at(0).toObject().value("box").toArray().at(1))[0];
         const double chairLeft = space::vecOf(all.at(1).toObject().value("box").toArray().at(0))[0];
         QVERIFY(chairLeft > deskRight);
+    }
+
+    // A street that comes in round a figure: the figure stands on it and is
+    // not hidden by a house, also after framing everything.
+    void sceneryLeavesTheFigureInSight()
+    {
+        for (const char *prop : { "street", "room" }) {
+            Document doc;
+            const int figure = space::insertShape(doc, "mannequin");
+            QVERIFY(space::insertProp(doc, prop));
+            const Uid layer = space::activeLayer(doc);
+            const QSize frame(doc.scene().width, doc.scene().height);
+            const auto seen = [&] {
+                const auto now = space::posed(*doc.layer(layer), 0);
+                const WpSpaceView view = space::frameView(frame);
+                const double chest[3] = { 0, 1.2, 0 };
+                double on[3];
+                if (!wp_space_project(now->handle(), &view, "", chest, on))
+                    return false;
+                WpHit hit {};
+                WpError error {};
+                return wp_space_pick(now->handle(), &view, "", on[0], on[1], &hit, &error)
+                    && int(hit.object) == figure;
+            };
+            QVERIFY2(seen(), prop);
+            QVERIFY(space::edit(doc, layer,
+                space::framingScript(*space::posed(*doc.layer(layer), 0), frame, 0, nullptr, nullptr), "f"));
+            QVERIFY2(seen(), prop);
+        }
+    }
+
+    // In a comic panel a new figure stands inside the panel; another panel gets
+    // a 3D layer of its own.
+    void aNewThingStandsInThePanelOneWorksIn()
+    {
+        Document doc;
+        const double w = doc.scene().width, h = doc.scene().height;
+        const QRectF left(-w * 0.45, -h * 0.4, w * 0.35, h * 0.5),
+            right(w * 0.05, -h * 0.1, w * 0.4, h * 0.55); // The stage's middle is 0,0
+        const Uid first = comic::addPanel(doc, comic::Frame::rect(left));
+        const Uid second = comic::addPanel(doc, comic::Frame::rect(right));
+        for (const auto &[panel, box] : { std::pair(first, left), std::pair(second, right) }) {
+            doc.setCurrentLayer(comic::drawingLayerOf(doc, panel));
+            const int figure = space::insertShape(doc, "mannequin");
+            QVERIFY(figure);
+            const Uid layer = space::activeLayer(doc);
+            const Layer *folder = doc.layer(panel);
+            bool inside = false;
+            for (const Layer *l = doc.layer(layer); l; l = l->parent)
+                inside = inside || l == folder;
+            QVERIFY(inside);
+            const auto now = space::posed(*doc.layer(layer), 0);
+            const WpSpaceView view = space::frameView({ int(w), int(h) });
+            const QTransform stage = space::pictureToStage(doc, *doc.layer(layer), 0);
+            for (const QJsonValue &v : space::bones(*now, figure)) {
+                const space::Vec head = space::vecOf(v.toObject().value("head"));
+                double on[3];
+                QVERIFY(wp_space_project(now->handle(), &view, "", head.data(), on));
+                const QPointF at = stage.map(QPointF(on[0], on[1]));
+                QVERIFY2(box.adjusted(-2, -2, 2, 2).contains(at),
+                    qPrintable(QStringLiteral("%1 %2").arg(at.x()).arg(at.y())));
+            }
+        }
     }
 
     void onesOwnObjectIsKeptForEveryProject()

@@ -94,6 +94,11 @@ Uid ensureLayer(Document &doc)
         doc.setCurrentLayer(there);
         return there;
     }
+    return addSpaceLayer(doc);
+}
+
+Uid addSpaceLayer(Document &doc)
+{
     // Under the layer drawn on, which then lies over the picture.
     Layer *current = doc.currentLayer();
     Uid parent = doc.rootLayer()->uid;
@@ -411,7 +416,7 @@ void moveKeys(Document &doc, Uid layer, int from, int to)
 }
 
 QString framingScript(const Scene3D &space, const QSize &frame, int id, const double *azimuth,
-    const double *elevation, double fill)
+    const double *elevation, double fill, const QRectF &area)
 {
     Vec low { 1e30, 1e30, 1e30 }, high { -1e30, -1e30, -1e30 };
     const auto take = [&](const Vec &p) {
@@ -457,8 +462,15 @@ QString framingScript(const Scene3D &space, const QSize &frame, int id, const do
     const Vec right { std::cos(a), 0, -std::sin(a) };
     const Vec up = cross(back, right);
     const double lens = camera.value(QLatin1String("lens")).toDouble(45);
-    const double tall = 12.0 / lens * fill; // Half the picture, at 1 m, less a border
-    const double wide = tall * std::max(1, frame.width()) / std::max(1, frame.height());
+    // Into `area` of the picture: smaller by its height, and moved there with
+    // the camera's shift.
+    const double width = std::max(1, frame.width()), height = std::max(1, frame.height());
+    const QRectF in = area.isEmpty() ? QRectF(0, 0, width, height) : area;
+    const double tall = 12.0 / lens * fill * in.height() / height; // Half of it, at 1 m
+    const double wide = tall * in.width() / in.height();
+    const QString shift = QStringLiteral(" shift=%1,%2")
+                              .arg(num((width / 2 - in.center().x()) / height),
+                                  num((in.center().y() - height / 2) / height));
     double dist = 0.1, size = 0.01;
     for (int i = 0; i < 8; ++i) {
         const Vec c { i & 1 ? high[0] : low[0], i & 2 ? high[1] : low[1], i & 4 ? high[2] : low[2] };
@@ -468,10 +480,11 @@ QString framingScript(const Scene3D &space, const QSize &frame, int id, const do
         size = std::max(size, length(d));
     }
     if (camera.value(QLatin1String("ortho")).toDouble() > 0)
-        return QStringLiteral("cam target=%1 az=%2 el=%3 dist=%4 ortho=%5")
-            .arg(commas(middle), num(az), num(el), num(dist), num(size * 2.2));
-    return QStringLiteral("cam target=%1 az=%2 el=%3 dist=%4")
-        .arg(commas(middle), num(az), num(el), num(dist));
+        return QStringLiteral("cam target=%1 az=%2 el=%3 dist=%4 ortho=%5%6")
+            .arg(commas(middle), num(az), num(el), num(dist),
+                num(size * 2.2 * std::max(height / in.height(), height / in.width())), shift);
+    return QStringLiteral("cam target=%1 az=%2 el=%3 dist=%4%5")
+        .arg(commas(middle), num(az), num(el), num(dist), shift);
 }
 
 WpSpaceView frameView(const QSize &frame)

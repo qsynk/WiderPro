@@ -2,6 +2,7 @@
 
 #include "app/Theme.h"
 #include "app/space/SpaceInsert.h"
+#include "app/space/SpaceWhere.h"
 #include "app/space/SpaceMatch.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
@@ -362,8 +363,8 @@ void SpaceTool::frameChosen()
     refresh();
     if (!m_scene.space())
         return;
-    const QString script
-        = framingScript(*m_scene.space(), frameSize(), m_object, nullptr, nullptr);
+    const QString script = framingScript(*m_scene.space(), frameSize(), m_object, nullptr, nullptr, 0.86,
+        m_free ? QRectF() : targetArea(*document(), m_layer));
     if (script.isEmpty())
         return;
     if (m_free) {

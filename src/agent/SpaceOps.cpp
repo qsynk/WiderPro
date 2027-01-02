@@ -6,6 +6,7 @@
 #include "app/space/SpaceMatch.h"
 #include "app/space/SpacePoses.h"
 #include "app/space/SpaceProps.h"
+#include "app/space/SpaceWhere.h"
 #include "core/Document.h"
 #include "core/Scene.h"
 
@@ -199,11 +200,11 @@ namespace {
                 if (!a || !e)
                     return bad(QStringLiteral("3d look front|back|left|right|top|bottom, or 3d look AZIMUTH ELEVATION"));
             }
-            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), 0, &az, &el));
+            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), 0, &az, &el, 0.86, space::targetArea(doc, layer)));
         }
         if (verb == "frame") {
             const int id = w.size() > 1 ? find(*now, w[1], false).value("id").toInt() : 0;
-            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), id, nullptr, nullptr));
+            return apply(space::framingScript(*now, QSize(doc.scene().width, doc.scene().height), id, nullptr, nullptr, 0.86, space::targetArea(doc, layer)));
         }
         Q_UNUSED(ctx);
         return apply(rest);

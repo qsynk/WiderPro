@@ -3,6 +3,7 @@
 #include "app/CommandRegistry.h"
 #include "app/space/SpaceDoc.h"
 #include "app/space/SpaceInsert.h"
+#include "app/space/SpaceWhere.h"
 #include "core/Document.h"
 #include "tools/ToolManager.h"
 
@@ -217,17 +218,20 @@ namespace {
         void (*make)(Maker &);
         double azimuth, elevation;
         const char *camera = nullptr; // Where one stands to see it
+        // One stands in it (a street, a room): it comes round what is there
+        // already instead of beside it.
+        bool surrounds = false;
     };
 
     const Made kMade[] = {
-        { "room", QT_TRANSLATE_NOOP("wp::Space", "Room"), room, 25, 18 },
+        { "room", QT_TRANSLATE_NOOP("wp::Space", "Room"), room, 25, 18, nullptr, true },
         { "window", QT_TRANSLATE_NOOP("wp::Space", "Window"), [](Maker &m) { window(m, 0, 0.95, 0); }, 25, 8 },
         { "door", QT_TRANSLATE_NOOP("wp::Space", "Door"), [](Maker &m) { door(m, 0, 0); }, 25, 8 },
         { "desk", QT_TRANSLATE_NOOP("wp::Space", "Desk"), desk, 30, 22 },
         { "chair", QT_TRANSLATE_NOOP("wp::Space", "Chair"), chair, 35, 18 },
         { "staircase", QT_TRANSLATE_NOOP("wp::Space", "Staircase"), stairs, 40, 15 },
         { "street", QT_TRANSLATE_NOOP("wp::Space", "Street"), street, 0, 7,
-            "cam eye=0.9,1.6,9 target=0.2,2.1,-4 lens=28" },
+            "cam eye=0.9,1.6,9 target=0.2,2.1,-4 lens=28", true },
         { "tree", QT_TRANSLATE_NOOP("wp::Space", "Tree"), [](Maker &m) { tree(m, 0, 0, 1); }, 20, 8 },
         { "fence", QT_TRANSLATE_NOOP("wp::Space", "Fence"), fence, 25, 12 },
     };
@@ -249,10 +253,11 @@ namespace {
 
     // The new object goes where there is room, and the camera shows it.
     int finish(Document &doc, Uid layer, std::shared_ptr<Scene3D> next, const QSet<int> &old,
-        const QString &name, double azimuth, double elevation, const char *camera)
+        const QString &name, double azimuth, double elevation, const char *camera, bool surrounds)
     {
         QStringList parts, groups;
         double right = -1e30, z = 0;
+        Vec low3 { 1e30, 1e30, 1e30 }, high3 { -1e30, -1e30, -1e30 }; // Of what is there
         for (const QJsonValue &v : objects(*next)) {
             const QJsonObject o = v.toObject();
             const int id = o.value("id").toInt();
@@ -260,6 +265,10 @@ namespace {
                 const QJsonArray box = o.value("box").toArray();
                 if (!box.isEmpty() && o.value("visible").toBool()) {
                     const Vec low = vecOf(box.at(0)), high = vecOf(box.at(1));
+                    for (int i = 0; i < 3; ++i) {
+                        low3[i] = std::min(low3[i], low[i]);
+                        high3[i] = std::max(high3[i], high[i]);
+                    }
                     if (high[0] > right)
                         right = high[0], z = (low[2] + high[2]) / 2;
                 }
@@ -282,18 +291,43 @@ namespace {
         if (!next->apply(script))
             return 0;
         const int made = parts.first().toInt();
-        if (!old.isEmpty() && right > -1e30) {
+        const bool there = right > -1e30;
+        const Vec middle = there ? (low3 + high3) * 0.5 : Vec { 0, 0, 0 };
+        if (there) {
             const QJsonObject o = space::object(*next, made);
             const QJsonArray box = o.value("box").toArray();
             const Vec pos = vecOf(o.value("pos"));
-            next->apply(QStringLiteral("xf %1 pos=%2").arg(made).arg(commas({ pos[0] + right + 0.25 - vecOf(box.at(0))[0], pos[1], pos[2] + z })));
+            const Vec to = surrounds ? Vec { pos[0] + middle[0], pos[1], pos[2] + middle[2] }
+                                     : Vec { pos[0] + right + 0.25 - vecOf(box.at(0))[0], pos[1], pos[2] + z };
+            next->apply(QStringLiteral("xf %1 pos=%2").arg(made).arg(commas(to)));
         }
         const QString text = say("Add %1").arg(name);
         commit(doc, layer, std::move(next), text);
         const Layer *l = doc.scene().findLayer(layer);
-        const QString framing = framingScript(*posed(*l, doc.currentFrame()), { doc.scene().width, doc.scene().height },
-            0, old.isEmpty() ? &azimuth : nullptr, old.isEmpty() ? &elevation : nullptr, 0.82);
-        edit(doc, layer, old.isEmpty() && camera ? QString::fromLatin1(camera) : framing, say("Show New Object"));
+        const QSize frame(doc.scene().width, doc.scene().height);
+        const QRectF area = targetArea(doc, layer);
+        // A view of its own for the first thing, and round what is there so
+        // that it stays in sight.
+        const bool view = !there || surrounds;
+        QString shot;
+        if (camera && view) {
+            // A place to stand: down the street towards what is there. The lens
+            // and the middle of the picture go into the part looked at.
+            const QString lens = QString::number(28.0 * std::min(area.height(), area.width()) / frame.height(), 'f', 2);
+            const QString shift = commas({ (frame.width() / 2.0 - area.center().x()) / frame.height(),
+                                             (area.center().y() - frame.height() / 2.0) / frame.height(), 0 })
+                                      .section(QLatin1Char(','), 0, 1);
+            shot = there
+                ? QStringLiteral("cam eye=%1 target=%2 lens=%3 shift=%4")
+                      .arg(commas({ middle[0] + 0.7, 1.6, middle[2] + 7 }),
+                          commas({ middle[0] + 0.1, 1.5, middle[2] - 4 }), lens, shift)
+                : QString::fromLatin1(camera).section(QStringLiteral(" lens="), 0, 0)
+                      + QStringLiteral(" lens=%1 shift=%2").arg(lens, shift);
+        } else {
+            shot = framingScript(*posed(*l, doc.currentFrame()), frame, 0, view ? &azimuth : nullptr,
+                view ? &elevation : nullptr, 0.82, area);
+        }
+        edit(doc, layer, shot, say("Show New Object"));
         return made;
     }
 
@@ -325,7 +359,7 @@ int insertProp(Document &doc, const QString &id, QString *error)
     }
     const QString name = made ? say(made->name) : id.mid(4);
     doc.beginMacro(say("Add %1").arg(name));
-    const Uid layer = ensureLayer(doc);
+    const Uid layer = layerForNew(doc);
     const Layer *l = doc.scene().findLayer(layer);
     int result = 0;
     if (isSpaceLayer(l)) {
@@ -343,7 +377,7 @@ int insertProp(Document &doc, const QString &id, QString *error)
         }
         if (built)
             result = finish(doc, layer, std::move(next), old, name, made ? made->azimuth : 30,
-                made ? made->elevation : 15, made ? made->camera : nullptr);
+                made ? made->elevation : 15, made ? made->camera : nullptr, made && made->surrounds);
     }
     doc.endMacro();
     if (!result)
