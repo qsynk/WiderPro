@@ -23,6 +23,7 @@
 namespace wp {
 
 class Scene3D;
+struct Rig;
 
 // Describes one parameter of an effect or generator so panels can build
 // editors generically.
@@ -299,6 +300,8 @@ public:
     QColor tagColor; // Invalid = no tag
     BlendMode blend = BlendMode::Normal;
     LayerTransform transform;
+    std::shared_ptr<const Rig> rig;
+    int rigidJoint = -1; // Index in the parent folder rig
     QVector<LayerEffect> effects;
     GeneratorSettings generator; // Generator layers only
     SymbolInstance instance; // Instance layers only
