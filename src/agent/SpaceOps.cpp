@@ -2,6 +2,7 @@
 
 #include "app/space/SpaceDoc.h"
 #include "app/space/SpaceDraw.h"
+#include "app/space/SpaceFromDrawing.h"
 #include "app/space/SpaceInsert.h"
 #include "app/space/SpaceMatch.h"
 #include "app/space/SpacePoses.h"
@@ -113,6 +114,16 @@ namespace {
             if (!space::insertText(doc, w.value(1), height > 0 ? height : 0.5, &error))
                 return bad(error);
             return { QStringLiteral("ok") };
+        }
+        // The drawing layer that is current, made solid.
+        if (verb == "pull" || verb == "turn") {
+            QString error;
+            const int made = verb == "pull" ? space::pullDrawing(doc, w.value(1).toDouble(), &error)
+                                            : space::turnDrawing(doc, &error);
+            if (!made)
+                return bad(error);
+            const auto now = space::posed(*doc.layer(space::activeLayer(doc)), doc.currentFrame());
+            return { QStringLiteral("ok \"%1\"").arg(space::object(*now, made).value("name").toString()) };
         }
         if (verb == "load")
             return bad(QStringLiteral("3d load NAME must be a script of its own"));
@@ -338,6 +349,7 @@ QString spaceHelp()
         "line width=3; env ground=1 sky=1\n"
         "clip NAME CLIP start=FRAME speed=1 loop=1 from=S to=S step=2 (runs on the timeline; time=S still; none); "
         "clip NAME copy OTHER; expr NAME happy 1; shape NAME smile .5\n"
+        "pull [DEPTH] / turn: the closed shapes of the current drawing layer made solid / turned round\n"
         "export NAME.glb|obj|stl [selected] (into the MCP folder)\n"
         "key [NAME]; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
         "model: obj sel NAME; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "

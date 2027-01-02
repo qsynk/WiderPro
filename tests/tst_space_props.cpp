@@ -1,6 +1,8 @@
 // Scenery made by the program, and objects of one's own.
 
+#include "agent/Mcp.h"
 #include "app/space/SpaceDoc.h"
+#include "app/space/SpaceFromDrawing.h"
 #include "app/space/SpaceInsert.h"
 #include "app/space/SpaceProps.h"
 #include "comic/Panels.h"
@@ -124,6 +126,43 @@ private slots:
                 QVERIFY2(box.adjusted(-2, -2, 2, 2).contains(at),
                     qPrintable(QStringLiteral("%1 %2").arg(at.x()).arg(at.y())));
             }
+        }
+    }
+
+    // A closed shape drawn on a layer becomes a solid where it was drawn, on
+    // the floor, in the colour it was filled with; the drawing is hidden.
+    void aDrawingBecomesASolidWhereItWas()
+    {
+        for (const bool round : { false, true }) {
+            Document doc;
+            const Uid drawing = doc.currentLayerUid();
+            const double w = doc.scene().width, h = doc.scene().height;
+            agent::McpSession session(AppContext { &doc });
+            const QJsonObject drawn = session.call("wp_do",
+                { { "script", QStringLiteral("col #c04030\nR %1 %2 %3 %4")
+                                      .arg(300 * 1000 / w).arg(200 * 1000 / h).arg(300 * 1000 / w).arg(500 * 1000 / h) } });
+            QVERIFY2(!drawn.value("isError").toBool(), "draw");
+            QString error;
+            const int made = round ? space::turnDrawing(doc, &error) : space::pullDrawing(doc, 0, &error);
+            QVERIFY2(made, qPrintable(error));
+            QVERIFY(!doc.layer(drawing)->visible);
+            const Uid layer = space::activeLayer(doc);
+            const auto scene = space::posed(*doc.layer(layer), 0);
+            const QJsonArray box = space::object(*scene, made).value("box").toArray();
+            QVERIFY(std::abs(space::vecOf(box.at(0))[1]) < 0.02);
+            const WpSpaceView view = space::frameView({ int(w), int(h) });
+            const auto picks = [&](double x, double y) {
+                WpHit hit {};
+                WpError why {};
+                return wp_space_pick(scene->handle(), &view, "", x, y, &hit, &why) && int(hit.object) == made;
+            };
+            QVERIFY(picks(450, 450));
+            QVERIFY(picks(330, 230));
+            QVERIFY(!picks(250, 450));
+            QVERIFY(!picks(450, 760));
+            doc.undoStack()->undo();
+            QVERIFY(doc.layer(drawing)->visible);
+            QVERIFY(!space::activeLayer(doc));
         }
     }
 

@@ -90,6 +90,10 @@ namespace {
                         { tr3d("Hand"), "space/hand", {}, [this] { run("insert.3d.hand"); } },
                         { tr3d("Cube"), "space/cube", {}, [this] { run("insert.3d.cube"); } },
                         { tr3d("Floor"), "space/floor", {}, [this] { run("insert.3d.plane"); } },
+                        { tr3d("Pull drawing"), "space/draw", tr3d("The closed shapes of the drawing layer, pulled into depth"),
+                            [this] { run("insert.3d.pull"); } },
+                        { tr3d("Turn drawing"), "space/draw", tr3d("The drawing turned round its upright middle: a vase, a cup, a lamp"),
+                            [this] { run("insert.3d.turned"); } },
                         { tr3d("3D text"), "space/text", {}, [this] { run("insert.3d.text"); } },
                         { tr3d("Model file"), "space/file", {}, [this] { run("insert.3d.file"); } } });
         }

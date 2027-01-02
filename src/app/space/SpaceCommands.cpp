@@ -2,6 +2,7 @@
 
 #include "app/CommandRegistry.h"
 #include "app/space/SpaceDoc.h"
+#include "app/space/SpaceFromDrawing.h"
 #include "app/space/SpaceInsert.h"
 #include "core/Document.h"
 #include "core/Scene.h"
@@ -93,6 +94,16 @@ namespace {
         thread->start();
     }
 
+    void fromDrawing(const AppContext &ctx, bool round)
+    {
+        QString error;
+        const int made = round ? space::turnDrawing(*ctx.doc, &error) : space::pullDrawing(*ctx.doc, 0, &error);
+        if (made)
+            space::openSpace(ctx);
+        if (ctx.tools)
+            emit ctx.tools->message(made ? tr3d("The drawing is hidden; the solid stands where it was.") : error, 5000);
+    }
+
     bool hasSpace(const AppContext &ctx) { return space::activeLayer(*ctx.doc) != 0; }
 
 } // namespace
@@ -120,6 +131,10 @@ WP_REGISTER_COMMAND({ "insert.3d.text", QT_TRANSLATE_NOOP("wp::Commands", "3D &T
     "Insert/3D", 210, {}, [](const AppContext &c) { addText(c); }, {}, {}, "space/text" })
 WP_REGISTER_COMMAND({ "insert.3d.file", QT_TRANSLATE_NOOP("wp::Commands", "Model from &File..."),
     "Insert/3D", 220, {}, [](const AppContext &c) { addFile(c); }, {}, {}, "space/file" })
+WP_REGISTER_COMMAND({ "insert.3d.pull", QT_TRANSLATE_NOOP("wp::Commands", "Drawing pulled into &Depth"),
+    "Insert/3D", 230, {}, [](const AppContext &c) { fromDrawing(c, false); }, {}, {}, "space/draw" })
+WP_REGISTER_COMMAND({ "insert.3d.turned", QT_TRANSLATE_NOOP("wp::Commands", "Drawing turned R&ound"),
+    "Insert/3D", 240, {}, [](const AppContext &c) { fromDrawing(c, true); }, {}, {}, "space/draw" })
 WP_REGISTER_COMMAND({ "insert.3d.export", QT_TRANSLATE_NOOP("wp::Commands", "E&xport 3D Model..."),
     "Insert/3D", 400, {}, [](const AppContext &c) { exportModel(c); }, hasSpace, {}, "space/file" })
 

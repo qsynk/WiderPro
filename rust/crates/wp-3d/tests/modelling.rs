@@ -304,3 +304,14 @@ fn a_choice_can_be_made_smaller() {
     wp_3d::apply(&mut s, "sel f 0,1,2,4,5,6,8,9,10\nsel less").unwrap();
     assert_eq!(s.state.sel.items.len(), 4);
 }
+
+#[test]
+fn a_profile_turned_round_is_a_closed_solid_with_sharp_corners() {
+    let s = make("obj + lathe pts=0.5,0;0.5,1;0.2,1.1 seg=32");
+    let m = mesh(&s);
+    assert_eq!(open_and_bad(&m), (0, 0));
+    let body = std::f64::consts::PI * 0.25;
+    let neck = std::f64::consts::PI * 0.1 / 3.0 * (0.25 + 0.1 + 0.04);
+    assert!((volume(&m) - body - neck).abs() < 0.02, "{}", volume(&m));
+    assert!(m.marks.values().filter(|&&k| k == wp_3d::mesh::SHARP).count() >= 96);
+}

@@ -128,6 +128,31 @@ pub fn lathe(profile: &[V2], segments: u32, smooth: &[bool], caps: bool) -> Mesh
     m
 }
 
+/// Rings of a turned mesh where the profile bends by more than `degrees` are
+/// marked as sharp edges.
+pub fn sharpen_corners(m: &mut Mesh, profile: &[V2], degrees: f64) {
+    let limit = cos(degrees * PI / 180.0);
+    for i in 1..profile.len().saturating_sub(1) {
+        let [a, b, c] = [profile[i - 1], profile[i], profile[i + 1]];
+        let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+        let length = u[0].hypot(u[1]) * v[0].hypot(v[1]);
+        if length < 1e-12 || (u[0] * v[0] + u[1] * v[1]) / length > limit {
+            continue;
+        }
+        let on_ring = |p: V3| (p[1] - b[1]).abs() < 1e-5 && (p[0].hypot(p[2]) - b[0]).abs() < 1e-5;
+        let edges: Vec<(u32, u32)> = (0..m.faces())
+            .flat_map(|f| {
+                let c = m.verts_of(f);
+                (0..c.len()).map(move |k| edge(c[k], c[(k + 1) % c.len()]))
+            })
+            .filter(|&(x, y)| on_ring(m.p(x)) && on_ring(m.p(y)))
+            .collect();
+        for e in edges {
+            m.marks.insert(e, SHARP);
+        }
+    }
+}
+
 pub fn cylinder(radius: f64, top: f64, height: f64, segments: u32) -> Mesh {
     let h = height * 0.5;
     lathe(&[[radius, -h], [top, h]], segments, &[true], true)
