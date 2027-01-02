@@ -1,6 +1,7 @@
 #include "agent/Journal.h"
 #include "render/LayerBlend.h"
 #include "canvas/CanvasView.h"
+
 #include "render/gpu/Presentation.h"
 #include "canvas/CameraPath.h"
 #include "canvas/PagePictures.h"

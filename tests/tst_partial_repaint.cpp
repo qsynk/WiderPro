@@ -5,6 +5,7 @@
 #include "PerfSupport.h"
 
 #include "canvas/CanvasView.h"
+#include "comic/Tone.h"
 #include "core/Document.h"
 #include "render/EffectSpill.h"
 #include "tools/ToolManager.h"
@@ -249,6 +250,24 @@ private slots:
         const double share = stroke(doc, &wrong);
         QCOMPARE(wrong, 0);
         QVERIFY2(share < 0.4, qPrintable(QString::number(share)));
+    }
+
+    void tonesLookTheSame()
+    {
+        // The pattern is worked out for each pixel from its place on the page.
+        for (const int toned : { 0, 1, 2 }) {
+            Document doc;
+            const QVector<Uid> ids = setUp(doc, 900, 700);
+            for (int i = 0; i < ids.size(); ++i)
+                if (i == toned || toned == 2)
+                    comic::setTone(doc, ids[i], comic::Tone());
+            doc.setCurrentLayer(ids[1]);
+            int mismatches = 0;
+            const double share = stroke(doc, &mismatches);
+            QVERIFY(share >= 0);
+            QCOMPARE(mismatches, 0);
+            QVERIFY2(share < 0.3, qPrintable(QString::number(share)));
+        }
     }
 
     void aSampleCostsAroundThePen()

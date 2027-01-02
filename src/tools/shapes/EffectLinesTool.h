@@ -1,43 +1,34 @@
 #pragma once
 
+#include "comic/EffectLines.h"
 #include "tools/Tool.h"
 #include "tools/ToolSupport.h"
 
 #include <QPointer>
+#include <QTimer>
 #include <QVector>
 
 namespace wp {
 
 // Focus lines and speed lines. Drag to place them; they stay adjustable (the
-// handles on the canvas and the sliders) until Enter or a click elsewhere, and
-// are then drawn as ordinary strokes in one undo step.
+// handles on the canvas and the sliders). Enter or a click elsewhere draws
+// them: on a layer of their own that can be taken up again, or as ordinary
+// lines into the current drawing.
 class EffectLinesTool : public Tool {
     Q_OBJECT
 
 public:
-    struct Settings {
-        int count = 120;
-        double length = 0.6; // 0..1 of the room there is
-        double variation = 0.5; // 0..1
-        double thickness = 8.0; // Stage units, at the widest
-        double gap = 0.0; // Speed lines: clear middle of the band, 0..1
-        unsigned seed = 1;
-    };
+    using Settings = comic::LineSettings;
+    using Line = comic::EffectLine;
+    using Placement = comic::LinePlacement;
 
-    // One line, from its outer (or first) end to the other.
-    struct Line {
-        QPointF from;
-        QPointF to;
-        double width = 1.0; // Stage units, at the widest
-    };
-
-    // Where the lines are. Focus lines: centre and the radii of the clear
-    // middle. Speed lines: both ends of the middle of the band and its half width.
-    struct Placement {
-        QPointF a;
-        QPointF b; // Focus: (radius x, radius y)
-        double halfWidth = 0;
-    };
+    EffectLinesTool()
+    {
+        // A slider in the bar says each step; they are written when it rests.
+        m_settle.setSingleShot(true);
+        m_settle.setInterval(500);
+        connect(&m_settle, &QTimer::timeout, this, [this]() { commitChanges(); });
+    }
 
     Category category() const override { return Category::Shapes; }
     bool hasBrushSize() const override { return true; }
@@ -63,6 +54,15 @@ public:
     const Placement &placement() const { return m_place; }
     bool isPending() const { return m_pending; }
     QVector<Line> lines() const;
+    // Lines on a layer of their own, which stay adjustable.
+    bool keepsEditable() const { return m_keepEditable; }
+    void setKeepsEditable(bool on) { m_keepEditable = on; }
+    // The layer whose lines are being adjusted, or 0.
+    Uid editing() const { return m_editing; }
+    // Writes the changed settings to that layer.
+    void commitChanges();
+    // Its lines become ordinary lines.
+    void release();
     // Draws the pending lines into the current drawing (one undo step).
     bool apply();
     void discard();
@@ -72,13 +72,23 @@ protected:
     virtual bool isFocus() const = 0;
 
 private:
-    enum class Drag { None, Place, Centre, RadiusX, RadiusY, Start, End, Width };
+    enum class Drag { None, Place, Centre, RadiusX, RadiusY, Start, End, Width, Bend };
     Drag handleAt(const QPointF &stage) const;
     QVector<QPair<Drag, QPointF>> handles() const;
     double pixel() const;
     void placeFrom(const QPointF &from, const QPointF &to, Qt::KeyboardModifiers m);
 
+    comic::EffectLines described() const;
+    // Takes up the lines of the current layer, if it has some of this kind.
+    void follow();
+    void stopEditing();
+
     Settings m_settings;
+    ColorId m_colour = 0;
+    Uid m_editing = 0;
+    bool m_keepEditable = false; // Set by the saved options; on for a new user
+    bool m_dirty = false, m_writing = false;
+    QTimer m_settle;
     Placement m_place;
     Placement m_grabbed;
     QPointF m_press;

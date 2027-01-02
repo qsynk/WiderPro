@@ -798,6 +798,8 @@ QJsonObject layerToJson(const Layer &l)
             { "offset", l.playback.offset }, { "first", l.playback.first }, { "last", l.playback.last } };
     if (l.monochrome)
         o["monochrome"] = true;
+    if (!l.comic.isEmpty())
+        o["comic"] = l.comic;
     if (l.wrapAround) {
         o["wrapAround"] = true;
         if (l.wrapTileWidth > 0 && l.wrapTileHeight > 0) {
@@ -965,6 +967,7 @@ std::unique_ptr<Layer> layerFromJsonAt(const QJsonObject &o, int depth)
         }
     }
     l->monochrome = l->isDrawingLayer() && o.value("monochrome").toBool();
+    l->comic = o.value("comic").toObject();
     l->wrapAround = o.value("wrapAround").toBool(false);
     l->wrapTileWidth = std::clamp(o.value("wrapTileWidth").toInt(0), 0, 16384);
     l->wrapTileHeight = std::clamp(o.value("wrapTileHeight").toInt(0), 0, 16384);

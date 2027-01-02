@@ -630,6 +630,7 @@ std::unique_ptr<Layer> cloneTree(
     c->wrapAround = src.wrapAround;
     c->wrapTileWidth = src.wrapTileWidth;
     c->wrapTileHeight = src.wrapTileHeight;
+    c->comic = src.comic;
     if (!onlyFrame) {
         c->drawings = src.drawings;
     } else if (const Drawing *shown = src.drawingAt(src.sourceFrame(*onlyFrame))) {

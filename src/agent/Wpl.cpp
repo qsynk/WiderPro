@@ -5,6 +5,7 @@
 #include "agent/Journal.h"
 #include "agent/Objects.h"
 #include "agent/CameraOps.h"
+#include "agent/ComicOps.h"
 #include "agent/LetterOps.h"
 #include "agent/PageOps.h"
 #include "agent/SymbolAgent.h"
@@ -236,7 +237,7 @@ QString Script::addMark(Mark mark)
         if (const Layer *layer = readingLayer()) {
             if (QString why = checkLayer(*layer, m_frame, mark); !why.isEmpty())
                 return why;
-        } else if (m_newLayer < 0 && !m_paged) {
+        } else if (m_newLayer < 0 && !m_paged && !m_madeLayers) {
             return QStringLiteral("no layer chosen. ly ID or ly+ NAME");
         }
     } else if (!m_pose && (readingLayer() || m_newLayer >= 0)) {
@@ -785,6 +786,15 @@ QString Script::read(const QString &text)
             m_newLayer = -1;
             m_frame = 0;
             m_paged = true;
+        } else if (isComicOperation(op)) {
+            m_steps << Step { m_line, {}, line, 0, m_style.ink };
+            m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
+            // A new panel's layer is the current one from here on.
+            if (makesLayers(words)) {
+                m_layer = 0;
+                m_newLayer = -1;
+                m_madeLayers = true;
+            }
         } else if (isLetterOperation(op)) {
             // As written: spaces inside the quotes stay.
             m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0,
@@ -847,7 +857,7 @@ QString Script::beginCel(Cel &c)
         }
         c.layer = n.uid;
     }
-    if (!c.layer && m_paged)
+    if (!c.layer && (m_paged || m_madeLayers))
         c.layer = m_doc.currentLayerUid();
     if (!m_doc.layer(c.layer))
         return QStringLiteral("layer L%1 is gone").arg(c.layer);
@@ -970,7 +980,8 @@ bool Script::step(int ms)
             const bool camera = isCameraOperation(s.operation);
             const bool letters = isLetterOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool symbol = isSymbolOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page || camera || letters || symbol)
+            const bool comics = isComicOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page || camera || letters || symbol || comics)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -979,6 +990,8 @@ bool Script::step(int ms)
             Reply r;
             if (page)
                 r = pageOperation(m_ctx, s.operation);
+            else if (comics)
+                r = comicOperation(m_ctx, s.operation, m_grid, s.ink);
             else if (camera)
                 r = cameraOperation(m_ctx, s.operation, where.frame);
             else if (letters)
@@ -1233,6 +1246,7 @@ QString syntax()
         "over|behind|erase on ras; cap, join; tag NAME.\n"
         "Edit by id, tag or last: move IDS dx dy; turn IDS deg; size IDS %; paint IDS #c; width IDS px; rep ID "
         "MARK; z IDS top|bottom|up|down; cp IDS dx dy; rm IDS.\n"
+        "Comics: panel X1 Y1 X2 Y2, tone, lines focus|speed (wp_help comic).\n"
         "Also: fx+ ID key=v, mask hide|show ... mask end, check (only test), live.\n"
         "More: wp_help layers|brushes|shading|animation|lettering|files|desktop.");
 }
@@ -1272,6 +1286,16 @@ QString syntaxMore(const QString &topic)
                 "x|y|rot|sx|sy|opacity VALUE moves the layer, cam the camera. Camera: cam look X Y ZOOM% keys "
                 "this frame; cam follow ID|off close= dead= border=bg from= to=; cam preset push-in|pan-right|"
                 "handheld... from= to=; wp_get cam. Far layers: key FRAME z 1000.") },
+        { "comic",
+            QStringLiteral(
+                "Panels: panel X1 Y1 X2 Y2 [gap=px[,px] line=px|none round=px hand=0-100 col=#c] makes a framed "
+                "folder and chooses its empty layer: what you draw next stays inside. panel layout "
+                "one|two|three|four|six|top-wide|bottom-wide|slant|strip-even|strip-beats|strip-pairs fills the "
+                "page. panel cut ID X1 Y1 X2 Y2 parts it along a line; panel join ID ID; panel set ID line= "
+                "round= hand=; panel list. Screentone: tone [dots|lines|crosses|sand] [lpi= angle= density=grey|0-100 col=#c] "
+                "shows the current layer as a screen (paint it in grey; darker is denser); tone off. Effect lines, on an "
+                "adjustable layer of their own, in col: lines focus X Y RX RY [count= length= vary= width= taper= "
+                "bundle= style=flash shape=box]; lines speed X1 Y1 X2 Y2 [half=px bend=px style=rain gap=].") },
         { "lettering",
             QStringLiteral(
                 "On vec layers. Speech balloon: bal X1 Y1 X2 Y2 \"TEXT\" [shape=oval|round|box|cloud|burst|wavy|"

@@ -189,6 +189,7 @@ QVector<ToolSlot> ToolStrip::defaultSlots()
         { "camera", { "camera" } },
         { "select", { "select", "selectionpen", "magicwand", "colourgamut" } },
         { "eraser", { "eraser" } },
+        { "clone", { "clonestamp" } },
         { "brush", { "brush", "pencil", "stroke" } },
         { "fill",
             { "paint", "paint-unpainted", "repaint", "unpaint", "speedfill", "gradient",
@@ -201,6 +202,7 @@ QVector<ToolSlot> ToolStrip::defaultSlots()
         { "ruler", { "guide", "ruler-pen" } },
         { "text", { "text", "annotate" } },
         { "balloon", { "balloon" } },
+        { "panel", { "panel" } },
         { "view", { "hand", "zoom", "rotate-view", "scrub" } },
     };
 }

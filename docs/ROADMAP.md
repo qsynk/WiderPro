@@ -121,8 +121,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
 | Medium | 97 | 2 | 12 | 83 |
-| Low | 61 | 19 | 29 | 13 |
-| All | 205 | 21 | 45 | 139 |
+| Low | 61 | 13 | 24 | 24 |
+| All | 205 | 15 | 40 | 150 |
 
 ### High priority (47)
 
@@ -284,15 +284,15 @@ G199 remains deferred pending lesson content.
 
 | Id | Feature | From | Now | Notes |
 |---|---|---|---|---|
-| G8 | Layer comps | CSP | ⬜ | Start from the scene model and layer state for snapshots. |
+| G8 | Layer comps | CSP | ✅ | Layer sets (Layer > Sets): which layers are seen, and how strongly, under a name; one picture per set can be exported. |
 | G9 | Live blend-mode preview on hover | CSP | ✅ | Hover or move through the blend list in Layers or Layer Properties for a temporary canvas preview. Closing discards it. Activation commits one undo step. |
-| G10 | Delete empty or hidden layers in one go | CSP | ⬜ | Start from the layer delete command and the exposure and drawings data. |
-| G17 | Snap to objects and control points, Align/Distribute | CSP | 🔶 | Grid snap, stroke-end snap and guide toggle exist; no object snapping, Align or Distribute. |
+| G10 | Delete empty or hidden layers in one go | CSP | ✅ | Layer > Delete Empty Layers / Delete Hidden Layers, one undo step. |
+| G17 | Snap to objects and control points, Align/Distribute | CSP | 🔶 | Align and Distribute for layers and folders (Layer > Align), panel sides snap to other panels and margins. Snapping to edges, centres and spacings of other objects with guide lines while dragging is open. |
 | G18 | Magnetic lasso and Selection Launcher | CSP | ⬜ | Start from the lasso path and add edge attraction against pixel gradients. |
 | G25 | Spraying controls (particle size, density, deviation, direction) | CSP | ✅ | Brush studio: shapes by chance or order, count, scatter along and across the stroke, chance of size, strength, angle and colour, each of them also by pen pressure. |
 | G26 | Watercolour edge | CSP | 🔶 | Watercolour presets with wet mottle texture exist; no edge-darkening effect. |
 | G27 | Decoration ribbon and pattern brushes | CSP | 🔶 | Image-tip decoration presets and imported ABR images exist; no continuous ribbon mode. |
-| G28 | Copy stamp (clone) blender | CSP | ⬜ | Start from the canvas colour sampling used by brush mixing. |
+| G28 | Copy stamp (clone) blender | CSP | ✅ | Clone Stamp tool (J) on raster layers: Alt-click the source, copy or heal (keeps the colour of where one paints), from this layer or all layers, with size, hardness and opacity. |
 | G29 | Brush Size palette with preset size buttons | CSP | ✅ | Brush size palette with preset sizes pops up from the size label. |
 | G35 | Pinch vector line | CSP | ✅ | Smooth Editor → Pinch line bends the nearest vector stroke along its length. Size sets the affected span. Sparse segments gain interpolated pressure and tilt samples. |
 | G43 | Intermediate colour, Approximate colour and Colour mixing palettes | CSP | ⬜ | Start from the palette tint code and the swatch model. |
@@ -305,10 +305,10 @@ G199 remains deferred pending lesson content.
 | G53 | Ruler linked to a layer | CSP | 🔶 | Rulers are document-level; no layer binding field exists. |
 | G59 | Sharpen and unsharp mask | CSP | ✅ | Drawing → Bitmap Filters → Sharpen and Unsharp Mask preserve alpha and respect feathered selections, layer transforms and held cels. |
 | G60 | Noise, mosaic, crystallize, pencil drawing, retro film | CSP | 🔶 | Film grain, paper texture, posterise and noise exist; no mosaic or pencil effect. |
-| G63 | Frame borders and balloons | CSP | 🔶 | Balloon tool (`src/lettering`): eight shapes with tails, text that stays text and fits itself, styles, linked balloons, a script list with export for translation. Panels (frame borders) are open. |
-| G64 | Screentones and tone layers | CSP | ⬜ | Start from the generator types and the pattern-fill path. |
-| G65 | Multi-page story, Page Manager, webtoon, EPUB and print export | CSP | 🔶 | Pages in every project: a webtoon is one endless strip, slides can be presented; pages panel, strip export as pictures or PDF, slides as PDF, pictures or video. EPUB is open. |
-| G66 | Speed and focus line tools as editable strokes | CSP | 🔶 | Speed lines exist as a procedural generator, not editable strokes; no focus lines. |
+| G63 | Frame borders and balloons | CSP | ✅ | Panel tool (`src/comic`): drag a frame, cut straight or slanted with set gaps, move sides and corners (neighbours follow), join, rounded, hand-drawn or no line, ready layouts for pages and strips; each panel is a folder whose mask follows the frame. Balloons in `src/lettering`. |
+| G64 | Screentones and tone layers | CSP | ✅ | Any drawing layer can be shown as screentone (Screentone panel, `src/comic/Tone`): dots, lines, crosses or sand by lines per inch and angle, density from the grey paint (a soft brush or gradient becomes dots) or even, sharp at every size; a selection can be filled with a new tone layer. The Screentone effect stays for turning pictures into print dots. |
+| G65 | Multi-page story, Page Manager, webtoon, EPUB and print export | CSP | ✅ | Pages in every project: a webtoon is one endless strip, slides can be presented; pages panel, strip export as pictures or PDF, slides as PDF, pictures or video. CBZ and EPUB (fixed pages, either reading direction) export, CBZ import onto pages (`src/comic/Book`). |
+| G66 | Speed and focus line tools as editable strokes | CSP | ✅ | Focus and speed line tools (`src/comic/EffectLines`): centre, round or box clear area, density, length, variation, pointed ends, bundles, bent along a curve, solid flash, rain; drawn as vector strokes on a layer the tool can take up and change again until it is turned into ordinary lines. The speed lines generator layer stays for animated ones. |
 | G70 | Animated WebP and APNG export | CSP | ✅ | Export streams lossless RGBA WebP or APNG with per-frame timing, transparency, looping and cancellation. Distribution builds link libwebp statically. See [animated images](ANIMATED-IMAGES.md). |
 | G71 | Exposure sheet as CSV | CSP | ✅ | Timeline → Export Timesheet as CSV writes UTF-8 rows for exposure timing, marks, retakes, dialogue and notes. See [exposure sheet fields](TIMESHEET-CSV.md). |
 | G72 | Timelapse recording | CSP | ✅ | File → Timelapse Recording captures edits locally on request. Pause, resume, discard and export GIF or APNG. Temporary takes are limited to 1,800 frames, 128 MiB of compressed data and 960 px on the longest side. |
@@ -321,20 +321,20 @@ G199 remains deferred pending lesson content.
 | G85 | WebP and BMP export | CSP | ✅ | File → Export Current Frame as Image writes lossless WebP with optional transparency or opaque BMP on the scene background. Both support cancellation before committing the output. |
 | G86 | PDF and ibisPaint import | CSP | ⬜ | Start from raster import into layers, with the timesheet PDF writer as reference. |
 | G87 | Export presets and watermark | CSP | ✅ | Save, load and delete named export presets. Flattened exports support a text watermark with five positions, three colours and adjustable opacity. Layered PSD and cel outputs keep their original artwork. |
-| G107 | Delete outside selection | CSP | 🔶 | Keep-inside cut works on one art layer only; no document-wide delete outside selection. |
-| G108 | Rotate or flip the whole document permanently | CSP | 🔶 | Flip and rotate commands exist for selections only; no whole-document transform. |
+| G107 | Delete outside selection | CSP | ✅ | Selection > Delete Outside Selection, on every visible drawing shown; paint and fills are cut at the edge, vector strokes go when wholly outside. |
+| G108 | Rotate or flip the whole document permanently | CSP | ✅ | Scene > Rotate Canvas: quarter and half turns and mirroring of drawings, masks, movements, camera and paper of this page (guides stay). |
 | G109 | Move canvas to line up with light-table references | CSP | ⬜ | Start from the stage-to-view mapping and the view options. |
 | G110 | Split timeline view | CSP | ⬜ | Start from the timeline panel, with a second view on the same document. |
 | G111 | Timeline labels over a frame range, with camera-instruction presets | CSP | 🔶 | Range notes exist in the timesheet only; the timeline has no range labels. |
 | G112 | Eyedropper source modes, skip draft or locked layers, loupe | CSP | 🔶 | Eyedropper samples current or all layers and skips hidden layers; no loupe. |
-| G155 | Move all drawings to one layer, or each to its own layer | TVPaint | ⬜ | Start from the layer drawings map and the add-layer and duplicate patterns. |
+| G155 | Move all drawings to one layer, or each to its own layer | TVPaint | ✅ | Layer > Each Drawing to Its Own Layer, and a folder of layers back into one layer, timing kept. |
 | G156 | Lock cut length and markers | Harmony 25 | 🔶 | Cut slate fields exist; the dialog shows duration only, with no cut length lock. |
 | G157 | Bounce and elastic interpolation presets | Moho Pro 14 | 🔶 | Four ease presets exist; no bounce or elastic curves. |
 | G158 | TVPaint JSON export | OpenToonz | 🔶 | Generic XDTS JSON writer exists; no TVPaint-specific output. |
 | G173 | Real wet-paint physics (flow, drying, drips) and paper height | Rebelle 7 | 🔶 | Paper grain texture masks brush strokes; no wet flow, drying or paper height. |
 | G174 | Extra brush engines (sketch, grid, filter brush), dynamic brush, multibrush | Krita | ⬜ | Start from the tip-based brush preset and dab generation code. |
 | G175 | Grain modes and metallic brush materials | Procreate | 🔶 | Grain has modes, contrast, and moves with the stroke or stays on the paper; no metal materials. |
-| G176 | Colour to alpha (any colour becomes transparent) | Krita, SAI | ⬜ | Start from the layer effect list and the effects pass. |
+| G176 | Colour to alpha (any colour becomes transparent) | Krita, SAI | ✅ | The Colour to Alpha effect. |
 | G177 | Transform mask (editable transform on a bitmap layer) | Krita | 🔶 | Layers have keyframed transforms; no transform mask keeping editable pixels. |
 | G178 | Text on a path or in a shape, OpenType features | Krita 5.2 | 🔶 | Plain multi-line text with alignment and spacing; no text-on-path or OpenType. |
 | G179 | Layer list shows opacity and blend inline; favourite blend modes | Krita | 🔶 | Layer panel shows blend and opacity in a footer; not inline on each row. |

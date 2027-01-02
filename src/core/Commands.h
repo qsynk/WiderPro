@@ -98,6 +98,7 @@ struct LayerProps {
     bool wrapAround = false;
     int wrapTileWidth = 0;
     int wrapTileHeight = 0;
+    QJsonObject comic;
 
     static LayerProps from(const Layer &l);
     void applyTo(Layer &l) const;

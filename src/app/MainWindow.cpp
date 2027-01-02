@@ -310,13 +310,13 @@ void MainWindow::followInterface()
             unfit = { { "camera", "lines" }, { "panel:pages", "panel:onionskin", "panel:effects" } };
             break;
         case ProjectKind::Animation:
-            unfit = { { "text", "balloon", "ruler", "warp" }, { "panel:pages", "panel:library", "panel:navigator" } };
+            unfit = { { "text", "balloon", "panel", "ruler", "warp", "clonestamp" }, { "panel:pages", "panel:library", "panel:navigator" } };
             break;
         case ProjectKind::Webtoon:
             unfit = { { "camera", "warp", "lines", "ruler" }, { "panel:onionskin", "panel:effects", mirror, upright } };
             break;
         case ProjectKind::Slides:
-            unfit = { { "camera", "fill", "warp", "lines", "ruler" },
+            unfit = { { "camera", "fill", "warp", "lines", "ruler", "panel", "clonestamp" },
                 { "panel:onionskin", "panel:effects", "panel:library", "panel:navigator", mirror, upright,
                     "brushOpacity" } };
             break;

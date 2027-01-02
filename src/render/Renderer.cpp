@@ -1,6 +1,8 @@
 #include "render/LayerBlend.h"
 #include "render/Renderer.h"
 
+#include "comic/Tone.h"
+
 #include "core/OnionSkins.h"
 #include "core/WrapTile.h"
 
@@ -1011,6 +1013,9 @@ QImage Renderer::renderIsolated(
         }
         if (layer.monochrome && !isCheckDrawingMode(options.checkView))
             thresholdMonochrome(img);
+        if (!isCheckDrawingMode(options.checkView))
+            if (const auto tone = comic::toneOf(layer))
+                comic::applyTone(img, *tone, stageToDevice * QTransform::fromScale(dpr, dpr));
         if (options.checkView == CheckView::Gap)
             markEnclosedGaps(img, true);
         if (options.applyEffects) {
@@ -1504,8 +1509,8 @@ void Renderer::drawLayer(QPainter &p, const Scene &scene, const Layer &layer, in
         return;
     }
     const bool hasEffects = options.applyEffects && hasEnabledEffects(layer);
-    const bool needsOffscreen
-        = layer.monochrome || hasEffects || layer.blend != BlendMode::Normal || layer.hasActiveMask();
+    const bool needsOffscreen = layer.monochrome || hasEffects || layer.blend != BlendMode::Normal
+        || layer.hasActiveMask() || comic::hasTone(layer);
     if (!needsOffscreen || !canComposite(p.device())) {
         DrawingStyle style;
         style.frame = source;
@@ -1633,7 +1638,7 @@ namespace {
             // Effects (a matte one reads another layer too) need offscreen images.
             if (options.applyEffects && (hasEnabledEffects(layer) || layerReadsOtherLayers(layer)))
                 return false;
-            return !layer.monochrome && layer.blend == BlendMode::Normal;
+            return !layer.monochrome && !comic::hasTone(layer) && layer.blend == BlendMode::Normal;
         default:
             return false; // Generators, and any layer type added later
         }

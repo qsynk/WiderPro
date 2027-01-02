@@ -1,4 +1,6 @@
 #include "render/LayerBlend.h"
+
+#include "comic/Tone.h"
 #include "io/psd/PsdScene.h"
 
 #include "core/Document.h"
@@ -581,6 +583,8 @@ void emitLayer(const Scene &scene, const Layer &layer, int frame, double scale,
             img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
             thresholdMonochrome(img);
         }
+        if (const auto tone = comic::toneOf(layer))
+            comic::applyTone(img, *tone, scene.cameraToOutput(frame, scale));
         // The file format here has no layer masks: bake the mask into the pixels.
         Renderer::applyLayerMask(img, layer, frame, scene.cameraToOutput(frame, scale));
         QPoint tl;

@@ -7,6 +7,7 @@
 
 #include <QColor>
 #include <QDate>
+#include <QJsonObject>
 #include <QMap>
 #include <QPainter>
 #include <QStringList>
@@ -333,6 +334,9 @@ public:
     bool wrapAround = false;
     int wrapTileWidth = 0;
     int wrapTileHeight = 0;
+    // What a comic tool keeps editable about this layer: a panel's frame
+    // ("panel", "panelBorder"), a screentone ("tone"), effect lines ("lines").
+    QJsonObject comic;
 
     // --- Drawing layers --------------------------------------------------
     // New drawing layers are raster (bitmap) by default. Projects saved before

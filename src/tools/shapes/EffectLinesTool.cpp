@@ -14,75 +14,16 @@
 #include <QLineF>
 #include <QPainter>
 #include <QPainterPath>
-#include <QPolygonF>
 #include <QPushButton>
 #include <QSettings>
 
 #include <algorithm>
 #include <cmath>
-#include <random>
 
 namespace wp {
 
 WP_REGISTER_TOOL(FocusLinesTool)
 WP_REGISTER_TOOL(SpeedLinesTool)
-
-namespace {
-
-constexpr double kPi = 3.14159265358979323846;
-
-constexpr int kParts = 8;
-
-// Tapered to a point at `to`; speed lines also start at a point.
-double pressureAt(double t, bool bothEnds)
-{
-    return bothEnds ? std::sin(kPi * std::pow(t, 0.75)) : 1.0 - t;
-}
-
-// The area one line covers. The lines are straight, so this is exact and far
-// cheaper than the outline of a free stroke: the preview redraws all of them at
-// every movement of a handle.
-QPainterPath linePath(const EffectLinesTool::Line &l, bool bothEnds)
-{
-    const QPointF d = l.to - l.from;
-    const double length = std::hypot(d.x(), d.y());
-    QPainterPath out;
-    out.setFillRule(Qt::WindingFill);
-    if (length <= 0)
-        return out;
-    const QPointF side = QPointF(-d.y(), d.x()) / length * (l.width / 2);
-    QPolygonF shape(2 * (kParts + 1));
-    for (int i = 0; i <= kParts; ++i) {
-        const double t = double(i) / kParts;
-        const QPointF at = l.from + d * t, half = side * pressureAt(t, bothEnds);
-        shape[i] = at + half;
-        shape[2 * kParts + 1 - i] = at - half;
-    }
-    out.addPolygon(shape);
-    return out;
-}
-
-VectorStroke lineStroke(const EffectLinesTool::Line &l, bool bothEnds, ColorId color,
-    const QTransform &toLocal, double scale)
-{
-    VectorStroke s;
-    s.uid = newUid();
-    s.type = StrokeType::Brush;
-    s.color = color;
-    s.width = float(l.width / scale);
-    s.minWidth = 0;
-    s.smooth = false;
-    for (int i = 0; i <= kParts; ++i) {
-        const double t = double(i) / kParts;
-        StrokePoint p;
-        p.pos = toLocal.map(l.from + (l.to - l.from) * t);
-        p.pressure = float(pressureAt(t, bothEnds));
-        s.points.push_back(p);
-    }
-    return s;
-}
-
-} // namespace
 
 double EffectLinesTool::pixel() const
 {
@@ -96,64 +37,73 @@ void EffectLinesTool::setBrushSize(double size)
     emit optionsChanged();
 }
 
+comic::EffectLines EffectLinesTool::described() const
+{
+    comic::EffectLines e;
+    e.focus = isFocus();
+    e.settings = m_settings;
+    e.place = m_place;
+    e.colour = m_editing ? m_colour : document() ? document()->currentColor() : 0;
+    return e;
+}
+
 QVector<EffectLinesTool::Line> EffectLinesTool::lines() const
 {
-    QVector<Line> out;
     if (!document())
-        return out;
-    std::mt19937 rng(m_settings.seed);
-    // The standard generator is the same everywhere; its distributions are not.
-    const auto random = [&rng]() { return rng() / 4294967296.0; };
-    const int n = std::clamp(m_settings.count, 1, 2000);
-    const double vary = std::clamp(m_settings.variation, 0.0, 1.0);
-    const double length = std::clamp(m_settings.length, 0.02, 1.0);
+        return {};
+    return comic::effectLines(described(), document()->scene().cameraRect());
+}
 
-    if (isFocus()) {
-        // The lines come from beyond the farthest corner of the frame.
-        const QRectF frame = document()->scene().cameraRect();
-        double reach = 0;
-        for (const QPointF &c : { frame.topLeft(), frame.topRight(), frame.bottomLeft(),
-                 frame.bottomRight() })
-            reach = std::max(reach, QLineF(m_place.a, c).length());
-        const double rx = std::max(1.0, m_place.b.x()), ry = std::max(1.0, m_place.b.y());
-        reach = std::max(reach, std::max(rx, ry) * 1.2) * 1.02;
-        for (int i = 0; i < n; ++i) {
-            const double angle = 2 * kPi * (i + (random() - 0.5) * (0.4 + vary)) / n;
-            const QPointF dir(std::cos(angle), std::sin(angle));
-            // Where the clear ellipse is crossed in this direction.
-            const double inner = 1.0 / std::hypot(dir.x() / rx, dir.y() / ry);
-            const double room = std::max(0.0, reach - inner);
-            const double tip = inner + room * ((1 - length) + vary * 0.35 * random() * length);
-            Line l;
-            l.from = m_place.a + dir * reach;
-            l.to = m_place.a + dir * std::min(tip, reach - 1);
-            l.width = m_settings.thickness * (1 - vary * 0.8 * random());
-            out.push_back(l);
-        }
-        return out;
+void EffectLinesTool::follow()
+{
+    if (m_writing || !document())
+        return;
+    const Layer *l = document()->currentLayer();
+    const auto e = l ? comic::effectLinesOf(*l) : std::nullopt;
+    if (!e || e->focus != isFocus() || l->isEffectivelyLocked()) {
+        if (m_editing)
+            stopEditing();
+        return;
     }
+    m_editing = l->uid;
+    m_settings = e->settings;
+    m_place = e->place;
+    m_colour = e->colour;
+    m_pending = true;
+    m_dirty = false;
+    emit optionsChanged();
+    requestRepaint();
+}
 
-    const QPointF axis = m_place.b - m_place.a;
-    const double span = std::hypot(axis.x(), axis.y());
-    if (span < 1)
-        return out;
-    const QPointF u = axis / span, v(-u.y(), u.x());
-    const double gap = std::clamp(m_settings.gap, 0.0, 0.95);
-    for (int i = 0; i < n; ++i) {
-        // Evenly spread across the band, then shaken.
-        double across = 2 * (i + 0.5 + (random() - 0.5) * (0.5 + vary)) / n - 1;
-        across = std::clamp(across, -1.0, 1.0);
-        if (gap > 0)
-            across = std::copysign(gap + std::abs(across) * (1 - gap), across);
-        const double len = span * length * (1 - vary * 0.75 * random());
-        const double start = (span - len) * random();
-        Line l;
-        l.from = m_place.a + u * start + v * (across * m_place.halfWidth);
-        l.to = l.from + u * len;
-        l.width = m_settings.thickness * (1 - vary * 0.75 * random());
-        out.push_back(l);
-    }
-    return out;
+void EffectLinesTool::stopEditing()
+{
+    m_editing = 0;
+    m_pending = false;
+    m_dirty = false;
+    m_drag = Drag::None;
+    emit optionsChanged();
+    requestRepaint();
+}
+
+void EffectLinesTool::commitChanges()
+{
+    if (!m_editing || !m_dirty || !document())
+        return;
+    m_dirty = false;
+    m_writing = true;
+    comic::setEffectLines(*document(), m_editing, described());
+    m_writing = false;
+    requestRepaint();
+}
+
+void EffectLinesTool::release()
+{
+    if (!m_editing)
+        return;
+    commitChanges();
+    const Uid layer = m_editing;
+    stopEditing();
+    comic::releaseEffectLines(*document(), layer);
 }
 
 QVector<QPair<EffectLinesTool::Drag, QPointF>> EffectLinesTool::handles() const
@@ -165,9 +115,10 @@ QVector<QPair<EffectLinesTool::Drag, QPointF>> EffectLinesTool::handles() const
     const QPointF axis = m_place.b - m_place.a;
     const double span = std::max(1e-6, std::hypot(axis.x(), axis.y()));
     const QPointF v(-axis.y() / span, axis.x() / span);
+    const QPointF middle = (m_place.a + m_place.b) / 2 + v * (m_place.bend / 2);
     return { { Drag::Start, m_place.a }, { Drag::End, m_place.b },
-        { Drag::Width, (m_place.a + m_place.b) / 2 + v * m_place.halfWidth },
-        { Drag::Centre, (m_place.a + m_place.b) / 2 } };
+        { Drag::Width, middle + v * m_place.halfWidth }, { Drag::Bend, middle },
+        { Drag::Centre, (m_place.a + m_place.b) / 2 - (m_place.b - m_place.a) * 0.2 + v * (m_place.bend / 2 * 0.84) } };
 }
 
 EffectLinesTool::Drag EffectLinesTool::handleAt(const QPointF &stage) const
@@ -200,18 +151,50 @@ void EffectLinesTool::placeFrom(const QPointF &from, const QPointF &to, Qt::Keyb
         end = l.p2();
     }
     const double height = document() ? document()->scene().height : 1080;
-    m_place = { from, end, height * 0.25 };
+    // Rain falls over the whole picture.
+    m_place = { from, end, height * (m_settings.rain ? 0.6 : 0.25), 0 };
 }
 
 void EffectLinesTool::activate()
 {
     m_pending = false;
+    m_editing = 0;
     m_drag = Drag::None;
+    if (!document())
+        return;
+    connect(document(), &Document::currentLayerChanged, this, [this]() { follow(); });
+    connect(document(), &Document::projectReplaced, this, [this]() { stopEditing(); });
+    // An undo changes what the handles stand for.
+    const auto again = [this](Uid layer) {
+        if (layer == m_editing && m_editing && !m_writing)
+            follow();
+    };
+    connect(document(), &Document::layerChanged, this, again);
+    connect(document(), &Document::drawingChanged, this, again);
+    connect(document(), &Document::layersChanged, this, [this]() {
+        if (m_editing && !m_writing)
+            follow();
+    });
+    connect(document(), &Document::currentColorChanged, this, [this](ColorId colour) {
+        if (!m_editing)
+            return;
+        m_colour = colour;
+        m_dirty = true;
+        commitChanges();
+    });
+    follow();
 }
 
 void EffectLinesTool::deactivate()
 {
-    apply();
+    if (m_editing) {
+        commitChanges();
+        stopEditing();
+    } else {
+        apply();
+    }
+    if (document())
+        document()->disconnect(this);
 }
 
 void EffectLinesTool::press(const ToolEvent &e)
@@ -225,8 +208,12 @@ void EffectLinesTool::press(const ToolEvent &e)
         if (m_drag != Drag::None)
             return;
         // A click elsewhere finishes them; where they cannot be drawn they wait.
-        if (!apply() && m_pending)
+        if (m_editing) {
+            commitChanges();
+            stopEditing();
+        } else if (!apply() && m_pending) {
             return;
+        }
     }
     m_drag = Drag::Place;
 }
@@ -272,10 +259,21 @@ void EffectLinesTool::move(const ToolEvent &e)
         const QPointF axis = m_place.b - m_place.a;
         const double span = std::max(1e-6, std::hypot(axis.x(), axis.y()));
         const QPointF rel = e.stagePos - m_place.a;
-        m_place.halfWidth = std::max(2 * pixel(), std::abs(axis.x() * rel.y() - axis.y() * rel.x()) / span);
+        m_place.halfWidth = std::max(
+            2 * pixel(), std::abs((axis.x() * rel.y() - axis.y() * rel.x()) / span - m_place.bend / 2));
+        break;
+    }
+    case Drag::Bend: {
+        const QPointF axis = m_place.b - m_place.a;
+        const double span = std::max(1e-6, std::hypot(axis.x(), axis.y()));
+        const QPointF rel = e.stagePos - m_place.a;
+        m_place.bend = 2 * (axis.x() * rel.y() - axis.y() * rel.x()) / span;
+        if (std::abs(m_place.bend) < 8 * pixel())
+            m_place.bend = 0;
         break;
     }
     }
+    m_dirty = true;
     requestRepaint();
 }
 
@@ -286,6 +284,8 @@ void EffectLinesTool::release(const ToolEvent &e)
     move(e);
     const bool placed = m_drag == Drag::Place && m_pending;
     m_drag = Drag::None;
+    if (m_editing)
+        commitChanges();
     if (placed)
         showMessage(tr("Drag the handles or the sliders. Enter draws the lines, Esc drops them."),
             5000);
@@ -297,11 +297,27 @@ bool EffectLinesTool::apply()
     m_drag = Drag::None;
     if (!m_pending || !document())
         return false;
-    const QVector<Line> all = lines();
+    if (m_editing) {
+        commitChanges();
+        stopEditing();
+        return true;
+    }
+    const comic::EffectLines what = described();
+    const QRectF frame = document()->scene().cameraRect();
+    const QVector<QPainterPath> areas = comic::effectAreas(what, frame);
     requestRepaint();
-    if (all.isEmpty()) {
+    if (areas.isEmpty()) {
         m_pending = false;
         return false;
+    }
+    if (m_keepEditable && !document()->editingMask()) {
+        m_pending = false;
+        m_writing = true;
+        const bool made = comic::addEffectLayer(*document(), what);
+        m_writing = false;
+        // The tool is still chosen: the new lines stay in hand.
+        follow();
+        return made;
     }
     DrawingEdit edit(document());
     edit.setWrapPadding(true);
@@ -312,27 +328,23 @@ bool EffectLinesTool::apply()
         return false;
     }
     m_pending = false;
-    const double scale = std::max(1e-6, edit.stageScale());
-    const ColorId color = document()->currentColor();
-    QVector<VectorStroke> strokes;
-    strokes.reserve(all.size());
-    for (const Line &l : all)
-        strokes.push_back(lineStroke(l, !isFocus(), color, edit.stageToLocal(), scale));
     if (edit.artMode() == ArtMode::Bitmap) {
         QVector<QPainterPath> outlines;
-        outlines.reserve(all.size());
+        outlines.reserve(areas.size());
         QRectF area;
-        for (const Line &l : all) {
-            outlines.push_back(edit.stageToLocal().map(linePath(l, !isFocus())));
+        for (const QPainterPath &path : areas) {
+            outlines.push_back(edit.stageToLocal().map(path));
             area |= outlines.last().boundingRect();
         }
+        // A burst comes from far outside the picture; only the picture needs it.
+        area &= edit.stageToLocal().mapRect(frame.adjusted(-64, -64, 64, 64));
         // One line at a time: a single path of all of them takes seconds to fill.
         edit.art().bitmap.ensureCovers(area.adjusted(-2, -2, 2, 2));
-        const QColor paint = document()->scene().palettes.colorOf(color);
+        const QColor paint = document()->scene().palettes.colorOf(what.colour);
         for (const QPainterPath &path : std::as_const(outlines))
             paintops::paintPathIntoBitmap(edit.art(), path, paint, edit.maskInvertsPaint());
     } else {
-        edit.art().strokes += strokes;
+        comic::addEffectArt(edit.art(), what, frame, edit.stageToLocal(), edit.stageScale());
     }
     edit.touch();
     edit.commit(name());
@@ -348,21 +360,30 @@ void EffectLinesTool::discard()
 
 void EffectLinesTool::cancel()
 {
+    // Esc leaves drawn lines as they are; only those not yet drawn go.
+    if (m_editing) {
+        m_drag = Drag::None;
+        follow();
+        return;
+    }
     discard();
 }
 
 void EffectLinesTool::shuffle()
 {
     ++m_settings.seed;
+    m_dirty = true;
+    commitChanges();
     requestRepaint();
 }
 
 bool EffectLinesTool::wantsKey(const QKeyEvent *e) const
 {
     // Undo takes back the lines still being set up, not the stroke before them.
+    // Drawn lines that are being adjusted leave Undo to the document.
     return m_pending
         && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Escape
-            || e->matches(QKeySequence::Undo));
+            || (!m_editing && e->matches(QKeySequence::Undo)));
 }
 
 bool EffectLinesTool::keyPress(QKeyEvent *e)
@@ -371,6 +392,8 @@ bool EffectLinesTool::keyPress(QKeyEvent *e)
         return false;
     if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
         apply();
+    else if (m_editing)
+        stopEditing();
     else
         discard();
     return true;
@@ -380,15 +403,20 @@ void EffectLinesTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
     if (!m_pending || !document())
         return;
-    const QColor colour = document()->scene().palettes.colorOf(document()->currentColor());
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setTransform(view.stageToView(), true);
-    p.setPen(Qt::NoPen);
-    p.setBrush(colour);
-    for (const Line &l : lines())
-        p.drawPath(linePath(l, !isFocus()));
-    p.restore();
+    // Drawn lines only need a preview while they are being changed.
+    if (!m_editing || m_dirty) {
+        const comic::EffectLines what = described();
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setTransform(view.stageToView(), true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(document()->scene().palettes.colorOf(what.colour));
+        if (what.focus && what.settings.flash)
+            p.setClipRect(document()->scene().cameraRect());
+        for (const QPainterPath &path : comic::effectAreas(what, document()->scene().cameraRect()))
+            p.drawPath(path);
+        p.restore();
+    }
 
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
@@ -397,14 +425,18 @@ void EffectLinesTool::paintOverlay(QPainter &p, const CanvasView &view)
     // The area the handles change, so that it can be seen.
     QPainterPath area;
     if (isFocus()) {
-        area.addEllipse(m_place.a, m_place.b.x(), m_place.b.y());
+        if (m_settings.box)
+            area.addRect(QRectF(m_place.a - m_place.b, m_place.a + m_place.b));
+        else
+            area.addEllipse(m_place.a, m_place.b.x(), m_place.b.y());
     } else {
         const auto h = handles();
         const QPointF half = h[2].second - h[3].second;
+        const QPointF pull = h[3].second * 2 - (m_place.a + m_place.b) / 2;
         area.moveTo(m_place.a + half);
-        area.lineTo(m_place.b + half);
+        area.quadTo(pull + half, m_place.b + half);
         area.lineTo(m_place.b - half);
-        area.lineTo(m_place.a - half);
+        area.quadTo(pull - half, m_place.a - half);
         area.closeSubpath();
     }
     p.setBrush(Qt::NoBrush);
@@ -420,52 +452,75 @@ void EffectLinesTool::paintOverlay(QPainter &p, const CanvasView &view)
 QWidget *EffectLinesTool::createOptionsWidget(QWidget *parent)
 {
     auto *f = new OptionsForm(parent);
-    const auto changed = [this]() { requestRepaint(); };
-    f->addSlider(
-        tr("Density"), 5, isFocus() ? 600 : 300, m_settings.count, 0,
-        [this, changed](double v) {
-            m_settings.count = int(v);
-            changed();
-        },
-        tr(" lines"));
-    f->addSlider(
-        tr("Length"), 5, 100, m_settings.length * 100, 0,
-        [this, changed](double v) {
-            m_settings.length = v / 100.0;
-            changed();
-        },
-        tr(" %"));
-    f->addSlider(
-        tr("Variation"), 0, 100, m_settings.variation * 100, 0,
-        [this, changed](double v) {
-            m_settings.variation = v / 100.0;
-            changed();
-        },
-        tr(" %"));
-    f->addSlider(
-        tr("Thickness"), 0.5, brushSizeMaximum(), m_settings.thickness, 1,
-        [this, changed](double v) {
-            m_settings.thickness = v;
-            changed();
-        },
-        tr(" px"));
-    if (!isFocus())
-        f->addSlider(
-            tr("Clear centre"), 0, 90, m_settings.gap * 100, 0,
-            [this, changed](double v) {
-                m_settings.gap = v / 100.0;
+    const auto changed = [this]() {
+        m_dirty = true;
+        requestRepaint();
+    };
+    const auto settle = [this, changed]() {
+        changed();
+        commitChanges();
+    };
+    const auto slider = [this, f, changed](const QString &label, double min, double max, double value,
+                            int decimals, const QString &suffix, const std::function<void(double)> &set) {
+        SliderSpin *s = f->addSlider(label, min, max, value, decimals,
+            [set, changed](double v) {
+                set(v);
                 changed();
             },
-            tr(" %"));
+            suffix);
+        connect(s, &kit::SliderBar::editingFinished, this, [this]() { commitChanges(); });
+    };
+    if (isFocus()) {
+        f->addButtonRow(tr("Style"), { tr("Lines"), tr("Flash") }, m_settings.flash ? 1 : 0,
+            [this, settle](int i) {
+                m_settings.flash = i == 1;
+                settle();
+            });
+        f->addButtonRow(tr("Clear area"), { tr("Round"), tr("Box") }, m_settings.box ? 1 : 0,
+            [this, settle](int i) {
+                m_settings.box = i == 1;
+                settle();
+            });
+    } else {
+        f->addButtonRow(tr("Style"), { tr("Speed"), tr("Rain") }, m_settings.rain ? 1 : 0,
+            [this, settle](int i) {
+                m_settings.rain = i == 1;
+                if (m_settings.rain && m_pending && document())
+                    m_place.halfWidth = document()->scene().height * 0.6;
+                settle();
+            });
+    }
+    slider(tr("Density"), 5, isFocus() ? 600 : 300, m_settings.count, 0, tr(" lines"),
+        [this](double v) { m_settings.count = int(v); });
+    slider(tr("Length"), 5, 100, m_settings.length * 100, 0, tr(" %"),
+        [this](double v) { m_settings.length = v / 100.0; });
+    slider(tr("Variation"), 0, 100, m_settings.variation * 100, 0, tr(" %"),
+        [this](double v) { m_settings.variation = v / 100.0; });
+    slider(tr("Thickness"), 0.5, brushSizeMaximum(), m_settings.thickness, 1, tr(" px"),
+        [this](double v) { m_settings.thickness = v; });
+    slider(tr("Pointed ends"), 0, 100, m_settings.taper * 100, 0, tr(" %"),
+        [this](double v) { m_settings.taper = v / 100.0; });
+    slider(tr("Lines in a bundle"), 1, 12, m_settings.bundle, 0, QString(),
+        [this](double v) { m_settings.bundle = int(v); });
+    if (!isFocus())
+        slider(tr("Clear centre"), 0, 90, m_settings.gap * 100, 0, tr(" %"),
+            [this](double v) { m_settings.gap = v / 100.0; });
     auto *again = new QPushButton(tr("Shuffle"));
     again->setToolTip(tr("Another arrangement with the same settings"));
     connect(again, &QPushButton::clicked, this, [this]() { shuffle(); });
     f->addFullWidthWidget(again);
+    f->addCheck(tr("Stay adjustable"), m_keepEditable, [this](bool on) { m_keepEditable = on; },
+        tr("On a layer of their own that this tool can change again"));
+    if (m_editing) {
+        auto *fix = new QPushButton(tr("Turn into ordinary lines"));
+        connect(fix, &QPushButton::clicked, this, [this]() { release(); });
+        f->addFullWidthWidget(fix);
+    }
     f->addNote(isFocus()
             ? tr("Drag from the centre outwards. The handles move and size the clear area. "
                  "Enter draws the lines, Esc drops them.")
-            : tr("Drag in the direction of movement. The handles move the band and set its "
-                 "width. Enter draws the lines, Esc drops them."));
+            : tr("Drag in the direction of movement. The handles move the band, set its width and "
+                 "bend it. Enter draws the lines, Esc drops them."));
     f->addStretch();
     return f;
 }
@@ -478,12 +533,16 @@ QWidget *EffectLinesTool::createOptionsBar(QWidget *parent)
         QString(), 1.0, w);
     connect(count, &BarSlider::valueChanged, this, [this](double v) {
         m_settings.count = int(v);
+        m_dirty = true;
+        m_settle.start();
         requestRepaint();
     });
     h->addWidget(count);
     auto *length = new BarSlider(tr("Length"), 5, 100, m_settings.length * 100, 0, tr(" %"), 1.0, w);
     connect(length, &BarSlider::valueChanged, this, [this](double v) {
         m_settings.length = v / 100.0;
+        m_dirty = true;
+        m_settle.start();
         requestRepaint();
     });
     h->addWidget(length);
@@ -497,6 +556,12 @@ void EffectLinesTool::saveSettings(QSettings &s) const
     s.setValue("variation", m_settings.variation);
     s.setValue("thickness", m_settings.thickness);
     s.setValue("gap", m_settings.gap);
+    s.setValue("taper", m_settings.taper);
+    s.setValue("bundle", m_settings.bundle);
+    s.setValue("box", m_settings.box);
+    s.setValue("flash", m_settings.flash);
+    s.setValue("rain", m_settings.rain);
+    s.setValue("editable", m_keepEditable);
 }
 
 void EffectLinesTool::loadSettings(QSettings &s)
@@ -506,6 +571,12 @@ void EffectLinesTool::loadSettings(QSettings &s)
     m_settings.variation = std::clamp(s.value("variation", m_settings.variation).toDouble(), 0.0, 1.0);
     m_settings.thickness = std::clamp(s.value("thickness", m_settings.thickness).toDouble(), 0.5, 60.0);
     m_settings.gap = std::clamp(s.value("gap", m_settings.gap).toDouble(), 0.0, 0.9);
+    m_settings.taper = std::clamp(s.value("taper", 1.0).toDouble(), 0.0, 1.0);
+    m_settings.bundle = std::clamp(s.value("bundle", 1).toInt(), 1, 12);
+    m_settings.box = s.value("box", false).toBool();
+    m_settings.flash = s.value("flash", false).toBool();
+    m_settings.rain = s.value("rain", false).toBool();
+    m_keepEditable = s.value("editable", true).toBool();
 }
 
 } // namespace wp

@@ -41,6 +41,7 @@ LayerProps LayerProps::from(const Layer &l)
     p.wrapAround = l.wrapAround;
     p.wrapTileWidth = l.wrapTileWidth;
     p.wrapTileHeight = l.wrapTileHeight;
+    p.comic = l.comic;
     return p;
 }
 
@@ -80,6 +81,7 @@ void LayerProps::applyTo(Layer &l) const
     l.wrapAround = wrapAround;
     l.wrapTileWidth = wrapTileWidth;
     l.wrapTileHeight = wrapTileHeight;
+    l.comic = comic;
 }
 
 AddLayerCommand::AddLayerCommand(

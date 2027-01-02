@@ -113,6 +113,7 @@ namespace agent {
         bool m_pose = false;
         bool m_held = false, m_fresh = false;
         bool m_paged = false; // The script has changed the page
+        bool m_madeLayers = false; // A verb has made the layer that is drawn on next
         QString m_mask;
         QHash<QString, QVector<Mark>> m_poses;
         double m_grid = 1000;
