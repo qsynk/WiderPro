@@ -121,8 +121,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
 | Medium | 97 | 2 | 4 | 91 |
-| Low | 61 | 5 | 9 | 47 |
-| All | 205 | 7 | 17 | 181 |
+| Low | 61 | 5 | 8 | 48 |
+| All | 205 | 7 | 16 | 182 |
 
 ### High priority (47)
 
@@ -336,7 +336,7 @@ G199 remains deferred pending lesson content.
 | G175 | Grain modes and metallic brush materials | Procreate | 🔶 | Grain has modes, contrast, and moves with the stroke or stays on the paper; no metal materials. |
 | G176 | Colour to alpha (any colour becomes transparent) | Krita, SAI | ✅ | Colour to Transparent applies the existing Colour to Alpha effect to a drawing. |
 | G177 | Transform mask (editable transform on a bitmap layer) | Krita | 🔶 | Layers have keyframed transforms; no transform mask keeping editable pixels. |
-| G178 | Text on a path or in a shape, OpenType features | Krita 5.2 | 🔶 | Plain multi-line text with alignment and spacing; no text-on-path or OpenType. |
+| G178 | Text on a path or in a shape, OpenType features | Krita 5.2 | ✅ | Text tool > Follow lines: a click on a line writes along it, inside a closed line the words wrap to the shape. Font features (ligatures, kerning, small capitals, figures, fractions, alternates, swashes) in the font options. MCP: txt ... along= inside= features=. |
 | G179 | Layer list shows opacity and blend inline; favourite blend modes | Krita | 🔶 | Rows of the layer list show blend mode and opacity (bar and percent) when they differ from plain. Favourite blend modes are open. |
 | G180 | Pen hover gestures and precise slider drag | Procreate | 🔶 | Dragging a number with the pen away from its row, or with Shift, moves it finely. Hover gestures are open. |
 | G181 | AI disturbance on export (protects posted art from AI training) | ibisPaint X | ⬜ | Start from the export writers as a post-process step before writing. |

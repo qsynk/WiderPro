@@ -38,6 +38,9 @@ public:
         bool upper = false;
         double edge = 0; // Outline around the letters, pixels
         QColor edgeColour = Qt::white;
+        QString features; // See lettering::TextStyle
+        QString curve, shape; // Of the text that is being written or changed
+        bool follow = false; // A click on a line writes along it, inside one fills it
 
         lettering::TextStyle style() const;
     };
@@ -118,6 +121,8 @@ private:
     Target m_target;
     bool writeAtTarget(const QString &text, const QPointF &stagePos, const Target &at);
     bool writeText(const QString &text, const QPointF &stagePos);
+    // Sets curve or shape from the line at a place of the current drawing.
+    void followLineAt(const QPointF &stagePos);
 };
 
 } // namespace wp

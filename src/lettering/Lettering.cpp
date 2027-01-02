@@ -497,7 +497,8 @@ QVector<Words> words(const ArtContent &art)
 QTransform anchored(const QJsonObject &source, const TextStyle &style, const Typeset &now)
 {
     QTransform placement = typeset::placement(source);
-    if (style.align == 0 || style.vertical || style.ruby || source.value("width").toDouble() > 0)
+    if (style.align == 0 || style.vertical || style.ruby || !style.curve.isEmpty() || !style.shape.isEmpty()
+        || source.value("width").toDouble() > 0)
         return placement;
     const double before = setType(source.value("text").toString(), readStyle(source)).letters.boundingRect().right();
     const double after = now.letters.boundingRect().right();

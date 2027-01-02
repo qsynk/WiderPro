@@ -1,7 +1,11 @@
 #include "lettering/Typeset.h"
 
+#include "agent/PathText.h"
+
 #include <QApplication>
 #include <QFontMetricsF>
+#include <QGlyphRun>
+#include <QPolygonF>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTextBoundaryFinder>
@@ -346,6 +350,131 @@ namespace {
         return true;
     }
 
+    // The words along a curve, glyph by glyph, so that ligatures and other
+    // features of the font stay. One line: line ends are spaces.
+    QPainterPath alongCurve(const QString &text, const TextStyle &style, const QFont &font,
+        const QPainterPath &curve, bool *overflow)
+    {
+        QString line = text;
+        line.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        QTextLayout layout(line, font);
+        layout.beginLayout();
+        QTextLine first = layout.createLine();
+        first.setLineWidth(1e9);
+        layout.endLayout();
+        const double length = curve.length(), width = first.naturalTextWidth(), base = first.ascent();
+        const double start = (length - width) * style.align / 2.0;
+        QPainterPath out;
+        out.setFillRule(Qt::WindingFill);
+        const auto runs = layout.glyphRuns();
+        for (const QGlyphRun &run : runs) {
+            const QRawFont raw = run.rawFont();
+            const auto glyphs = run.glyphIndexes();
+            const auto places = run.positions();
+            const auto advances = raw.advancesForGlyphIndexes(glyphs);
+            for (int i = 0; i < glyphs.size(); ++i) {
+                const double half = advances.value(i).x() / 2;
+                const double at = start + places[i].x() + half;
+                if (at < 0 || at > length) {
+                    *overflow = true;
+                    continue;
+                }
+                const double t = curve.percentAtLength(at);
+                QTransform to;
+                to.translate(curve.pointAtPercent(t).x(), curve.pointAtPercent(t).y());
+                to.rotate(-curve.angleAtPercent(t));
+                to.translate(-half, places[i].y() - base);
+                out.addPath(to.map(raw.pathForGlyph(glyphs[i])));
+            }
+        }
+        return out;
+    }
+
+    // Where a level line crosses the shape, as pairs: the inside (even-odd).
+    QVector<std::pair<double, double>> spansAt(const QList<QPolygonF> &outline, double y)
+    {
+        QVector<double> at;
+        for (const QPolygonF &poly : outline)
+            for (int i = 0; i < poly.size(); ++i) {
+                const QPointF a = poly[i], b = poly[(i + 1) % poly.size()];
+                if ((a.y() <= y) != (b.y() <= y))
+                    at << a.x() + (y - a.y()) / (b.y() - a.y()) * (b.x() - a.x());
+            }
+        std::sort(at.begin(), at.end());
+        QVector<std::pair<double, double>> out;
+        for (int i = 0; i + 1 < at.size(); i += 2)
+            out.append({ at[i], at[i + 1] });
+        return out;
+    }
+
+    // The widest stretch that is inside from `top` to `bottom`.
+    std::pair<double, double> room(const QList<QPolygonF> &outline, double top, double bottom)
+    {
+        auto spans = spansAt(outline, top);
+        for (const double y : { (top + bottom) / 2, bottom }) {
+            QVector<std::pair<double, double>> both;
+            for (const auto &a : std::as_const(spans))
+                for (const auto &b : spansAt(outline, y))
+                    if (const double l = std::max(a.first, b.first), r = std::min(a.second, b.second); r > l)
+                        both.append({ l, r });
+            spans = both;
+        }
+        std::pair<double, double> best { 0, 0 };
+        for (const auto &s : std::as_const(spans))
+            if (s.second - s.first > best.second - best.first)
+                best = s;
+        return best;
+    }
+
+    // Words from the top of the shape down, each line as wide as the shape is
+    // there. `slack` is left free at the top.
+    bool pour(const Composer &c, const TextStyle &style, const QList<QPolygonF> &outline, const QRectF &box,
+        double slack, QPainterPath *out, QStringList *lines, double *used)
+    {
+        out->clear();
+        out->setFillRule(Qt::WindingFill);
+        lines->clear();
+        const double margin = c.font.pixelSize() * 0.15;
+        double y = box.top() + margin + slack;
+        bool all = true;
+        for (const auto &paragraph : c.paragraphs) {
+            int i = 0;
+            do {
+                std::pair<double, double> span { 0, 0 };
+                // Down until the next word has room.
+                const double first = i < paragraph.size() ? paragraph[i].shown - c.track : 0;
+                while (y + c.glyphHeight <= box.bottom() + 0.5) {
+                    span = room(outline, y, y + c.glyphHeight);
+                    if (span.second - span.first - 2 * margin >= first)
+                        break;
+                    y += c.lineHeight / 4;
+                }
+                if (y + c.glyphHeight > box.bottom() + 0.5) {
+                    all = all && i >= paragraph.size();
+                    break;
+                }
+                QString line;
+                double taken = 0;
+                while (i < paragraph.size()
+                    && taken + paragraph[i].shown - c.track <= span.second - span.first - 2 * margin) {
+                    line += paragraph[i].text;
+                    taken += paragraph[i++].full;
+                }
+                while (line.endsWith(QLatin1Char(' ')))
+                    line.chop(1);
+                if (!line.isEmpty()) {
+                    const double w = c.width(line);
+                    const double x = span.first + margin + (span.second - span.first - 2 * margin - w) * style.align / 2.0;
+                    out->addText(QPointF(x, y + c.fm.ascent()), c.font, line);
+                    *used = y + c.glyphHeight - box.top();
+                }
+                *lines << line;
+                y += c.lineHeight;
+            } while (i < paragraph.size());
+        }
+        return all;
+    }
+
 } // namespace
 
 QFont fontFor(const TextStyle &style, double pixelSize)
@@ -362,6 +491,15 @@ QFont fontFor(const TextStyle &style, double pixelSize)
     f.setHintingPreference(QFont::PreferNoHinting);
     if (style.tracking != 0)
         f.setLetterSpacing(QFont::AbsoluteSpacing, f.pixelSize() * style.tracking / 100.0);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    for (const QString &word : style.features.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        const QByteArray name = word.section(QLatin1Char('='), 0, 0).toLatin1();
+        bool ok = true;
+        const uint value = word.contains(QLatin1Char('=')) ? word.section(QLatin1Char('='), 1).toUInt(&ok) : 1;
+        if (const auto tag = QFont::Tag::fromString(QString::fromLatin1(name)); tag && ok)
+            f.setFeature(*tag, value);
+    }
+#endif
     return f;
 }
 
@@ -440,8 +578,38 @@ Typeset setType(const QString &text, const TextStyle &style, const Region *regio
         }
         return out;
     }
+    const QTransform up = QTransform::fromScale(kFine, kFine);
+    QPainterPath along;
+    if (!region && !style.curve.isEmpty() && agent::readPath(style.curve, &along, nullptr) && along.length() > 0) {
+        bool over = false;
+        out.letters = down.map(alongCurve(shown, style, fontFor(style, style.size * kFine), up.map(along), &over));
+        out.lines = QStringList { shown };
+        out.overflow = over;
+        return out;
+    }
     const Composer c(shown, style);
     const double limit = wrapWidth * kFine;
+    if (QPainterPath into; !region && !style.shape.isEmpty() && agent::readPath(style.shape, &into, nullptr)) {
+        const QPainterPath large = up.map(into);
+        const QList<QPolygonF> outline = large.toSubpathPolygons();
+        const QRectF box = large.boundingRect();
+        QPainterPath letters;
+        double used = 0;
+        const bool all = pour(c, style, outline, box, 0, &letters, &out.lines, &used);
+        // Then in the middle, when it still all fits there.
+        if (all && used > 0 && box.height() - used > c.lineHeight / 4) {
+            QPainterPath middle;
+            QStringList lines;
+            double there = 0;
+            if (pour(c, style, outline, box, (box.height() - used) / 2, &middle, &lines, &there)) {
+                letters = middle;
+                out.lines = lines;
+            }
+        }
+        out.letters = down.map(letters);
+        out.overflow = !all;
+        return out;
+    }
     if (region) {
         if (!c.compose(*region, style, &out.lines)) {
             out.overflow = !shown.trimmed().isEmpty();
@@ -492,6 +660,12 @@ void writeStyle(const TextStyle &style, QJsonObject &o)
         o["upper"] = true;
     if (style.edge > 0)
         o["edge"] = style.edge;
+    if (!style.features.isEmpty())
+        o["features"] = style.features;
+    if (!style.curve.isEmpty())
+        o["curve"] = style.curve;
+    if (!style.shape.isEmpty())
+        o["shape"] = style.shape;
 }
 
 TextStyle readStyle(const QJsonObject &o)
@@ -509,6 +683,9 @@ TextStyle readStyle(const QJsonObject &o)
     s.tracking = std::clamp(o.value("tracking").toDouble(), -20., 100.);
     s.upper = o.value("upper").toBool();
     s.edge = std::clamp(o.value("edge").toDouble(), 0., 200.);
+    s.features = o.value("features").toString().left(400);
+    s.curve = o.value("curve").toString().left(200000);
+    s.shape = o.value("shape").toString().left(200000);
     return s;
 }
 

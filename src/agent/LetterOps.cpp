@@ -2,6 +2,7 @@
 
 #include "agent/Ids.h"
 #include "agent/Objects.h"
+#include "agent/PathText.h"
 #include "core/Document.h"
 #include "core/Scene.h"
 #include "core/TextSource.h"
@@ -81,7 +82,8 @@ namespace {
     }
 
     const QString kTxt = QStringLiteral(
-        "txt X Y SIZE \"TEXT\" [font=\"NAME\" bold italic align=left|centre|right width=px out=#c,px vertical col=#c]");
+        "txt X Y SIZE \"TEXT\" [font=\"NAME\" bold italic align=left|centre|right width=px out=#c,px vertical col=#c features=smcp,liga=0 "
+        "along=\"M.. path\" inside=\"M.. closed path\"]");
     const QString kBal = QStringLiteral(
         "bal X1 Y1 X2 Y2 \"TEXT\" [shape=oval|round|box|cloud|burst|wavy|whisper|none tail=X,Y|none size=px "
         "font=\"NAME\" fit=balloon|text|off style=NAME bold italic align= out=#c,px col=#c fill=#c|none line=#c|none lw=px]");
@@ -105,6 +107,11 @@ namespace {
             o->style.upper = true;
         } else if (key == QLatin1String("vertical")) {
             o->style.vertical = true;
+        } else if (key == QLatin1String("features")) {
+            static const QRegularExpression tags(QStringLiteral("^[a-z0-9]{4}(=\\d{1,3})?(,[a-z0-9]{4}(=\\d{1,3})?){0,15}$"));
+            if (!tags.match(value).hasMatch())
+                return QStringLiteral("features=smcp,liga=0,ss01");
+            o->style.features = QString(value).replace(QLatin1Char(','), QLatin1Char(' '));
         } else if (key == QLatin1String("align")) {
             const int at = int(QStringList { "left", "centre", "right" }.indexOf(
                 value == QLatin1String("center") ? QStringLiteral("centre") : value));
@@ -249,6 +256,7 @@ Reply letterOperation(const AppContext &ctx, const QString &line, double grid, c
     o.ink = ink;
     QStringList tails;
     double width = 0;
+    QString along, inside;
     for (const Word &w : options) {
         const QString key = w.text.section(QLatin1Char('='), 0, 0);
         const QString value = w.text.section(QLatin1Char('='), 1);
@@ -280,6 +288,8 @@ Reply letterOperation(const AppContext &ctx, const QString &line, double grid, c
             if (!number(value, &n) || n < 0 || n > 500)
                 return bad(QStringLiteral("lw=0..500 page pixels"));
             b.lineWidth = n;
+        } else if (!balloon && (key == QLatin1String("along") || key == QLatin1String("inside"))) {
+            (key == QLatin1String("along") ? along : inside) = value;
         } else if (!balloon && key == QLatin1String("width")) {
             if (!number(value, &width) || width < 1)
                 return bad(QStringLiteral("width=page pixels"));
@@ -314,6 +324,18 @@ Reply letterOperation(const AppContext &ctx, const QString &line, double grid, c
     // Places are grid units, sizes page pixels: both become drawing units.
     b.style.size *= at.unit;
     b.style.edge *= at.unit;
+    // Lines to follow, in grid units like every place.
+    for (const auto &[data, into] : { std::pair(&along, &b.style.curve), std::pair(&inside, &b.style.shape) }) {
+        if (data->isEmpty())
+            continue;
+        QPainterPath path;
+        QString why;
+        if (!readPath(*data, &path, &why) || path.isEmpty())
+            return bad(QStringLiteral("along/inside: ") + why);
+        if (b.style.edge > 0 || b.style.vertical)
+            return bad(QStringLiteral("along/inside go without out= and vertical"));
+        *into = writePath(at.toLocal.map(path).translated(-at.toLocal.map(QPointF(v[0], v[1]))), 1);
+    }
     if (balloon) {
         b.padding *= at.unit;
         b.lineWidth *= at.unit;
@@ -348,6 +370,8 @@ Reply letterOperation(const AppContext &ctx, const QString &line, double grid, c
     } else {
         const QPointF origin = at.toLocal.map(QPointF(v[0], v[1]));
         const auto set = lettering::setType(text, b.style, nullptr, width * at.unit);
+        if (set.overflow)
+            note = QStringLiteral("not all words fit: a longer line, a larger shape or a smaller SIZE");
         if (b.style.edge > 0) {
             // A balloon without a body: the letters and their outline together.
             const QRectF bounds = set.letters.boundingRect();
