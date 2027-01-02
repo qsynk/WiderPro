@@ -187,6 +187,7 @@ QVector<ToolSlot> ToolStrip::defaultSlots()
     return {
         { "move", { "transform", "layer-picker", "drawing-pivot" } },
         { "camera", { "camera" } },
+        { "rig", { "rig" } },
         { "select", { "select", "selectionpen", "magicwand", "colourgamut" } },
         { "eraser", { "eraser" } },
         { "clone", { "clonestamp" } },

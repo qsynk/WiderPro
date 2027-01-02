@@ -221,7 +221,7 @@ void Document::setRig(Uid uid, const Rig &r, const QString &text, const QString 
     auto after = std::make_shared<Rig>(r);
     after->resetCache();
     const auto key = mergeKey.isEmpty() ? QString() : QString::number(uid) + "/" + mergeKey;
-    m_undo.push(new SnapshotCommand<std::shared_ptr<const Rig>>(
+    m_undo->push(new SnapshotCommand<std::shared_ptr<const Rig>>(
         text, l->rig, r.joints.isEmpty() ? nullptr : after,
         [this, uid](const auto &value) {
             if (auto *target = layer(uid)) {
@@ -237,7 +237,7 @@ void Document::attachJoint(Uid uid, int joint)
     if (!l || l->isEffectivelyLocked() || !l->parent || !l->parent->rig || joint < -1
         || joint >= l->parent->rig->joints.size() || l->rigidJoint == joint)
         return;
-    m_undo.push(new SnapshotCommand<int>(
+    m_undo->push(new SnapshotCommand<int>(
         tr("Attach to Joint"), l->rigidJoint, joint, [this, uid](int value) {
             if (auto *target = layer(uid)) {
                 target->rigidJoint = value;

@@ -100,21 +100,20 @@ namespace {
             return { std::clamp(pos.x() * paint.width() / width(), 0, paint.width() - 1),
                 std::clamp(pos.y() * paint.height() / height(), 0, paint.height() - 1) };
         }
+        // Close together and soft at the rim, so that a stroke has no steps. The
+        // knife takes up what it passes over and lays it down again.
         void dab(QPoint centre)
         {
+            constexpr int r = 9;
             if (mode == 1)
-                carried = blend(carried, paint.pixelColor(centre), .18);
-            for (int y = -8; y <= 8; ++y)
-                for (int x = -8; x <= 8; ++x) {
-                    QPoint pt = centre + QPoint(x, y);
-                    if (!paint.rect().contains(pt))
+                carried = blend(carried, paint.pixelColor(centre), .07);
+            for (int y = -r; y <= r; ++y)
+                for (int x = -r; x <= r; ++x) {
+                    const QPoint pt = centre + QPoint(x, y);
+                    const double rim = std::clamp(r + .5 - std::sqrt(double(x * x + y * y)), 0., 3.) / 3.;
+                    if (rim <= 0 || !paint.rect().contains(pt))
                         continue;
-                    const int d = x * x + y * y;
-                    if (mode == 0 ? d > 64 : std::abs(y) > 3)
-                        continue;
-                    const QColor base = paint.pixelColor(pt);
-                    paint.setPixelColor(
-                        pt, blend(base, carried, mode == 1 ? .62 : .85 * (1. - d / 65.)));
+                    paint.setPixelColor(pt, blend(paint.pixelColor(pt), carried, rim * (mode == 1 ? .3 : .55)));
                 }
         }
 
@@ -172,7 +171,7 @@ namespace {
                 return;
             const QPoint to = pixel(e->pos());
             QLineF line(last, to);
-            const int count = std::max(1, int(line.length() / 3));
+            const int count = std::max(1, int(std::ceil(line.length() / 1.5)));
             for (int i = 1; i <= count; ++i)
                 dab(line.pointAt(double(i) / count).toPoint());
             last = to;

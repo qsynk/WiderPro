@@ -61,7 +61,7 @@ fn parallel() {
                 .map(|i| if (i / 64) % 2 == 0 { 0xff33bb44 } else { 0xff000000 })
                 .collect();
             let p = palette(&a, 4);
-            let masks = shade(&a, 256, 35., 3, true).unwrap();
+            let masks = shade(&disc(0xffffffff), 129, 35., 3, true).unwrap();
             let m = region(&a, 256, 0, Fill::default());
             transfer(&mut a, &[0xffbbbbbb, 0xff99cc11], 0.7, 5);
             assert_eq!(a[64], 0xff000000);
@@ -73,24 +73,67 @@ fn parallel() {
     assert_eq!(run(1), run(4))
 }
 
-#[test]
-fn curved_shade_follows_light() {
-    let circle: Vec<_> = (0i32..129 * 129)
+/// A disc of radius 60 on nothing, and on paper that reaches the edge.
+fn disc(paper: u32) -> Vec<u32> {
+    (0i32..129 * 129)
         .map(|i| {
-            let x = i % 129 - 64;
-            let y = i / 129 - 64;
-            if x * x + y * y <= 60 * 60 { 0xff669933 } else { 0 }
+            let (x, y) = (i % 129 - 64, i / 129 - 64);
+            if x * x + y * y <= 60 * 60 { 0xff669933 } else { paper }
         })
-        .collect();
-    let (dark, light) = shade(&circle, 129, 0., 2, false).unwrap();
+        .collect()
+}
+
+#[test]
+fn a_circle_is_shaded_like_a_ball() {
+    let (dark, light) = shade(&disc(0), 129, 0., 1, false).unwrap();
+    let at = |map: &[u32], x: i32, y: i32| map[((y + 64) * 129 + x + 64) as usize] >> 24;
     assert_eq!((dark[0], light[0]), (0, 0));
-    for x in 10..52 {
-        assert_ne!(dark[64 * 129 + x], 0);
-        assert_eq!(dark[64 * 129 + x], light[64 * 129 + 128 - x] & 0xff000000);
-        assert_eq!(light[64 * 129 + x], 0);
+    // The light comes from the right: a crescent at the left, a spot at the right.
+    assert!(at(&dark, -50, 0) > 120 && at(&dark, 40, 0) == 0);
+    assert!(at(&light, 46, 0) > 100 && at(&light, -30, 0) == 0);
+    // The same above and below, and bent: further left in the middle.
+    let first =
+        |y: i32| (-60..60).find(|&x| at(&dark, x, y) == 0 && x * x + y * y < 58 * 58).unwrap();
+    for y in [10, 25, 40] {
+        assert!((first(y) - first(-y)).abs() <= 1, "{} and {}", first(y), first(-y));
     }
-    // On a circular flat the normal near the top should not alternate
-    // between horizontal and vertical at every step of the contour.
-    let scan = &light[24 * 129 + 64..24 * 129 + 105];
-    assert!(scan.windows(2).filter(|p| p[0] != p[1]).count() <= 3);
+    let (middle, side) = (first(0), first(45));
+    assert!(middle <= side + 2, "{middle} and {side}");
+    // One border in each row, no stripes.
+    for y in -50..50 {
+        let row: Vec<bool> = (-64..65).map(|x| at(&dark, x, y) > 70).collect();
+        assert!(row.windows(2).filter(|w| w[0] != w[1]).count() <= 2, "row {y}");
+    }
+}
+
+#[test]
+fn paper_and_lines_get_no_shade() {
+    let mut a = disc(0xffffffff);
+    for y in 0..129 {
+        for x in 100..103 {
+            a[y * 129 + x] = 0xff000000; // A line across everything
+        }
+    }
+    let (dark, light) = shade(&a, 129, -45., 2, false).unwrap();
+    for (i, &p) in a.iter().enumerate() {
+        if p != 0xff669933 {
+            assert_eq!((dark[i], light[i]), (0, 0), "pixel {i}");
+        }
+    }
+    assert!(dark.iter().any(|&p| p != 0) && light.iter().any(|&p| p != 0));
+}
+
+#[test]
+fn a_large_picture_looks_like_a_small_one() {
+    let small = disc(0);
+    let large: Vec<u32> =
+        (0..129 * 129 * 36).map(|i| small[i / 774 / 6 * 129 + i % 774 / 6]).collect();
+    let a = shade(&small, 129, 30., 1, true).unwrap().0;
+    let b = shade(&large, 774, 30., 1, true).unwrap().0;
+    for y in (20..110).step_by(9) {
+        for x in (20..110).step_by(9) {
+            let (p, q) = (a[y * 129 + x] >> 24, b[(y * 6 + 3) * 774 + x * 6 + 3] >> 24);
+            assert!(p.abs_diff(q) < 14, "{x},{y}: {p} and {q}");
+        }
+    }
 }

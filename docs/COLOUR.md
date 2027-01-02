@@ -25,7 +25,7 @@ Bitmap outside fill starts on matching border pixels. Vector outside fill uses t
 These commands in **Drawing** use the active bitmap art slot of the current drawing, including its held exposures. They preview over the canvas. Click outside the card to cancel.
 
 - **Take over Colours** accepts a reference picture from disk or a file drop. Statistics match channel means and spreads. Palette also pulls colours towards frequent reference colours. Strength controls the blend. Skin and dark-line protection use RGB thresholds and can miss unusual lighting. The new layer option creates a raster copy above the original. Turn it off to replace the active bitmap.
-- **Propose Shade** uses distance from flat-colour boundaries as height. The angle runs clockwise from the right. Choose stepped or soft edges. It makes separate Multiply and Screen layers. Textured and antialiased areas may need cleaning first.
+- **Propose Shade** blows each flat area up like a balloon: a circle becomes a ball, a sleeve a rounded form. The light falls on these forms from the chosen angle, which runs clockwise from the right. Choose one or more steps, or a soft border. The paper, lines and specks get no shade. It makes separate Multiply and Screen layers. Textured areas may need cleaning first.
 - **Colour to Transparent** removes a chosen backdrop, retaining soft edges. The existing **Colour to Alpha** layer effect uses the same calculation with adjustable clear and solid thresholds.
 
 The commands process the whole art slot. They do not clip to a selection. Input is limited to 40 million pixels for the cards, 64 million for a reference picture. Working images, previews, the original and the undo history all use memory.

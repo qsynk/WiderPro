@@ -2,8 +2,10 @@
 //! premultiplied 0xAARRGGBB, tightly packed in row order.
 mod fill;
 mod image;
+mod shade;
 pub use fill::{Fill, region};
-pub use image::{palette, remove_colour, shade, transfer};
+pub use image::{palette, remove_colour, transfer};
+pub use shade::shade;
 
 pub type Triple = [f64; 3];
 pub const LIMIT: usize = 64 * 1024 * 1024;
