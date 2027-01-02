@@ -331,6 +331,32 @@ void TimelineView::setFrameWidth(int w)
     emit frameWidthChanged(w);
 }
 
+void TimelineView::setSecond()
+{
+    m_second = true;
+    m_treeWidth = 0;
+    m_follow = false;
+    if (m_doc) {
+        // It stays where it is put: the playhead does not drag it along.
+        disconnect(m_doc, &Document::currentFrameChanged, this, nullptr);
+        connect(m_doc, &Document::currentFrameChanged, this, [this] { update(); });
+    }
+    updateScrollRanges();
+    update();
+}
+
+int TimelineView::firstShownFrame() const
+{
+    return m_hbar->value() / m_frameWidth;
+}
+
+void TimelineView::showFrom(int frame)
+{
+    updateScrollRanges();
+    m_hbar->setValue(frame * m_frameWidth);
+    setProperty("wpPlaced", true);
+}
+
 void TimelineView::updateScrollRanges()
 {
     layoutScrollBars();
@@ -404,6 +430,7 @@ void TimelineView::setRowHeight(int height)
     Preferences::instance()->setValue("timeline/rowHeight", height);
     updateScrollRanges();
     update();
+    emit rowHeightChanged(height);
 }
 
 TimelineView::RowRects TimelineView::rowRects(int row, const Layer *l) const
@@ -442,11 +469,13 @@ void TimelineView::paintEvent(QPaintEvent *)
         return;
     p.setFont(font());
     paintGrid(p);
-    paintTree(p);
+    if (!m_second)
+        paintTree(p);
     m_soundRows->paint(p);
     paintRuler(p);
     p.fillRect(QRect(0, 0, m_treeWidth, rulerHeight()), c.window);
-    kit::drawLabel(p, QRectF(12, 0, m_treeWidth - 24, rulerHeight()),
+    if (!m_second)
+        kit::drawLabel(p, QRectF(12, 0, m_treeWidth - 24, rulerHeight()),
         m_doc->pages().size() < 2 && !m_doc->scene().symbol ? tr("Layers") : m_doc->scene().timelineName, c.textDim);
     // Where the scroll bars meet
     p.fillRect(QRect(0, height() - kScrollBar, m_treeWidth, kScrollBar), c.window);
@@ -1327,7 +1356,7 @@ void TimelineView::mousePressEvent(QMouseEvent *e)
     m_pressPos = pos;
     m_dragDelta = 0;
 
-    if (std::abs(pos.x() - m_treeWidth) <= 3 && pos.y() >= rulerHeight()) {
+    if (!m_second && std::abs(pos.x() - m_treeWidth) <= 3 && pos.y() >= rulerHeight()) {
         m_drag = Drag::ResizeTree;
         return;
     }
@@ -1455,7 +1484,7 @@ void TimelineView::mouseMoveEvent(QMouseEvent *e)
             m_hoverRow = row;
             update(treeViewport());
         }
-        if (std::abs(pos.x() - m_treeWidth) <= 3 && pos.y() >= rulerHeight())
+        if (!m_second && std::abs(pos.x() - m_treeWidth) <= 3 && pos.y() >= rulerHeight())
             setCursor(Qt::SplitHCursor);
         else if (fillHandleRect().contains(pos))
             setCursor(Qt::CrossCursor);

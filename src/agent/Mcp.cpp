@@ -1,4 +1,5 @@
 #include "agent/VersionOps.h"
+#include "agent/ViewOps.h"
 #include "agent/RigAgent.h"
 #include "agent/CameraOps.h"
 #include "agent/Mcp.h"
@@ -559,6 +560,8 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
     const QString line = script.trimmed();
     const QString op = line.section(QRegularExpression(QStringLiteral("\\s")), 0, 0);
     if (!line.contains(QLatin1Char('\n'))) {
+        if (const auto view = viewOperation(m_ctx, line))
+            return finished(textResult(view->text, view->error));
         if (op == QLatin1String("version")) {
             const Reply r = versionOperation(doc, line);
             return finished(textResult(r.text, r.error));

@@ -121,8 +121,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
 | Medium | 97 | 2 | 6 | 89 |
-| Low | 61 | 7 | 11 | 43 |
-| All | 205 | 9 | 21 | 175 |
+| Low | 61 | 6 | 11 | 44 |
+| All | 205 | 8 | 21 | 176 |
 
 ### High priority (47)
 
@@ -324,7 +324,7 @@ G199 remains deferred pending lesson content.
 | G107 | Delete outside selection | CSP | ✅ | Selection > Delete Outside Selection, on every visible drawing shown; paint and fills are cut at the edge, vector strokes go when wholly outside. |
 | G108 | Rotate or flip the whole document permanently | CSP | ✅ | Scene > Rotate Canvas: quarter and half turns and mirroring of drawings, masks, movements, camera and paper of this page (guides stay). |
 | G109 | Move canvas to line up with light-table references | CSP | ⬜ | Start from the stage-to-view mapping and the view options. |
-| G110 | Split timeline view | CSP | ⬜ | Start from the timeline panel, with a second view on the same document. |
+| G110 | Split timeline view | CSP | ✅ | Timeline > Second Timeline View (or the button in the timeline bar) shows another part of the scene beside the first, with its own zoom and place. MCP: timeline split [frame] [width] | off. |
 | G111 | Timeline labels over a frame range, with camera-instruction presets | CSP | ✅ | Camera instructions over a stretch of frames show on the timeline; right click the ruler for PAN, T.U., T.B., Follow, fades, Shake or own words (the timesheet's camera column; MCP: note). |
 | G112 | Eyedropper source modes, skip draft or locked layers, loupe | CSP | ✅ | Dropper sources include reference layers and unlocked final art, with a loupe. |
 | G155 | Move all drawings to one layer, or each to its own layer | TVPaint | ✅ | Layer > Each Drawing to Its Own Layer, and a folder of layers back into one layer, timing kept. |
