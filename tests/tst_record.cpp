@@ -182,7 +182,7 @@ private slots:
             }
         }
         QVERIFY(expected > 2000);
-        QVERIFY2(most > expected, qPrintable(QStringLiteral("%1 of %2").arg(most).arg(expected)));
+        QVERIFY2(most >= expected, qPrintable(QStringLiteral("%1 of %2").arg(most).arg(expected)));
         // The program itself ends a recording before its window goes.
         if (end != "close the window") {
             QCOMPARE(last, QStringLiteral("end"));

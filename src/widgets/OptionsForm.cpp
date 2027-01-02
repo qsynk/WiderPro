@@ -132,6 +132,7 @@ QWidget *OptionsForm::addColor(
 {
     auto *b = new ColorChip(this);
     b->setProperty("color", value);
+    b->setToolTip(label.isEmpty() ? tr("Choose a colour") : label);
     connect(ThemeNotifier::instance(), &ThemeNotifier::themeChanged, b,
         qOverload<>(&QWidget::update));
     connect(b, &QToolButton::clicked, this, [b, onChange]() {

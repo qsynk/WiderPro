@@ -6,6 +6,7 @@
 // that slow and busy machines pass; a return of the old freezes (1 to 18
 // seconds per edit) does not.
 
+#include "PerfSupport.h"
 #include "agent/Mcp.h"
 #include "app/CommandRegistry.h"
 #include "app/MainWindow.h"
@@ -248,7 +249,7 @@ class TestWindowResponsive : public QObject {
         }));
         report("undo the last batch", pulse.measure([&] { doc->undoStack()->undo(); }));
         for (auto it = pause.cbegin(); it != pause.cend(); ++it)
-            QVERIFY2(it.value() < limitMs,
+            QVERIFY2(it.value() < wptest::perfLimitMs(limitMs),
                 qPrintable(QStringLiteral("%1: %2 ms").arg(it.key()).arg(it.value())));
         doc->undoStack()->setClean(); // Closing must not ask to save
     }

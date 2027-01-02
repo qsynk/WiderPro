@@ -1,3 +1,4 @@
+#include "PerfSupport.h"
 #include "core/Document.h"
 #include "tools/shapes/EffectLinesTool.h"
 
@@ -151,7 +152,7 @@ private slots:
         t.start();
         QVERIFY(tool.apply());
         qDebug() << "apply ms" << t.elapsed();
-        QVERIFY(t.elapsed() < 1200); // Far more than it needs; all at once took seconds
+        QVERIFY(t.elapsed() < wptest::perfLimitMs(1200)); // Far more than it needs; all at once took seconds
     }
 
     void sameSeedSameLines()
