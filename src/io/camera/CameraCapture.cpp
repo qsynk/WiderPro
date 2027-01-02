@@ -209,16 +209,16 @@ void CameraCapture::capture()
     while (layer->exposure.contains(drawing.name) || layer->findDrawing(drawing.name))
         drawing.name += QLatin1Char('_');
     auto &bitmap = drawing.layer(ArtLayer::Colour).bitmap;
-    bitmap.image = m_image.convertToFormat(QImage::Format_ARGB32_Premultiplied).copy();
-    if (bitmap.image.isNull()) {
+    bitmap.setImage(m_image.convertToFormat(QImage::Format_ARGB32_Premultiplied).copy());
+    if (bitmap.isNull()) {
         stop(tr("Could not copy the camera image."));
         return;
     }
     const auto camera = m_doc.scene().cameraRect();
-    bitmap.scale = std::min(camera.width() / bitmap.image.width(),
-        camera.height() / bitmap.image.height());
-    bitmap.origin = QPointF(-bitmap.image.width() * bitmap.scale / 2,
-        -bitmap.image.height() * bitmap.scale / 2);
+    bitmap.scale = std::min(camera.width() / bitmap.width(),
+        camera.height() / bitmap.height());
+    bitmap.origin = QPointF(-bitmap.width() * bitmap.scale / 2,
+        -bitmap.height() * bitmap.scale / 2);
 
     const auto text = tr("Capture Camera Frame");
     m_doc.beginMacro(text);

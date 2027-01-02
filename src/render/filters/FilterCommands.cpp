@@ -69,17 +69,17 @@ bool apply(Document &d, const Result &r, const QString &label, Kind kind)
 {
     if (!r.error.isEmpty() || r.pixels.isNull() || !checkTarget(d, kind).isEmpty()
         || ((sharpening(kind) || kind == Kind::ContentAware) && r.factor != 1) || r.factor < 1 || r.factor > 4
-        || r.pixels.size() != target(d)->image.size() * r.factor)
+        || r.pixels.size() != target(d)->size() * r.factor)
         return false;
     Drawing copy = *d.currentDrawing();
     auto &b = d.currentSubLayer() ? copy.subArt.at(d.currentSubLayer()).bitmap
                                   : copy.layer(d.currentArtLayer()).bitmap;
     const BitmapCanvas before = b;
-    b.image = r.pixels;
+    b.setImage(r.pixels);
     if (d.hasSelection())
         clipBitmapToSelection(
             b, &before, d.selection(), d.currentLayer()->worldTransform(d.currentFrame()));
-    if (before.image == b.image)
+    if (before.image() == b.image())
         return true;
     b.scale /= r.factor;
     d.setDrawing(d.currentLayerUid(), copy, label);
@@ -240,7 +240,7 @@ namespace {
         auto art = doc.currentArtLayer();
         auto frame = doc.currentFrame();
         const auto &bitmap = *target(doc);
-        auto src = bitmap.image;
+        auto src = bitmap.image();
         const auto selection = doc.selection();
         const auto pixelToStage = QTransform::fromScale(bitmap.scale, bitmap.scale)
             * QTransform::fromTranslate(bitmap.origin.x(), bitmap.origin.y())

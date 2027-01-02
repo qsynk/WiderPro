@@ -38,6 +38,12 @@ class TestClients : public QObject {
     }
     QString get(const QString &what) { return call("wp_get", { { "what", what } }); }
 
+    // A red square painted on a bitmap layer, which stays the current one.
+    const QImage &painted()
+    {
+        return m_window->document()->currentDrawing()->layer(m_window->document()->currentArtLayer()).bitmap.image();
+    }
+
 private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
     void init()
@@ -91,12 +97,6 @@ private slots:
         const QString script = run("ly+ Line vec\ntag a\nO 100 100 300 300\nget layers\nmove a 10 0\nget objs", &error);
         QVERIFY2(!error, qPrintable(script));
         QVERIFY2(script.contains("Line") && script.contains("1 fill"), qPrintable(script));
-    }
-
-    // A red square painted on a bitmap layer, which stays the current one.
-    const QImage &painted()
-    {
-        return m_window->document()->currentDrawing()->layer(m_window->document()->currentArtLayer()).bitmap.image;
     }
 
     void filtersAndColoursWithoutCards()

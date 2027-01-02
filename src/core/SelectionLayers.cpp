@@ -30,7 +30,7 @@ Layer *save(Document &doc, const QString &name)
     Drawing d;
     d.name = QStringLiteral("1");
     BitmapCanvas &bc = d.art[int(ArtLayer::Line)].bitmap;
-    bc.image = img;
+    bc.setImage(img);
     bc.origin = sel.origin;
     bc.scale = sel.scale;
     layer->drawings[d.name] = d;
@@ -54,7 +54,7 @@ bool load(Document &doc, Uid uid, SelectionMask::Op op)
     const BitmapCanvas *bc = d ? &d->art[int(ArtLayer::Line)].bitmap : nullptr;
     SelectionMask m;
     if (bc && !bc->isNull()) {
-        m = SelectionMask::fromImage(bc->image, bc->origin, bc->scale);
+        m = SelectionMask::fromImage(bc->image(), bc->origin, bc->scale);
         m.outsideSelected = l->selectionOutside;
     }
     SelectionMask result = m;

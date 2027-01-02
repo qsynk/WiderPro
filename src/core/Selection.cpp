@@ -715,22 +715,22 @@ SelectionMask SelectionMask::invertedAll(const QRectF &area) const
 void clipBitmapToSelection(BitmapCanvas &now, const BitmapCanvas *was, const SelectionMask &selection,
     const QTransform &localToStage)
 {
-    if (now.image.isNull() || selection.isEmpty())
+    if (now.isNull() || selection.isEmpty())
         return;
-    if (now.image.format() != QImage::Format_ARGB32_Premultiplied)
-        now.image = now.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    const bool haveWas = was && !was->image.isNull()
-        && was->image.format() == QImage::Format_ARGB32_Premultiplied;
-    for (int y = 0; y < now.image.height(); ++y) {
-        QRgb *row = reinterpret_cast<QRgb *>(now.image.scanLine(y));
-        for (int x = 0; x < now.image.width(); ++x) {
+    if (now.image().format() != QImage::Format_ARGB32_Premultiplied)
+        now.setImage(now.image().convertToFormat(QImage::Format_ARGB32_Premultiplied));
+    const bool haveWas = was && !was->isNull()
+        && was->image().format() == QImage::Format_ARGB32_Premultiplied;
+    for (int y = 0; y < now.height(); ++y) {
+        QRgb *row = reinterpret_cast<QRgb *>(now.edit().scanLine(y));
+        for (int x = 0; x < now.width(); ++x) {
             const QPointF local = now.toLocal(QPointF(x + 0.5, y + 0.5));
             QRgb before = 0;
             if (haveWas) {
                 const QPointF wp = was->toPixel(local);
                 const int wx = int(std::floor(wp.x())), wy = int(std::floor(wp.y()));
-                if (wx >= 0 && wy >= 0 && wx < was->image.width() && wy < was->image.height())
-                    before = reinterpret_cast<const QRgb *>(was->image.constScanLine(wy))[wx];
+                if (wx >= 0 && wy >= 0 && wx < was->width() && wy < was->height())
+                    before = reinterpret_cast<const QRgb *>(was->image().constScanLine(wy))[wx];
             }
             const QRgb cur = row[x];
             if (cur == before)

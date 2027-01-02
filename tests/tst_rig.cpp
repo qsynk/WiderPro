@@ -42,9 +42,9 @@ void character(Document &doc)
     d.name = "1";
     auto &b = d.layer(ArtLayer::Colour).bitmap;
     b.origin = { -228, -204 };
-    b.image = QImage(456, 416, QImage::Format_ARGB32_Premultiplied);
-    b.image.fill(Qt::transparent);
-    QPainter p(&b.image);
+    b.setImage(QImage(456, 416, QImage::Format_ARGB32_Premultiplied));
+    b.edit().fill(Qt::transparent);
+    QPainter p(&b.edit());
     p.setRenderHint(QPainter::Antialiasing);
     p.translate(-b.origin);
     QColor ink("#222444"), skin("#ffb57b"), mint("#27c5aa"), rose("#f65156"), white("#fffbeb");
@@ -417,8 +417,8 @@ private slots:
             QSKIP("Set WP_RIG_BENCH to measure the mesh");
         Drawing d;
         auto &b = d.layer(ArtLayer::Line).bitmap;
-        b.image = QImage(1920, 1080, QImage::Format_ARGB32_Premultiplied);
-        b.image.fill(QColor("#784536"));
+        b.setImage(QImage(1920, 1080, QImage::Format_ARGB32_Premultiplied));
+        b.edit().fill(QColor("#784536"));
         Document doc;
         auto *l = doc.currentLayer();
         Rig r;

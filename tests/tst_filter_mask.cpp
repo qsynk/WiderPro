@@ -53,8 +53,8 @@ void fillDrawingRect(Document &doc, const QRect &localRect, const QColor &color)
     BitmapCanvas &bm = d->layer(ArtLayer::Line).bitmap;
     bm.scale = 1.0;
     bm.origin = localRect.topLeft();
-    bm.image = QImage(localRect.size(), QImage::Format_ARGB32_Premultiplied);
-    bm.image.fill(color);
+    bm.setImage(QImage(localRect.size(), QImage::Format_ARGB32_Premultiplied));
+    bm.edit().fill(color);
 }
 
 QImage renderStageImage(const Scene &scene, int frame, bool output)
@@ -172,7 +172,7 @@ private slots:
 
         // Source art: opaque red rectangle across (-80,-40)..(80,40).
         fillDrawingRect(doc, QRect(-80, -40, 160, 80), QColor(240, 20, 20));
-        const QImage originalArt = doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image.copy();
+        const QImage originalArt = doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image().copy();
 
         // Add a Tint (blue, 100%) effect with a hide-all filter mask.
         LayerEffect tint = LayerEffect::create(LayerEffect::Type::Tint);
@@ -193,7 +193,7 @@ private slots:
         strokeWithBrush(doc, { QPointF(20, 0), QPointF(60, 0) }, 40.0, 1.0);
 
         // Source pixels must be preserved byte-for-byte.
-        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image, originalArt);
+        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image(), originalArt);
 
         QImage imgPainted = renderStageImage(doc.scene(), 0, false);
         QVERIFY(isRed(stagePixel(imgPainted, -40, 0)));
@@ -206,14 +206,14 @@ private slots:
         QImage imgEdited = renderStageImage(doc.scene(), 0, false);
         QVERIFY(isRed(stagePixel(imgEdited, -40, 0)));
         QVERIFY(isGreen(stagePixel(imgEdited, 40, 0)));
-        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image, originalArt);
+        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image(), originalArt);
 
         // Erase part of the painted coverage around (25, 0) while keeping (55, 0).
         strokeWithEraser(doc, { QPointF(25, 0), QPointF(25, 0) }, 16.0, 1.0);
         QImage imgErased = renderStageImage(doc.scene(), 0, false);
         QVERIFY(isRed(stagePixel(imgErased, 25, 0)));
         QVERIFY(isGreen(stagePixel(imgErased, 55, 0)));
-        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image, originalArt);
+        QCOMPARE(doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image(), originalArt);
 
         // Undo erase -> (25, 0) is green again.
         doc.undoStack()->undo();
@@ -504,7 +504,7 @@ private slots:
             Drawing *d = doc.currentDrawing();
             BitmapCanvas &bm = d->layer(ArtLayer::Line).bitmap;
             QVERIFY(bm.ensureCovers(QRectF(-80, -40, 160, 80)));
-            QPainter p(&bm.image);
+            QPainter p(&bm.edit());
             p.fillRect(QRectF(QPointF(0, -40) - bm.origin, QSizeF(80, 80)), QColor(235, 220, 30));
         }
 
@@ -571,7 +571,7 @@ private slots:
         QVERIFY(setFilterMaskLinked(doc, l->uid, 0, false));
 
         const QImage beforeSave = Renderer::renderFrame(doc.scene(), 0, 1.0, false);
-        const QImage origMaskImg = l->effects[0].mask->art.bitmap.image.copy();
+        const QImage origMaskImg = l->effects[0].mask->art.bitmap.image().copy();
 
         QString err;
         QVERIFY2(io::saveScene(doc.scene(), path, &err), qPrintable(err));
@@ -597,7 +597,7 @@ private slots:
         QVERIFY(ll->effects[0].mask->enabled);
         QVERIFY(!ll->effects[0].mask->linked);
         QVERIFY(!ll->effects[0].mask->outsideVisible);
-        QCOMPARE(ll->effects[0].mask->art.bitmap.image, origMaskImg);
+        QCOMPARE(ll->effects[0].mask->art.bitmap.image(), origMaskImg);
         QVERIFY(!ll->effects[1].mask.has_value());
 
         const QImage afterLoad = Renderer::renderFrame(*loaded, 0, 1.0, false);
@@ -678,8 +678,8 @@ private slots:
             e.mask->enabled = linked; // Disabled coverage must also stay aligned.
             auto &b = e.mask->art.bitmap;
             b.origin = { 5, 6 };
-            b.image = QImage(10, 12, QImage::Format_ARGB32_Premultiplied);
-            b.image.fill(Qt::black);
+            b.setImage(QImage(10, 12, QImage::Format_ARGB32_Premultiplied));
+            b.edit().fill(Qt::black);
             l->effects.append(e);
         }
         auto bitmap = [&](int i) { return l->effects.at(i).mask->art.bitmap; };
@@ -689,11 +689,11 @@ private slots:
         QVERIFY(canvasSize::resample(doc, 320).isEmpty());
         QCOMPARE(bitmap(0).origin, QPointF(-50, -28));
         QCOMPARE(bitmap(1).origin, QPointF(10, 12));
-        QCOMPARE(bitmap(1).image.size(), QSize(20, 24));
+        QCOMPARE(bitmap(1).size(), QSize(20, 24));
         doc.undoStack()->undo();
         doc.undoStack()->undo();
         QCOMPARE(bitmap(0).origin, QPointF(5, 6));
-        QCOMPARE(bitmap(1).image.size(), QSize(10, 12));
+        QCOMPARE(bitmap(1).size(), QSize(10, 12));
     }
 
     void effectsPanelAndCommands()

@@ -94,8 +94,8 @@ Layer *bitmapLayer(Document &doc, const QRect &rect, const QColor &fill, int fro
     }
     doc.exposeDrawing(l->uid, from, to, name);
     BitmapCanvas &b = l->findDrawing(name)->layer(ArtLayer::Line).bitmap;
-    b.image = QImage(rect.size(), QImage::Format_ARGB32_Premultiplied);
-    b.image.fill(fill);
+    b.setImage(QImage(rect.size(), QImage::Format_ARGB32_Premultiplied));
+    b.edit().fill(fill);
     b.origin = rect.topLeft();
     b.scale = 1.0;
     doc.notifyLayersChanged();
@@ -305,18 +305,18 @@ private slots:
     void meshWarpMovesTheRightPixels()
     {
         BitmapCanvas src;
-        src.image = QImage(40, 40, QImage::Format_ARGB32_Premultiplied);
-        src.image.fill(QColor(255, 0, 0));
+        src.setImage(QImage(40, 40, QImage::Format_ARGB32_Premultiplied));
+        src.edit().fill(QColor(255, 0, 0));
         for (int y = 0; y < 40; ++y)
             for (int x = 20; x < 40; ++x)
-                src.image.setPixelColor(x, y, QColor(0, 0, 255));
+                src.edit().setPixelColor(x, y, QColor(0, 0, 255));
         src.origin = QPointF(0, 0);
         geom::MeshGrid g = geom::MeshGrid::regular(QRectF(0, 0, 40, 40), 2, 2);
         g.at(1, 1) = QPointF(30, 20);
         for (geom::Sampling s : { geom::Sampling::Bilinear, geom::Sampling::Bicubic }) {
             BitmapCanvas out;
             QVERIFY(geom::warpBitmap(src, g, s, out));
-            auto px = [&](int x, int y) { return out.image.pixelColor(x - int(out.origin.x()), y - int(out.origin.y())); };
+            auto px = [&](int x, int y) { return out.image().pixelColor(x - int(out.origin.x()), y - int(out.origin.y())); };
             QCOMPARE(px(25, 20).red(), 255); // Was blue, now red: the boundary moved right
             QCOMPARE(px(25, 20).blue(), 0);
             QCOMPARE(px(35, 20).blue(), 255);
@@ -329,7 +329,7 @@ private slots:
         BitmapCanvas same;
         QVERIFY(geom::warpBitmap(src, geom::MeshGrid::regular(QRectF(0, 0, 40, 40), 4, 4),
             geom::Sampling::Bilinear, same));
-        QCOMPARE(same.image, src.image);
+        QCOMPARE(same.image(), src.image());
     }
 
     void meshWarpMapsVectorPoints()
@@ -366,7 +366,7 @@ private slots:
         BitmapCanvas &bc = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
         for (int y = 0; y < 40; ++y)
             for (int x = 20; x < 40; ++x)
-                bc.image.setPixelColor(x, y, QColor(0, 0, 255));
+                bc.edit().setPixelColor(x, y, QColor(0, 0, 255));
         doc.setCurrentArtLayer(ArtLayer::Line);
         doc.setCurrentLayer(l->uid);
 
@@ -413,7 +413,7 @@ private slots:
         BitmapCanvas &bc = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
         for (int y = 0; y < 40; ++y)
             for (int x = 0; x < 40; ++x)
-                bc.image.setPixelColor(x, y, (x / 2) % 2 ? QColor(0, 0, 255) : QColor(255, 0, 0));
+                bc.edit().setPixelColor(x, y, (x / 2) % 2 ? QColor(0, 0, 255) : QColor(255, 0, 0));
         doc.setCurrentLayer(l->uid);
         doc.setCurrentArtLayer(ArtLayer::Line);
         // A triangle (0,0) (0,40) (20,40): its bounding box (the grid) also holds pixels outside it.
@@ -940,7 +940,7 @@ private slots:
             // Hide the left part of the layer through the mask.
             QImage m(40, 50, QImage::Format_ARGB32_Premultiplied);
             m.fill(Qt::black); // Painted pixels hide a reveal-all mask
-            l.mask->art.bitmap.image = m;
+            l.mask->art.bitmap.setImage(m);
             l.mask->art.bitmap.origin = QPointF(-20, -10);
             l.mask->art.bitmap.scale = 1.0;
             LayerEffect e = LayerEffect::create(LayerEffect::Type::Tint);

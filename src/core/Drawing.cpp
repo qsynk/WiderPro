@@ -99,22 +99,24 @@ QRectF VectorStroke::bounds() const
 
 QRectF BitmapCanvas::bounds() const
 {
-    if (image.isNull())
+    if (isNull())
         return {};
-    return QRectF(origin, QSizeF(image.width() * scale, image.height() * scale));
+    return QRectF(origin, QSizeF(width() * scale, height() * scale));
 }
 
 bool BitmapCanvas::ensureCovers(const QRectF &area)
 {
     if (area.isEmpty() || !std::isfinite(area.left()) || !std::isfinite(area.top())
         || !std::isfinite(area.right()) || !std::isfinite(area.bottom()))
-        return !image.isNull();
+        return !isNull();
+    if (!load())
+        return false; // The packed picture stays as it is
     // Grow in generous blocks to avoid reallocating on every dab.
     constexpr int kBlock = 256;
     QRectF want = area;
-    if (!image.isNull())
+    if (!isNull())
         want = want.united(bounds());
-    if (!image.isNull() && bounds().contains(area))
+    if (!isNull() && bounds().contains(area))
         return true;
 
     const double left = std::floor(want.left() / (kBlock * scale)) * kBlock * scale;
@@ -125,29 +127,30 @@ bool BitmapCanvas::ensureCovers(const QRectF &area)
     const double hd = std::max(1.0, std::round((bottom - top) / scale));
     constexpr double kMaxPixels = 64.0 * 1024 * 1024; // 256 MB of ARGB32
     if (wd * hd > kMaxPixels || wd > 32767 || hd > 32767)
-        return !image.isNull();
+        return !isNull();
     const int w = int(wd), h = int(hd);
 
     // Memory that comes zeroed (clear pixels): the parts nothing is ever
     // painted on are not even touched.
     auto *pixels = static_cast<uchar *>(std::calloc(size_t(w) * size_t(h), 4));
     if (!pixels)
-        return !image.isNull();
+        return !isNull();
     QImage grown(pixels, w, h, qsizetype(w) * 4, QImage::Format_ARGB32_Premultiplied,
         [](void *memory) { std::free(memory); }, pixels);
     if (grown.isNull()) {
         std::free(pixels);
-        return !image.isNull();
+        return !isNull();
     }
-    if (!image.isNull()) {
+    if (!isNull()) {
         const QPointF offset = (origin - QPointF(left, top)) / scale;
         const QPoint at(int(std::round(offset.x())), int(std::round(offset.y())));
-        const QRect part = QRect(at, image.size()) & grown.rect();
-        if (image.format() == grown.format()) {
+        const QImage &old = image();
+        const QRect part = QRect(at, old.size()) & grown.rect();
+        if (old.format() == grown.format()) {
             const auto rows = [&](int from, int to) {
                 for (int y = from; y < to; ++y)
                     std::memcpy(pixels + size_t(y) * size_t(w) * 4 + size_t(part.x()) * 4,
-                        image.constScanLine(y - at.y()) + size_t(part.x() - at.x()) * 4,
+                        old.constScanLine(y - at.y()) + size_t(part.x() - at.x()) * 4,
                         size_t(part.width()) * 4);
             };
             // A large picture grows under the pen: every core takes a share.
@@ -163,10 +166,10 @@ bool BitmapCanvas::ensureCovers(const QRectF &area)
                 t.join();
         } else {
             QPainter p(&grown);
-            p.drawImage(at, image);
+            p.drawImage(at, old);
         }
     }
-    image = grown;
+    setImage(grown);
     origin = QPointF(left, top);
     return true;
 }

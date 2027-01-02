@@ -19,7 +19,7 @@ bool sameArt(const ArtContent &a, const ArtContent &b)
 {
     return a.fills.constData() == b.fills.constData() && a.fills.size() == b.fills.size()
         && a.strokes.constData() == b.strokes.constData() && a.strokes.size() == b.strokes.size()
-        && a.bitmap.image.cacheKey() == b.bitmap.image.cacheKey()
+        && a.bitmap.key() == b.bitmap.key()
         && a.bitmap.origin == b.bitmap.origin && a.bitmap.scale == b.bitmap.scale;
 }
 
@@ -84,7 +84,7 @@ QRect pixelsTouched(const BitmapCanvas &canvas, const QRectF &area)
                .normalized()
                .toAlignedRect()
                .adjusted(-2, -2, 2, 2)
-        & canvas.image.rect();
+        & canvas.rect();
 }
 
 bool sameArtwork(const Drawing &a, const Drawing &b)
@@ -130,10 +130,13 @@ void DrawingDelta::pack(bool sub, Uid key, const QRectF &changed)
     ArtContent *a = artAt(*m_after, sub, key);
     if (!b || !a)
         return;
-    QImage &old = b->bitmap.image;
-    QImage &now = a->bitmap.image;
-    if (old.cacheKey() == now.cacheKey() || (old.isNull() && now.isNull()))
+    if (b->bitmap.key() == a->bitmap.key() || (b->bitmap.isNull() && a->bitmap.isNull()))
         return;
+    // A picture that cannot be unpacked now is kept whole.
+    if (!b->bitmap.load() || !a->bitmap.load())
+        return;
+    const QImage &old = b->bitmap.image();
+    const QImage &now = a->bitmap.image();
     Patch p;
     p.sub = sub;
     p.key = key;
@@ -189,8 +192,8 @@ void DrawingDelta::pack(bool sub, Uid key, const QRectF &changed)
     if (!p.pixels)
         return;
     m_patches.append(p);
-    old = {};
-    now = {};
+    b->bitmap.setImage({});
+    a->bitmap.setImage({});
 }
 
 DrawingDelta::DrawingDelta(std::optional<Drawing> before, std::optional<Drawing> after, const QRectF &changed)
@@ -216,17 +219,24 @@ std::optional<Drawing> DrawingDelta::restore(
         const ArtContent *live = artAt(const_cast<Drawing &>(*current), p.sub, p.key);
         if (!art || !live)
             continue;
+        // No memory to unpack what is there now: leave it, lose nothing.
+        if (!live->bitmap.load()) {
+            art->bitmap = live->bitmap;
+            continue;
+        }
         const QRect &wanted = redo ? p.after : p.before;
         if (wanted.isEmpty())
             continue; // There was no picture
-        QImage img = inArea(live->bitmap.image, redo ? p.before : p.after, p.area, p.format);
-        if (img.size() != p.area)
+        QImage img = inArea(live->bitmap.image(), redo ? p.before : p.after, p.area, p.format);
+        if (img.size() != p.area) {
+            art->bitmap = live->bitmap;
             continue;
+        }
         const int stride = int(img.bytesPerLine() / 4);
         wp_patch_apply(p.pixels.get(),
             reinterpret_cast<uint32_t *>(img.bits()) + qsizetype(p.part.y()) * stride + p.part.x(), stride,
             p.part.width(), p.part.height(), redo ? 1 : 0);
-        art->bitmap.image = wanted == img.rect() ? img : img.copy(wanted);
+        art->bitmap.setImage(wanted == img.rect() ? img : img.copy(wanted));
     }
     return out;
 }
@@ -239,6 +249,18 @@ std::optional<Drawing> DrawingDelta::before(const Drawing *current) const
 std::optional<Drawing> DrawingDelta::after(const Drawing *current) const
 {
     return restore(m_after, current, true);
+}
+
+void DrawingDelta::visitPixels(const std::function<void(Pixels &)> &visit)
+{
+    for (std::optional<Drawing> *side : { &m_before, &m_after }) {
+        if (!*side)
+            continue;
+        for (ArtContent &art : (*side)->art)
+            visit(art.bitmap.pixels);
+        for (auto &[uid, art] : (*side)->subArt)
+            visit(art.bitmap.pixels);
+    }
 }
 
 qint64 DrawingDelta::imageBytes() const

@@ -121,9 +121,9 @@ namespace {
         const QPointF px = bm.toPixel(local);
         const int x = int(std::floor(px.x()));
         const int y = int(std::floor(px.y()));
-        if (x < 0 || y < 0 || x >= bm.image.width() || y >= bm.image.height())
+        if (x < 0 || y < 0 || x >= bm.width() || y >= bm.height())
             return {};
-        const QImage &img = bm.image;
+        const QImage &img = bm.image();
         QRgb raw = 0;
         if (img.format() == QImage::Format_ARGB32_Premultiplied
             || img.format() == QImage::Format_ARGB32) {
@@ -267,8 +267,8 @@ namespace {
         QImage renderExternalPaint(
             const BitmapCanvas &bm, int pad, const BitmapCanvas *excludeSelf) const
         {
-            const int W = bm.image.width() + 2 * pad;
-            const int H = bm.image.height() + 2 * pad;
+            const int W = bm.width() + 2 * pad;
+            const int H = bm.height() + 2 * pad;
             if (W <= 0 || H <= 0 || W > kMaxPaintRaster || H > kMaxPaintRaster
                 || qint64(W) * qint64(H) > kMaxPaintPixels)
                 return {};
@@ -292,7 +292,7 @@ namespace {
                     p.save();
                     p.translate(art.bitmap.origin);
                     p.scale(art.bitmap.scale, art.bitmap.scale);
-                    p.drawImage(0, 0, art.bitmap.image);
+                    p.drawImage(0, 0, art.bitmap.image());
                     p.restore();
                 }
             };
@@ -508,8 +508,8 @@ namespace {
         if (bm.isNull() || bm.scale <= 0.0)
             return 0;
 
-        const int W = bm.image.width();
-        const int H = bm.image.height();
+        const int W = bm.width();
+        const int H = bm.height();
         if (W <= 0 || H <= 0)
             return 0;
 
@@ -519,9 +519,9 @@ namespace {
         const bool hasExt = !ext.isNull();
 
         // Ensure ARGB32_Premultiplied working copy.
-        QImage srcImg = bm.image.format() == QImage::Format_ARGB32_Premultiplied
-            ? bm.image
-            : bm.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        QImage srcImg = bm.image().format() == QImage::Format_ARGB32_Premultiplied
+            ? bm.image()
+            : bm.image().convertToFormat(QImage::Format_ARGB32_Premultiplied);
 
         // Classify qualifying line pixels vs non-line painted pixels.
         std::vector<uint8_t> isLine(size_t(W) * size_t(H), 0);
@@ -661,7 +661,7 @@ namespace {
             return 0;
 
         BitmapCanvas updated = bm;
-        updated.image = std::move(dstImg);
+        updated.setImage(std::move(dstImg));
         if (selection && !selection->isEmpty())
             clipBitmapToSelection(updated, &bm, *selection, sampler.targetWorld);
 

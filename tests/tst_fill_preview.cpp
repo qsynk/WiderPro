@@ -47,7 +47,7 @@ bool painted(Document &d, QPointF p)
         if (c.bitmap.isNull())
             continue;
         const QPoint px = c.bitmap.toPixel(p).toPoint();
-        if (c.bitmap.image.rect().contains(px) && qAlpha(c.bitmap.image.pixel(px)) > 128)
+        if (c.bitmap.rect().contains(px) && qAlpha(c.bitmap.image().pixel(px)) > 128)
             return true;
     }
     return false;

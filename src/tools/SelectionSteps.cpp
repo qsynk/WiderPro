@@ -56,9 +56,9 @@ namespace {
                     area = area.united(doc.scene().cameraRect());
                 bm.ensureCovers(edit.stageToLocal().mapRect(area).adjusted(-2, -2, 2, 2));
             }
-            QPainter p(&bm.image);
+            QPainter p(&bm.edit());
             p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.fillRect(bm.image.rect(), clear ? QColor(Qt::transparent) : colour);
+            p.fillRect(bm.rect(), clear ? QColor(Qt::transparent) : colour);
         }
         edit.touch();
         edit.commit(clear ? tr("Clear Selected Area") : tr("Fill Selection"));
@@ -100,11 +100,11 @@ bool copyToLayer(Document &doc, QString *why)
         if (source.isNull())
             continue;
         BitmapCanvas cut = source;
-        cut.image = source.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        cut.setImage(source.image().convertToFormat(QImage::Format_ARGB32_Premultiplied));
         bool kept = false;
-        for (int y = 0; y < cut.image.height(); ++y) {
-            auto *line = reinterpret_cast<QRgb *>(cut.image.scanLine(y));
-            for (int x = 0; x < cut.image.width(); ++x) {
+        for (int y = 0; y < cut.height(); ++y) {
+            auto *line = reinterpret_cast<QRgb *>(cut.edit().scanLine(y));
+            for (int x = 0; x < cut.width(); ++x) {
                 if (!line[x])
                     continue;
                 const int in = selection.valueAt(toStage.map(source.toLocal(QPointF(x + 0.5, y + 0.5))));

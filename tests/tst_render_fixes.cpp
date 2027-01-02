@@ -216,7 +216,7 @@ private slots:
     void tintedBitmapCacheFollowsColour()
     {
         ArtContent art;
-        art.bitmap.image = blank(16, 16, Qt::black);
+        art.bitmap.setImage(blank(16, 16, Qt::black));
         DrawingStyle style;
         style.tint = QColor(Qt::red);
         const QImage red = drawn(art, style);

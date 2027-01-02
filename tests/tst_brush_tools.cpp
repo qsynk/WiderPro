@@ -50,7 +50,7 @@ QVector<QPointF> line(double x0, double x1, double y, int steps = 20)
 int paintedPixels(const BitmapCanvas &bm)
 {
     int n = 0;
-    const QImage img = bm.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QImage img = bm.image().convertToFormat(QImage::Format_ARGB32_Premultiplied);
     for (int y = 0; y < img.height(); ++y) {
         const auto *row = reinterpret_cast<const QRgb *>(img.constScanLine(y));
         for (int x = 0; x < img.width(); ++x)
@@ -123,8 +123,8 @@ private slots:
                     for (const QPointF &stage : { QPointF(55, 20), QPointF(10, 65),
                              QPointF(-35, 20), QPointF(10, -25) }) {
                         const auto sample = bm.toPixel(stage - QPointF(15, 0)).toPoint();
-                        QVERIFY(bm.image.rect().contains(sample));
-                        QVERIFY(qAlpha(bm.image.pixel(sample)) > 0);
+                        QVERIFY(bm.rect().contains(sample));
+                        QVERIFY(qAlpha(bm.image().pixel(sample)) > 0);
                     }
                 }
                 m_doc->undoStack()->undo();
@@ -149,8 +149,8 @@ private slots:
             } else {
                 const auto &b = art.bitmap;
                 const QPoint end = b.toPixel({ 124, 0 }).toPoint();
-                QVERIFY(b.image.rect().contains(end));
-                QVERIFY(qAlpha(b.image.pixel(end)) > 0);
+                QVERIFY(b.rect().contains(end));
+                QVERIFY(qAlpha(b.image().pixel(end)) > 0);
             }
         }
     }

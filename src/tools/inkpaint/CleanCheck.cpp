@@ -450,9 +450,12 @@ namespace {
             if (c.isNull())
                 continue;
             const QRect r = QRectF(c.toPixel(f.box.topLeft()), c.toPixel(f.box.bottomRight())).toAlignedRect()
-                & c.image.rect();
+                & c.rect();
+            if (r.isEmpty())
+                continue;
+            QImage &image = c.edit();
             for (int y = r.top(); y <= r.bottom(); ++y) {
-                QRgb *line = reinterpret_cast<QRgb *>(c.image.scanLine(y));
+                QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
                 for (int x = r.left(); x <= r.right(); ++x)
                     if (line[x]) {
                         line[x] = 0;
@@ -502,16 +505,17 @@ namespace {
                 std::map<QRgb, int> seen;
                 const QRectF around = where.adjusted(-6, -6, 6, 6);
                 const QRect r = QRectF(c.toPixel(around.topLeft()), c.toPixel(around.bottomRight())).toAlignedRect()
-                    & c.image.rect();
+                    & c.rect();
+                const QImage &paint = c.image();
                 for (int y = r.top(); y <= r.bottom(); ++y)
                     for (int x = r.left(); x <= r.right(); ++x)
-                        if (const QRgb v = c.image.pixel(x, y); qAlpha(v) == 255)
+                        if (const QRgb v = paint.pixel(x, y); qAlpha(v) == 255)
                             ++seen[v];
                 if (seen.empty())
                     return;
                 const QRgb colour = std::max_element(seen.begin(), seen.end(),
                     [](const auto &a, const auto &b) { return a.second < b.second; })->first;
-                QImage patch(c.image.size(), QImage::Format_ARGB32_Premultiplied);
+                QImage patch(c.size(), QImage::Format_ARGB32_Premultiplied);
                 patch.fill(0);
                 for (int y = r.top(); y <= r.bottom(); ++y)
                     for (int x = r.left(); x <= r.right(); ++x) {
@@ -519,7 +523,7 @@ namespace {
                         if (hole.at(int(std::floor(at.x())), int(std::floor(at.y()))))
                             patch.setPixel(x, y, colour);
                     }
-                QPainter p(&c.image);
+                QPainter p(&c.edit());
                 p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
                 p.drawImage(0, 0, patch);
                 done = true;
@@ -579,7 +583,7 @@ QVector<Finding> checkDrawing(const Drawing &drawing, const PaletteList &palette
     if (!line.bitmap.isNull() && (s.gaps || s.specks)) {
         const Shot shot = shoot(drawing, { ArtLayer::Line }, [](QPainter &p, const ArtContent &art) {
             if (!art.bitmap.isNull())
-                p.drawImage(art.bitmap.bounds(), art.bitmap.image);
+                p.drawImage(art.bitmap.bounds(), art.bitmap.image());
         });
         if (!shot.image.isNull()) {
             Mask ink = maskOf(shot.image, 64);

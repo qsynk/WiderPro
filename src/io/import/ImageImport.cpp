@@ -30,7 +30,7 @@ Drawing makeBitmapDrawing(const QString &name, const QImage &image, ArtLayer art
     Drawing d;
     d.name = name;
     BitmapCanvas &bc = d.layer(art).bitmap;
-    bc.image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    bc.setImage(image.convertToFormat(QImage::Format_ARGB32_Premultiplied));
     bc.scale = scale;
     bc.origin = QPointF(-image.width() * scale / 2.0, -image.height() * scale / 2.0);
     return d;

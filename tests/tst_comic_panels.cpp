@@ -59,8 +59,8 @@ struct Bench {
         QVERIFY(d);
         Drawing made = *d;
         BitmapCanvas &bc = made.layer(ArtLayer::Line).bitmap;
-        bc.image = QImage(doc.scene().width, doc.scene().height, QImage::Format_ARGB32_Premultiplied);
-        bc.image.fill(Qt::red);
+        bc.setImage(QImage(doc.scene().width, doc.scene().height, QImage::Format_ARGB32_Premultiplied));
+        bc.edit().fill(Qt::red);
         bc.origin = doc.scene().cameraRect().topLeft();
         doc.setDrawing(layer, made, "Flood");
     }

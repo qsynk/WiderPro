@@ -37,6 +37,7 @@
 #include "io/import/ImageImport.h"
 #include "canvas/CanvasView.h"
 #include "widgets/kit/Kit.h"
+#include "render/PixelKeeper.h"
 #include "render/gpu/Presentation.h"
 #include "core/Document.h"
 #include "core/DrawingDelta.h"
@@ -131,6 +132,14 @@ MainWindow::MainWindow(QWidget *parent)
     }
 
     m_playback = new PlaybackController(m_doc, this);
+    // Packs the pictures of far drawings, and of the projects in other tabs.
+    (new PixelKeeper(m_doc, this))->setOthers([this] {
+        QVector<ProjectSession *> others;
+        for (int i = 0; m_tabs && i < m_tabs->count(); ++i)
+            if (ProjectSession *aside = m_tabs->at(i)->session.get())
+                others.append(aside);
+        return others;
+    });
     m_canvas = new CanvasView(m_doc);
     connect(m_playback, &PlaybackController::layerFrameOverride, m_canvas,
         &CanvasView::setFrameOverride);

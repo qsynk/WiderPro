@@ -63,8 +63,8 @@ Layer *bitmapLayer(Document &doc, const QRect &rect, const QColor &fill)
     doc.setCurrentArtLayer(ArtLayer::Colour);
     l->artMode.fill(ArtMode::Bitmap);
     BitmapCanvas &b = l->findDrawing(name)->layer(ArtLayer::Colour).bitmap;
-    b.image = QImage(rect.size(), QImage::Format_ARGB32_Premultiplied);
-    b.image.fill(fill);
+    b.setImage(QImage(rect.size(), QImage::Format_ARGB32_Premultiplied));
+    b.edit().fill(fill);
     b.origin = rect.topLeft();
     b.scale = 1.0;
     return l;
@@ -116,10 +116,10 @@ private slots:
         QVERIFY(edit.begin());
         BitmapCanvas &b = edit.art(ArtLayer::Colour).bitmap;
         QVERIFY(!b.isNull());
-        b.image.fill(Qt::transparent); // "Erase" everything on the Colour layer
+        b.edit().fill(Qt::transparent); // "Erase" everything on the Colour layer
         edit.commit(QStringLiteral("erase"));
         const BitmapCanvas &after = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
-        QCOMPARE(qAlpha(after.image.pixel(10, 10)), 255);
+        QCOMPARE(qAlpha(after.image().pixel(10, 10)), 255);
     }
 
     void eraserWithAllArtLayersKeepsLockedAlpha()
@@ -135,7 +135,7 @@ private slots:
         eraser.move(ev(20, 0, 1.0f, 8));
         eraser.release(ev(20, 0, 1.0f, 16));
         const BitmapCanvas &b = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
-        QCOMPARE(qAlpha(b.image.pixel(50, 50)), 255);
+        QCOMPARE(qAlpha(b.image().pixel(50, 50)), 255);
     }
 
     // ---- P0.9: grow / shrink / feather keep an inverted selection ----------
@@ -241,8 +241,8 @@ private slots:
     {
         auto strokeRedAt = [](double mixing) {
             BitmapCanvas canvas;
-            canvas.image = QImage(120, 40, QImage::Format_ARGB32_Premultiplied);
-            canvas.image.fill(QColor(0, 0, 255));
+            canvas.setImage(QImage(120, 40, QImage::Format_ARGB32_Premultiplied));
+            canvas.edit().fill(QColor(0, 0, 255));
             canvas.origin = QPointF(0, 0);
             canvas.scale = 1.0;
             BrushPreset p = BrushPreset::defaultPen();
@@ -267,7 +267,7 @@ private slots:
                 stroke.add(s);
             }
             stroke.end();
-            return qRed(canvas.image.pixel(60, 20));
+            return qRed(canvas.image().pixel(60, 20));
         };
         const int plain = strokeRedAt(0.0);
         const int mixed = strokeRedAt(1.0);
@@ -279,8 +279,8 @@ private slots:
     void strokeSurvivesNonFiniteInput()
     {
         BitmapCanvas canvas;
-        canvas.image = QImage(50, 50, QImage::Format_ARGB32_Premultiplied);
-        canvas.image.fill(Qt::transparent);
+        canvas.setImage(QImage(50, 50, QImage::Format_ARGB32_Premultiplied));
+        canvas.edit().fill(Qt::transparent);
         canvas.scale = 1.0;
         RasterBrushStroke stroke(BrushPreset::defaultPen(), Qt::black, 1.0);
         PenSample s;
@@ -309,8 +309,8 @@ private slots:
         // A segment that leaves a near-zero distance to the next dab must not
         // make the following ordinary segment look like a 20000-dab jump.
         BitmapCanvas canvas;
-        canvas.image = QImage(40, 20, QImage::Format_ARGB32_Premultiplied);
-        canvas.image.fill(Qt::transparent);
+        canvas.setImage(QImage(40, 20, QImage::Format_ARGB32_Premultiplied));
+        canvas.edit().fill(Qt::transparent);
         canvas.scale = 1.0;
         BrushPreset p = BrushPreset::defaultPen();
         p.size = 4;
@@ -335,7 +335,7 @@ private slots:
         // The dab due right after the first segment covers x in 2..6; pixel 3
         // is reached by no other dab.
         const QPointF px = canvas.toPixel(QPointF(3.5, 10.5));
-        QVERIFY(qAlpha(canvas.image.pixel(int(std::floor(px.x())), int(std::floor(px.y())))) > 0);
+        QVERIFY(qAlpha(canvas.image().pixel(int(std::floor(px.x())), int(std::floor(px.y())))) > 0);
     }
 
     void smudgeClipDoesNotDecayEarlierWork()
@@ -343,9 +343,9 @@ private slots:
         // With a half-selected area a smudge must act like the unclipped one
         // scaled by the coverage, not shrink with every dab (cov^N).
         BitmapCanvas canvas;
-        canvas.image = QImage(200, 40, QImage::Format_ARGB32_Premultiplied);
-        canvas.image.fill(Qt::transparent);
-        QPainter(&canvas.image).fillRect(0, 0, 30, 40, QColor(255, 0, 0));
+        canvas.setImage(QImage(200, 40, QImage::Format_ARGB32_Premultiplied));
+        canvas.edit().fill(Qt::transparent);
+        QPainter(&canvas.edit()).fillRect(0, 0, 30, 40, QColor(255, 0, 0));
         canvas.scale = 1.0;
         BrushPreset p = BrushPreset::defaultPen();
         p.blend = BrushBlend::Smudge;
@@ -373,7 +373,7 @@ private slots:
         // reach well beyond the start (it decays to nothing with cov^N).
         int maxX = 0;
         for (int x = 0; x < 200; ++x)
-            if (qRed(canvas.image.pixel(x, 20)) > 40 && qAlpha(canvas.image.pixel(x, 20)) > 40)
+            if (qRed(canvas.image().pixel(x, 20)) > 40 && qAlpha(canvas.image().pixel(x, 20)) > 40)
                 maxX = x;
         QVERIFY2(maxX > 60, qPrintable(QString::number(maxX)));
     }
@@ -459,8 +459,8 @@ private slots:
             eraser.release(ev(60, 0, pressure, 200));
             const BitmapCanvas &b = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
             int rows = 0;
-            for (int y = 0; y < b.image.height(); ++y)
-                rows += qAlpha(b.image.pixel(100, y)) < 128;
+            for (int y = 0; y < b.height(); ++y)
+                rows += qAlpha(b.image().pixel(100, y)) < 128;
             return rows;
         };
         const int light = erasedRows(0.1f);

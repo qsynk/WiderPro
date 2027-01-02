@@ -67,7 +67,7 @@ private slots:
         line.setContext(&d, nullptr, nullptr);
         line.press(at(-100, 0));
         line.release(at(100, 0));
-        const QImage drawn = d.currentDrawing()->layer(ArtLayer::Line).bitmap.image.copy();
+        const QImage drawn = d.currentDrawing()->layer(ArtLayer::Line).bitmap.image().copy();
         d.undoStack()->clear();
         EraserTool eraser;
         eraser.setContext(&d, nullptr, nullptr);
@@ -77,7 +77,7 @@ private slots:
         eraser.move(at(0, 30));
         eraser.release(at(0, 30));
         QCOMPARE(d.undoStack()->count(), 0);
-        QCOMPARE(d.currentDrawing()->layer(ArtLayer::Line).bitmap.image, drawn);
+        QCOMPARE(d.currentDrawing()->layer(ArtLayer::Line).bitmap.image(), drawn);
     }
 };
 

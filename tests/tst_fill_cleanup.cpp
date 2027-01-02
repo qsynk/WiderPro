@@ -82,12 +82,12 @@ Layer *bitmapLayer(Document &doc, const QRect &rect, const QColor &fill,
     doc.exposeDrawing(l->uid, 0, doc.scene().frameCount - 1, name);
     doc.setCurrentArtLayer(ArtLayer::Colour);
     BitmapCanvas &b = l->findDrawing(name)->layer(ArtLayer::Colour).bitmap;
-    b.image = QImage(rect.size(), QImage::Format_ARGB32_Premultiplied);
-    b.image.fill(fill);
+    b.setImage(QImage(rect.size(), QImage::Format_ARGB32_Premultiplied));
+    b.edit().fill(fill);
     b.origin = rect.topLeft();
     b.scale = 1.0;
     if (paint) {
-        QPainter p(&b.image);
+        QPainter p(&b.edit());
         paint(p);
     }
     doc.notifyLayersChanged();
@@ -121,15 +121,15 @@ int alphaAt(const BitmapCanvas &bm, double x, double y)
         return 0;
     const QPointF p = bm.toPixel(QPointF(x + 0.5, y + 0.5));
     const int px = int(std::floor(p.x())), py = int(std::floor(p.y()));
-    if (px < 0 || py < 0 || px >= bm.image.width() || py >= bm.image.height())
+    if (px < 0 || py < 0 || px >= bm.width() || py >= bm.height())
         return 0;
-    return qAlpha(bm.image.pixel(px, py));
+    return qAlpha(bm.image().pixel(px, py));
 }
 
 QRgb pixelAtStage(const BitmapCanvas &bm, double x, double y)
 {
     const QPointF p = bm.toPixel(QPointF(x + 0.5, y + 0.5));
-    return bm.image.pixel(int(std::floor(p.x())), int(std::floor(p.y())));
+    return bm.image().pixel(int(std::floor(p.x())), int(std::floor(p.y())));
 }
 
 const BitmapCanvas &bitmapOf(const Layer *l, int frame = 0)
@@ -228,8 +228,8 @@ private slots:
         QCOMPARE(alphaAt(bm, -75, 0), 0); // ... but not further into it
         QCOMPARE(alphaAt(bm, 100, 0), 0); // Outside the ring is untouched
         // The reference layer is not changed.
-        QCOMPARE(ring->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image,
-            ringBefore.layer(ArtLayer::Colour).bitmap.image);
+        QCOMPARE(ring->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image(),
+            ringBefore.layer(ArtLayer::Colour).bitmap.image());
         doc.undoStack()->undo();
         QCOMPARE(undoCount(doc), steps);
         QVERIFY(!target->drawingAt(0)); // The created cell goes with it
@@ -487,12 +487,12 @@ private slots:
         for (int f = 0; f < 3; ++f) {
             const QString name = doc.createDrawing(l->uid, f);
             BitmapCanvas &b = l->findDrawing(name)->layer(ArtLayer::Colour).bitmap;
-            b.image = QImage(50, 50, QImage::Format_ARGB32_Premultiplied);
-            b.image.fill(Qt::transparent);
+            b.setImage(QImage(50, 50, QImage::Format_ARGB32_Premultiplied));
+            b.edit().fill(Qt::transparent);
             b.origin = QPointF(0, 0);
-            b.image.setPixel(5, 5, 0xff000000u); // A one pixel speck
-            b.image.setPixel(30, 30, 0xff000000u);
-            b.image.setPixel(31, 30, 0xff000000u);
+            b.edit().setPixel(5, 5, 0xff000000u); // A one pixel speck
+            b.edit().setPixel(30, 30, 0xff000000u);
+            b.edit().setPixel(31, 30, 0xff000000u);
         }
         doc.setCurrentFrame(0);
         CellSelection sel;
@@ -643,9 +643,9 @@ private slots:
         for (int f = 0; f < 2; ++f) {
             const QString name = doc.createDrawing(l->uid, f);
             BitmapCanvas &b = l->findDrawing(name)->layer(ArtLayer::Colour).bitmap;
-            b.image = QImage(4, 4, QImage::Format_ARGB32_Premultiplied);
-            b.image.fill(0xffffffffu);
-            b.image.setPixel(1, 1, 0xff000000u);
+            b.setImage(QImage(4, 4, QImage::Format_ARGB32_Premultiplied));
+            b.edit().fill(0xffffffffu);
+            b.edit().setPixel(1, 1, 0xff000000u);
         }
         doc.setCurrentFrame(0);
         CellSelection sel;
@@ -871,8 +871,8 @@ private slots:
         for (int f = 0; f < 2; ++f) {
             const QString n = doc.createDrawing(l->uid, f);
             BitmapCanvas &b = l->findDrawing(n)->layer(ArtLayer::Colour).bitmap;
-            b.image = QImage(100, 40, QImage::Format_ARGB32_Premultiplied);
-            b.image.fill(0xff000000u);
+            b.setImage(QImage(100, 40, QImage::Format_ARGB32_Premultiplied));
+            b.edit().fill(0xff000000u);
             b.origin = QPointF(-50, -20);
         }
         doc.setCurrentFrame(0);
@@ -895,8 +895,8 @@ private slots:
 
     static void solid(BitmapCanvas &b, const QRect &r)
     {
-        b.image = QImage(r.size(), QImage::Format_ARGB32_Premultiplied);
-        b.image.fill(0xff000000u);
+        b.setImage(QImage(r.size(), QImage::Format_ARGB32_Premultiplied));
+        b.edit().fill(0xff000000u);
         b.origin = r.topLeft();
         b.scale = 1.0;
     }
@@ -926,7 +926,7 @@ private slots:
         for (int f = 0; f < 2; ++f) {
             const Drawing *d = l->drawingAt(f);
             QCOMPARE(alphaAt(d->subArt.at(sub).bitmap, 0, 0), 0);
-            QCOMPARE(qAlpha(d->layer(ArtLayer::Colour).bitmap.image.pixel(50, 20)), 255);
+            QCOMPARE(qAlpha(d->layer(ArtLayer::Colour).bitmap.image().pixel(50, 20)), 255);
         }
     }
 

@@ -324,7 +324,7 @@ Layer *applyVideoImport(Document *doc, const QString &path, const VideoDecoded &
             Drawing d;
             d.name = name;
             BitmapCanvas &bc = d.layer(o.artLayer).bitmap;
-            bc.image = decoded.frames[i];
+            bc.setImage(decoded.frames[i]);
             bc.scale = 1.0;
             bc.origin = QPointF(-fsize.width() / 2.0, -fsize.height() / 2.0);
             doc->setDrawing(l->uid, d, text);

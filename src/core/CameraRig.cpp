@@ -78,7 +78,7 @@ namespace {
         for (const FillRegion &f : art.fills)
             out |= f.path.controlPointRect();
         if (!art.bitmap.isNull()) {
-            const QRect r = paintedPixelsCached(art.bitmap.image);
+            const QRect r = paintedPixelsCached(art.bitmap.image());
             if (!r.isEmpty())
                 out |= QRectF(art.bitmap.toLocal(r.topLeft()),
                     art.bitmap.toLocal(QPointF(r.x() + r.width(), r.y() + r.height())));

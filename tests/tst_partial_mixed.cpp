@@ -44,7 +44,7 @@ private slots:
             current->mask.emplace();
             BitmapCanvas &b = current->mask->art.bitmap;
             b.ensureCovers(QRectF(-100, -100, 200, 200));
-            QPainter p(&b.image);
+            QPainter p(&b.edit());
             p.fillRect(QRectF(b.toPixel(QPointF(-40, -90)), QSizeF(80, 180)), Qt::black);
             break;
         }

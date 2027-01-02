@@ -44,12 +44,12 @@ struct Stage {
         doc.exposeDrawing(doc.currentLayerUid(), 0, 1, name);
         BitmapCanvas &b = bitmap();
         b.ensureCovers(QRectF(-500, -350, 1000, 700));
-        QPainter p(&b.image);
+        QPainter p(&b.edit());
         QRandomGenerator random(7);
         p.setPen(Qt::NoPen);
         for (int i = 0; i < 400; ++i) {
             p.setBrush(QColor(random.bounded(256), random.bounded(256), random.bounded(256), random.bounded(256)));
-            p.drawEllipse(QPointF(random.bounded(b.image.width()), random.bounded(b.image.height())),
+            p.drawEllipse(QPointF(random.bounded(b.width()), random.bounded(b.height())),
                 random.bounded(5, 60), random.bounded(5, 60));
         }
     }
@@ -60,7 +60,7 @@ struct Stage {
     BitmapCanvas taken()
     {
         BitmapCanvas out = bitmap();
-        out.image = out.image.copy();
+        out.setImage(out.image().copy());
         return out;
     }
 
@@ -84,7 +84,7 @@ struct Stage {
 
 bool same(const BitmapCanvas &a, const BitmapCanvas &b)
 {
-    return a.origin == b.origin && a.scale == b.scale && a.image == b.image;
+    return a.origin == b.origin && a.scale == b.scale && a.image() == b.image();
 }
 
 #define SAME(a, b) QVERIFY2(same(a, b), "the picture is not the one it was")

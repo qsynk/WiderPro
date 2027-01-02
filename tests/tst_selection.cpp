@@ -80,12 +80,12 @@ Layer *bitmapLayer(Document &doc, const QRect &rect, const QColor &fill,
     doc.exposeDrawing(l->uid, 0, doc.scene().frameCount - 1, name);
     doc.setCurrentArtLayer(ArtLayer::Colour);
     BitmapCanvas &b = l->findDrawing(name)->layer(ArtLayer::Colour).bitmap;
-    b.image = QImage(rect.size(), QImage::Format_ARGB32_Premultiplied);
-    b.image.fill(fill);
+    b.setImage(QImage(rect.size(), QImage::Format_ARGB32_Premultiplied));
+    b.edit().fill(fill);
     b.origin = rect.topLeft();
     b.scale = 1.0;
     if (paint) {
-        QPainter p(&b.image);
+        QPainter p(&b.edit());
         paint(p);
     }
     doc.notifyLayersChanged();
@@ -506,8 +506,8 @@ private slots:
         Layer *a = bitmapLayer(doc, QRect(-50, -25, 100, 50), Qt::red);
         LayerMask m;
         m.outsideVisible = false; // Hide all ...
-        m.art.bitmap.image = QImage(20, 50, QImage::Format_ARGB32_Premultiplied);
-        m.art.bitmap.image.fill(Qt::white); // ... except this strip
+        m.art.bitmap.setImage(QImage(20, 50, QImage::Format_ARGB32_Premultiplied));
+        m.art.bitmap.edit().fill(Qt::white); // ... except this strip
         m.art.bitmap.origin = QPointF(-50, -25);
         a->mask = m;
         QVERIFY(selops::selectFromLayer(doc, a->uid, Op::Replace));
@@ -589,7 +589,7 @@ private slots:
             DrawingEdit edit(&doc);
             QVERIFY(edit.begin());
             BitmapCanvas &canvas = edit.art().bitmap;
-            canvas.image.fill(Qt::transparent);
+            canvas.edit().fill(Qt::transparent);
             BrushPreset pen = BrushPreset::defaultPen();
             pen.size = 8;
             RasterBrushStroke stroke(pen, Qt::blue, 1.0);
@@ -641,7 +641,7 @@ private slots:
         // Something already there: a green square that the edit overpaints.
         {
             Drawing *d = l->drawingAt(0);
-            QPainter p(&d->layer(ArtLayer::Colour).bitmap.image);
+            QPainter p(&d->layer(ArtLayer::Colour).bitmap.edit());
             p.fillRect(80, 30, 40, 40, Qt::green); // Stage (-20,-20)..(20,20)
         }
         QPainterPath rect;
@@ -653,20 +653,20 @@ private slots:
         BitmapCanvas &b = edit.art().bitmap;
         QVERIFY(b.ensureCovers(QRectF(-100, -50, 200, 100)));
         {
-            QPainter p(&b.image); // A fill, a shape, a paste ...
+            QPainter p(&b.edit()); // A fill, a shape, a paste ...
             p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.fillRect(b.image.rect(), Qt::blue);
+            p.fillRect(b.rect(), Qt::blue);
         }
         edit.commit(QStringLiteral("Fill"));
         const Drawing *d = l->drawingAt(0);
         const BitmapCanvas &after = d->layer(ArtLayer::Colour).bitmap;
         int soft = 0;
-        for (int y = 0; y < after.image.height(); ++y)
-            for (int x = 0; x < after.image.width(); ++x) {
+        for (int y = 0; y < after.height(); ++y)
+            for (int x = 0; x < after.width(); ++x) {
                 const QPointF st = after.toLocal(QPointF(x + 0.5, y + 0.5));
                 const int sv = sel.valueAt(st);
                 const bool wasGreen = std::abs(st.x()) < 20 && std::abs(st.y()) < 20;
-                const QRgb px = after.image.pixel(x, y);
+                const QRgb px = after.image().pixel(x, y);
                 // before + (blue - before) * coverage, before = green or clear
                 const int beforeG = wasGreen ? 255 : 0, beforeA = wasGreen ? 255 : 0;
                 const int expectA = beforeA + (255 - beforeA) * sv / 255;
@@ -701,9 +701,9 @@ private slots:
         BitmapCanvas &b = edit.art().bitmap;
         QVERIFY(b.ensureCovers(QRectF(-100, -50, 200, 100)));
         {
-            QPainter p(&b.image);
+            QPainter p(&b.edit());
             p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.fillRect(b.image.rect(), Qt::white); // Reveal everything
+            p.fillRect(b.rect(), Qt::white); // Reveal everything
         }
         edit.commit(QStringLiteral("Mask"));
         QCOMPARE(l->mask->coverageAt(QPointF(0, 0)), 1.0);
@@ -776,14 +776,14 @@ private slots:
         QVERIFY(edit.begin());
         BitmapCanvas &b = edit.art().bitmap;
         {
-            QPainter p(&b.image);
+            QPainter p(&b.edit());
             p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.fillRect(b.image.rect(), Qt::blue);
+            p.fillRect(b.rect(), Qt::blue);
         }
         edit.commit(QStringLiteral("Fill"));
         const BitmapCanvas &after = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
-        QCOMPARE(after.image.pixelColor(10, 10), QColor(Qt::blue)); // Far off camera
-        QCOMPARE(after.image.pixelColor(after.image.width() - 10, after.image.height() - 10),
+        QCOMPARE(after.image().pixelColor(10, 10), QColor(Qt::blue)); // Far off camera
+        QCOMPARE(after.image().pixelColor(after.width() - 10, after.height() - 10),
             QColor(Qt::blue));
         // Invert twice, then a selection of the inside only clips again.
         QPainterPath rect;
@@ -793,15 +793,15 @@ private slots:
         DrawingEdit e2(&doc);
         QVERIFY(e2.begin());
         {
-            QPainter p(&e2.art().bitmap.image);
+            QPainter p(&e2.art().bitmap.edit());
             p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.fillRect(e2.art().bitmap.image.rect(), Qt::red);
+            p.fillRect(e2.art().bitmap.rect(), Qt::red);
         }
         e2.commit(QStringLiteral("Fill"));
         const BitmapCanvas &a2 = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
         auto px = [&](double x, double y) {
             const QPointF pp = a2.toPixel(QPointF(x, y));
-            return a2.image.pixelColor(int(std::floor(pp.x())), int(std::floor(pp.y())));
+            return a2.image().pixelColor(int(std::floor(pp.x())), int(std::floor(pp.y())));
         };
         QCOMPARE(px(0, 0), QColor(Qt::blue)); // Inside the hole: untouched
         QCOMPARE(px(100, 60), QColor(Qt::red));
@@ -861,9 +861,9 @@ private slots:
         BitmapCanvas &b = edit.art().bitmap;
         QVERIFY(b.ensureCovers(QRectF(40, 10, 30, 30))); // Entirely outside
         {
-            QPainter p(&b.image);
+            QPainter p(&b.edit());
             p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.fillRect(b.image.rect(), Qt::blue);
+            p.fillRect(b.rect(), Qt::blue);
         }
         edit.commit(QStringLiteral("Stroke"));
         QVERIFY(!l->drawingAt(0));
@@ -875,19 +875,19 @@ private slots:
         BitmapCanvas &b2 = e2.art().bitmap;
         QVERIFY(b2.ensureCovers(QRectF(-100, -50, 100, 60)));
         {
-            QPainter p(&b2.image);
+            QPainter p(&b2.edit());
             p.setCompositionMode(QPainter::CompositionMode_Source);
-            p.fillRect(b2.image.rect(), Qt::blue);
+            p.fillRect(b2.rect(), Qt::blue);
         }
         e2.commit(QStringLiteral("Stroke"));
         QVERIFY(l->drawingAt(0));
         const BitmapCanvas &a = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
         int inside = 0, outside = 0;
-        for (int y = 0; y < a.image.height(); ++y)
-            for (int x = 0; x < a.image.width(); ++x) {
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x) {
                 const QPointF st = a.toLocal(QPointF(x + 0.5, y + 0.5));
                 const bool in = QRectF(-80, -40, 20, 20).contains(st);
-                if (qAlpha(a.image.pixel(x, y)))
+                if (qAlpha(a.image().pixel(x, y)))
                     (in ? inside : outside)++;
             }
         QCOMPARE(inside, 400);
@@ -904,8 +904,8 @@ private slots:
                 if (allLayers) { // Colour art too, so every art layer has pixels
                     Drawing d = *l->drawingAt(0);
                     BitmapCanvas &line = d.layer(ArtLayer::Line).bitmap;
-                    line.image = QImage(QSize(200, 100), QImage::Format_ARGB32_Premultiplied);
-                    line.image.fill(Qt::red);
+                    line.setImage(QImage(QSize(200, 100), QImage::Format_ARGB32_Premultiplied));
+                    line.edit().fill(Qt::red);
                     line.origin = QPointF(-100, -50);
                     line.scale = 1.0;
                     doc.setDrawing(l->uid, d, QStringLiteral("setup"));
@@ -934,7 +934,7 @@ private slots:
                 const BitmapCanvas &c = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
                 auto alphaAt = [&](const BitmapCanvas &bc, double x, double y) {
                     const QPointF pp = bc.toPixel(QPointF(x, y));
-                    return bc.image.pixelColor(int(std::floor(pp.x())), int(std::floor(pp.y()))).alpha();
+                    return bc.image().pixelColor(int(std::floor(pp.x())), int(std::floor(pp.y()))).alpha();
                 };
                 QVERIFY2(alphaAt(c, -20, 0) == 255, qPrintable(what + " left of selection erased"));
                 QVERIFY2(alphaAt(c, 10, 0) == 0, qPrintable(what + " inside selection not erased"));

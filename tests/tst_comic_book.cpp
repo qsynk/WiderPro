@@ -22,8 +22,8 @@ void colour(Document &doc, const QColor &c)
     Drawing d;
     d.name = "1";
     BitmapCanvas &bc = d.layer(ArtLayer::Line).bitmap;
-    bc.image = QImage(doc.scene().width, doc.scene().height, QImage::Format_ARGB32_Premultiplied);
-    bc.image.fill(c);
+    bc.setImage(QImage(doc.scene().width, doc.scene().height, QImage::Format_ARGB32_Premultiplied));
+    bc.edit().fill(c);
     bc.origin = doc.scene().cameraRect().topLeft();
     doc.setDrawing(layer, d, "Colour");
     doc.exposeDrawing(layer, 0, 0, "1");

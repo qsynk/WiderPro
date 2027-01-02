@@ -204,7 +204,7 @@ QVector<QTransform> ShapeSheet::copies() const
 
 void ShapeSheet::drawStroke(QPainter &p) const
 {
-    const QImage &layer = m_live ? m_live->canvas.image : m_stroke;
+    const QImage &layer = m_live ? m_live->canvas.image() : m_stroke;
     if (layer.isNull())
         return;
     const QPointF at = m_live ? m_live->canvas.origin : QPointF();
@@ -257,8 +257,8 @@ void ShapeSheet::press(const QPointF &pixel, double pressure)
     }
     brush.opacity = m_strength;
     m_live = std::make_unique<ShapeStroke>();
-    m_live->canvas.image = QImage(m_paint.size(), QImage::Format_ARGB32_Premultiplied);
-    m_live->canvas.image.fill(Qt::transparent);
+    m_live->canvas.setImage(QImage(m_paint.size(), QImage::Format_ARGB32_Premultiplied));
+    m_live->canvas.edit().fill(Qt::transparent);
     m_live->stroke = std::make_unique<RasterBrushStroke>(brush, Qt::black, 1.0);
     m_live->clock.start();
     PenSample s;

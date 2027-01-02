@@ -112,8 +112,8 @@ private slots:
             const auto name = doc.createDrawing(l->uid, 0);
             auto &bitmap = l->findDrawing(name)->layer(ArtLayer::Line).bitmap;
             bitmap.origin = { -32, -32 };
-            bitmap.image = QImage(64, 64, QImage::Format_ARGB32_Premultiplied);
-            bitmap.image.fill(colour);
+            bitmap.setImage(QImage(64, 64, QImage::Format_ARGB32_Premultiplied));
+            bitmap.edit().fill(colour);
         };
         paint(Qt::red);
         doc.addLayer(LayerType::Drawing, "top");

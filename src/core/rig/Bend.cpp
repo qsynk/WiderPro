@@ -16,8 +16,8 @@ namespace wp::rig {
 namespace {
     void maskArt(QPainter &p, const ArtContent &a)
     {
-        if (!a.bitmap.image.isNull())
-            p.drawImage(a.bitmap.bounds(), a.bitmap.image);
+        if (!a.bitmap.isNull())
+            p.drawImage(a.bitmap.bounds(), a.bitmap.image());
         p.setPen(Qt::NoPen);
         p.setBrush(Qt::white);
         for (const auto &f : a.fills)

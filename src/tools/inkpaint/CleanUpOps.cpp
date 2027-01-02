@@ -194,7 +194,7 @@ fillops::ItemOp itemOp(const BitmapFn &fn)
             r.error = tr("This bitmap layer is empty.");
             return r;
         }
-        const int n = fn(bm.image);
+        const int n = fn(bm.edit());
         if (n > 0)
             r.recoloured = n;
         else

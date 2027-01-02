@@ -90,23 +90,23 @@ paintops::Params paramsFor(const TargetInfo &t, const FillSettings &s)
 
 bool bitmapDiffers(const BitmapCanvas &now, const BitmapCanvas &was)
 {
-    if (now.image.isNull() && was.image.isNull())
+    if (now.isNull() && was.isNull())
         return false;
-    if (!now.image.isNull() && !was.image.isNull() && now.image.size() == was.image.size()
+    if (!now.isNull() && !was.isNull() && now.size() == was.size()
         && now.origin == was.origin && now.scale == was.scale)
-        return now.image != was.image;
+        return now.image() != was.image();
     // Different geometry: compare pixel by pixel in the new canvas.
-    if (now.image.isNull())
+    if (now.isNull())
         return true;
-    for (int y = 0; y < now.image.height(); ++y) {
-        const QRgb *row = reinterpret_cast<const QRgb *>(now.image.constScanLine(y));
-        for (int x = 0; x < now.image.width(); ++x) {
+    for (int y = 0; y < now.height(); ++y) {
+        const QRgb *row = reinterpret_cast<const QRgb *>(now.image().constScanLine(y));
+        for (int x = 0; x < now.width(); ++x) {
             QRgb before = 0;
-            if (!was.image.isNull()) {
+            if (!was.isNull()) {
                 const QPointF wp = was.toPixel(now.toLocal(QPointF(x + 0.5, y + 0.5)));
                 const int wx = int(std::floor(wp.x())), wy = int(std::floor(wp.y()));
-                if (wx >= 0 && wy >= 0 && wx < was.image.width() && wy < was.image.height())
-                    before = reinterpret_cast<const QRgb *>(was.image.constScanLine(wy))[wx];
+                if (wx >= 0 && wy >= 0 && wx < was.width() && wy < was.height())
+                    before = reinterpret_cast<const QRgb *>(was.image().constScanLine(wy))[wx];
             }
             if (row[x] != before)
                 return true;
@@ -121,19 +121,19 @@ bool enforceBitmaps(Drawing &d, const Drawing &before, const TargetInfo &t, cons
 {
     bool any = false;
     auto one = [&](BitmapCanvas &now, const BitmapCanvas &was) {
-        if (now.image.isNull() || (!was.image.isNull() && now.image.cacheKey() == was.image.cacheKey()))
+        if (now.isNull() || (!was.isNull() && now.key() == was.key()))
             return;
-        if (now.image.format() != QImage::Format_ARGB32_Premultiplied)
-            now.image = now.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if (now.image().format() != QImage::Format_ARGB32_Premultiplied)
+            now.setImage(now.image().convertToFormat(QImage::Format_ARGB32_Premultiplied));
         if (!t.wrapTile.isNull())
             wrap::foldToTile(now, was, t.wrapTile);
         if (t.lockAlpha && !t.wholeDrawing) {
-            if (was.image.isNull()) {
-                now.image.fill(0);
+            if (was.isNull()) {
+                now.edit().fill(0);
             } else {
                 const QPoint off(int(std::lround((now.origin.x() - was.origin.x()) / now.scale)),
                     int(std::lround((now.origin.y() - was.origin.y()) / now.scale)));
-                restoreAlpha(now.image, QRect(QPoint(0, 0), now.image.size()), was.image, off);
+                restoreAlpha(now.edit(), QRect(QPoint(0, 0), now.size()), was.image(), off);
             }
         }
         if (!c.selection.isEmpty() && !t.wholeDrawing)
@@ -602,8 +602,8 @@ bool applyRegionToBitmap(ArtContent &art, const SelectionMask &region, const QTr
     }
     if (bm.isNull())
         return false;
-    if (bm.image.format() != QImage::Format_ARGB32_Premultiplied)
-        bm.image = bm.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (bm.image().format() != QImage::Format_ARGB32_Premultiplied)
+        bm.setImage(bm.image().convertToFormat(QImage::Format_ARGB32_Premultiplied));
 
     const QPointF p00 = toStage.map(bm.toLocal(QPointF(0.5, 0.5)));
     const QPointF dx = toStage.map(bm.toLocal(QPointF(1.5, 0.5))) - p00;
@@ -611,14 +611,14 @@ bool applyRegionToBitmap(ArtContent &art, const SelectionMask &region, const QTr
     const QRectF pr = QRectF(bm.toPixel(localRect.topLeft()), bm.toPixel(localRect.bottomRight()))
                           .normalized();
     const int x0 = std::max(0, int(std::floor(pr.left())) - 1);
-    const int x1 = std::min(bm.image.width() - 1, int(std::ceil(pr.right())) + 1);
+    const int x1 = std::min(bm.width() - 1, int(std::ceil(pr.right())) + 1);
     const int y0 = std::max(0, int(std::floor(pr.top())) - 1);
-    const int y1 = std::min(bm.image.height() - 1, int(std::ceil(pr.bottom())) + 1);
+    const int y1 = std::min(bm.height() - 1, int(std::ceil(pr.bottom())) + 1);
     const QRgb premul = qPremultiply(colour.rgba());
     const QRgb colourRgb = colour.rgba();
     bool changed = false;
     for (int y = y0; y <= y1; ++y) {
-        QRgb *row = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+        QRgb *row = reinterpret_cast<QRgb *>(bm.edit().scanLine(y));
         for (int x = x0; x <= x1; ++x) {
             const QPointF sp = p00 + dx * x + dy * y;
             const int mx = int(std::floor((sp.x() - region.origin.x()) / region.scale));
@@ -688,11 +688,11 @@ paintops::Result referBitmapFill(ArtContent &art, const TargetInfo &t, const Fil
     }
     bool painted = false;
     const BitmapCanvas &bm = art.bitmap;
-    if (!bm.isNull() && bm.image.format() == QImage::Format_ARGB32_Premultiplied) {
+    if (!bm.isNull() && bm.image().format() == QImage::Format_ARGB32_Premultiplied) {
         const QPointF px = bm.toPixel(t.toLocal.map(stage));
         const QPoint sp(int(std::floor(px.x())), int(std::floor(px.y())));
-        if (bm.image.rect().contains(sp))
-            painted = qAlpha(bm.image.pixel(sp)) >= 8;
+        if (bm.rect().contains(sp))
+            painted = qAlpha(bm.image().pixel(sp)) >= 8;
     }
     if (s.mode == PaintMode::Unpaint && !painted) {
         r.error = tr("There is nothing to unpaint here.");

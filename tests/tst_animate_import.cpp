@@ -72,7 +72,7 @@ private slots:
         QCOMPARE(front.exposure, QStringList({ "1", "1", "", "4" }));
         QCOMPARE(front.drawings.size(), 2u);
         QVERIFY(!r.layers[1]->visible && r.layers[1]->locked);
-        QCOMPARE(r.layers[1]->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image.pixelColor(5, 5),
+        QCOMPARE(r.layers[1]->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image().pixelColor(5, 5),
             QColor(Qt::blue));
         Document doc;
         const auto before = doc.scene().width;
@@ -107,10 +107,10 @@ private slots:
         const auto error = readAnimate(path, result);
         QVERIFY2(error.isEmpty(), qPrintable(error));
         auto &layer = *result.layers.front();
-        const auto &first = layer.drawingAt(0)->layer(ArtLayer::Colour).bitmap.image;
+        const auto &first = layer.drawingAt(0)->layer(ArtLayer::Colour).bitmap.image();
         QCOMPARE(first.pixel(2, 3), qRgba(64, 0, 0, 64));
         // The same asset at full opacity in the next drawing must be untouched.
-        const auto &last = layer.drawingAt(3)->layer(ArtLayer::Colour).bitmap.image;
+        const auto &last = layer.drawingAt(3)->layer(ArtLayer::Colour).bitmap.image();
         QCOMPARE(last.pixel(2, 3), qRgb(255, 0, 0));
     }
     void unpacked()
@@ -159,7 +159,7 @@ private slots:
         QCOMPARE(result.layers.front()
                      ->drawingAt(3)
                      ->layer(ArtLayer::Colour)
-                     .bitmap.image.pixelColor(1, 1),
+                     .bitmap.image().pixelColor(1, 1),
             QColor(Qt::green));
         QVERIFY(save(asset, data.chopped(4)));
         QVERIFY(!readAnimate(file, result).isEmpty());
@@ -196,7 +196,7 @@ private slots:
         AnimateImport result;
         const auto error = readAnimate(path, result);
         QVERIFY2(error.isEmpty(), qPrintable(error));
-        QCOMPARE(result.layers[1]->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image.pixelColor(
+        QCOMPARE(result.layers[1]->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image().pixelColor(
                      5, 5),
             QColor(Qt::blue));
     }
@@ -251,7 +251,7 @@ private slots:
         for (int i = 0; i < 3; ++i) {
             auto &b = layer.drawingAt(i)->layer(ArtLayer::Colour).bitmap;
             QCOMPARE(b.origin, QPointF(-24, -18));
-            QCOMPARE(b.image.pixelColor(2, 2), QColor(i == 1 ? Qt::blue : Qt::red));
+            QCOMPARE(b.image().pixelColor(2, 2), QColor(i == 1 ? Qt::blue : Qt::red));
         }
         auto corrupt = archive;
         corrupt[50] = char(corrupt[50] ^ 1);

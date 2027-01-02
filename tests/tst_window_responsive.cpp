@@ -65,7 +65,7 @@ std::unique_ptr<Scene> paintedCut(int frames, int layers)
             Drawing d;
             d.name = QString::number(f + 1);
             BitmapCanvas &b = d.layer(ArtLayer::Line).bitmap;
-            b.image = images[(f + n * 7) % images.size()];
+            b.setImage(images[(f + n * 7) % images.size()]);
             b.origin = QPointF(-w / 2.0, -h / 2.0);
             l->drawings[d.name] = d;
             l->exposure[f] = d.name;

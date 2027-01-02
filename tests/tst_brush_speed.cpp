@@ -47,8 +47,8 @@ private slots:
         doc.exposeDrawing(layer->uid, 0, 24, name);
         // A layer that already has paint all over it.
         BitmapCanvas &art = layer->findDrawing(name)->art[int(ArtLayer::Line)].bitmap;
-        art.image = QImage(canvas, QImage::Format_ARGB32_Premultiplied);
-        art.image.fill(QColor(0, 0, 0, 8));
+        art.setImage(QImage(canvas, QImage::Format_ARGB32_Premultiplied));
+        art.edit().fill(QColor(0, 0, 0, 8));
         art.origin = QPointF(-canvas.width() / 2.0, -canvas.height() / 2.0);
         art.scale = 1.0;
 

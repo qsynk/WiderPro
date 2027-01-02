@@ -139,7 +139,7 @@ bool eraseBitmapDab(BitmapCanvas &bm, const QPointF &localCentre, double localRa
     const QPointF px = bm.toPixel(localCentre);
     const double pr = std::max(0.5, localRadius / bm.scale);
     if (filter.only != Filter::CurrentColour) {
-        QPainter p(&bm.image);
+        QPainter p(&bm.edit());
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
         QRadialGradient g(px, pr);
@@ -157,11 +157,11 @@ bool eraseBitmapDab(BitmapCanvas &bm, const QPointF &localCentre, double localRa
     // Selective: scale down only the pixels that match the colour.
     const QRect r = QRectF(px.x() - pr, px.y() - pr, pr * 2, pr * 2)
                         .toAlignedRect()
-                        .intersected(bm.image.rect());
+                        .intersected(bm.rect());
     bool changed = false;
     const double hard = std::clamp(hardness, 0.0, 0.99);
     for (int y = r.top(); y <= r.bottom(); ++y) {
-        QRgb *line = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+        QRgb *line = reinterpret_cast<QRgb *>(bm.edit().scanLine(y));
         for (int x = r.left(); x <= r.right(); ++x) {
             const double d = std::hypot(x + 0.5 - px.x(), y + 0.5 - px.y()) / pr;
             if (d >= 1.0 || !filter.acceptsPixel(line[x]))
@@ -183,10 +183,10 @@ bool eraseBitmapArea(BitmapCanvas &bm, const QPainterPath &area, const Filter &f
         return false;
     const QRectF pxBounds = QRectF(bm.toPixel(area.boundingRect().topLeft()),
         bm.toPixel(area.boundingRect().bottomRight()));
-    const QRect r = pxBounds.toAlignedRect().intersected(bm.image.rect());
+    const QRect r = pxBounds.toAlignedRect().intersected(bm.rect());
     bool changed = false;
     for (int y = r.top(); y <= r.bottom(); ++y) {
-        QRgb *line = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+        QRgb *line = reinterpret_cast<QRgb *>(bm.edit().scanLine(y));
         for (int x = r.left(); x <= r.right(); ++x) {
             if (qAlpha(line[x]) == 0 || !filter.acceptsPixel(line[x]))
                 continue;

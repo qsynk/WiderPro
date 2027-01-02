@@ -557,11 +557,11 @@ void Renderer::drawArt(
         p.setOpacity(bitmapSavedOpacity * style.opacity);
         QImage flatImage;
         if (style.flatFills)
-            flatImage = flatColoured(art.bitmap.image, style.flatSalt);
+            flatImage = flatColoured(art.bitmap.image(), style.flatSalt);
         const QImage &bitmapImage = style.flatFills ? flatImage
             : style.colorOverride && style.colorOverride->remapsBitmaps()
-            ? overriddenBitmap(art.bitmap.image, *style.colorOverride)
-            : art.bitmap.image;
+            ? overriddenBitmap(art.bitmap.image(), *style.colorOverride)
+            : art.bitmap.image();
         if (style.tint) {
             p.drawImage(art.bitmap.bounds(), tintedBitmap(bitmapImage, *style.tint));
         } else {
@@ -797,7 +797,7 @@ namespace {
             mp.setTransform(maskToDevice);
             mp.setCompositionMode(mask.outsideVisible ? QPainter::CompositionMode_DestinationOut
                                                       : QPainter::CompositionMode_SourceOver);
-            mp.drawImage(b.bounds(), b.image);
+            mp.drawImage(b.bounds(), b.image());
         }
         QPainter ip(&img);
         ip.setCompositionMode(QPainter::CompositionMode_DestinationIn);

@@ -144,22 +144,22 @@ private slots:
         auto initial = bitmap();
         Settings s;
         s.kind = Kind::Smooth;
-        auto result = process(initial.image, s);
+        auto result = process(initial.image(), s);
         doc.currentLayer()->locked = true;
         QVERIFY(!filters::apply(doc, result, "test"));
         doc.currentLayer()->locked = false;
         QVERIFY(filters::apply(doc, result, "test"));
         QCOMPARE(doc.undoStack()->count(), 1);
         QCOMPARE(bitmap().bounds(), initial.bounds());
-        QCOMPARE(bitmap().image.size(), QSize(82, 82));
+        QCOMPARE(bitmap().size(), QSize(82, 82));
         QCOMPARE(bitmap().scale, .25);
         doc.setCurrentFrame(1);
-        QCOMPARE(bitmap().image, result.pixels);
+        QCOMPARE(bitmap().image(), result.pixels);
         QCOMPARE(doc.currentDrawing()->layer(doc.currentArtLayer()).strokes.size(), 1);
         doc.undoStack()->undo();
-        QCOMPARE(bitmap().image, initial.image);
+        QCOMPARE(bitmap().image(), initial.image());
         doc.undoStack()->redo();
-        QCOMPARE(bitmap().image, result.pixels);
+        QCOMPARE(bitmap().image(), result.pixels);
     }
     void dialogs()
     {

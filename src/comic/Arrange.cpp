@@ -46,7 +46,7 @@ namespace {
     QRectF artBounds(const ArtContent &art)
     {
         QRectF out;
-        const QRect pixels = inked(art.bitmap.image);
+        const QRect pixels = inked(art.bitmap.image());
         if (!pixels.isEmpty())
             out = QRectF(art.bitmap.toLocal(pixels.topLeft()), QSizeF(pixels.size()) * art.bitmap.scale);
         for (const FillRegion &f : art.fills)
@@ -103,19 +103,19 @@ namespace {
             const QRectF bounds = m.mapRect(b.bounds());
             switch (turn) {
             case Turn::Right:
-                b.image = b.image.transformed(QTransform().rotate(90));
+                b.setImage(b.image().transformed(QTransform().rotate(90)));
                 break;
             case Turn::Left:
-                b.image = b.image.transformed(QTransform().rotate(-90));
+                b.setImage(b.image().transformed(QTransform().rotate(-90)));
                 break;
             case Turn::Half:
-                b.image = b.image.mirrored(true, true);
+                b.setImage(b.image().mirrored(true, true));
                 break;
             case Turn::MirrorAcross:
-                b.image = b.image.mirrored(true, false);
+                b.setImage(b.image().mirrored(true, false));
                 break;
             case Turn::MirrorDown:
-                b.image = b.image.mirrored(false, true);
+                b.setImage(b.image().mirrored(false, true));
                 break;
             }
             b.origin = bounds.topLeft();
@@ -354,7 +354,7 @@ int deleteOutsideSelection(Document &doc)
         const auto wipe = [&](ArtContent &art) {
             BitmapCanvas &b = art.bitmap;
             if (!b.isNull()) {
-                QImage image = b.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                QImage image = b.image().convertToFormat(QImage::Format_ARGB32_Premultiplied);
                 bool any = false;
                 for (int y = 0; y < image.height(); ++y) {
                     QRgb *row = reinterpret_cast<QRgb *>(image.scanLine(y));
@@ -371,7 +371,7 @@ int deleteOutsideSelection(Document &doc)
                     }
                 }
                 if (any) {
-                    b.image = image;
+                    b.setImage(image);
                     touched = true;
                 }
             }

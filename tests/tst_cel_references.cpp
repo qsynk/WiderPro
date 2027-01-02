@@ -31,8 +31,8 @@ class TestCelReferences : public QObject {
             d.name = color == Qt::red ? "A" : "B";
             auto &b = d.layer(ArtLayer::Colour).bitmap;
             b.origin = { -5, -5 };
-            b.image = QImage(10, 10, QImage::Format_ARGB32_Premultiplied);
-            b.image.fill(color);
+            b.setImage(QImage(10, 10, QImage::Format_ARGB32_Premultiplied));
+            b.edit().fill(color);
             l->drawings[d.name] = d;
         }
         l->exposure = { "A", "A", "B", "", "B", "B" };

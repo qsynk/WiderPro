@@ -28,8 +28,8 @@ Uid square(Document &doc, const QRect &at)
     Drawing d;
     d.name = "1";
     BitmapCanvas &bc = d.layer(ArtLayer::Line).bitmap;
-    bc.image = QImage(at.size(), QImage::Format_ARGB32_Premultiplied);
-    bc.image.fill(Qt::black);
+    bc.setImage(QImage(at.size(), QImage::Format_ARGB32_Premultiplied));
+    bc.edit().fill(Qt::black);
     bc.origin = at.topLeft();
     doc.setDrawing(uid, d, "Square");
     doc.exposeDrawing(uid, 0, 3, "1");
@@ -141,8 +141,8 @@ private slots:
         const QString second = doc.createDrawing(layer, 2);
         Drawing d = *doc.layer(layer)->findDrawing(second);
         BitmapCanvas &bc = d.layer(ArtLayer::Line).bitmap;
-        bc.image = QImage(50, 50, QImage::Format_ARGB32_Premultiplied);
-        bc.image.fill(Qt::black);
+        bc.setImage(QImage(50, 50, QImage::Format_ARGB32_Premultiplied));
+        bc.edit().fill(Qt::black);
         bc.origin = { 80, 0 };
         doc.setDrawing(layer, d, "Square");
         doc.exposeDrawing(layer, 2, 3, second);

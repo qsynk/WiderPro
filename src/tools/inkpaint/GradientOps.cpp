@@ -137,14 +137,14 @@ QString apply(Document &doc, const Gradient &g, const Continue &progress)
     const auto toCamera = toStage * camera.inverted();
     const auto box = doc.scene().cameraRect();
     const bool bounded = doc.hasSelection() && !doc.selection().outsideSelected;
-    QRect region = result.image.rect();
+    QRect region = result.rect();
     if (fill) {
         const QRectF local = bounded ? toStage.inverted().mapRect(doc.selection().bounds())
                                      : toCamera.inverted().mapRect(box);
         if (!result.ensureCovers(local) || !result.bounds().contains(local))
             return QObject::tr("The gradient exceeds the bitmap size limit.");
         const auto tl = result.toPixel(local.topLeft()), br = result.toPixel(local.bottomRight());
-        region = QRectF(tl, br).toAlignedRect().intersected(result.image.rect());
+        region = QRectF(tl, br).toAlignedRect().intersected(result.rect());
     }
     if (result.isNull() || region.isEmpty())
         return QObject::tr("There is no bitmap artwork to adjust.");
@@ -155,7 +155,7 @@ QString apply(Document &doc, const Gradient &g, const Continue &progress)
         if (progress && ((y - region.top()) % 16 == 0)
             && !progress(100 * (y - region.top()) / region.height()))
             return { };
-        auto *row = reinterpret_cast<QRgb *>(result.image.scanLine(y));
+        auto *row = reinterpret_cast<QRgb *>(result.edit().scanLine(y));
         if (!row)
             return QObject::tr("Unable to allocate the working image.");
         for (int x = region.left(); x <= region.right(); ++x) {

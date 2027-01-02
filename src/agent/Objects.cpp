@@ -873,7 +873,7 @@ QString contents(const Drawing &drawing, const QTransform &toGrid)
         lines += int(a.strokes.size());
         fills += int(a.fills.size());
         box |= a.bounds();
-        painted += qint64(a.bitmap.image.width()) * a.bitmap.image.height();
+        painted += qint64(a.bitmap.width()) * a.bitmap.height();
     });
     QStringList out;
     if (lines)

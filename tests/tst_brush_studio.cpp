@@ -183,8 +183,8 @@ private slots:
         const QString name = doc.createDrawing(layer->uid, 0);
         doc.exposeDrawing(layer->uid, 0, 1, name);
         BitmapCanvas &art = layer->findDrawing(name)->art[int(ArtLayer::Line)].bitmap;
-        art.image = QImage(100, 60, QImage::Format_ARGB32_Premultiplied);
-        art.image.fill(Qt::black);
+        art.setImage(QImage(100, 60, QImage::Format_ARGB32_Premultiplied));
+        art.edit().fill(Qt::black);
         art.origin = { -50, -30 };
         const QImage shape = ShapeEditor::fromPage(doc);
         QCOMPARE(shape.size(), QSize(100, 100)); // Square around what is there

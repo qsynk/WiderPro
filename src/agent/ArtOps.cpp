@@ -133,11 +133,11 @@ namespace {
         const auto sub = doc.currentSubLayer();
         const BitmapCanvas &canvas = sub ? cel.subArt.at(sub).bitmap : cel.layer(doc.currentArtLayer()).bitmap;
         const filters::Result result = s.kind == K::ContentAware
-            ? filters::contentFill(canvas.image, doc.selection(),
+            ? filters::contentFill(canvas.image(), doc.selection(),
                   QTransform::fromScale(canvas.scale, canvas.scale)
                       * QTransform::fromTranslate(canvas.origin.x(), canvas.origin.y())
                       * doc.currentLayer()->worldTransform(doc.currentFrame()))
-            : filters::process(canvas.image, s);
+            : filters::process(canvas.image(), s);
         if (!result.error.isEmpty())
             return bad(result.error);
         if (!filters::apply(doc, result, QStringLiteral("Filter"), s.kind))

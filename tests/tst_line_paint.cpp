@@ -169,10 +169,10 @@ private slots:
         bm.ensureCovers(QRectF(-50, -50, 100, 100));
         const QColor c = doc->scene().palettes.colorOf(red);
         const QColor other = doc->scene().palettes.colorOf(blue);
-        bm.image.fill(Qt::transparent);
-        for (int y = 0; y < bm.image.height(); ++y)
-            for (int x = 0; x < bm.image.width(); ++x)
-                bm.image.setPixelColor(x, y, x < bm.image.width() / 2 ? c : other);
+        bm.edit().fill(Qt::transparent);
+        for (int y = 0; y < bm.height(); ++y)
+            for (int x = 0; x < bm.width(); ++x)
+                bm.edit().setPixelColor(x, y, x < bm.width() / 2 ? c : other);
         doc->setCurrentColor(red);
         eraseops::Filter f;
         f.only = eraseops::Filter::CurrentColour;
@@ -181,10 +181,10 @@ private slots:
         QPainterPath all;
         all.addRect(bm.bounds());
         QVERIFY(eraseops::eraseBitmapArea(bm, all, f));
-        QCOMPARE(bm.image.pixelColor(2, 5).alpha(), 0);
-        QVERIFY(bm.image.pixelColor(bm.image.width() - 3, 5).alpha() > 200);
+        QCOMPARE(bm.image().pixelColor(2, 5).alpha(), 0);
+        QVERIFY(bm.image().pixelColor(bm.width() - 3, 5).alpha() > 200);
         // Soft dab with the same filter leaves the other colour alone too.
-        QVERIFY(!eraseops::eraseBitmapDab(bm, bm.toLocal(QPointF(bm.image.width() - 5, 5)), 3, 0.5, f));
+        QVERIFY(!eraseops::eraseBitmapDab(bm, bm.toLocal(QPointF(bm.width() - 5, 5)), 3, 0.5, f));
     }
     void lassoEraseOnlyInsideLasso()
     {

@@ -25,8 +25,8 @@ private slots:
         l->visible = false;
         l->transform.channels[0].setBaseValue(5);
         auto &b = l->drawingAt(0)->art[0].bitmap;
-        b.image = QImage(5, 5, QImage::Format_ARGB32_Premultiplied);
-        b.image.fill(Qt::red);
+        b.setImage(QImage(5, 5, QImage::Format_ARGB32_Premultiplied));
+        b.edit().fill(Qt::red);
         QVERIFY(!io::exportOpenToonz(s, path, [](int n, int) { return n < 2; }).isEmpty());
         QVERIFY(!QFileInfo::exists(path));
         auto err = io::exportOpenToonz(s, path);

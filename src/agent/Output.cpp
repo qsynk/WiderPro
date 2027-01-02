@@ -690,7 +690,7 @@ std::unique_ptr<Job> files(const AppContext &ctx, const QString &line, const QSt
         d.name = QStringLiteral("1");
         BitmapCanvas &canvas = d.layer(ArtLayer::Underlay).bitmap;
         const double sx = double(scene.width) / img.width(), sy = double(scene.height) / img.height();
-        canvas.image = img;
+        canvas.setImage(img);
         canvas.scale = cover ? std::max(sx, sy) : std::min(sx, sy);
         canvas.origin = -QPointF(img.width(), img.height()) * canvas.scale / 2;
         layer->drawings[d.name] = d;

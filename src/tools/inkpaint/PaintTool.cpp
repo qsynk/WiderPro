@@ -496,8 +496,8 @@ bool PaintTool::applyShape(const QVector<QPointF> &stagePoints, bool async)
                 // Lines stay on top of a fill; so does paint when only filling gaps.
                 if (mode != Mode::Unpaint && !before.isNull()
                     && (mode == Mode::PaintUnpainted || t.art == ArtLayer::Line)) {
-                    QPainter p(&art.bitmap.image);
-                    p.drawImage((before.origin - art.bitmap.origin) / art.bitmap.scale, before.image);
+                    QPainter p(&art.bitmap.edit());
+                    p.drawImage((before.origin - art.bitmap.origin) / art.bitmap.scale, before.image());
                 }
             } else if (mode == Mode::Unpaint) {
                 for (int i = int(art.fills.size()) - 1; i >= 0; --i) {

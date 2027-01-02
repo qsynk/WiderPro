@@ -96,8 +96,8 @@ void removeDustDialog(const AppContext &c)
     QImage bitmap;
     if (const wp::Drawing *dr = c.doc->currentDrawing()) {
         const wp::Uid sub = c.doc->currentSubLayer();
-        bitmap = sub ? (dr->subArt.count(sub) ? dr->subArt.at(sub).bitmap.image : QImage())
-                     : dr->layer(c.doc->currentArtLayer()).bitmap.image;
+        bitmap = sub ? (dr->subArt.count(sub) ? dr->subArt.at(sub).bitmap.image() : QImage())
+                     : dr->layer(c.doc->currentArtLayer()).bitmap.image();
     }
     // `wanted` is the newest size; `counting` the one the running count is for.
     // A change made while a count runs is counted when it finishes.

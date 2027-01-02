@@ -136,7 +136,7 @@ private slots:
             QCOMPARE(inkRightOf(canvas, at.x() + 8), 0);
             const Drawing *d = doc.currentDrawing();
             QVERIFY(d);
-            drawings[ahead ? 0 : 1] = d->art[int(ArtLayer::Line)].bitmap.image;
+            drawings[ahead ? 0 : 1] = d->art[int(ArtLayer::Line)].bitmap.image();
         }
         QVERIFY(drawings[0] == drawings[1]);
         Preferences::instance()->setValue(QStringLiteral("pen/predictMs"), 8);

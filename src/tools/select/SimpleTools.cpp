@@ -131,15 +131,15 @@ bool CutterTool::cutArea(const QPainterPath &stageArea)
         QPainterPath removed = l2p.map(area);
         if (keepIn) {
             QPainterPath whole;
-            whole.addRect(QRectF(bc.image.rect()));
+            whole.addRect(QRectF(bc.rect()));
             removed = whole.subtracted(removed);
         }
-        const QRect box = removed.boundingRect().toAlignedRect().intersected(bc.image.rect());
+        const QRect box = removed.boundingRect().toAlignedRect().intersected(bc.rect());
         if (box.isEmpty()) {
             edit.cancel();
             return false;
         }
-        QImage sub = bc.image.copy(box).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        QImage sub = bc.image().copy(box).convertToFormat(QImage::Format_ARGB32_Premultiplied);
         QImage mask(box.size(), QImage::Format_ARGB32_Premultiplied);
         mask.fill(Qt::transparent);
         {
@@ -153,7 +153,7 @@ bool CutterTool::cutArea(const QPainterPath &stageArea)
             sp.drawImage(0, 0, mask);
         }
         {
-            QPainter p(&bc.image);
+            QPainter p(&bc.edit());
             p.setCompositionMode(QPainter::CompositionMode_Clear);
             p.fillPath(removed, Qt::black);
         }

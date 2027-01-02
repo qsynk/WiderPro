@@ -72,7 +72,7 @@ void fillRich(Document &doc, int count)
         if (i % 7 == 0) {
             QImage img(48, 48, QImage::Format_ARGB32_Premultiplied);
             img.fill(QColor(200, 80, 40, 160));
-            d->layer(ArtLayer::Underlay).bitmap.image = img;
+            d->layer(ArtLayer::Underlay).bitmap.setImage(img);
             d->layer(ArtLayer::Underlay).bitmap.origin = QPointF(-300 + i * 3, -100);
             d->layer(ArtLayer::Underlay).bitmap.scale = 2.5;
         }

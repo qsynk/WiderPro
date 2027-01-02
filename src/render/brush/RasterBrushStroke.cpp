@@ -205,7 +205,7 @@ struct RasterBrushStroke::Impl {
     }
     QRect canvasRectRef() const
     {
-        return QRect(QPoint(0, 0), canvas->image.size()).translated(shift);
+        return QRect(QPoint(0, 0), canvas->size()).translated(shift);
     }
     QPointF toRefPx(const QPointF &local) const { return (local - refOrigin) / canvas->scale; }
     QRectF refPxToLocal(const QRect &r) const
@@ -470,10 +470,10 @@ struct RasterBrushStroke::Impl {
         const QRectF area(pos - QPointF(radius, radius) * canvas->scale,
             QSizeF(radius * 2 * canvas->scale, radius * 2 * canvas->scale));
         canvas->ensureCovers(area); // May refuse: we clip to the real image below
-        if (canvas->image.isNull())
+        if (canvas->isNull())
             return;
-        bits = canvas->image.bits(); // Detaches now, if it still has to
-        stride = canvas->image.bytesPerLine();
+        bits = canvas->edit().bits(); // Detaches now, if it still has to
+        stride = canvas->image().bytesPerLine();
         syncShift();
         const QPointF center = toRefPx(pos);
         QRect rect(int(std::floor(center.x() - radius)), int(std::floor(center.y() - radius)),
@@ -486,7 +486,7 @@ struct RasterBrushStroke::Impl {
         // back (earlier, already clipped pixels in the rect must not be again).
         QImage before;
         if (clip)
-            before = canvas->image.copy(rect.translated(-shift));
+            before = canvas->image().copy(rect.translated(-shift));
         double areaScale = 1.0;
         stampCentre = center;
         buildMask(d, sizePx, center, rect, areaScale);
@@ -510,7 +510,7 @@ struct RasterBrushStroke::Impl {
             break;
         }
         if (lockAlpha)
-            restoreAlpha(canvas->image, rect.translated(-shift), lockRef, shift);
+            restoreAlpha(canvas->edit(), rect.translated(-shift), lockRef, shift);
         if (clip)
             clipDab(rect.translated(-shift), before,
                 preset.blend == BrushBlend::Smudge || preset.blend == BrushBlend::Blur);
@@ -524,9 +524,9 @@ struct RasterBrushStroke::Impl {
     // to the stroke start every dab would decay earlier work by cov^N.
     void clipDab(const QRect &r, const QImage &beforeDab, bool perDab)
     {
-        const QRect area = r.intersected(canvas->image.rect());
+        const QRect area = r.intersected(canvas->rect());
         for (int y = area.top(); y <= area.bottom(); ++y) {
-            QRgb *row = reinterpret_cast<QRgb *>(canvas->image.scanLine(y));
+            QRgb *row = reinterpret_cast<QRgb *>(canvas->edit().scanLine(y));
             const int ry = y + shift.y();
             const QRgb *ref = (ry >= 0 && ry < lockRef.height())
                 ? reinterpret_cast<const QRgb *>(lockRef.constScanLine(ry))
@@ -843,10 +843,10 @@ struct RasterBrushStroke::Impl {
         const QRectF area(QPointF(left - 1, top - 1), QPointF(right + 1, bottom + 1));
         canvas->ensureCovers(QRectF(refOrigin + area.topLeft() * canvas->scale,
             area.size() * canvas->scale));
-        if (canvas->image.isNull())
+        if (canvas->isNull())
             return;
-        bits = canvas->image.bits();
-        stride = canvas->image.bytesPerLine();
+        bits = canvas->edit().bits();
+        stride = canvas->image().bytesPerLine();
         syncShift();
         const QRect rect = area.toAlignedRect().intersected(canvasRectRef());
         if (rect.isEmpty())
@@ -913,10 +913,10 @@ struct RasterBrushStroke::Impl {
         }
         std::unique_ptr<QImage> keep;
         if (clip)
-            keep = std::make_unique<QImage>(canvas->image.copy(rect.translated(-shift)));
+            keep = std::make_unique<QImage>(canvas->image().copy(rect.translated(-shift)));
         doCoverage(d, rect, 1.0, color);
         if (lockAlpha)
-            restoreAlpha(canvas->image, rect.translated(-shift), lockRef, shift);
+            restoreAlpha(canvas->edit(), rect.translated(-shift), lockRef, shift);
         if (keep)
             clipDab(rect.translated(-shift), *keep, false);
         changed |= refPxToLocal(rect);
@@ -937,14 +937,14 @@ struct RasterBrushStroke::Impl {
     // above the average round about.
     void wetEdge()
     {
-        if (preset.wetEdge <= 0 || tiles.empty() || !canvas || canvas->image.isNull()
+        if (preset.wetEdge <= 0 || tiles.empty() || !canvas || canvas->isNull()
             || (preset.blend != BrushBlend::Normal && preset.blend != BrushBlend::Behind))
             return;
         const int r = std::clamp(
             int(std::lround(preset.wetEdgeWidth * units / canvas->scale / 2)), 1, 48);
         const int side = kTile + 2 * r;
-        bits = canvas->image.bits();
-        stride = canvas->image.bytesPerLine();
+        bits = canvas->edit().bits();
+        stride = canvas->image().bytesPerLine();
         syncShift();
         std::vector<float> cov(size_t(side) * side), along(size_t(side) * kTile);
         // As strong for a faint brush as for a full one.
@@ -1178,7 +1178,7 @@ void RasterBrushStroke::begin(BitmapCanvas &canvas, const PenSample &first)
         return;
     }
     d->canvas = &canvas;
-    d->lockRef = (d->lockAlpha || d->clip) ? canvas.image : QImage();
+    d->lockRef = (d->lockAlpha || d->clip) ? canvas.image() : QImage();
     d->active = true;
     d->last = first;
     d->distance = 0.0;

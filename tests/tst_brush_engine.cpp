@@ -20,8 +20,8 @@ namespace {
 BitmapCanvas makeCanvas(int w, int h, const QColor &fill = Qt::transparent)
 {
     BitmapCanvas c;
-    c.image = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
-    c.image.fill(fill);
+    c.setImage(QImage(w, h, QImage::Format_ARGB32_Premultiplied));
+    c.edit().fill(fill);
     c.origin = QPointF(0, 0);
     c.scale = 1.0;
     return c;
@@ -77,7 +77,7 @@ void drawStroke(const BrushPreset &preset, BitmapCanvas &c, const QColor &col,
 
 int alphaAt(const BitmapCanvas &c, int x, int y)
 {
-    return qAlpha(c.image.pixel(x, y));
+    return qAlpha(c.image().pixel(x, y));
 }
 
 int maxAlpha(const QImage &img)
@@ -114,7 +114,7 @@ private slots:
         // A loop that crosses itself.
         drawStroke(p, c, Qt::black,
             { { 30, 100 }, { 170, 100 }, { 100, 30 }, { 100, 170 }, { 30, 100 } });
-        const int a = maxAlpha(c.image);
+        const int a = maxAlpha(c.image());
         QVERIFY2(a <= 129 && a >= 120, qPrintable(QString::number(a)));
         QVERIFY(alphaAt(c, 100, 100) <= 129);
         // A second stroke builds on top.
@@ -157,14 +157,14 @@ private slots:
     void behindKeepsExistingPixelsOnTop()
     {
         BitmapCanvas c = makeCanvas(100, 100);
-        QPainter(&c.image).fillRect(QRect(0, 0, 50, 100), QColor(255, 0, 0));
+        QPainter(&c.edit()).fillRect(QRect(0, 0, 50, 100), QColor(255, 0, 0));
         BrushPreset b = hardPen(30);
         b.blend = BrushBlend::Behind;
         drawStroke(b, c, QColor(0, 0, 255), { { 20, 50 }, { 80, 50 } });
-        QCOMPARE(c.image.pixel(30, 50), qRgb(255, 0, 0)); // Red stays
-        QCOMPARE(qAlpha(c.image.pixel(70, 50)), 255);
-        QCOMPARE(qBlue(c.image.pixel(70, 50)), 255);
-        QCOMPARE(qRed(c.image.pixel(70, 50)), 0);
+        QCOMPARE(c.image().pixel(30, 50), qRgb(255, 0, 0)); // Red stays
+        QCOMPARE(qAlpha(c.image().pixel(70, 50)), 255);
+        QCOMPARE(qBlue(c.image().pixel(70, 50)), 255);
+        QCOMPARE(qRed(c.image().pixel(70, 50)), 0);
     }
 
     void textureIsFixedToTheCanvas()
@@ -256,33 +256,33 @@ private slots:
         drawStroke(p, a, QColor(200, 80, 40), path, 5);
         drawStroke(p, b, QColor(200, 80, 40), path, 5);
         drawStroke(p, c, QColor(200, 80, 40), path, 6);
-        QVERIFY(a.image == b.image);
-        QVERIFY(a.image != c.image);
+        QVERIFY(a.image() == b.image());
+        QVERIFY(a.image() != c.image());
     }
 
     void smudgeMovesColour()
     {
         BitmapCanvas c = makeCanvas(160, 80, QColor(0, 0, 255));
-        QPainter(&c.image).fillRect(QRect(0, 0, 60, 80), QColor(255, 0, 0));
+        QPainter(&c.edit()).fillRect(QRect(0, 0, 60, 80), QColor(255, 0, 0));
         BrushPreset s = hardPen(24);
         s.blend = BrushBlend::Smudge;
         s.mixing = 0.5;
         s.flow = 0.8;
         s.tip.hardness = 0.5;
-        QCOMPARE(qRed(c.image.pixel(80, 40)), 0);
+        QCOMPARE(qRed(c.image().pixel(80, 40)), 0);
         drawStroke(s, c, Qt::black, { { 40, 40 }, { 120, 40 } });
-        QVERIFY(qRed(c.image.pixel(80, 40)) > 60); // Red dragged into the blue
-        QCOMPARE(qRed(c.image.pixel(150, 5)), 0); // Untouched
+        QVERIFY(qRed(c.image().pixel(80, 40)) > 60); // Red dragged into the blue
+        QCOMPARE(qRed(c.image().pixel(150, 5)), 0); // Untouched
     }
 
     void blurSoftensAnEdge()
     {
         BitmapCanvas c = makeCanvas(120, 80, Qt::white);
-        QPainter(&c.image).fillRect(QRect(0, 0, 60, 80), Qt::black);
+        QPainter(&c.edit()).fillRect(QRect(0, 0, 60, 80), Qt::black);
         auto transitional = [&] {
             int n = 0;
             for (int x = 0; x < 120; ++x) {
-                const int v = qRed(c.image.pixel(x, 40));
+                const int v = qRed(c.image().pixel(x, 40));
                 n += v > 20 && v < 235;
             }
             return n;
@@ -294,8 +294,8 @@ private slots:
         b.tip.hardness = 0.7;
         drawStroke(b, c, Qt::black, { { 30, 40 }, { 90, 40 } });
         QVERIFY(transitional() > 4);
-        QCOMPARE(qRed(c.image.pixel(5, 40)), 0);
-        QCOMPARE(qRed(c.image.pixel(115, 40)), 255);
+        QCOMPARE(qRed(c.image().pixel(5, 40)), 0);
+        QCOMPARE(qRed(c.image().pixel(115, 40)), 255);
     }
 
     void canvasGrowthMidStroke()
@@ -303,16 +303,16 @@ private slots:
         BitmapCanvas c = makeCanvas(64, 64);
         const BrushPreset p = hardPen(12, 0.5);
         drawStroke(p, c, Qt::black, { { 10, 32 }, { 300, 32 }, { 300, -80 }, { -100, -80 } });
-        QVERIFY(c.image.width() > 64);
+        QVERIFY(c.width() > 64);
         int worst = 0;
         for (const QPointF pt : { QPointF(20, 32), QPointF(150, 32), QPointF(290, 32), QPointF(300, -40),
                  QPointF(100, -80), QPointF(-90, -80) }) {
             const QPoint px = c.toPixel(pt).toPoint();
-            QVERIFY2(c.image.rect().contains(px), "inside");
-            const int a = qAlpha(c.image.pixel(px));
+            QVERIFY2(c.rect().contains(px), "inside");
+            const int a = qAlpha(c.image().pixel(px));
             QVERIFY2(a > 100, qPrintable(QString("%1,%2 a=%3").arg(pt.x()).arg(pt.y()).arg(a)));
         }
-        worst = maxAlpha(c.image);
+        worst = maxAlpha(c.image());
         QVERIFY(worst <= 129);
     }
 
@@ -321,16 +321,16 @@ private slots:
         for (const BrushPreset &preset : builtinBrushPresets()) {
             BitmapCanvas c = makeCanvas(260, 120, Qt::white);
             {
-                QPainter p(&c.image);
+                QPainter p(&c.edit());
                 for (int x = 0; x < 260; x += 24)
                     p.fillRect(QRect(x, 0, 12, 120), QColor(40, 90, 200));
             }
-            const QImage before = c.image;
+            const QImage before = c.image();
             BrushPreset pr = preset;
             pr.size = std::min(pr.size, 30.0);
             RasterBrushStroke st(pr, QColor(180, 30, 30), 1.0);
             strokePath(st, c, { { 20, 30 }, { 120, 80 }, { 240, 40 } });
-            QVERIFY2(c.image != before || c.image.size() != before.size(), qPrintable(preset.name));
+            QVERIFY2(c.image() != before || c.size() != before.size(), qPrintable(preset.name));
             QVERIFY2(!st.takeChangedRect().isEmpty(), qPrintable(preset.name));
         }
     }

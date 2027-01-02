@@ -41,8 +41,8 @@ private slots:
         doc.exposeDrawing(uid, 0, 8, name);
         auto &bitmap = l->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
         bitmap.origin = { -24, -24 };
-        bitmap.image = QImage(48, 48, QImage::Format_ARGB32_Premultiplied);
-        bitmap.image.fill(QColor(110, 110, 110));
+        bitmap.setImage(QImage(48, 48, QImage::Format_ARGB32_Premultiplied));
+        bitmap.edit().fill(QColor(110, 110, 110));
         auto render = [&](int f) { return Renderer::renderFrame(doc.scene(), f, 1, true); };
         const auto original = render(0);
         doc.undoStack()->clear();

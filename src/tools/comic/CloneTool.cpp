@@ -53,9 +53,9 @@ QRgb CloneTool::sample(const QPointF &local) const
         return 0;
     const QPointF at = m_before.toPixel(m_beforeFromLocal.map(local));
     const int x = int(std::floor(at.x())), y = int(std::floor(at.y()));
-    if (!m_before.image.rect().contains(x, y))
+    if (!m_before.rect().contains(x, y))
         return 0;
-    return reinterpret_cast<const QRgb *>(m_before.image.constScanLine(y))[x];
+    return reinterpret_cast<const QRgb *>(m_before.image().constScanLine(y))[x];
 }
 
 void CloneTool::press(const ToolEvent &e)
@@ -91,10 +91,10 @@ void CloneTool::press(const ToolEvent &e)
         const Scene &scene = document()->scene();
         const QRectF frame = scene.cameraRect();
         m_before = {};
-        m_before.image = QImage(frame.size().toSize(), QImage::Format_ARGB32_Premultiplied);
-        m_before.image.fill(Qt::transparent);
+        m_before.setImage(QImage(frame.size().toSize(), QImage::Format_ARGB32_Premultiplied));
+        m_before.edit().fill(Qt::transparent);
         m_before.origin = frame.topLeft();
-        QPainter p(&m_before.image);
+        QPainter p(&m_before.edit());
         p.translate(-frame.topLeft());
         Renderer::Options options;
         options.output = true;
@@ -103,8 +103,8 @@ void CloneTool::press(const ToolEvent &e)
         m_beforeFromLocal = m_edit.localToStage();
     } else {
         m_before = bitmap;
-        if (!m_before.image.isNull() && m_before.image.format() != QImage::Format_ARGB32_Premultiplied)
-            m_before.image = m_before.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if (!m_before.isNull() && m_before.image().format() != QImage::Format_ARGB32_Premultiplied)
+            m_before.setImage(m_before.image().convertToFormat(QImage::Format_ARGB32_Premultiplied));
     }
     m_covered.clear();
     m_drawing = true;
@@ -140,8 +140,8 @@ void CloneTool::dab(const QPointF &stage, float pressure)
     BitmapCanvas &bitmap = m_edit.art().bitmap;
     if (!bitmap.ensureCovers(area.adjusted(-2, -2, 2, 2)))
         return;
-    if (bitmap.image.format() != QImage::Format_ARGB32_Premultiplied)
-        bitmap.image = bitmap.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (bitmap.image().format() != QImage::Format_ARGB32_Premultiplied)
+        bitmap.setImage(bitmap.image().convertToFormat(QImage::Format_ARGB32_Premultiplied));
 
     // Healing: how much lighter or more coloured it is around here than
     // around the place copied from.
@@ -161,7 +161,7 @@ void CloneTool::dab(const QPointF &stage, float pressure)
                 const QPointF at = centre + QPointF(std::cos(a), std::sin(a)) * radius * (1.15 + ring * 0.3);
                 const BitmapCanvas &from = m_before;
                 const QPointF own = from.isNull() ? QPointF() : from.toPixel(m_beforeFromLocal.map(at));
-                if (from.image.rect().contains(int(std::floor(own.x())), int(std::floor(own.y()))))
+                if (from.rect().contains(int(std::floor(own.x())), int(std::floor(own.y()))))
                     add(here, sample(at));
                 add(there, sample(at + shift));
             }
@@ -173,14 +173,14 @@ void CloneTool::dab(const QPointF &stage, float pressure)
     const QPointF first = bitmap.toPixel(area.topLeft()), last = bitmap.toPixel(area.bottomRight());
     const QRect pixels = QRect(QPoint(int(std::floor(first.x())), int(std::floor(first.y()))),
         QPoint(int(std::ceil(last.x())), int(std::ceil(last.y()))))
-                             .intersected(bitmap.image.rect());
+                             .intersected(bitmap.rect());
     // Pixels are remembered by where they are in the drawing, which stays when
     // the picture grows.
     const int baseX = int(std::llround(bitmap.origin.x() / bitmap.scale));
     const int baseY = int(std::llround(bitmap.origin.y() / bitmap.scale));
     const double hard = std::clamp(m_settings.hardness, 0.0, 0.99);
     for (int y = pixels.top(); y <= pixels.bottom(); ++y) {
-        QRgb *row = reinterpret_cast<QRgb *>(bitmap.image.scanLine(y));
+        QRgb *row = reinterpret_cast<QRgb *>(bitmap.edit().scanLine(y));
         for (int x = pixels.left(); x <= pixels.right(); ++x) {
             const QPointF local = bitmap.toLocal(QPointF(x + 0.5, y + 0.5));
             const double r = std::hypot(local.x() - centre.x(), local.y() - centre.y()) / radius;

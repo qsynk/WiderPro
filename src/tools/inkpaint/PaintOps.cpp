@@ -331,13 +331,13 @@ Result bitmapFill(
     }
     const QPointF px = bm.toPixel(local);
     const QPoint seed(int(std::floor(px.x())), int(std::floor(px.y())));
-    if (!bm.image.rect().contains(seed)) {
+    if (!bm.rect().contains(seed)) {
         r.error = tr("Click inside the bitmap.");
         return r;
     }
-    if (bm.image.format() != QImage::Format_ARGB32_Premultiplied)
-        bm.image = bm.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    const bool transparentSeed = qAlpha(bm.image.pixel(seed)) < 8;
+    if (bm.image().format() != QImage::Format_ARGB32_Premultiplied)
+        bm.setImage(bm.image().convertToFormat(QImage::Format_ARGB32_Premultiplied));
+    const bool transparentSeed = qAlpha(bm.image().pixel(seed)) < 8;
     if (params.mode == PaintMode::Unpaint && transparentSeed) {
         r.error = tr("There is nothing to unpaint here.");
         return r;
@@ -356,7 +356,7 @@ Result bitmapFill(
     pixels.scale(bm.scale, bm.scale);
     const int gap = qRound(std::clamp(params.gapClose / std::max(1e-6, bm.scale), 0., 256.));
     const QImage mask
-        = colourRegion(bm.image, seed, params.tolerance, gap, options, pixels * params.toStage);
+        = colourRegion(bm.image(), seed, params.tolerance, gap, options, pixels * params.toStage);
     if (mask.isNull() || (!options.outside && !mask.constScanLine(seed.y())[seed.x()])) {
         r.error = tr("Nothing to fill here.");
         return r;
@@ -380,7 +380,7 @@ Result bitmapFill(
 
     if (params.mode == PaintMode::Unpaint) {
         for (int y = 0; y < h; ++y) {
-            QRgb *line = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+            QRgb *line = reinterpret_cast<QRgb *>(bm.edit().scanLine(y));
             for (int x = 0; x < w; ++x)
                 if (selected(x, y))
                     line[x] = 0;
@@ -395,12 +395,12 @@ Result bitmapFill(
         // the area scaling) so it tucks under the lines.
         QImage region = mask;
         if (params.narrowPx > 0)
-            region = fillops::narrowFillMask(bm.image, region, params.narrowPx);
+            region = fillops::narrowFillMask(bm.image(), region, params.narrowPx);
         QImage grown = region;
         for (int y = 0; y < h; ++y) {
             const uchar *m = region.constScanLine(y);
             uchar *g = grown.scanLine(y);
-            const QRgb *line = reinterpret_cast<const QRgb *>(bm.image.constScanLine(y));
+            const QRgb *line = reinterpret_cast<const QRgb *>(bm.image().constScanLine(y));
             for (int x = 0; x < w; ++x) {
                 if (options.darkest || m[x] || qAlpha(line[x]) >= 255)
                     continue;
@@ -414,7 +414,7 @@ Result bitmapFill(
         if (params.bitmapAreaScale != 0)
             grown = fillops::scaleMask(grown, params.bitmapAreaScale);
         for (int y = 0; y < h; ++y) {
-            QRgb *line = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+            QRgb *line = reinterpret_cast<QRgb *>(bm.edit().scanLine(y));
             const uchar *g = grown.constScanLine(y);
             for (int x = 0; x < w; ++x) {
                 if (!g[x])
@@ -432,7 +432,7 @@ Result bitmapFill(
     } else {
         // Recolour but keep each pixel's own alpha so soft edges survive.
         for (int y = 0; y < h; ++y) {
-            QRgb *line = reinterpret_cast<QRgb *>(bm.image.scanLine(y));
+            QRgb *line = reinterpret_cast<QRgb *>(bm.edit().scanLine(y));
             for (int x = 0; x < w; ++x) {
                 if (!selected(x, y))
                     continue;
@@ -452,7 +452,7 @@ void paintPathIntoBitmap(ArtContent &art, const QPainterPath &path, const QColor
     bm.ensureCovers(path.boundingRect().adjusted(-2, -2, 2, 2));
     if (bm.isNull())
         return;
-    QPainter p(&bm.image);
+    QPainter p(&bm.edit());
     p.setRenderHint(QPainter::Antialiasing, true);
     if (erase)
         p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
@@ -469,7 +469,7 @@ void strokePathIntoBitmap(
     bm.ensureCovers(path.boundingRect().adjusted(-w - 2, -w - 2, w + 2, w + 2));
     if (bm.isNull())
         return;
-    QPainter p(&bm.image);
+    QPainter p(&bm.edit());
     p.setRenderHint(QPainter::Antialiasing, true);
     if (erase)
         p.setCompositionMode(QPainter::CompositionMode_DestinationOut);

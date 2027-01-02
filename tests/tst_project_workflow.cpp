@@ -79,7 +79,7 @@ private slots:
         QDir root(dir.path());
         QVERIFY(root.mkdir("before"));
         const auto path = root.filePath("before/source.png");
-        QVERIFY(bitmap(Qt::red).image.save(path));
+        QVERIFY(bitmap(Qt::red).image().save(path));
         Document doc;
         QString error;
         auto *layer
@@ -95,7 +95,7 @@ private slots:
         const auto relink = root.filePath("new.png");
         QVERIFY(io::replaceFileObject(doc, uid, relink, bitmap(Qt::blue)));
         QCOMPARE(layer->fileSource, relink);
-        QCOMPARE(layer->findDrawing("bg")->layer(ArtLayer::Colour).bitmap.image.pixelColor(1, 1),
+        QCOMPARE(layer->findDrawing("bg")->layer(ArtLayer::Colour).bitmap.image().pixelColor(1, 1),
             QColor(Qt::blue));
         doc.undoStack()->undo();
         QCOMPARE(layer->fileSource, path);
@@ -120,7 +120,7 @@ private slots:
         QCOMPARE(saved->fileDrawing, "bg");
         const auto *drawing = saved->findDrawing("bg");
         QVERIFY(drawing);
-        QCOMPARE(drawing->layer(ArtLayer::Colour).bitmap.image.pixelColor(1, 1), QColor(Qt::red));
+        QCOMPARE(drawing->layer(ArtLayer::Colour).bitmap.image().pixelColor(1, 1), QColor(Qt::red));
     }
 
     void networkLinksAreNotContacted()
@@ -156,13 +156,13 @@ private slots:
         io::psd::PsdDocument source;
         source.width = 12;
         source.height = 8;
-        source.merged = bitmap(Qt::yellow).image.convertToFormat(QImage::Format_RGBA64);
+        source.merged = bitmap(Qt::yellow).image().convertToFormat(QImage::Format_RGBA64);
         QString error;
         const auto path = dir.filePath("target.psd");
         QVERIFY2(io::psd::writePsdFile(source, path, &error), qPrintable(error));
         const auto result = io::readFileObject(path, { 320, 240 }, &error);
         QVERIFY2(!result.isNull(), qPrintable(error));
-        QCOMPARE(result.image.pixelColor(2, 1), QColor(Qt::yellow));
+        QCOMPARE(result.image().pixelColor(2, 1), QColor(Qt::yellow));
         QCOMPARE(result.bounds().center(), QPointF());
     }
 
@@ -203,8 +203,8 @@ private slots:
         doc.scene().colourModel.image = { };
         LayerEffect effect;
         effect.mask.emplace();
-        effect.mask->art.bitmap.image = QImage(32768, 1, QImage::Format_ARGB32_Premultiplied);
-        effect.mask->art.bitmap.image.fill(Qt::white);
+        effect.mask->art.bitmap.setImage(QImage(32768, 1, QImage::Format_ARGB32_Premultiplied));
+        effect.mask->art.bitmap.edit().fill(Qt::white);
         doc.currentLayer()->effects.append(effect);
         QVERIFY(!io::saveScene(doc.scene(), path, &error));
     }
@@ -268,22 +268,21 @@ private slots:
         QVERIFY(last > 0);
         QCOMPARE(doc.undoStack()->index(), index);
         QCOMPARE(doc.scene().width, 100);
-        QCOMPARE(l->drawings.at(name).subArt.at(7).bitmap.image.size(), QSize(12, 8));
+        QCOMPARE(l->drawings.at(name).subArt.at(7).bitmap.size(), QSize(12, 8));
         QVERIFY(canvasSize::resample(doc, 200).isEmpty());
         QCOMPARE(doc.undoStack()->index(), index + 1);
         QCOMPARE(doc.scene().height, 160);
         QCOMPARE(doc.scene().camera.channel(Channel::PosY).valueAt(5), 14.);
         QCOMPARE(l->exposure, timing);
         QCOMPARE(l->drawings.at("unused").pivot, QPointF(6, -4));
-        QCOMPARE(l->drawings.at(name).subArt.at(7).bitmap.image.size(), QSize(24, 16));
+        QCOMPARE(l->drawings.at(name).subArt.at(7).bitmap.size(), QSize(24, 16));
         const auto &result = l->drawings.at(name).layer(ArtLayer::Line).strokes.first();
         QCOMPARE(result.points.first().pos, QPointF(4, 6));
         QCOMPARE(result.width, 6.f);
         doc.undoStack()->undo();
-        QCOMPARE(l->drawings.at(name).subArt.at(7).bitmap.image.size(), QSize(12, 8));
+        QCOMPARE(l->drawings.at(name).subArt.at(7).bitmap.size(), QSize(12, 8));
         QCOMPARE(doc.scene().height, 80);
-        l->drawings.at("unused").subArt[7].bitmap.image
-            = QImage(500, 500, QImage::Format_ARGB32_Premultiplied);
+        l->drawings.at("unused").subArt[7].bitmap.setImage(QImage(500, 500, QImage::Format_ARGB32_Premultiplied));
         QVERIFY(!canvasSize::resample(doc, 16384).isEmpty());
         QCOMPARE(doc.scene().width, 100);
         QCOMPARE(doc.undoStack()->index(), index);

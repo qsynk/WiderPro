@@ -45,9 +45,9 @@ QColor sampleBitmap(const BitmapCanvas &bm, const QPointF &local)
     if (bm.isNull() || bm.scale <= 0.0)
         return {};
     const QPoint px(int(std::floor(bm.toPixel(local).x())), int(std::floor(bm.toPixel(local).y())));
-    if (!bm.image.rect().contains(px))
+    if (!bm.rect().contains(px))
         return {};
-    return QColor::fromRgba(qUnpremultiply(bm.image.pixel(px)));
+    return QColor::fromRgba(qUnpremultiply(bm.image().pixel(px)));
 }
 
 } // namespace

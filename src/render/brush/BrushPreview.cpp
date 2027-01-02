@@ -42,16 +42,16 @@ QImage renderBrushPreview(
 {
     const QSize px(std::max(1, int(size.width() * dpr)), std::max(1, int(size.height() * dpr)));
     BitmapCanvas canvas;
-    canvas.image = QImage(px, QImage::Format_ARGB32_Premultiplied);
-    canvas.image.fill(Qt::transparent);
+    canvas.setImage(QImage(px, QImage::Format_ARGB32_Premultiplied));
+    canvas.edit().fill(Qt::transparent);
     canvas.origin = QPointF(0, 0);
     canvas.scale = 1.0 / dpr; // Drawing units = logical pixels
 
     const bool effect = preset.blend == BrushBlend::Smudge || preset.blend == BrushBlend::Blur
         || preset.blend == BrushBlend::Erase;
     if (effect)
-        paintBackdrop(canvas.image, preset.blend, color, int(std::ceil(dpr)));
-    const QImage blank = canvas.image;
+        paintBackdrop(canvas.edit(), preset.blend, color, int(std::ceil(dpr)));
+    const QImage blank = canvas.image();
 
     // Fit the brush to the strip: big brushes are shown smaller.
     const double fit = std::min(1.0, size.height() * 0.55 / std::max(0.1, preset.size));
@@ -81,14 +81,14 @@ QImage renderBrushPreview(
 
     // The canvas may have grown past the strip: cut it back.
     QImage out = blank;
-    if (canvas.image.size() == blank.size() && canvas.origin == QPointF(0, 0)) {
-        out = canvas.image;
+    if (canvas.size() == blank.size() && canvas.origin == QPointF(0, 0)) {
+        out = canvas.image();
     } else {
         const QPoint offset = canvas.toPixel(QPointF(0, 0)).toPoint();
         QImage cut = blank;
         QPainter p(&cut);
         p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.drawImage(QPoint(0, 0), canvas.image, QRect(offset, px));
+        p.drawImage(QPoint(0, 0), canvas.image(), QRect(offset, px));
         out = cut;
     }
     out.setDevicePixelRatio(dpr);

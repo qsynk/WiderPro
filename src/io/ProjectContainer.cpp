@@ -65,16 +65,16 @@ namespace {
     {
         QVector<qint64> keys;
         for (const ArtContent &a : d.art)
-            keys << a.bitmap.image.cacheKey();
+            keys << a.bitmap.key();
         for (const auto &[id, a] : d.subArt)
-            keys << a.bitmap.image.cacheKey();
+            keys << a.bitmap.key();
         return keys;
     }
 
     bool sameCanvas(const BitmapCanvas &a, const BitmapCanvas &b)
     {
-        const auto &[image, origin, scale] = b;
-        Q_UNUSED(image) // Compared by key
+        const auto &[pixels, origin, scale] = b;
+        Q_UNUSED(pixels) // Compared by key
         return a.origin.x() == origin.x() && a.origin.y() == origin.y() && a.scale == scale;
     }
 
@@ -127,9 +127,9 @@ namespace {
         SavedDrawing s { d, imageKeys(d), {} };
         s.held.name.clear();
         for (ArtContent &a : s.held.art)
-            a.bitmap.image = QImage();
+            a.bitmap.setImage({});
         for (auto &[id, a] : s.held.subArt)
-            a.bitmap.image = QImage();
+            a.bitmap.setImage({});
         return s;
     }
 

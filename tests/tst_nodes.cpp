@@ -102,8 +102,8 @@ std::unique_ptr<Document> scene(const QString &what)
     } else if (what == "mask") {
         set(*doc, mid->uid, [](Layer &l) {
             LayerMask m;
-            m.art.bitmap.image = QImage(200, 120, QImage::Format_ARGB32_Premultiplied);
-            m.art.bitmap.image.fill(QColor(0, 0, 0, 180));
+            m.art.bitmap.setImage(QImage(200, 120, QImage::Format_ARGB32_Premultiplied));
+            m.art.bitmap.edit().fill(QColor(0, 0, 0, 180));
             m.art.bitmap.origin = QPointF(-80, -40);
             l.mask = m;
         });

@@ -77,13 +77,13 @@ namespace {
             return false;
         if (!nearPt(a.origin, b.origin) || !near(a.scale, b.scale))
             return false;
-        if (a.image.size() != b.image.size() || a.image.format() != b.image.format())
+        if (a.size() != b.size() || a.image().format() != b.image().format())
             return false;
-        const int rowBytes = a.image.width() * (a.image.depth() / 8);
+        const int rowBytes = a.width() * (a.image().depth() / 8);
         if (rowBytes <= 0)
             return true;
-        for (int y = 0; y < a.image.height(); ++y) {
-            if (std::memcmp(a.image.constScanLine(y), b.image.constScanLine(y), size_t(rowBytes))
+        for (int y = 0; y < a.height(); ++y) {
+            if (std::memcmp(a.image().constScanLine(y), b.image().constScanLine(y), size_t(rowBytes))
                 != 0)
                 return false;
         }

@@ -119,7 +119,7 @@ namespace {
         const auto &source = original->layer(slot).bitmap;
         if (v.op == Operation::Remove || (v.op == Operation::Match && !v.above)) {
             Drawing d = *original;
-            d.layer(slot).bitmap.image = result.main;
+            d.layer(slot).bitmap.setImage(result.main);
             doc.setDrawing(l->uid, d, title);
         } else {
             auto add = [&](const QString &name, const QImage &image, BlendMode mode) {
@@ -186,7 +186,7 @@ namespace {
                 map *= ctx.canvas->stageToView();
             const QSize size = ctx.canvas ? ctx.canvas->size() : QSize();
             message->setText(tr("Preparing preview…"));
-            watcher.setFuture(QtConcurrent::run([src = b.image, values = v, size, map] {
+            watcher.setFuture(QtConcurrent::run([src = b.image(), values = v, size, map] {
                 return makeImages(src, values, size, map);
             }));
         }
@@ -356,7 +356,7 @@ QString applyColourJob(Document &doc, const ColourJob &job)
     if (!canProcess(c))
         return QObject::tr("This works on painted art: choose a bitmap drawing with pixels.");
     const auto &b = doc.currentDrawing()->layer(doc.currentArtLayer()).bitmap;
-    const Images result = makeImages(b.image, job, {}, {});
+    const Images result = makeImages(b.image(), job, {}, {});
     if (result.main.isNull())
         return QObject::tr("Check the picture and its size.");
     commitImages(doc, job, result, job.op == Operation::Match ? QObject::tr("Take over colours")

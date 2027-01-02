@@ -80,7 +80,7 @@ std::unique_ptr<Scene> bitmapCut(int frames, int layers, int w, int h)
             Drawing d;
             d.name = QString::number(f + 1);
             BitmapCanvas &b = d.layer(ArtLayer::Line).bitmap;
-            b.image = painting(w, h, n * 1000 + f);
+            b.setImage(painting(w, h, n * 1000 + f));
             b.origin = QPointF(-w / 2.0, -h / 2.0);
             l->drawings[d.name] = d;
             l->exposure[f] = d.name;
@@ -185,10 +185,10 @@ private slots:
         scene->colourModel = { painting(20, 10, 900), "model" };
         Layer *top = scene->drawingLayers().first();
         top->mask = LayerMask {};
-        top->mask->art.bitmap.image = painting(64, 48, 901);
+        top->mask->art.bitmap.setImage(painting(64, 48, 901));
         Drawing &cel = *top->drawingAt(1);
         cel.references.append({ "ref", painting(12, 12, 902), .5, true });
-        cel.subArt[77].bitmap.image = painting(16, 8, 903);
+        cel.subArt[77].bitmap.setImage(painting(16, 8, 903));
         cel.name = top->drawingNameAt(1);
         QString error;
         QVERIFY2(io::saveScene(*scene, path, &error), qPrintable(error));
@@ -200,15 +200,15 @@ private slots:
             QVERIFY(same(back.colourModel.image, scene->colourModel.image));
             const Layer *l = back.drawingLayers().first();
             QVERIFY(l->mask);
-            QVERIFY(same(l->mask->art.bitmap.image, top->mask->art.bitmap.image));
+            QVERIFY(same(l->mask->art.bitmap.image(), top->mask->art.bitmap.image()));
             const Drawing *d = l->drawingAt(1);
             QVERIFY(d && d->references.size() == 1 && d->subArt.count(77));
             QVERIFY(same(d->references[0].image, cel.references[0].image));
-            QVERIFY(same(d->subArt.at(77).bitmap.image, cel.subArt.at(77).bitmap.image));
+            QVERIFY(same(d->subArt.at(77).bitmap.image(), cel.subArt.at(77).bitmap.image()));
             for (int n = 0; n < 2; ++n)
                 for (int f = 0; f < 3; ++f)
-                    QVERIFY(same(back.drawingLayers()[n]->drawingAt(f)->layer(ArtLayer::Line).bitmap.image,
-                        scene->drawingLayers()[n]->drawingAt(f)->layer(ArtLayer::Line).bitmap.image));
+                    QVERIFY(same(back.drawingLayers()[n]->drawingAt(f)->layer(ArtLayer::Line).bitmap.image(),
+                        scene->drawingLayers()[n]->drawingAt(f)->layer(ArtLayer::Line).bitmap.image()));
         };
         auto back = io::loadScene(path, &error);
         QVERIFY2(back, qPrintable(error));
@@ -258,7 +258,7 @@ private slots:
         std::vector<QPointF> origins;
         auto remember = [&]() {
             const Drawing *now = doc.scene().findLayer(uid)->findDrawing(d.name);
-            states.push_back(now->layer(ArtLayer::Line).bitmap.image.copy());
+            states.push_back(now->layer(ArtLayer::Line).bitmap.image().copy());
             origins.push_back(now->layer(ArtLayer::Line).bitmap.origin);
         };
         doc.setDrawing(uid, d, "empty");
@@ -269,7 +269,7 @@ private slots:
             Drawing next = *doc.scene().findLayer(uid)->findDrawing(d.name);
             BitmapCanvas &b = next.layer(ArtLayer::Line).bitmap;
             QVERIFY(b.ensureCovers(QRectF(at, QSizeF(60, 50))));
-            QPainter p(&b.image);
+            QPainter p(&b.edit());
             p.setRenderHint(QPainter::Antialiasing);
             p.setBrush(QColor(200, 40, 90, 180));
             p.drawEllipse(QRectF(b.toPixel(at), QSizeF(50, 40)));
@@ -283,7 +283,7 @@ private slots:
         remember();
         auto check = [&](size_t i) {
             const BitmapCanvas &b = doc.scene().findLayer(uid)->findDrawing(d.name)->layer(ArtLayer::Line).bitmap;
-            return b.image.size() == states[i].size() && b.image == states[i]
+            return b.size() == states[i].size() && b.image() == states[i]
                 && (states[i].isNull() || b.origin == origins[i]);
         };
         for (int round = 0; round < 2; ++round) {
@@ -304,20 +304,20 @@ private slots:
         Document doc;
         doc.resetScene(bitmapCut(1, 1, 1920, 1080));
         const Uid layer = doc.scene().drawingLayers().first()->uid;
-        const auto pixels = [&] { return doc.layer(layer)->drawingAt(0)->layer(ArtLayer::Line).bitmap.image.copy(); };
+        const auto pixels = [&] { return doc.layer(layer)->drawingAt(0)->layer(ArtLayer::Line).bitmap.image().copy(); };
         QVector<QImage> states { pixels() };
         for (int i = 0; i < 12; ++i) {
             Drawing d = *doc.layer(layer)->drawingAt(0);
-            QPainter(&d.layer(ArtLayer::Line).bitmap.image).fillRect(100 + i * 90, 200 + i * 30, 80, 60, QColor(i * 20, 30, 200));
+            QPainter(&d.layer(ArtLayer::Line).bitmap.edit()).fillRect(100 + i * 90, 200 + i * 30, 80, 60, QColor(i * 20, 30, 200));
             doc.setDrawing(layer, d, "stroke");
             states << pixels();
         }
         // A stroke over the whole picture and one that also grows the canvas.
         Drawing d = *doc.layer(layer)->drawingAt(0);
-        d.layer(ArtLayer::Line).bitmap.image.fill(Qt::darkGreen);
+        d.layer(ArtLayer::Line).bitmap.edit().fill(Qt::darkGreen);
         doc.setDrawing(layer, d, "fill");
         states << pixels();
-        d.layer(ArtLayer::Line).bitmap.image = painting(2000, 1200, 5);
+        d.layer(ArtLayer::Line).bitmap.setImage(painting(2000, 1200, 5));
         doc.setDrawing(layer, d, "grow");
         states << pixels();
         for (int round = 0; round < 2; ++round) {
@@ -332,7 +332,7 @@ private slots:
         }
         const Drawing before = *doc.layer(layer)->drawingAt(0);
         Drawing after = before;
-        QPainter(&after.layer(ArtLayer::Line).bitmap.image).fillRect(10, 10, 50, 40, Qt::red);
+        QPainter(&after.layer(ArtLayer::Line).bitmap.edit()).fillRect(10, 10, 50, 40, Qt::red);
         QVERIFY(DrawingDelta(before, after).imageBytes() <= 2 * 50 * 40 * 4);
     }
 
@@ -367,7 +367,7 @@ private slots:
                 for (int i = 0; i < 6; ++i) {
                     doc.setCurrentFrame(i % 4);
                     Drawing d = *doc.layer(layer)->drawingAt(i % 4);
-                    QPainter(&d.layer(ArtLayer::Line).bitmap.image).fillRect(20 * i, 15, 30, 40, QColor(255, 40 * i, 0, 90));
+                    QPainter(&d.layer(ArtLayer::Line).bitmap.edit()).fillRect(20 * i, 15, 30, 40, QColor(255, 40 * i, 0, 90));
                     doc.setDrawing(layer, d, "stroke");
                     note();
                 }
@@ -462,7 +462,7 @@ private slots:
         qInfo("file size %.1f MB", QFileInfo(path).size() / 1e6);
         // One changed painting: the other 71 must not be encoded again.
         {
-            QPainter p(&scene->drawingLayers().first()->drawingAt(0)->layer(ArtLayer::Line).bitmap.image);
+            QPainter p(&scene->drawingLayers().first()->drawingAt(0)->layer(ArtLayer::Line).bitmap.edit());
             p.fillRect(100, 100, 300, 300, Qt::red);
         }
         {

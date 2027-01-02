@@ -62,7 +62,7 @@ QVector<Uid> setUp(Document &doc, int width, int height)
         l->artMode.fill(ArtMode::Bitmap);
         BitmapCanvas &b = l->drawings.at(name).layer(ArtLayer::Line).bitmap;
         b.ensureCovers(QRectF(-width / 2.0, -height / 2.0, width, height));
-        QPainter p(&b.image);
+        QPainter p(&b.edit());
         p.setRenderHint(QPainter::Antialiasing);
         // Around the middle, where the pen goes: big shapes, thin lines, dots.
         const QPointF o = b.toPixel(QPointF(-200 + 120 * i, -120 + 70 * i));

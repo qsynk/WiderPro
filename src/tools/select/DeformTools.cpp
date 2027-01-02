@@ -329,7 +329,7 @@ public:
             p.save();
             p.setTransform(xf);
             p.setOpacity(.7);
-            p.drawImage(m_preview.bounds(), m_preview.image);
+            p.drawImage(m_preview.bounds(), m_preview.image());
             p.restore();
         }
         p.setPen(QPen(QColor(64, 210, 240, 210), 1.6));
@@ -411,10 +411,9 @@ private:
             auto &b = art.bitmap;
             if (!b.isNull()) {
                 const double factor
-                    = std::max(1., std::max(b.image.width(), b.image.height()) / 600.);
+                    = std::max(1., std::max(b.width(), b.height()) / 600.);
                 if (factor > 1) {
-                    b.image
-                        = b.image.scaled(600, 600, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                    b.setImage(b.image().scaled(600, 600, Qt::KeepAspectRatio, Qt::SmoothTransformation));
                     b.scale *= factor;
                 }
                 const auto bounds = b.bounds().united(m_grid.warpedBounds());

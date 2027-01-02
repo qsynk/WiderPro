@@ -18,9 +18,9 @@ namespace {
         const QPointF px = bm.toPixel(local);
         const int x = int(std::floor(px.x()));
         const int y = int(std::floor(px.y()));
-        if (x < 0 || y < 0 || x >= bm.image.width() || y >= bm.image.height())
+        if (x < 0 || y < 0 || x >= bm.width() || y >= bm.height())
             return {};
-        const QImage &img = bm.image;
+        const QImage &img = bm.image();
         QRgb raw = 0;
         if (img.format() == QImage::Format_ARGB32_Premultiplied
             || img.format() == QImage::Format_ARGB32) {

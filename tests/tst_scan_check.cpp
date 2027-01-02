@@ -71,7 +71,7 @@ Layer *scanLayer(Document &doc, const QVector<QImage> &images, ArtLayer art = Ar
     for (int i = 0; i < images.size(); ++i) {
         const QString name = doc.createDrawing(l->uid, i);
         BitmapCanvas &b = l->findDrawing(name)->layer(art).bitmap;
-        b.image = images[i];
+        b.setImage(images[i]);
         b.origin = QPointF(-images[i].width() / 2.0, -images[i].height() / 2.0);
         b.scale = 1.0;
     }
@@ -84,9 +84,9 @@ QColor pixelAtStage(const BitmapCanvas &bm, double x, double y)
 {
     const QPointF p = bm.toPixel(QPointF(x + 0.5, y + 0.5));
     const int px = int(std::floor(p.x())), py = int(std::floor(p.y()));
-    if (bm.isNull() || px < 0 || py < 0 || px >= bm.image.width() || py >= bm.image.height())
+    if (bm.isNull() || px < 0 || py < 0 || px >= bm.width() || py >= bm.height())
         return QColor(0, 0, 0, 0);
-    return bm.image.pixelColor(px, py);
+    return bm.image().pixelColor(px, py);
 }
 
 VectorStroke rectStroke(const QRectF &r, ColorId color, StrokeType type = StrokeType::Pencil)
@@ -235,7 +235,7 @@ private slots:
         QCOMPARE(doc.undoStack()->count(), before + 1); // One step for the batch
         for (int i = 0; i < 3; ++i) {
             const BitmapCanvas &bm = l->drawingAt(i)->layer(ArtLayer::Line).bitmap;
-            const sc::PegDetection d = sc::detectPegHoles(bm.image, opt.peg);
+            const sc::PegDetection d = sc::detectPegHoles(bm.image(), opt.peg);
             QVERIFY(d.found);
             const QPointF c = bm.toLocal(d.centre);
             QVERIFY2(std::abs(c.x() - ref->x()) < 1.5 && std::abs(c.y() - ref->y()) < 1.5,
@@ -244,11 +244,11 @@ private slots:
             QVERIFY(std::abs(d.angleDeg) < 0.4);
         }
         // The drawing that was already in place kept its pixels.
-        QCOMPARE(l->drawingAt(0)->layer(ArtLayer::Line).bitmap.image.size(), QSize(800, 600));
+        QCOMPARE(l->drawingAt(0)->layer(ArtLayer::Line).bitmap.size(), QSize(800, 600));
         doc.undoStack()->undo();
         const BitmapCanvas &back = l->drawingAt(1)->layer(ArtLayer::Line).bitmap;
-        QCOMPARE(back.image.size(), QSize(800, 600));
-        QCOMPARE(back.image, imgs[1]);
+        QCOMPARE(back.size(), QSize(800, 600));
+        QCOMPARE(back.image(), imgs[1]);
         // Aligned again: nothing changes, no undo entry.
         doc.undoStack()->redo();
         const int steps = doc.undoStack()->count();
@@ -270,7 +270,7 @@ private slots:
         QVERIFY2(r.applied, qPrintable(r.message));
         QCOMPARE(r.done, 1);
         QCOMPARE(r.skipped, 1);
-        QCOMPARE(l->drawingAt(1)->layer(ArtLayer::Line).bitmap.image, plain);
+        QCOMPARE(l->drawingAt(1)->layer(ArtLayer::Line).bitmap.image(), plain);
     }
 
     void pegPreviewMarksHoles()
@@ -374,9 +374,9 @@ private slots:
         QCOMPARE(doc.undoStack()->count(), before + 1);
         for (int i = 0; i < 2; ++i) {
             const Drawing *d = l->drawingAt(i);
-            QCOMPARE(d->layer(ArtLayer::Line).bitmap.image.pixelColor(10, 6).alpha(), 255);
-            QCOMPARE(d->layer(ArtLayer::Line).bitmap.image.pixelColor(30, 2).alpha(), 0);
-            QCOMPARE(d->layer(ArtLayer::Underlay).bitmap.image, scan); // Source kept
+            QCOMPARE(d->layer(ArtLayer::Line).bitmap.image().pixelColor(10, 6).alpha(), 255);
+            QCOMPARE(d->layer(ArtLayer::Line).bitmap.image().pixelColor(30, 2).alpha(), 0);
+            QCOMPARE(d->layer(ArtLayer::Underlay).bitmap.image(), scan); // Source kept
         }
         doc.undoStack()->undo();
         QVERIFY(l->drawingAt(0)->layer(ArtLayer::Line).bitmap.isNull());
@@ -486,7 +486,7 @@ private slots:
         QCOMPARE(at(line, 20, 15).alpha(), 0); // Paper
         doc.undoStack()->undo();
         QVERIFY(l->subLayers.isEmpty());
-        QVERIFY(l->drawingAt(0)->layer(ArtLayer::Line).bitmap.image == scan);
+        QVERIFY(l->drawingAt(0)->layer(ArtLayer::Line).bitmap.image() == scan);
     }
 
     void batchesRunOnTheWorkerAndApplyInOneStep()
@@ -852,9 +852,9 @@ private slots:
         p.end();
         Layer *l = scanLayer(doc, { scan }, ArtLayer::Colour);
         BitmapCanvas &old = l->drawingAt(0)->layer(ArtLayer::Line).bitmap;
-        old.image = QImage(60, 20, QImage::Format_ARGB32_Premultiplied);
-        old.image.fill(0);
-        old.image.setPixel(3, 3, qPremultiply(qRgba(200, 0, 0, 255)));
+        old.setImage(QImage(60, 20, QImage::Format_ARGB32_Premultiplied));
+        old.edit().fill(0);
+        old.edit().setPixel(3, 3, qPremultiply(qRgba(200, 0, 0, 255)));
         old.origin = QPointF(-30, -10);
         old.scale = 1.0;
         const sc::ScanReport r = sc::cleanScans(doc, ApplyTo::Current, sc::CleanOptions());
@@ -884,7 +884,7 @@ private slots:
         QVERIFY(!l->drawingAt(0)->subArt.at(sub).bitmap.isNull());
         // The scan is still on the Line layer; the red lines were taken out of it, so
         // put the scan back and separate with the red rule off.
-        l->drawingAt(0)->layer(ArtLayer::Line).bitmap.image = scan;
+        l->drawingAt(0)->layer(ArtLayer::Line).bitmap.setImage(scan);
         sc::SeparateOptions o;
         o.red.enabled = false;
         r = sc::separateColourLinesInDocument(doc, ApplyTo::Current, o);
@@ -1062,7 +1062,7 @@ private slots:
             Drawing *d = l->findDrawing(names[i]);
             for (ArtLayer a : { ArtLayer::Line, ArtLayer::Colour }) {
                 BitmapCanvas &b = d->layer(a).bitmap;
-                b.image = a == ArtLayer::Line ? imgs.first : imgs.second;
+                b.setImage(a == ArtLayer::Line ? imgs.first : imgs.second);
                 b.origin = QPointF(-60, -40);
                 b.scale = 1;
             }

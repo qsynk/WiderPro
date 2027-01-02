@@ -222,7 +222,7 @@ Uid addToneLayer(Document &doc, const Tone &tone, double grey)
                 }
             }
             BitmapCanvas &bitmap = d.layer(ArtLayer::Line).bitmap;
-            bitmap.image = paint;
+            bitmap.setImage(paint);
             bitmap.origin = area.topLeft();
         }
     }

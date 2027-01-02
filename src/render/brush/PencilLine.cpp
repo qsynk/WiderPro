@@ -44,7 +44,7 @@ void paintPencilPiece(BitmapCanvas &canvas, const QPointF &a, double widthA, con
         QPointF(std::max(a.x(), b.x()) + pad, std::max(a.y(), b.y()) + pad)));
     if (canvas.isNull())
         return;
-    QPainter p(&canvas.image);
+    QPainter p(&canvas.edit());
     p.setRenderHint(QPainter::Antialiasing);
     p.setCompositionMode(mode);
     p.setPen(Qt::NoPen);

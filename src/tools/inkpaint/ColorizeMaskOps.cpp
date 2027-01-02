@@ -198,8 +198,8 @@ namespace {
 
     bool bitmapsSemanticallyEqual(const BitmapCanvas &a, const BitmapCanvas &b)
     {
-        const QRect ra = a.isNull() ? QRect() : tightOpaqueRect(a.image);
-        const QRect rb = b.isNull() ? QRect() : tightOpaqueRect(b.image);
+        const QRect ra = a.isNull() ? QRect() : tightOpaqueRect(a.image());
+        const QRect rb = b.isNull() ? QRect() : tightOpaqueRect(b.image());
         if (ra.isEmpty() && rb.isEmpty())
             return true;
         if (ra.isEmpty() != rb.isEmpty())
@@ -212,9 +212,9 @@ namespace {
             return false;
         for (int y = 0; y < ra.height(); ++y) {
             const QRgb *rowA
-                = reinterpret_cast<const QRgb *>(a.image.constScanLine(ra.y() + y)) + ra.x();
+                = reinterpret_cast<const QRgb *>(a.image().constScanLine(ra.y() + y)) + ra.x();
             const QRgb *rowB
-                = reinterpret_cast<const QRgb *>(b.image.constScanLine(rb.y() + y)) + rb.x();
+                = reinterpret_cast<const QRgb *>(b.image().constScanLine(rb.y() + y)) + rb.x();
             if (std::memcmp(rowA, rowB, size_t(ra.width()) * sizeof(QRgb)) != 0)
                 return false;
         }
@@ -353,7 +353,7 @@ namespace {
                     = QTransform::fromScale(maskArt.bitmap.scale, maskArt.bitmap.scale)
                     * QTransform::fromTranslate(maskArt.bitmap.origin.x(), maskArt.bitmap.origin.y());
                 p.setTransform(srcPxToLocal * localToPx);
-                p.drawImage(0, 0, maskArt.bitmap.image);
+                p.drawImage(0, 0, maskArt.bitmap.image());
             }
             for (int y = 0; y < h; ++y) {
                 const QRgb *row = reinterpret_cast<const QRgb *>(bmMapped.constScanLine(y));
@@ -1016,8 +1016,8 @@ static Result prepareFlats(Document &doc, const Options &options,
         BitmapCanvas nextBm;
         const QRect tight = tightOpaqueRect(solved);
         if (!tight.isEmpty()) {
-            nextBm.image = solved.copy(tight);
-            if (nextBm.image.isNull()) {
+            nextBm.setImage(solved.copy(tight));
+            if (nextBm.isNull()) {
                 res.error = tr("Cannot allocate the Colorize Mask result.");
                 return res;
             }
@@ -1033,7 +1033,7 @@ static Result prepareFlats(Document &doc, const Options &options,
             if (nextBm.isNull()) {
                 nextBm = origColourBm;
             } else {
-                QImage masked = origColourBm.image.copy();
+                QImage masked = origColourBm.image().copy();
                 {
                     QPainter p(&masked);
                     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
@@ -1043,10 +1043,10 @@ static Result prepareFlats(Document &doc, const Options &options,
                         * QTransform::fromTranslate(-origColourBm.origin.x(), -origColourBm.origin.y())
                         * QTransform::fromScale(1.0 / origColourBm.scale, 1.0 / origColourBm.scale);
                     p.setTransform(nextPxToOrig);
-                    p.drawImage(0, 0, nextBm.image);
+                    p.drawImage(0, 0, nextBm.image());
                 }
-                restoreAlpha(masked, origColourBm.image);
-                nextBm.image = std::move(masked);
+                restoreAlpha(masked, origColourBm.image());
+                nextBm.setImage(std::move(masked));
                 nextBm.origin = origColourBm.origin;
                 nextBm.scale = origColourBm.scale;
             }
@@ -1057,7 +1057,7 @@ static Result prepareFlats(Document &doc, const Options &options,
                 // Transparent result inside selection: clear only pixels inside selection.
                 if (!origColourBm.isNull()) {
                     nextBm = origColourBm;
-                    nextBm.image.fill(Qt::transparent);
+                    nextBm.edit().fill(Qt::transparent);
                     clipBitmapToSelection(nextBm, &origColourBm, *selPtr, targetWorld);
                 }
             } else {

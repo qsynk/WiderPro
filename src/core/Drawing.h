@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Pixels.h"
 #include "core/Types.h"
 
 #include <QBrush>
@@ -94,11 +95,23 @@ struct FillRegion {
 // Raster art for one art layer. The image is placed at `origin` in drawing
 // coordinates; one pixel covers `scale` drawing units.
 struct BitmapCanvas {
-    QImage image; // Format_ARGB32_Premultiplied; null = no pixels yet
+    Pixels pixels; // Format_ARGB32_Premultiplied; null = no pixels yet
     QPointF origin;
     double scale = 1.0;
 
-    bool isNull() const { return image.isNull(); }
+    // Read with image(), write through edit(), replace with setImage().
+    // Ask for the size here: it never needs the pixels themselves.
+    const QImage &image() const { return pixels.image(); }
+    QImage &edit() { return pixels.edit(); }
+    void setImage(QImage image) { pixels.set(std::move(image)); }
+    qint64 key() const { return pixels.key(); } // Changes with the pixels
+    // False: the picture is packed and there is no memory to unpack it.
+    bool load() const { return pixels.load(); }
+    bool isNull() const { return pixels.isNull(); }
+    QSize size() const { return pixels.size(); }
+    int width() const { return size().width(); }
+    int height() const { return size().height(); }
+    QRect rect() const { return QRect(QPoint(0, 0), size()); }
     QRectF bounds() const;
     QPointF toPixel(const QPointF &local) const { return (local - origin) / scale; }
     QPointF toLocal(const QPointF &pixel) const { return pixel * scale + origin; }

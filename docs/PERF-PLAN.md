@@ -35,8 +35,16 @@ Memory of typical projects (`tst_memory`, without the graphics driver):
 | Empty | 76 MB | 0 | below 120 |
 | A4 300 dpi, 30 painted layers | 375 MB | 343 MB (untouched parts take none) | below 600 |
 | Webtoon 800 x 30000, 100 painted layers | 550 MB | 569 MB | below 600 |
-| Animation, 500 bitmap cels | 806 MB | 1082 MB | below 600: **not met** |
+| Animation, 500 bitmap cels (far ones packed) | 269 MB, before packing 806 MB | 250 MB unpacked and 2 MB packed, of 1082 MB | below 400 |
 | Chapter of `tst_long_chapter` (a quarter built, vector), after drawing on | about 160 MB | none | below 600 |
+
+Pictures of drawings far from the frame shown, and all those of projects in
+other tabs, are packed in memory (`render/PixelKeeper`). The unpacked ones stay
+within a limit that follows the computer (251 MB on the 16 GB computer measured
+here). The cels of this table are simple shapes, so real line art packs less
+well. Unpacking one painted cel (flat shapes and 40 lines over the whole frame,
+`tst_memory unpackingTimes`) takes 2.2 ms at 1080p (576 KB packed) and 8 ms at
+4K (1.4 MB packed).
 
 Slowest effects of the library at 1080p, full of art, default settings, in
 processor time (milliseconds of one core; four cores take about a third):

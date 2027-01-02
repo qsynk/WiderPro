@@ -89,10 +89,10 @@ private slots:
     {
         BitmapCanvas bc;
         QVERIFY(bc.ensureCovers(QRectF(0, 0, 10, 10)));
-        const QSize before = bc.image.size();
+        const QSize before = bc.size();
         QVERIFY(!bc.isNull());
         bc.ensureCovers(QRectF(0, 0, 1e6, 1e6)); // would be a terabyte
-        QCOMPARE(bc.image.size(), before);
+        QCOMPARE(bc.size(), before);
         QVERIFY(!bc.isNull());
         BitmapCanvas empty;
         QVERIFY(!empty.ensureCovers(QRectF(0, 0, 1e6, 1e6)));

@@ -32,8 +32,8 @@ private slots:
             auto name = d.createDrawing(l->uid, frame);
             auto &b = l->drawingAt(frame)->layer(ArtLayer::Colour).bitmap;
             b.origin = { -8, -8 };
-            b.image = QImage(16, 16, QImage::Format_ARGB32_Premultiplied);
-            b.image.fill(colour);
+            b.setImage(QImage(16, 16, QImage::Format_ARGB32_Premultiplied));
+            b.edit().fill(colour);
             return name;
         };
         auto a = paint(1, QColor(255, 0, 0, 128));

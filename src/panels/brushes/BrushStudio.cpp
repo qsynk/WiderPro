@@ -863,8 +863,8 @@ QImage BrushStudio::sectionPicture(
 {
     const QSize px(std::max(1, int(size.width() * dpr)), std::max(1, int(size.height() * dpr)));
     BitmapCanvas canvas;
-    canvas.image = QImage(px, QImage::Format_ARGB32_Premultiplied);
-    canvas.image.fill(Qt::transparent);
+    canvas.setImage(QImage(px, QImage::Format_ARGB32_Premultiplied));
+    canvas.edit().fill(Qt::transparent);
     canvas.scale = 1.0 / dpr;
     const double w = size.width(), h = size.height();
     BrushPreset p = preset;
@@ -932,7 +932,7 @@ QImage BrushStudio::sectionPicture(
     }
     case Mixing: { // Across two patches of colour.
         {
-            QPainter q(&canvas.image);
+            QPainter q(&canvas.edit());
             q.fillRect(QRect(px.width() / 5, 0, px.width() / 5, px.height()), QColor(214, 92, 78));
             q.fillRect(QRect(px.width() * 3 / 5, 0, px.width() / 5, px.height()), QColor(82, 140, 204));
         }
@@ -950,7 +950,7 @@ QImage BrushStudio::sectionPicture(
     QImage out(px, QImage::Format_ARGB32_Premultiplied);
     out.fill(Qt::transparent);
     QPainter q(&out);
-    q.drawImage(QPoint(0, 0), canvas.image, QRect(canvas.toPixel(QPointF(0, 0)).toPoint(), px));
+    q.drawImage(QPoint(0, 0), canvas.image(), QRect(canvas.toPixel(QPointF(0, 0)).toPoint(), px));
     q.end();
     out.setDevicePixelRatio(dpr);
     return out;

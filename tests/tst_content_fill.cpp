@@ -82,13 +82,13 @@ private slots:
         auto expected = src;
         expected.setPixel(2, 1, qRgb(255, 255, 255));
         expected.setPixel(3, 1, qRgb(128, 128, 128));
-        QCOMPARE(bitmap().image, expected);
+        QCOMPARE(bitmap().image(), expected);
         doc.setCurrentFrame(1);
-        QCOMPARE(bitmap().image, expected);
+        QCOMPARE(bitmap().image(), expected);
         doc.undoStack()->undo();
-        QCOMPARE(bitmap().image, src);
+        QCOMPARE(bitmap().image(), src);
         doc.undoStack()->redo();
-        QCOMPARE(bitmap().image, expected);
+        QCOMPARE(bitmap().image(), expected);
         QVERIFY(doc.hasSelection());
     }
 };

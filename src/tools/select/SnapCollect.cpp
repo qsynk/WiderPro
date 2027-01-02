@@ -96,7 +96,7 @@ snapping::Targets collectSnapTargets(const Document &doc, const sel::ItemSet &sk
                     item(f.path.boundingRect());
             if (!own && !art.bitmap.isNull() && pictures < kMaxPictures) {
                 ++pictures;
-                const QRect r = paintedBounds(art.bitmap.image);
+                const QRect r = paintedBounds(art.bitmap.image());
                 if (!r.isEmpty())
                     whole |= QRectF(art.bitmap.toLocal(r.topLeft()),
                         art.bitmap.toLocal(r.bottomRight() + QPoint(1, 1)));

@@ -151,7 +151,7 @@ QRect contentRect(const QImage &img)
 
 bool warpTriangles(BitmapCanvas &b, const MeshGrid &g, const QRectF &clip)
 {
-    if (b.image.isNull())
+    if (b.isNull())
         return true;
     if (!(b.scale > 0.))
         return false;
@@ -159,7 +159,7 @@ bool warpTriangles(BitmapCanvas &b, const MeshGrid &g, const QRectF &clip)
     if (!clip.isEmpty())
         target = target.intersected(clip.adjusted(-2, -2, 2, 2));
     if (target.isEmpty()) {
-        b.image = { };
+        b.setImage({ });
         return true;
     }
     QRectF pixels(b.toPixel(target.topLeft()), b.toPixel(target.bottomRight()));
@@ -169,10 +169,10 @@ bool warpTriangles(BitmapCanvas &b, const MeshGrid &g, const QRectF &clip)
     const QRect rect = pixels.toAlignedRect();
     if (qint64(rect.width()) * rect.height() > 64000000)
         return false;
-    const bool deep = b.image.depth() == 64;
+    const bool deep = b.image().depth() == 64;
     const auto format
         = deep ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied;
-    auto input = b.image.convertToFormat(format);
+    auto input = b.image().convertToFormat(format);
     if (input.bytesPerLine() != input.width() * (deep ? 8 : 4))
         input = input.copy();
     QImage output(rect.size(), format);
@@ -190,8 +190,8 @@ bool warpTriangles(BitmapCanvas &b, const MeshGrid &g, const QRectF &clip)
             nodes.constData()))
         return false;
     b.origin = b.toLocal(rect.topLeft());
-    b.image = std::move(output);
-    return !b.image.isNull();
+    b.setImage(std::move(output));
+    return !b.isNull();
 }
 
 } // namespace
@@ -267,9 +267,9 @@ bool warpBitmap(const BitmapCanvas &src, const MeshGrid &grid, Sampling sampling
     if (grid.triangles)
         return !coverage && sampling == Sampling::Bilinear && warpTriangles(out, grid, clip);
     const double s = src.scale;
-    const QImage srcImg = src.image.format() == QImage::Format_ARGB32_Premultiplied
-        ? src.image
-        : src.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QImage srcImg = src.image().format() == QImage::Format_ARGB32_Premultiplied
+        ? src.image()
+        : src.image().convertToFormat(QImage::Format_ARGB32_Premultiplied);
 
     // Result canvas: the source bounds plus the warped mesh, on the same pixel grid.
     const QRectF srcBounds = src.bounds();
@@ -402,7 +402,7 @@ bool warpBitmap(const BitmapCanvas &src, const MeshGrid &grid, Sampling sampling
         out.origin = src.origin;
         return true;
     }
-    out.image = res.copy(content);
+    out.setImage(res.copy(content));
     out.origin = QPointF(newOrigin.x() + content.x() * s, newOrigin.y() + content.y() * s);
     out.scale = s;
     return true;

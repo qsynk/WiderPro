@@ -247,7 +247,7 @@ void replaceInDrawing(wp::Drawing &drawing, const Replacement &r, bool dryRun, H
                     art.fills[i].color = r.to;
             }
         if (!sameLook)
-            here.pixels += replacePixels(art.bitmap.image, r.fromColour, dryRun ? nullptr : &r.toColour, r.tolerance);
+            here.pixels += replacePixels(art.bitmap.edit(), r.fromColour, dryRun ? nullptr : &r.toColour, r.tolerance);
     };
     forEachContent(drawing, visit);
     if (!here.none()) {
@@ -335,7 +335,7 @@ QVector<QColor> collectColours(const Document &doc, Scope scope)
                 take(s.color);
             for (const FillRegion &f : art.fills)
                 take(f.color);
-            pixels += qint64(art.bitmap.image.width()) * art.bitmap.image.height();
+            pixels += qint64(art.bitmap.width()) * art.bitmap.height();
         });
     }
 
@@ -349,7 +349,7 @@ QVector<QColor> collectColours(const Document &doc, Scope scope)
         if (!d)
             continue;
         forEachContent(*d, [&](const ArtContent &art) {
-            const QImage &img = art.bitmap.image;
+            const QImage &img = art.bitmap.image();
             for (int y = 0; y < img.height(); y += stride) {
                 const QRgb *in = reinterpret_cast<const QRgb *>(img.constScanLine(y));
                 for (int x = 0; x < img.width(); x += stride)

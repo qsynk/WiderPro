@@ -366,7 +366,7 @@ int Journal::heldKb(const StateChange &change)
 {
     qint64 bytes = 16 * 1024;
     const auto add = [&](const ArtContent &art) {
-        bytes += art.bitmap.image.sizeInBytes();
+        bytes += qint64(art.bitmap.width()) * art.bitmap.height() * 4;
         for (const auto &stroke : art.strokes)
             bytes += sizeof(VectorStroke) + stroke.points.size() * qint64(sizeof(StrokePoint));
         for (const auto &fill : art.fills)

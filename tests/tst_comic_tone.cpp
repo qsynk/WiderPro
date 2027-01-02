@@ -26,8 +26,8 @@ void paintGrey(Document &doc, int grey)
     Drawing d;
     d.name = QStringLiteral("1");
     BitmapCanvas &bc = d.layer(ArtLayer::Line).bitmap;
-    bc.image = QImage(kSide, kSide, QImage::Format_ARGB32_Premultiplied);
-    bc.image.fill(QColor(grey, grey, grey));
+    bc.setImage(QImage(kSide, kSide, QImage::Format_ARGB32_Premultiplied));
+    bc.edit().fill(QColor(grey, grey, grey));
     bc.origin = doc.scene().cameraRect().topLeft();
     doc.setDrawing(layer->uid, d, "Grey");
     doc.exposeDrawing(layer->uid, 0, 0, d.name);

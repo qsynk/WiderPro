@@ -2,6 +2,7 @@
 
 #include "core/Drawing.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -39,6 +40,8 @@ public:
     std::optional<Drawing> before(const Drawing *current) const;
     std::optional<Drawing> after(const Drawing *current) const;
     qint64 imageBytes() const; // Of the pixels held by this delta, compressed
+    // The pictures it keeps whole.
+    void visitPixels(const std::function<void(Pixels &)> &visit);
 
     // Memory that all deltas of the program may use for pixels.
     static void setMemoryLimit(qint64 bytes);

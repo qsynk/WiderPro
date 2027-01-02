@@ -26,8 +26,8 @@ void paintRed(Document &doc)
     const QString name = doc.createDrawing(l->uid, 0);
     auto &bitmap = l->findDrawing(name)->layer(ArtLayer::Line).bitmap;
     bitmap.origin = { -16, -16 };
-    bitmap.image = QImage(32, 32, QImage::Format_ARGB32_Premultiplied);
-    bitmap.image.fill(Qt::red);
+    bitmap.setImage(QImage(32, 32, QImage::Format_ARGB32_Premultiplied));
+    bitmap.edit().fill(Qt::red);
 }
 
 QColor middle(const Document &doc)

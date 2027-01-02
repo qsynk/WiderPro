@@ -49,8 +49,8 @@ Layer *solidLayer(Document &doc, const QRectF &rect, const QColor &color, Uid pa
     const QString name = doc.createDrawing(l->uid, 0);
     doc.exposeDrawing(l->uid, 0, doc.scene().frameCount - 1, name);
     BitmapCanvas &b = l->findDrawing(name)->layer(ArtLayer::Colour).bitmap;
-    b.image = QImage(rect.size().toSize(), QImage::Format_ARGB32_Premultiplied);
-    b.image.fill(color);
+    b.setImage(QImage(rect.size().toSize(), QImage::Format_ARGB32_Premultiplied));
+    b.edit().fill(color);
     b.origin = rect.topLeft();
     b.scale = 1.0;
     doc.notifyLayersChanged();
@@ -62,7 +62,7 @@ void markMask(LayerMask &m, const QRectF &rect)
 {
     BitmapCanvas &b = m.art.bitmap;
     QVERIFY(b.ensureCovers(rect));
-    QPainter p(&b.image);
+    QPainter p(&b.edit());
     p.fillRect(QRectF(b.toPixel(rect.topLeft()), rect.size() / b.scale), Qt::white);
 }
 
@@ -223,7 +223,7 @@ private slots:
         edit.touch();
         edit.commit(QStringLiteral("Hide"));
         QCOMPARE(frame(doc).pixelColor(150, 50).alpha(), 0);
-        QCOMPARE(l->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image.pixelColor(150, 50),
+        QCOMPARE(l->drawingAt(0)->layer(ArtLayer::Colour).bitmap.image().pixelColor(150, 50),
             QColor(Qt::red)); // The art itself is untouched
 
         doc.undoStack()->undo();
@@ -247,10 +247,10 @@ private slots:
     void lockAlphaKeepsTransparentPixels()
     {
         BitmapCanvas canvas;
-        canvas.image = QImage(100, 40, QImage::Format_ARGB32_Premultiplied);
-        canvas.image.fill(Qt::transparent);
+        canvas.setImage(QImage(100, 40, QImage::Format_ARGB32_Premultiplied));
+        canvas.edit().fill(Qt::transparent);
         {
-            QPainter p(&canvas.image);
+            QPainter p(&canvas.edit());
             p.fillRect(0, 0, 50, 40, Qt::red); // Left half painted
         }
         BrushPreset pen = BrushPreset::defaultPen();
@@ -270,7 +270,7 @@ private slots:
         // The canvas may have grown: sample through its own coordinates.
         auto px = [&](double x, double y) {
             const QPointF p = canvas.toPixel(QPointF(x, y));
-            return canvas.image.pixelColor(int(p.x()), int(p.y()));
+            return canvas.image().pixelColor(int(p.x()), int(p.y()));
         };
         QCOMPARE(px(25, 20).alpha(), 255);
         QVERIFY(px(25, 20).blue() > 200); // Recoloured in place
@@ -303,8 +303,8 @@ private slots:
         BitmapCanvas &b = edit.art().bitmap;
         QVERIFY(b.ensureCovers(QRectF(-100, -50, 200, 100)));
         {
-            QPainter p(&b.image); // A tool painting everywhere (a fill, a shape...)
-            p.fillRect(b.image.rect(), Qt::blue);
+            QPainter p(&b.edit()); // A tool painting everywhere (a fill, a shape...)
+            p.fillRect(b.rect(), Qt::blue);
         }
         edit.commit(QStringLiteral("Fill"));
         const QImage img = frame(doc);

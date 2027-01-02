@@ -244,8 +244,8 @@ namespace {
 
     bool bitmapsEqual(const BitmapCanvas &a, const BitmapCanvas &b)
     {
-        const QRect ra = a.isNull() ? QRect() : tightOpaqueRect(a.image);
-        const QRect rb = b.isNull() ? QRect() : tightOpaqueRect(b.image);
+        const QRect ra = a.isNull() ? QRect() : tightOpaqueRect(a.image());
+        const QRect rb = b.isNull() ? QRect() : tightOpaqueRect(b.image());
         if (ra.isEmpty() && rb.isEmpty())
             return true;
         if (ra.isEmpty() != rb.isEmpty())
@@ -257,8 +257,8 @@ namespace {
         if (std::abs(posA.x() - posB.x()) > 1e-4 || std::abs(posA.y() - posB.y()) > 1e-4)
             return false;
         for (int y = 0; y < ra.height(); ++y) {
-            const QRgb *rowA = reinterpret_cast<const QRgb *>(a.image.constScanLine(ra.y() + y)) + ra.x();
-            const QRgb *rowB = reinterpret_cast<const QRgb *>(b.image.constScanLine(rb.y() + y)) + rb.x();
+            const QRgb *rowA = reinterpret_cast<const QRgb *>(a.image().constScanLine(ra.y() + y)) + ra.x();
+            const QRgb *rowB = reinterpret_cast<const QRgb *>(b.image().constScanLine(rb.y() + y)) + rb.x();
             if (std::memcmp(rowA, rowB, size_t(ra.width()) * sizeof(QRgb)) != 0)
                 return false;
         }
@@ -332,7 +332,7 @@ namespace {
                 p.setCompositionMode(QPainter::CompositionMode_Source);
                 const int ox = qRound((origDst.origin.x() - outOrigin.x()) / scale);
                 const int oy = qRound((origDst.origin.y() - outOrigin.y()) / scale);
-                p.drawImage(ox, oy, origDst.image);
+                p.drawImage(ox, oy, origDst.image());
             }
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
             p.setCompositionMode(placement == Placement::Above
@@ -342,8 +342,8 @@ namespace {
                 if (!sb || sb->isNull() || sb->scale <= 0.0)
                     continue;
                 const QImage srcImg = tintColor.isValid()
-                    ? tintImagePreservingAlpha(sb->image, tintColor)
-                    : sb->image;
+                    ? tintImagePreservingAlpha(sb->image(), tintColor)
+                    : sb->image();
                 const QTransform srcPxToLocal = QTransform::fromScale(sb->scale, sb->scale)
                     * QTransform::fromTranslate(sb->origin.x(), sb->origin.y());
                 p.save();
@@ -356,11 +356,11 @@ namespace {
         if (lockAlpha && !origDst.isNull()) {
             const QPoint refOffset(qRound((outOrigin.x() - origDst.origin.x()) / scale),
                 qRound((outOrigin.y() - origDst.origin.y()) / scale));
-            restoreAlpha(outImg, outImg.rect(), origDst.image, refOffset);
+            restoreAlpha(outImg, outImg.rect(), origDst.image(), refOffset);
         }
 
         BitmapCanvas result;
-        result.image = outImg;
+        result.setImage(outImg);
         result.origin = outOrigin;
         result.scale = scale;
 

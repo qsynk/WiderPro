@@ -114,8 +114,8 @@ std::optional<KeyColour> sampleKeyPaint(
     if (!bm.isNull() && bm.scale > 0) {
         const QPointF px = bm.toPixel(local);
         const int x = int(std::floor(px.x())), y = int(std::floor(px.y()));
-        if (x >= 0 && y >= 0 && x < bm.image.width() && y < bm.image.height()) {
-            const QImage &img = bm.image;
+        if (x >= 0 && y >= 0 && x < bm.width() && y < bm.height()) {
+            const QImage &img = bm.image();
             QRgb p = 0;
             if (img.format() == QImage::Format_ARGB32_Premultiplied
                 || img.format() == QImage::Format_ARGB32)
@@ -174,12 +174,13 @@ private:
     // Where something is drawn: a bitmap is usually larger.
     static QRectF inkBox(const BitmapCanvas &b)
     {
-        if (b.isNull() || b.image.format() != QImage::Format_ARGB32_Premultiplied)
+        if (b.isNull() || b.image().format() != QImage::Format_ARGB32_Premultiplied)
             return {};
-        int left = b.image.width(), right = -1, top = b.image.height(), bottom = -1;
-        for (int y = 0; y < b.image.height(); ++y) {
-            const QRgb *line = reinterpret_cast<const QRgb *>(b.image.constScanLine(y));
-            int first = 0, last = b.image.width() - 1;
+        const QImage &image = b.image();
+        int left = image.width(), right = -1, top = image.height(), bottom = -1;
+        for (int y = 0; y < image.height(); ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+            int first = 0, last = image.width() - 1;
             while (first <= last && qAlpha(line[first]) < 90)
                 ++first;
             if (first > last)
@@ -235,7 +236,7 @@ void colourDrawing(Drawing &d, const fillops::TargetInfo &t, const fillops::Fill
         for (ArtLayer a : { ArtLayer::Line, ArtLayer::Colour }) {
             const ArtContent &art = d.layer(a);
             if (a == ArtLayer::Line && !art.bitmap.isNull())
-                p.drawImage(art.bitmap.bounds(), art.bitmap.image);
+                p.drawImage(art.bitmap.bounds(), art.bitmap.image());
             for (const VectorStroke &st : art.strokes) {
                 if (st.type == StrokeType::Invisible) {
                     QPen pen(Qt::black, 2.0 * s);
@@ -433,8 +434,8 @@ void colourDrawing(Drawing &d, const fillops::TargetInfo &t, const fillops::Fill
         }
         BitmapCanvas &bm = d.layer(ArtLayer::Colour).bitmap;
         if (bm.isNull()) {
-            bm.image = QImage(W, H, QImage::Format_ARGB32_Premultiplied);
-            bm.image.fill(0);
+            bm.setImage(QImage(W, H, QImage::Format_ARGB32_Premultiplied));
+            bm.edit().fill(0);
             bm.origin = area.topLeft();
             bm.scale = s;
         } else if (!bm.ensureCovers(QRectF(area.topLeft(), QSizeF(W * s, H * s)))) {
@@ -445,7 +446,7 @@ void colourDrawing(Drawing &d, const fillops::TargetInfo &t, const fillops::Fill
             filled = 0;
             return;
         }
-        QPainter p(&bm.image);
+        QPainter p(&bm.edit());
         p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);
         const QRectF dest((area.topLeft() - bm.origin) / bm.scale,

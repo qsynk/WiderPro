@@ -401,7 +401,7 @@ bool importOpenToonzScene(
                         QImage img(file);
                         if (!img.isNull()) {
                             BitmapCanvas &bm = d.layer(ArtLayer::Colour).bitmap;
-                            bm.image = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                            bm.setImage(img.convertToFormat(QImage::Format_ARGB32_Premultiplied));
                             bm.origin = QPointF(-img.width() / 2.0, -img.height() / 2.0);
                             bm.scale = 1.0;
                             loaded = true;

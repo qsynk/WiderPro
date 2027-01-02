@@ -87,10 +87,10 @@ private slots:
     {
         Drawing d;
         auto &bitmap = d.layer(ArtLayer::Colour).bitmap;
-        bitmap.image = QImage(300, 200, QImage::Format_ARGB32_Premultiplied);
-        bitmap.image.fill(0);
+        bitmap.setImage(QImage(300, 200, QImage::Format_ARGB32_Premultiplied));
+        bitmap.edit().fill(0);
         {
-            QPainter p(&bitmap.image);
+            QPainter p(&bitmap.edit());
             p.fillRect(20, 20, 120, 120, QColor(200, 40, 40));
             p.setCompositionMode(QPainter::CompositionMode_Source);
             p.fillRect(60, 60, 5, 5, Qt::transparent); // A pinhole
@@ -102,8 +102,8 @@ private slots:
         QCOMPARE(count(found, Kind::Hole), 2);
         QCOMPARE(cleancheck::repair(doc, found), 1);
         const BitmapCanvas &now = doc.currentDrawing()->layer(ArtLayer::Colour).bitmap;
-        QCOMPARE(now.image.pixelColor(62, 62), QColor(200, 40, 40));
-        QCOMPARE(now.image.pixelColor(90, 90).alpha(), 0);
+        QCOMPARE(now.image().pixelColor(62, 62), QColor(200, 40, 40));
+        QCOMPARE(now.image().pixelColor(90, 90).alpha(), 0);
         QCOMPARE(cleancheck::check(doc.scene(), {}).size(), 1);
     }
 
@@ -111,10 +111,10 @@ private slots:
     {
         Drawing d;
         auto &bitmap = d.layer(ArtLayer::Line).bitmap;
-        bitmap.image = QImage(300, 300, QImage::Format_ARGB32_Premultiplied);
-        bitmap.image.fill(0);
+        bitmap.setImage(QImage(300, 300, QImage::Format_ARGB32_Premultiplied));
+        bitmap.edit().fill(0);
         {
-            QPainter p(&bitmap.image);
+            QPainter p(&bitmap.edit());
             p.setPen(QPen(Qt::black, 5, Qt::SolidLine, Qt::RoundCap));
             p.drawPolyline(QPolygon({ { 150, 40 }, { 40, 40 }, { 40, 240 }, { 240, 240 }, { 240, 40 }, { 164, 40 } }));
             p.fillRect(280, 280, 3, 3, Qt::black);

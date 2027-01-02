@@ -78,7 +78,7 @@ Layer *addCelLayer(Document &doc, const QString &name, const QStringList &exposu
         Drawing d;
         d.name = n;
         BitmapCanvas &bc = d.layer(ArtLayer::Colour).bitmap;
-        bc.image = filled(size, size, colour);
+        bc.setImage(filled(size, size, colour));
         bc.origin = QPointF(-size / 2.0, -size / 2.0);
         bc.scale = 1.0;
         doc.setDrawing(l->uid, d, QStringLiteral("t"));
@@ -619,10 +619,10 @@ private slots:
         job.setChunkSize(1);
         // Edit the live document right after the job was created: the export must not see it.
         Drawing d = *a->findDrawing("1");
-        d.layer(ArtLayer::Colour).bitmap.image = filled(20, 20, qRgb(0, 0, 255));
+        d.layer(ArtLayer::Colour).bitmap.setImage(filled(20, 20, qRgb(0, 0, 255)));
         doc.setDrawing(a->uid, d, "recolour");
         // Also scribble over the live image in place: a snapshot sharing pixel data would see it.
-        const_cast<Drawing *>(a->findDrawing("1"))->layer(ArtLayer::Colour).bitmap.image.fill(qRgb(0, 255, 0));
+        const_cast<Drawing *>(a->findDrawing("1"))->layer(ArtLayer::Colour).bitmap.edit().fill(qRgb(0, 255, 0));
         QSignalSpy progress(&job, &io::ExportJob::progress);
         QSignalSpy finished(&job, &io::ExportJob::finished);
         job.start();
@@ -774,14 +774,14 @@ private slots:
         QCOMPARE(l->artMode[size_t(int(ArtLayer::Colour))], ArtMode::Bitmap);
         // Fitted to the 100x60 camera: 64x48 scales by 1.25 to 80x60.
         const BitmapCanvas &bc = l->findDrawing("1")->layer(ArtLayer::Colour).bitmap;
-        QCOMPARE(bc.image.size(), QSize(80, 60));
+        QCOMPARE(bc.size(), QSize(80, 60));
         QCOMPARE(bc.origin, QPointF(-40, -30));
         // Frames 0-4 red, 5-9 blue; later frames empty.
         QCOMPARE(l->drawingNameAt(0), QString("1"));
         QCOMPARE(l->drawingNameAt(9), QString("10"));
         QCOMPARE(l->drawingNameAt(10), QString());
         auto colourOf = [&](int frame) {
-            return pixel(l->drawingAt(frame)->layer(ArtLayer::Colour).bitmap.image, 40, 30);
+            return pixel(l->drawingAt(frame)->layer(ArtLayer::Colour).bitmap.image(), 40, 30);
         };
         QVERIFY2(nearRgb(colourOf(0), qRgb(255, 0, 0), 12), "frame 0 red");
         QVERIFY2(nearRgb(colourOf(4), qRgb(255, 0, 0), 12), "frame 4 red");
@@ -812,7 +812,7 @@ private slots:
             QVERIFY(l);
             QCOMPARE(l->drawings.size(), size_t(20));
             auto red = [&](int f) {
-                return nearRgb(pixel(l->drawingAt(f)->layer(ArtLayer::Colour).bitmap.image, 40, 30),
+                return nearRgb(pixel(l->drawingAt(f)->layer(ArtLayer::Colour).bitmap.image(), 40, 30),
                     qRgb(255, 0, 0), 12);
             };
             QVERIFY(red(0));
@@ -848,7 +848,7 @@ private slots:
             QCOMPARE(l->drawings.size(), size_t(5));
             QCOMPARE(l->drawingNameAt(2), QString());
             QCOMPARE(l->drawingNameAt(3), QString("1"));
-            QVERIFY(nearRgb(pixel(l->drawingAt(3)->layer(ArtLayer::Colour).bitmap.image, 40, 30),
+            QVERIFY(nearRgb(pixel(l->drawingAt(3)->layer(ArtLayer::Colour).bitmap.image(), 40, 30),
                 qRgb(0, 0, 255), 12));
         }
         // The scene does not grow unless asked.
@@ -889,7 +889,7 @@ private slots:
         QCOMPARE(doc.scene().fps, 10.0);
         QCOMPARE(doc.scene().frameCount, 10);
         QCOMPARE(l->drawings.size(), size_t(10));
-        QCOMPARE(l->findDrawing("1")->layer(ArtLayer::Colour).bitmap.image.size(), QSize(64, 48));
+        QCOMPARE(l->findDrawing("1")->layer(ArtLayer::Colour).bitmap.size(), QSize(64, 48));
 
         // Failures leave the document alone.
         Document keep;
@@ -1046,7 +1046,7 @@ private slots:
         const QColor c0 = sw[0].color, c1 = sw[1].color;
         Layer *l = addCelLayer(doc, "L", { "1" }, c0.rgb(), 10);
         Drawing d = *l->findDrawing("1");
-        QImage &im = d.layer(ArtLayer::Colour).bitmap.image;
+        QImage &im = d.layer(ArtLayer::Colour).bitmap.edit();
         im = im.convertToFormat(QImage::Format_ARGB32);
         const QRgb mid = qRgb((c0.red() + c1.red()) / 2, (c0.green() + c1.green()) / 2,
             (c0.blue() + c1.blue()) / 2);
@@ -1511,10 +1511,10 @@ private slots:
         Drawing d;
         d.name = "1";
         BitmapCanvas &bc = d.layer(ArtLayer::Line).bitmap;
-        bc.image = QImage(120, 40, QImage::Format_ARGB32_Premultiplied);
-        bc.image.fill(Qt::transparent);
+        bc.setImage(QImage(120, 40, QImage::Format_ARGB32_Premultiplied));
+        bc.edit().fill(Qt::transparent);
         {
-            QPainter p(&bc.image);
+            QPainter p(&bc.edit());
             p.setPen(QPen(QColor(0, 0, 0), 3, Qt::SolidLine, Qt::FlatCap));
             p.drawLine(5, 20, 50, 20);
             p.drawLine(70, 20, 115, 20); // 20 px gap

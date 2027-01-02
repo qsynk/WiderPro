@@ -86,9 +86,9 @@ private slots:
         d.createDrawing(layer->uid, 0);
         auto &b = layer->drawingAt(0)->layer(ArtLayer::Colour).bitmap;
         b.origin = { -4, -4 };
-        b.image = QImage(8, 8, QImage::Format_ARGB32_Premultiplied);
-        b.image.fill(Qt::red);
-        const QImage original = b.image.copy();
+        b.setImage(QImage(8, 8, QImage::Format_ARGB32_Premultiplied));
+        b.edit().fill(Qt::red);
+        const QImage original = b.image().copy();
         ExportSettings s;
         s.transparent = true;
         s.format = ExportFormat::SinglePng;
@@ -117,7 +117,7 @@ private slots:
                             peak = std::max(peak, qAlpha(result.pixel(x, y)));
                     }
                 QVERIFY(std::abs(peak - qRound(255 * opacity / 100.)) <= 1);
-                QCOMPARE(b.image, original);
+                QCOMPARE(b.image(), original);
             }
         }
         s.format = ExportFormat::PngSequence16;
@@ -133,7 +133,7 @@ private slots:
                 if (marked.pixelColor(x, y) == QColor(Qt::white))
                     ++count;
         QVERIFY(count > 0);
-        QCOMPARE(b.image, original);
+        QCOMPARE(b.image(), original);
         s.watermark = {};
         QCOMPARE(renderExportFrame(d.scene(), s, 0), clean);
     }

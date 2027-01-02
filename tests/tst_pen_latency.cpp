@@ -82,7 +82,7 @@ void setUp(Document &doc, int width, int height, int layers, ArtMode mode)
         l->artMode.fill(mode);
         BitmapCanvas &b = l->drawings.at(name).layer(ArtLayer::Line).bitmap;
         b.ensureCovers(QRectF(-width / 2.0, -height / 2.0, width, height));
-        QPainter p(&b.image);
+        QPainter p(&b.edit());
         p.fillRect(QRectF(i * width / 12.0, i * height / 12.0, width / 5.0, height / 5.0),
             QColor(40 * i % 255, 120, 200, 90));
     }
@@ -281,12 +281,12 @@ private slots:
         show();
         for (int i = 1; i <= 120; ++i) {
             const Drawing *d = doc.currentDrawing();
-            const QSize before = d->art[int(ArtLayer::Line)].bitmap.image.size();
+            const QSize before = d->art[int(ArtLayer::Line)].bitmap.size();
             QElapsedTimer t;
             t.start();
             pen(&canvas, QEvent::TabletMove, from + QPointF(5.0 * i, 3.0 * i), 0.6, ms += 4);
             const double took = t.nsecsElapsed() / 1e6;
-            if (d->art[int(ArtLayer::Line)].bitmap.image.size() != before)
+            if (d->art[int(ArtLayer::Line)].bitmap.size() != before)
                 grows << took;
             worst = std::max(worst, took);
             show();

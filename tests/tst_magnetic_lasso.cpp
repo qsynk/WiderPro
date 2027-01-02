@@ -33,7 +33,7 @@ void paintSquare(Document &doc)
     Drawing d = *doc.currentDrawing();
     BitmapCanvas &bm = d.art[int(ArtLayer::Line)].bitmap;
     bm.ensureCovers(QRectF(-200, -200, 400, 400));
-    QPainter p(&bm.image);
+    QPainter p(&bm.edit());
     p.setTransform(QTransform::fromScale(1 / bm.scale, 1 / bm.scale));
     p.translate(-bm.origin);
     p.fillRect(QRectF(-100, -100, 200, 200), Qt::black);
@@ -45,7 +45,7 @@ int alphaAt(const Drawing &d, const QPointF &at)
 {
     const BitmapCanvas &bm = d.art[int(ArtLayer::Line)].bitmap;
     const QPointF p = (at - bm.origin) / bm.scale;
-    return bm.image.rect().contains(p.toPoint()) ? qAlpha(bm.image.pixel(p.toPoint())) : 0;
+    return bm.rect().contains(p.toPoint()) ? qAlpha(bm.image().pixel(p.toPoint())) : 0;
 }
 
 void selectRect(Document &doc, const QRectF &r)

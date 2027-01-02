@@ -255,7 +255,7 @@ QString readBook(Document &doc, const QString &path, int *pages, const std::func
         Drawing d;
         d.name = QStringLiteral("1");
         BitmapCanvas &bitmap = d.layer(ArtLayer::Line).bitmap;
-        bitmap.image = image;
+        bitmap.setImage(image);
         bitmap.origin = { -image.width() / 2.0, -image.height() / 2.0 };
         layer->drawings[d.name] = d;
         layer->resizeExposure(doc.scene().frameCount);

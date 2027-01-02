@@ -90,7 +90,7 @@ private slots:
         Document doc;
         draw(doc);
         Drawing d = *doc.currentDrawing();
-        auto &img = d.layer(ArtLayer::Line).bitmap.image;
+        auto &img = d.layer(ArtLayer::Line).bitmap.edit();
         img.fill(Qt::transparent);
         QPainter p(&img);
         p.setPen(Qt::black);
@@ -103,7 +103,7 @@ private slots:
         tool.setContext(&doc, nullptr, nullptr);
         PaintTool::settings().gapIndex = 1;
         const auto pixel = [&](int x, int y) {
-            return doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image.pixel(x, y);
+            return doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image().pixel(x, y);
         };
         const int index = doc.undoStack()->index();
         tool.hover({ });
@@ -395,7 +395,7 @@ private slots:
         QCOMPARE(doc.undoStack()->index(), 0);
         apply->click();
         QCOMPARE(doc.undoStack()->index(), 1);
-        const auto &image = doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image;
+        const auto &image = doc.currentDrawing()->layer(ArtLayer::Line).bitmap.image();
         if (id == "drawing.colourTransparent")
             QCOMPARE(qAlpha(image.pixel(0, 0)), 0);
         else if (id == "drawing.shade")

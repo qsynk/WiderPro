@@ -284,8 +284,8 @@ private slots:
         const Uid a = doc.currentLayerUid();
         const QString name = doc.createDrawing(a, 2);
         auto &bitmap = doc.currentLayer()->findDrawing(name)->layer(ArtLayer::Line).bitmap;
-        bitmap.image = QImage(8, 8, QImage::Format_ARGB32_Premultiplied);
-        bitmap.image.fill(Qt::red);
+        bitmap.setImage(QImage(8, 8, QImage::Format_ARGB32_Premultiplied));
+        bitmap.edit().fill(Qt::red);
         QVERIFY(run(doc, "layer.duplicateEmpty"));
         const Layer *copy = doc.currentLayer();
         QVERIFY(copy->uid != a);
@@ -299,8 +299,8 @@ private slots:
         Three t;
         const QString name = t.doc.createDrawing(t.b, 0);
         auto &bitmap = t.doc.layer(t.b)->findDrawing(name)->layer(ArtLayer::Line).bitmap;
-        bitmap.image = QImage(8, 8, QImage::Format_ARGB32_Premultiplied);
-        bitmap.image.fill(Qt::red);
+        bitmap.setImage(QImage(8, 8, QImage::Format_ARGB32_Premultiplied));
+        bitmap.edit().fill(Qt::red);
         QVERIFY(run(t.doc, "layer.deleteEmpty"));
         QCOMPARE(int(t.doc.rootLayer()->children.size()), 1);
         QVERIFY(t.doc.layer(t.b));
@@ -319,8 +319,8 @@ private slots:
         for (Uid uid : { t.a, t.b }) {
             const QString name = t.doc.createDrawing(uid, 0);
             auto &bitmap = t.doc.layer(uid)->findDrawing(name)->layer(ArtLayer::Line).bitmap;
-            bitmap.image = QImage(8, 8, QImage::Format_ARGB32_Premultiplied);
-            bitmap.image.fill(Qt::red);
+            bitmap.setImage(QImage(8, 8, QImage::Format_ARGB32_Premultiplied));
+            bitmap.edit().fill(Qt::red);
         }
         const Uid folder = layerops::group(t.doc, { t.b, t.a });
         const int steps = t.doc.undoStack()->count();
@@ -376,8 +376,8 @@ private slots:
         const Drawing old = *doc.layer(first)->findDrawing(name);
         auto &art = doc.layer(first)->findDrawing(name)->layer(ArtLayer::Line).bitmap;
         art.origin = { -900, -500 };
-        art.image = QImage(1800, 1000, QImage::Format_ARGB32_Premultiplied);
-        art.image.fill(Qt::red);
+        art.setImage(QImage(1800, 1000, QImage::Format_ARGB32_Premultiplied));
+        art.edit().fill(Qt::red);
         doc.commitDrawing(first, name, old, "paint");
         m->thumbnail(doc.layer(first));
         m->renderPendingThumbnails();
