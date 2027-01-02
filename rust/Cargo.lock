@@ -753,6 +753,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wp-colour"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rayon",
+]
+
+[[package]]
 name = "wp-ffi"
 version = "0.1.0"
 dependencies = [
