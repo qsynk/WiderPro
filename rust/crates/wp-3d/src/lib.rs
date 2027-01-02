@@ -21,6 +21,7 @@ pub mod ops;
 pub mod pick;
 pub mod poly;
 pub mod prim;
+pub mod project;
 pub mod query;
 pub mod render;
 pub mod retarget;

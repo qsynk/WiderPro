@@ -104,6 +104,14 @@ namespace {
             emit ctx.tools->message(made ? tr3d("The drawing is hidden; the solid stands where it was.") : error, 5000);
     }
 
+    void paintOnto(const AppContext &ctx)
+    {
+        QString error;
+        const int painted = space::paintDrawing(*ctx.doc, &error);
+        if (ctx.tools)
+            emit ctx.tools->message(painted ? tr3d("Painted onto the model. Turn it to see the paint stay.") : error, 5000);
+    }
+
     bool hasSpace(const AppContext &ctx) { return space::activeLayer(*ctx.doc) != 0; }
 
 } // namespace
@@ -135,6 +143,8 @@ WP_REGISTER_COMMAND({ "insert.3d.pull", QT_TRANSLATE_NOOP("wp::Commands", "Drawi
     "Insert/3D", 230, {}, [](const AppContext &c) { fromDrawing(c, false); }, {}, {}, "space/draw" })
 WP_REGISTER_COMMAND({ "insert.3d.turned", QT_TRANSLATE_NOOP("wp::Commands", "Drawing turned R&ound"),
     "Insert/3D", 240, {}, [](const AppContext &c) { fromDrawing(c, true); }, {}, {}, "space/draw" })
+WP_REGISTER_COMMAND({ "insert.3d.paint", QT_TRANSLATE_NOOP("wp::Commands", "Paint Drawing onto Mo&del"),
+    "Insert/3D", 305, {}, [](const AppContext &c) { paintOnto(c); }, hasSpace, {}, "space/draw" })
 WP_REGISTER_COMMAND({ "insert.3d.export", QT_TRANSLATE_NOOP("wp::Commands", "E&xport 3D Model..."),
     "Insert/3D", 400, {}, [](const AppContext &c) { exportModel(c); }, hasSpace, {}, "space/file" })
 

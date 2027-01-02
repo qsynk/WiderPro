@@ -174,6 +174,12 @@ namespace {
                 return bad(error.isEmpty() ? QStringLiteral("3d keep OBJECT NAME") : error);
             return { QStringLiteral("ok own:%1").arg(w[2]) };
         }
+        if (verb == "paint") {
+            const int painted = space::paintDrawing(doc, &error);
+            if (!painted)
+                return bad(error);
+            return { QStringLiteral("ok %1 painted").arg(painted) };
+        }
         if (verb == "export") {
             const QString folder = filesFolder();
             const QString file = w.value(1);
@@ -350,6 +356,7 @@ QString spaceHelp()
         "clip NAME CLIP start=FRAME speed=1 loop=1 from=S to=S step=2 (runs on the timeline; time=S still; none); "
         "clip NAME copy OTHER; expr NAME happy 1; shape NAME smile .5\n"
         "pull [DEPTH] / turn: the closed shapes of the current drawing layer made solid / turned round\n"
+        "paint: what is drawn on the current layer over a model goes onto its texture\n"
         "export NAME.glb|obj|stl [selected] (into the MCP folder)\n"
         "key [NAME]; draw (editable drawing layers); guides; match 16 numbers (2 lines along x, 2 along z, 0..1000)\n"
         "model: obj sel NAME; sel mode f; sel f 0,2; ext .3|ins .1|bev .05 2|cut 1 edge=a:b|sub 1|mod + mir x. "

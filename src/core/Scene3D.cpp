@@ -117,6 +117,26 @@ bool Scene3D::runs() const
     return wp_space_runs(m_space) != 0;
 }
 
+int Scene3D::paintOnto(const QImage &painting, int side, QString *error)
+{
+    WpSpaceView view {};
+    view.width = painting.width();
+    view.height = painting.height();
+    view.line_scale = 1.0;
+    const QImage image = painting.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull() || image.bytesPerLine() != qsizetype(image.width()) * 4) {
+        if (error)
+            *error = QStringLiteral("there is no painting");
+        return -1;
+    }
+    WpError why {};
+    const int painted = wp_space_paint_onto(m_space, &view,
+        reinterpret_cast<const uint32_t *>(image.constBits()), uint32_t(side), &why);
+    if (painted < 0)
+        say(error, why);
+    return painted;
+}
+
 quint64 Scene3D::hash() const
 {
     return wp_space_hash(m_space);

@@ -78,6 +78,8 @@ namespace {
                           [this] { run("insert.3d.draw"); } },
                         { tr3d("Perspective guides"), "space/guides", tr3d("Vanishing points that agree with this view"),
                             [this] { run("insert.3d.guides"); } },
+                        { tr3d("Paint onto model"), "space/draw", tr3d("What you drew over the model becomes its texture"),
+                            [this] { run("insert.3d.paint"); } },
                         { tr3d("Export 3D model..."), "space/file", tr3d("GLB or OBJ with textures and bones, for other programs"),
                             [this] { run("insert.3d.export"); } } },
                 1);

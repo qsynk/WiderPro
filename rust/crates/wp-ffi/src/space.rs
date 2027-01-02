@@ -549,6 +549,33 @@ pub unsafe extern "C" fn wp_space_picture_set(
     })
 }
 
+/// Paints a picture laid over the view onto the textures of what shows under
+/// it (`side`: size of a new texture). The number of objects painted, or -1.
+///
+/// # Safety
+/// `space` is a live space held by nobody else, `v` a view and `pixels`
+/// holds `v.width * v.height` premultiplied colours.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_space_paint_onto(
+    space: *mut Space,
+    v: *const WpSpaceView,
+    pixels: *const u32,
+    side: u32,
+    error: *mut WpError,
+) -> i32 {
+    guard(error, -1, || {
+        // SAFETY: promised by the caller.
+        let (space, v) = unsafe { (get_mut(space)?, v.as_ref().ok_or("there is no view")?) };
+        let view = view(v)?;
+        if pixels.is_null() {
+            return Err("there is no painting".into());
+        }
+        // SAFETY: promised by the caller.
+        let paint = unsafe { std::slice::from_raw_parts(pixels, view.width * view.height) };
+        Ok(wp_3d::project::paint_onto(space, &view, paint, side)? as i32)
+    })
+}
+
 /// # Safety
 /// `width` and `height` point to one number each.
 #[unsafe(no_mangle)]

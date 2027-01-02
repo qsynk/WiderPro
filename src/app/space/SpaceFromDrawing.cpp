@@ -11,6 +11,8 @@
 #include <QPainter>
 #include <QUndoStack>
 
+#include <optional>
+
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -21,6 +23,7 @@ namespace {
 
     QString say(const char *text) { return QCoreApplication::translate("wp::Space", text); }
 
+    constexpr int kTexture = 1024; // Pixels of a new texture
     constexpr int kSide = 800; // Pixels the shapes are found at
     constexpr int kMost = 12; // Shapes made at a time
 
@@ -110,10 +113,10 @@ namespace {
     }
 
     // What the current drawing layer shows, on nothing, at most kSide large.
-    QImage drawingOf(const Document &doc, Uid layer, double *scale)
+    QImage drawingOf(const Document &doc, Uid layer, double *scale, int most = kSide)
     {
         const Scene &s = doc.scene();
-        *scale = std::min(1.0, double(kSide) / std::max({ s.width, s.height, 1 }));
+        *scale = std::min(1.0, double(most) / std::max({ s.width, s.height, 1 }));
         const Layer *l = s.findLayer(layer);
         QImage out(std::max(1, qRound(s.width * *scale)), std::max(1, qRound(s.height * *scale)),
             QImage::Format_ARGB32_Premultiplied);
@@ -417,6 +420,46 @@ int turnDrawing(Document &doc, QString *error)
             return 0;
         return put(doc, place, lines, lowest, text, error);
     });
+}
+
+int paintDrawing(Document &doc, QString *error)
+{
+    const auto fail = [&](const QString &why) {
+        if (error)
+            *error = why;
+        return 0;
+    };
+    const Layer *current = doc.currentLayer();
+    Drawing *drawing = doc.currentDrawing();
+    if (!current || !current->isDrawingLayer() || !drawing)
+        return fail(say("Paint on a drawing layer over the model first."));
+    const Uid from = current->uid;
+    const Uid layer = activeLayer(doc);
+    const Layer *model = doc.scene().findLayer(layer);
+    if (!isSpaceLayer(model))
+        return fail(say("There is no 3D model to paint on."));
+    double scale = 1;
+    const QImage painting = drawingOf(doc, from, &scale, 4096);
+    auto next = posed(*model, doc.currentFrame())->clone();
+    // The layer's place and the camera of the page are left out: the painting
+    // is already in the camera's frame.
+    const int painted = next->paintOnto(painting, kTexture, error);
+    if (painted < 0)
+        return 0;
+    if (!painted)
+        return fail(say("Nothing of the drawing lies over a model."));
+    const QString text = say("Paint onto Model");
+    doc.beginMacro(text);
+    commit(doc, layer, std::move(next), text);
+    // The paint is on the model now, so the drawing is free for more.
+    const std::optional<Drawing> before = *drawing;
+    for (int i = 0; i < kArtLayerCount; ++i)
+        drawing->layer(ArtLayer(i)).clear();
+    for (auto &[uid, art] : drawing->subArt)
+        art.clear();
+    doc.commitDrawing(from, drawing->name, before, text);
+    doc.endMacro();
+    return painted;
 }
 
 } // namespace wp::space

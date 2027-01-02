@@ -8,6 +8,7 @@
 #include "comic/Panels.h"
 #include "core/Document.h"
 #include "core/Scene.h"
+#include "render/Space3D.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -164,6 +165,47 @@ private slots:
             QVERIFY(doc.layer(drawing)->visible);
             QVERIFY(!space::activeLayer(doc));
         }
+    }
+
+    // What is painted over a model goes onto its texture, stays when the view
+    // turns, and comes back with undo.
+    void paintingOverAModelGoesOntoIt()
+    {
+        Document doc;
+        const double w = doc.scene().width, h = doc.scene().height;
+        const Uid drawing = doc.currentLayerUid();
+        const int cube = space::insertShape(doc, "cube");
+        QVERIFY(cube);
+        const Uid layer = space::activeLayer(doc);
+        doc.setCurrentLayer(drawing);
+        agent::McpSession session(AppContext { &doc });
+        const auto run = [&](const QString &script) {
+            const QJsonObject out = session.call("wp_do", { { "script", script } });
+            return !out.value("isError").toBool();
+        };
+        QVERIFY(run(QStringLiteral("col #ff0000\nR 400 400 200 200")));
+        const int steps = doc.undoStack()->index();
+        QString error;
+        QVERIFY2(space::paintDrawing(doc, &error), qPrintable(error));
+        QCOMPARE(doc.undoStack()->index(), steps + 1);
+        const auto red = [&](const QImage &img, int x, int y) {
+            const QColor c = img.pixelColor(x, y);
+            return c.red() > 120 && c.green() < 60 && c.blue() < 90;
+        };
+        const auto shot = [&] {
+            return renderSpace3D(*space::posed(*doc.layer(layer), 0), space::frameView({ int(w), int(h) }));
+        };
+        QVERIFY(red(shot(), int(w / 2), int(h / 2)));
+        // Saved with the scene.
+        const auto back = Scene3D::load(doc.layer(layer)->generator.space->save());
+        QVERIFY(back);
+        QVERIFY(red(renderSpace3D(*back, space::frameView({ int(w), int(h) })), int(w / 2), int(h / 2)));
+        doc.undoStack()->undo();
+        QVERIFY(!red(shot(), int(w / 2), int(h / 2)));
+        // Nothing drawn: a message and no step.
+        doc.undoStack()->redo();
+        QVERIFY(!space::paintDrawing(doc, &error));
+        QVERIFY(!error.isEmpty());
     }
 
     void onesOwnObjectIsKeptForEveryProject()

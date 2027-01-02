@@ -27,5 +27,8 @@ QVector<Shape2D> shapesOf(const QImage &picture);
 // number of the object made, 0 with `error`. One undo step.
 int pullDrawing(Document &doc, double depth = 0, QString *error = nullptr);
 int turnDrawing(Document &doc, QString *error = nullptr);
+// Puts what the current drawing layer shows onto the textures of the models
+// under it, and clears the drawing. Objects painted, 0 with `error`.
+int paintDrawing(Document &doc, QString *error = nullptr);
 
 } // namespace wp::space

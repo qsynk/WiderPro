@@ -343,6 +343,11 @@ int32_t wp_space_pick(const WpSpace *space, const WpSpaceView *view, const char 
 // The ray through pixel (x, y): where it starts and its direction (length 1).
 int32_t wp_space_ray(const WpSpace *space, const WpSpaceView *view, const char *values, double x,
     double y, double from[3], double dir[3]);
+// Paints a picture of the view's size (premultiplied) onto the textures of
+// what shows under it; `side` is the size of a new texture. The number of
+// objects painted, -1 with `error`.
+int32_t wp_space_paint_onto(WpSpace *space, const WpSpaceView *view, const uint32_t *pixels,
+    uint32_t side, WpError *error);
 // out: pixel x, y and metres ahead. 0: behind the camera.
 int32_t wp_space_project(const WpSpace *space, const WpSpaceView *view, const char *values,
     const double point[3], double out[3]);
