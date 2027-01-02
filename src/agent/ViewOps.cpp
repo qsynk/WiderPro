@@ -6,6 +6,8 @@
 #include "panels/library/LibraryOps.h"
 #include "panels/reference/ReferencePanel.h"
 #include "panels/timeline/TimelinePanel.h"
+#include "tools/ModifierKeys.h"
+#include "tools/ToolManager.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -88,6 +90,34 @@ namespace {
         return { QStringLiteral("ok %1 of %2").arg(panel->current() + 1).arg(panel->count()), false };
     }
 
+    // modifiers [TOOL] | modifiers TOOL shift|ctrl|alt|space ACTION|default
+    Reply modifiers(const AppContext &ctx, const QStringList &w)
+    {
+        const Reply usage { QStringLiteral("modifiers [TOOL] | modifiers TOOL shift|ctrl|alt|space ACTION|default"), true };
+        if (!ctx.tools)
+            return { QStringLiteral("there are no tools here"), true };
+        const Tool *tool = w.size() > 1 ? ctx.tools->tool(w[1]) : ctx.tools->currentTool();
+        if (!tool || w.size() == 3 || w.size() > 4)
+            return usage;
+        if (w.size() < 4) {
+            QStringList rows { tool->id() };
+            for (int k = 0; k < modkeys::kKeys; ++k)
+                rows << modkeys::keyId(modkeys::Key(k)) + QLatin1Char(' ')
+                        + modkeys::action(tool->id(), modkeys::Key(k));
+            rows << QStringLiteral("actions: ") + modkeys::actions(tool).join(QLatin1Char(' '));
+            return { rows.join(QLatin1Char('\n')), false };
+        }
+        for (int k = 0; k < modkeys::kKeys; ++k)
+            if (modkeys::keyId(modkeys::Key(k)) == w[2]) {
+                const bool back = w[3] == QLatin1String("default");
+                if (!back && !modkeys::actions(tool).contains(w[3]))
+                    return { QStringLiteral("one of: ") + modkeys::actions(tool).join(QLatin1Char(' ')), true };
+                modkeys::setAction(tool->id(), modkeys::Key(k), back ? QString() : w[3]);
+                return { QStringLiteral("ok"), false };
+            }
+        return usage;
+    }
+
 } // namespace
 
 std::optional<Reply> viewOperation(const AppContext &ctx, const QString &line)
@@ -95,6 +125,8 @@ std::optional<Reply> viewOperation(const AppContext &ctx, const QString &line)
     const QStringList w = line.simplified().split(QLatin1Char(' '));
     if (w.value(0) == QLatin1String("timeline"))
         return timeline(ctx, w);
+    if (w.value(0) == QLatin1String("modifiers"))
+        return modifiers(ctx, w);
     if (w.value(0) == QLatin1String("reference"))
         return reference(ctx, line.simplified());
     return {};

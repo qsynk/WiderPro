@@ -188,6 +188,7 @@ private:
         Pan,
         Rotate,
         Zoom,
+        Size, // Of the brush, by dragging
     };
 
     Tool *tool() const;
@@ -302,6 +303,8 @@ private:
     int m_spill = 0; // How far beyond m_dirtyRect its effects look
     qint64 m_partPixels = 0;
     QString m_borrowedFrom; // The tool chosen before such a stroke
+    Qt::KeyboardModifiers m_eaten; // Held keys that mean something else for this stroke
+    double m_navSizeStart = 0;
     bool m_penSwallow = false; // The rest of this press has nothing to do
     StrokePredictor m_predictor;
     QPointF m_penAt; // The newest sample of the running stroke

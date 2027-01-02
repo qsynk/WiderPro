@@ -2,6 +2,7 @@
 
 #include "app/Theme.h"
 #include "panels/PanelRegistry.h"
+#include "tools/ModifierKeys.h"
 #include "tools/ToolManager.h"
 
 #include <QLabel>
@@ -44,6 +45,7 @@ private:
         if (m_connection)
             disconnect(m_connection);
         QWidget *content = tool ? tool->createOptionsWidget(nullptr) : nullptr;
+        modkeys::addOptions(tool, content);
         if (!content) {
             auto *empty = new QLabel(tool ? tr("This tool has no options.") : QString());
             empty->setProperty("dim", true);

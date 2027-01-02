@@ -121,8 +121,8 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
 | Medium | 97 | 2 | 5 | 90 |
-| Low | 61 | 6 | 9 | 46 |
-| All | 205 | 8 | 18 | 179 |
+| Low | 61 | 5 | 9 | 47 |
+| All | 205 | 7 | 18 | 180 |
 
 ### High priority (47)
 
@@ -313,7 +313,7 @@ G199 remains deferred pending lesson content.
 | G71 | Exposure sheet as CSV | CSP | ✅ | Timeline → Export Timesheet as CSV writes UTF-8 rows for exposure timing, marks, retakes, dialogue and notes. See [exposure sheet fields](TIMESHEET-CSV.md). |
 | G72 | Timelapse recording | CSP | ✅ | File → Timelapse Recording captures edits locally on request. Pause, resume, discard and export GIF or APNG. Temporary takes are limited to 1,800 frames, 128 MiB of compressed data and 960 px on the longest side. |
 | G76 | Quick Access palette | CSP | ✅ | Quick Access panel (Window menu): the commands and tools the artist chose, in a grid; right click to move or remove. |
-| G77 | Per-tool modifier key settings | CSP | ⬜ | Start from the canvas pointer handler and the preferences storage. |
+| G77 | Per-tool modifier key settings | CSP | ✅ | Tool options > Modifier keys: what Shift, Ctrl, Alt and Space do while the pen goes down, per tool (own, nothing, move/turn/zoom view, brush size, borrow another tool); the canvas says it while a key is held. Alt picks colours with brush, pencil and bucket. MCP: modifiers. |
 | G78 | Information palette with work time | CSP | ✅ | Information panel: canvas, length, layers, file size and the time worked on the project (counted while there is input, saved with the project; MCP: wp_get scene). |
 | G79 | Item Bank and Sub View image list | CSP | ✅ | The Library keeps pictures, textures, tones, brushes, palettes, 3D objects, looks, symbols and templates on the computer; the Reference panel holds a list of pictures to leaf through (Left/Right), also a whole folder. MCP: material ..., reference add/next/show. |
 | G80 | Companion mode (phone as remote) | CSP | ⬜ | Start from the document signals as the state source to mirror. |
