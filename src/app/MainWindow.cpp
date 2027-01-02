@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/MenuFit.h"
 #include "app/SessionState.h"
+#include "app/shell/Roles.h"
 #include "app/shell/PlaybackMeter.h"
 #include "io/clip/ClipProgress.h"
 #include "io/clip/ClipScene.h"
@@ -337,7 +338,16 @@ void MainWindow::followInterface()
         const char *other = studio ? nullptr : menufit::words(cmd.id, kind);
         a->setText(QCoreApplication::translate("wp::Commands", other ? other : cmd.text));
     }
-    const QString profile = studio ? QStringLiteral("studio") : projectKindId(kind);
+    QString profile = studio ? QStringLiteral("studio") : projectKindId(kind);
+    // A role's view arranges the tool strip for itself: only its tools.
+    if (const QString page = m_pages ? m_pages->currentPage() : QString(); roles::isRole(page)) {
+        profile = page;
+        unfit.strip.clear();
+        const QStringList wanted = roles::toolSlots(page);
+        for (const ToolSlot &slot : m_strip->toolSlots())
+            if (!wanted.contains(slot.id))
+                unfit.strip << slot.id;
+    }
     m_strip->customiser()->setProfile(profile, unfit.strip);
     m_quickBar->customiser()->setProfile(profile, unfit.bar);
 }

@@ -120,9 +120,9 @@ Legend: ⬜ missing, 🔶 partly there (the note says what exists), ✅ already 
 | Priority | Items | ⬜ | 🔶 | ✅ |
 |---|---|---|---|---|
 | High | 47 | 0 | 4 | 43 |
-| Medium | 97 | 2 | 5 | 90 |
+| Medium | 97 | 2 | 4 | 91 |
 | Low | 61 | 5 | 9 | 47 |
-| All | 205 | 7 | 18 | 180 |
+| All | 205 | 7 | 17 | 181 |
 
 ### High priority (47)
 
@@ -277,7 +277,7 @@ G199 remains deferred pending lesson content.
 | G197 | Selection survives view tools and tool switches; outline visible on dark art | OpenToonz group | ✅ | A selection stays across view tools and tool switches; its outline has a light edge under the dashes, so it shows on dark art. |
 | G198 | Render-cost profiler per layer and effect | Toon Boom forum | ✅ | Render Profiler reports frame, layer and effect timings, complexity and parallel rendering limits at three scales. |
 | G199 | Guided lessons for genga, douga and shiage inside the app | Procreate Dreams review, TVPaint forum | ⬜ | Start from the help dialog, adding a lesson page. |
-| G200 | Role workspaces (douga, shiage) showing only that role's tools | ITmedia, Toon Boom forum | 🔶 | Page workspaces save layout per page; no role-based tool filtering. |
+| G200 | Role workspaces (douga, shiage) showing only that role's tools | ITmedia, Toon Boom forum | ✅ | Workspaces for key animation, in-between, painting and effects (Window > Pages): each shows only the tools and panels of that step; other tools keep their keys. MCP: run shell.page.roleKey/roleInbetween/rolePaint/roleEffects. |
 | G201 | Clear no-generative-AI, local-data policy | Cartoon Brew | ✅ | Help → Local Data & AI Policy describes offline operation, local storage, telemetry and generative AI policy. |
 
 ### Low priority (61)

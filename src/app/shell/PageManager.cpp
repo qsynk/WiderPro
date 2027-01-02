@@ -1,4 +1,5 @@
 #include "app/shell/PageManager.h"
+#include "app/shell/Roles.h"
 
 #include "app/shell/PanelHost.h"
 #include "widgets/kit/Kit.h"
@@ -114,6 +115,7 @@ PageManager::PageManager(PanelHost *host, QSettings *storage, QObject *parent)
     , m_storage(storage)
     , m_pages(builtinPages())
 {
+    m_pages += roles::pages();
     const QJsonArray own
         = QJsonDocument::fromJson(m_storage->value(QStringLiteral("pages/own")).toByteArray())
               .array();
