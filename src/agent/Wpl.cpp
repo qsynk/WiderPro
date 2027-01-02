@@ -1,3 +1,4 @@
+#include "agent/RigAgent.h"
 #include "agent/Wpl.h"
 
 #include "agent/Ids.h"
@@ -790,7 +791,7 @@ QString Script::read(const QString &text)
             m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0,
                 m_style.ink };
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op)) {
+        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op) || isRigOperation(op)) {
             m_steps << Step { m_line, {}, line, 0 };
             // It works on what is current then.
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
@@ -970,7 +971,8 @@ bool Script::step(int ms)
             const bool camera = isCameraOperation(s.operation);
             const bool letters = isLetterOperation(s.operation.section(QLatin1Char(' '), 0, 0));
             const bool symbol = isSymbolOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page || camera || letters || symbol)
+            const bool rig = isRigOperation(s.operation.section(QLatin1Char(' '), 0, 0));
+            if (page || camera || letters || symbol || rig)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
@@ -983,6 +985,8 @@ bool Script::step(int ms)
                 r = cameraOperation(m_ctx, s.operation, where.frame);
             else if (letters)
                 r = letterOperation(m_ctx, s.operation, m_grid, s.ink, &m_made);
+            else if (rig)
+                r = rigOperation(m_doc, s.operation, where.frame, m_grid);
             else if (symbol)
                 r = symbolOperation(m_ctx, s.operation, where.frame, m_grid);
             else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
@@ -1234,12 +1238,13 @@ QString syntax()
         "Edit by id, tag or last: move IDS dx dy; turn IDS deg; size IDS %; paint IDS #c; width IDS px; rep ID "
         "MARK; z IDS top|bottom|up|down; cp IDS dx dy; rm IDS.\n"
         "Also: fx+ ID key=v, mask hide|show ... mask end, check (only test), live.\n"
-        "More: wp_help layers|brushes|shading|animation|lettering|files|desktop.");
+        "More: wp_help layers|brushes|shading|animation|rig|lettering|files|desktop.");
 }
 
 QString syntaxMore(const QString &topic)
 {
     static const QMap<QString, QString> all {
+        { "rig", rigHelp() },
         { "layers",
             QStringLiteral(
                 "ly+ NAME vec|ras options makes a layer on top; vec holds lines and fills you can edit by id, ras "

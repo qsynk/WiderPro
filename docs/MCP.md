@@ -55,7 +55,7 @@ Several clients can be connected. Their scripts run one after the other.
 | Tool | Arguments and result |
 | --- | --- |
 | `wp_do` | `script`: one operation a line. `rev` (optional): only if the project is still at this revision. `id` (optional): a call that is repeated with the same id and script is not done twice, also after a new connection. Answers such as `ok 3 L2 vec F1 ids 4-6 box 100 90 400 300 rk3x.12`: marks, layer and its kind, frame, the numbers of the new objects, what they cover, revision. |
-| `wp_get` | `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `symbols` (name, length, uses, folder, and the built-in ones), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `cam` (cameras, their keys, follow and switches), `caps` (limits as key=value), `mem` (undo memory). |
+| `wp_get` | `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `rig` (joints, turns, keys and pins), `symbols` (name, length, uses, folder, and the built-in ones), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `cam` (cameras, their keys, follow and switches), `caps` (limits as key=value), `mem` (undo memory). |
 | `wp_see` | A picture. `frame`, `size` 64–2048, `count` 1–16 and `step` for several frames, `region` as `x y w h` of 1000 or in page pixels as `x y w h px`, `layer` alone on a clear ground, `grid`, and `ref` to compare with a picture: `NAME.png side`, `NAME.png over 40`, `NAME.png diff`. `strip` true: the webtoon parts around the current one. |
 | `wp_help` | The language. Topics: `layers brushes shading animation files desktop settings tools cmds panels brush fx gen`. |
 | `wp_log` | Scripts that were sent, for this connection (the last 32). |
@@ -423,3 +423,24 @@ The separate bird line test used 58,416 explicit, 13,386 sparse and 3,510
 sampled-channel tokens. The six success replies cost 95 tokens in each run.
 All 90 preview strips matched across the three encodings and the visible
 versus minimized comparison.
+
+### Character rigs
+
+Use `wp_help rig` for a summary and `wp_get rig` to inspect the current
+layer or folder. A parent of zero marks a root. Use one-word names or
+the one-based joint numbers from the listing. Positions use the page grid.
+A positive angle turns clockwise relative to the rest drawing.
+
+```
+rig+ shoulder 450 400 550 400
+bone elbow shoulder 650 400
+fr 12
+pose shoulder 15
+pose elbow at 615 350
+pin elbow 615 350 12 40
+```
+
+The first line adds a root segment. Each `bone` starts at its parent's tip.
+A pull or a pin uses up to two links. The pin includes the first and last
+frames. Send the lines in one script for a single undo step. Start with an
+unlocked layer and at least 40 frames for this example.

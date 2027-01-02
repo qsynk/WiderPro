@@ -1,3 +1,4 @@
+#include "agent/RigAgent.h"
 #include "agent/CameraOps.h"
 #include "agent/Mcp.h"
 
@@ -57,7 +58,7 @@ namespace {
                      "project is still at it. id: a repeated call with the same id is not done twice.",
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
-                "scene (default), pages, symbols, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
+                "scene (default), pages, symbols, rig, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
                 "tool, cam, caps, mem, texts [PAGE|all].",
                 { { "what", text } }),
             tool("wp_see",
@@ -68,7 +69,7 @@ namespace {
                     { "region", text }, { "layer", text }, { "grid", number }, { "ref", text },
                     { "strip", QJsonObject { { "type", "boolean" } } } }),
             tool("wp_help",
-                "The language. Topics: layers brushes shading animation lettering files desktop settings tools cmds "
+                "The language. Topics: layers brushes shading animation rig lettering files desktop settings tools cmds "
                 "panels brush fx gen.",
                 { { "topic", text } }),
             tool("wp_log", "Scripts already sent, after a step or containing a text.",
@@ -542,6 +543,8 @@ QJsonObject McpSession::get(const QString &what)
     }
     if (op == QLatin1String("cam"))
         return textResult(describeCamera(doc).text);
+    if (op == QLatin1String("rig"))
+        return textResult(describeRig(doc));
     if (op == QLatin1String("symbols")) {
         const Reply r = listSymbols(doc, words.value(0).remove(QLatin1Char('@')).toInt());
         return textResult(r.text, r.error);
