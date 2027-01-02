@@ -93,6 +93,35 @@ fn corner_normals(m: &Mesh, pos: &[V3], area: &[V3], unit: &[V3]) -> Vec<[f32; 3
     out
 }
 
+/// Whether each connected piece of a closed mesh encloses its volume from the
+/// outside. Imported models are often inside out, in whole or in part: then
+/// their back faces are all there is to see.
+fn faces_outwards(pos: &[V3], tris: &[Tri], mirrored: bool) -> bool {
+    let mut piece: Vec<u32> = (0..pos.len() as u32).collect();
+    fn root(piece: &mut [u32], mut v: u32) -> u32 {
+        while piece[v as usize] != v {
+            piece[v as usize] = piece[piece[v as usize] as usize];
+            v = piece[v as usize];
+        }
+        v
+    }
+    for t in tris {
+        let a = root(&mut piece, t.v[0]);
+        for &v in &t.v[1..] {
+            let b = root(&mut piece, v);
+            piece[b as usize] = a;
+        }
+    }
+    let mut volume = vec![0.0f64; pos.len()];
+    for t in tris {
+        let of = root(&mut piece, t.v[0]);
+        // From a point of the piece, so that large coordinates do no harm.
+        let [a, b, c] = t.v.map(|v| sub(pos[v as usize], pos[of as usize]));
+        volume[of as usize] += dot(a, cross(b, c));
+    }
+    volume.iter().all(|&v| if mirrored { v <= 0.0 } else { v >= 0.0 })
+}
+
 /// `mirrored`: the object is turned inside out by its size, so faces are read
 /// the other way round.
 pub fn build(eval: &Evaluated, world_pos: &[V3], mirrored: bool) -> Geo {
@@ -135,7 +164,9 @@ pub fn build(eval: &Evaluated, world_pos: &[V3], mirrored: bool) -> Geo {
         }
     }
     let list = m.edges().list;
-    let closed = !list.is_empty() && list.iter().all(|e| e.count == 2);
+    let closed = !list.is_empty()
+        && list.iter().all(|e| e.count == 2)
+        && faces_outwards(world_pos, &tris, mirrored);
     let edges = list
         .iter()
         .map(|e| {

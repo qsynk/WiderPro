@@ -19,6 +19,17 @@ fn save(path: &str, px: &[u32], w: usize, h: usize) -> Result<(), Box<dyn std::e
     Ok(())
 }
 
+/// Milliseconds all threads have worked, which other programs do not disturb as
+/// they do a clock.
+fn processor() -> f64 {
+    let of = |path: std::path::PathBuf| -> Option<f64> {
+        let text = std::fs::read_to_string(path.join("schedstat")).ok()?;
+        text.split_whitespace().next()?.parse().ok()
+    };
+    std::fs::read_dir("/proc/self/task")
+        .map_or(0.0, |tasks| tasks.flatten().filter_map(|t| of(t.path())).sum::<f64>() / 1e6)
+}
+
 fn time() -> Result<(), Box<dyn std::error::Error>> {
     for triangles in [20_000u32, 200_000, 1_000_000] {
         // A field of spheres of about that many triangles together.
@@ -46,9 +57,9 @@ fn time() -> Result<(), Box<dyn std::error::Error>> {
         let median = |view: &View| -> Result<f64, String> {
             let mut times = Vec::new();
             for _ in 0..9 {
-                let t = Instant::now();
+                let t = processor();
                 render::render(&space, view, render::COLOR)?;
-                times.push(t.elapsed().as_secs_f64() * 1000.0);
+                times.push(processor() - t);
             }
             times.sort_by(f64::total_cmp);
             Ok(times[4])

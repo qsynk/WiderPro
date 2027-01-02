@@ -5,6 +5,7 @@ pub mod camera;
 pub mod geo;
 pub mod lines;
 pub mod raster;
+mod span;
 
 pub use camera::Lens;
 pub use geo::{Cached, Geo, geometry};
@@ -221,8 +222,10 @@ pub struct ShadowMap {
     size: usize,
     /// How far towards the light, per texel; the largest wins.
     depth: Vec<f32>,
-    /// The largest of each block of texels: most places are plainly lit.
+    /// The largest and the smallest of each block of texels: most places are
+    /// plainly in the light or in the shadow.
     most: Vec<f32>,
+    least: Vec<f32>,
 }
 
 const BLOCK: usize = 8;
@@ -287,6 +290,8 @@ impl ShadowMap {
                     w: [1.0; 3],
                     bary: [[0.0; 3]; 3],
                     source: 0,
+                    like: 0,
+                    even: true,
                 };
                 let Some(s) = raster::Setup::new(&tri, 0.0, top as f32) else { continue };
                 let lo = |v: [f32; 3]| v[0].min(v[1]).min(v[2]).floor().max(0.0);
@@ -333,17 +338,37 @@ impl ShadowMap {
                 }
             }
         });
-        Some(ShadowMap { x, y, z, origin, scale, size, depth, most })
+        let mut least = vec![f32::MAX; blocks * blocks];
+        least.par_chunks_mut(blocks).enumerate().for_each(|(by, row)| {
+            let rows = depth.chunks(size).skip(by * BLOCK).take(BLOCK);
+            for line in rows {
+                for (m, texels) in row.iter_mut().zip(line.chunks(BLOCK)) {
+                    *m = texels.iter().fold(*m, |a, &b| a.min(b));
+                }
+            }
+        });
+        Some(ShadowMap { x, y, z, origin, scale, size, depth, most, least })
+    }
+
+    /// Column and row in the map and the distance towards the light.
+    fn spot(&self, p: V3, normal: V3) -> [f32; 3] {
+        let texel = 1.0 / self.scale;
+        // Off the surface, so that it does not shade itself.
+        let p = add(p, mul(normal, texel * 1.5));
+        [
+            ((dot(p, self.x) - self.origin[0]) * self.scale - 0.5) as f32,
+            ((dot(p, self.y) - self.origin[1]) * self.scale - 0.5) as f32,
+            (dot(p, self.z) + texel * 1.5) as f32,
+        ]
     }
 
     /// 1 in the light, 0 in shadow.
     fn lit(&self, p: V3, normal: V3, soft: f32) -> f32 {
-        let texel = 1.0 / self.scale;
-        // Off the surface, so that it does not shade itself.
-        let p = add(p, mul(normal, texel * 1.5));
-        let u = ((dot(p, self.x) - self.origin[0]) * self.scale - 0.5) as f32;
-        let v = ((dot(p, self.y) - self.origin[1]) * self.scale - 0.5) as f32;
-        let z = (dot(p, self.z) + texel * 1.5) as f32;
+        self.lit_at(self.spot(p, normal), soft)
+    }
+
+    #[inline(always)]
+    fn lit_at(&self, [u, v, z]: [f32; 3], soft: f32) -> f32 {
         let r = 1 + (soft * 3.0) as i64;
         let (u0, v0) = (u.floor(), v.floor());
         let (fx, fy) = (u - u0, v - v0);
@@ -444,8 +469,13 @@ struct Surface {
 /// What is the same all over one screen triangle.
 #[derive(Clone, Copy)]
 struct Context<'a> {
-    /// Screen barycentrics: `a * x + b * y + c` for corners 0 and 1.
-    edge: [[f32; 3]; 2],
+    /// The three corners in the shadow map.
+    spots: [[f32; 3]; 3],
+    /// Screen barycentrics for corners 0 and 1: `a * x + b * y`, counted from
+    /// corner 2, where both are 0. (From the corner of the picture the numbers
+    /// of a small triangle would lose their last digits.)
+    edge: [[f32; 2]; 2],
+    corner: [f32; 2],
     w: [f32; 3],
     object: u32,
     paint: &'a Paint,
@@ -476,10 +506,7 @@ impl<'a> Scene<'a> {
         let [y0, y1, y2] = t.y;
         let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
         let k = 1.0 / area;
-        let edge = [
-            [(y1 - y2) * k, (x2 - x1) * k, (x1 * y2 - x2 * y1) * k],
-            [(y2 - y0) * k, (x0 - x2) * k, (x2 * y0 - x0 * y2) * k],
-        ];
+        let edge = [[(y1 - y2) * k, (x2 - x1) * k], [(y2 - y0) * k, (x0 - x2) * k]];
         let (item, tri) = self.locate(t.source);
         let paint = self.paints.get(&tri.mat).unwrap_or(&self.plain);
         let mix = |b: [f32; 3], v: [[f32; 3]; 3]| -> [f32; 3] {
@@ -499,8 +526,14 @@ impl<'a> Scene<'a> {
         if back {
             face = mul(face, -1.0);
         }
+        let spots = match &self.shadows {
+            Some(map) => pos.map(|p| map.spot(f64s(p), face)),
+            None => [[0.0; 3]; 3],
+        };
         let mut c = Context {
+            spots,
             edge,
+            corner: [x2, y2],
             w: t.w,
             object: item.object,
             paint,
@@ -534,7 +567,12 @@ impl<'a> Scene<'a> {
         if paint.emit {
             return 1.0;
         }
-        let ndl = dot(n, dir) as f32;
+        self.level_at(paint, dot(n, dir) as f32)
+    }
+
+    /// The same for the cosine of the angle to the sun.
+    #[inline(always)]
+    fn level_at(&self, paint: &Paint, ndl: f32) -> f32 {
         match paint.mode {
             ShadeMode::Flat => 1.0,
             ShadeMode::Smooth => ndl.max(0.0),
@@ -624,7 +662,8 @@ impl<'a> Scene<'a> {
 
     /// The surface of a screen triangle at pixel position (x, y).
     fn surface(&self, c: &Context, x: f32, y: f32) -> Surface {
-        let at = |e: [f32; 3]| e[0] * x + e[1] * y + e[2];
+        let (x, y) = (x - c.corner[0], y - c.corner[1]);
+        let at = |e: [f32; 2]| e[0] * x + e[1] * y;
         let (l0, l1) = (at(c.edge[0]), at(c.edge[1]));
         let mut l = [l0, l1, 1.0 - l0 - l1];
         // A pixel centre beside a sliver takes the nearest point of it.
@@ -719,7 +758,9 @@ fn setup(scene: &Scene, across: usize, down: usize) -> Screen {
         solid: vec![Vec::new(); across * down],
         through: vec![Vec::new(); across * down],
     };
-    for item in scene.items {
+    // Objects and materials in numbers that fit together into one.
+    let kinds: BTreeMap<u32, u32> = scene.paints.keys().copied().zip(1..).collect();
+    for (number, item) in scene.items.iter().enumerate() {
         let geo = &item.geo;
         let view: Vec<V3> =
             geo.pos.par_iter().with_min_len(4096).map(|&p| lens.view(f64s(p))).collect();
@@ -749,23 +790,29 @@ fn setup(scene: &Scene, across: usize, down: usize) -> Screen {
                     }
                     let v = tri.v.map(|i| view[i as usize]);
                     // Cut away what is nearer than the near plane.
-                    let mut poly: Vec<(V3, [f32; 3])> = Vec::with_capacity(4);
+                    let mut room = [([0.0; 3], [0.0f32; 3]); 4];
+                    let mut count = 0;
+                    let mut push = |p: (V3, [f32; 3])| {
+                        room[count] = p;
+                        count += 1;
+                    };
                     for i in 0..3 {
                         let j = (i + 1) % 3;
                         let mut bi = [0.0; 3];
                         bi[i] = 1.0;
                         let (a, b) = (v[i], v[j]);
                         if a[2] >= lens.near {
-                            poly.push((a, bi));
+                            push((a, bi));
                         }
                         if (a[2] >= lens.near) != (b[2] >= lens.near) {
                             let t = (lens.near - a[2]) / (b[2] - a[2]);
                             let mut bm = [0.0; 3];
                             bm[i] = 1.0 - t as f32;
                             bm[j] = t as f32;
-                            poly.push((lerp(a, b, t), bm));
+                            push((lerp(a, b, t), bm));
                         }
                     }
+                    let poly = &room[..count];
                     for i in 1..poly.len().saturating_sub(1) {
                         let c = [poly[0], poly[i], poly[i + 1]];
                         let s = c.map(|c| lens.screen(c.0));
@@ -776,6 +823,9 @@ fn setup(scene: &Scene, across: usize, down: usize) -> Screen {
                             w: c.map(|c| if lens.ortho { 1.0 } else { (1.0 / c.0[2]) as f32 }),
                             bary: c.map(|c| c.1),
                             source,
+                            like: (number * (kinds.len() + 1)) as u32
+                                + kinds.get(&tri.mat).copied().unwrap_or(0),
+                            even: tri.n[0] == tri.n[1] && tri.n[1] == tri.n[2],
                         };
                         let min = |v: [f32; 3]| v[0].min(v[1]).min(v[2]);
                         let max = |v: [f32; 3]| v[0].max(v[1]).max(v[2]);
@@ -810,6 +860,12 @@ fn setup(scene: &Scene, across: usize, down: usize) -> Screen {
 }
 
 const PIXELS: usize = TILE * TILE;
+
+/// Where within a pixel its colour is worked out: in the middle of the samples,
+/// so that it lies within every triangle that all of them see.
+fn spot(samples: usize) -> [f32; 2] {
+    if samples == 1 { SAMPLES[0] } else { [0.5; 2] }
+}
 
 /// The buffers one tile is worked out in. Each thread keeps one set, so that
 /// drawing does not ask the system for memory again and again.
@@ -892,6 +948,7 @@ fn render_tile(
         layered.resize(PIXELS * samples, [0.0; 4]);
     }
     let share = 1.0 / samples as f32;
+    let spot = spot(samples);
     // The last triangles seen, by number.
     const KEPT: usize = 128;
     let mut known: Vec<Option<(u32, Context)>> = vec![None; KEPT];
@@ -914,7 +971,7 @@ fn render_tile(
             for (s, id) in ids.iter_mut().enumerate().take(samples) {
                 *id = tile.id[s * PIXELS + p];
             }
-            let (cx, cy) = ((ox + x) as f32 + 0.5, (oy + y) as f32 + 0.5);
+            let (cx, cy) = ((ox + x) as f32 + spot[0], (oy + y) as f32 + spot[1]);
             let first = ids[0];
             // Most pixels lie within one triangle, or none.
             if ids[1..samples].iter().all(|&i| i == first) {
@@ -1175,8 +1232,9 @@ pub fn render(space: &Space, view: &View, want: u32) -> Result<Frame, String> {
         ..Frame::default()
     };
     let mut color = vec![0u32; n];
-    let mut near = vec![f32::INFINITY; n];
-    let mut far = vec![f32::INFINITY; n];
+    // Set to infinity by the threads that fill them.
+    let mut near = vec![0.0f32; n];
+    let mut far = vec![0.0f32; n];
     let mut normals: Vec<[f32; 3]> = vec![[0.0; 3]; if ao_on { n } else { 0 }];
     {
         fn rows<T>(v: &mut [T], len: usize, down: usize) -> Vec<&mut [T]> {
@@ -1210,9 +1268,29 @@ pub fn render(space: &Space, view: &View, want: u32) -> Result<Frame, String> {
             })
             .collect();
         bands.into_par_iter().enumerate().for_each(|(row, mut band)| {
+            band.near.fill(f32::INFINITY);
+            band.far.fill(f32::INFINITY);
             SCRATCH.with_borrow_mut(|kept| {
                 let scratch = kept.get_or_insert_with(|| Box::new(Scratch::new()));
+                let only_color = [&band.flat, &band.shade, &band.shadow, &band.normal, &band.id]
+                    .iter()
+                    .all(|b| b.is_empty())
+                    && band.normals.is_empty();
                 for x in 0..across {
+                    let index = row * across + x;
+                    if only_color && screen.through[index].is_empty() {
+                        span::render_tile(
+                            &scene,
+                            &screen,
+                            index,
+                            across,
+                            samples,
+                            wide,
+                            &mut scratch.tile,
+                            &mut band,
+                        );
+                        continue;
+                    }
                     render_tile(
                         &scene,
                         &screen,

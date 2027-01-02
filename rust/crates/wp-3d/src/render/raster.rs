@@ -19,6 +19,10 @@ pub struct STri {
     pub bary: [[f32; 3]; 3],
     /// Which source triangle.
     pub source: u32,
+    /// Triangles of one object and material have the same.
+    pub like: u32,
+    /// The corners have the same normal: a flat face.
+    pub even: bool,
 }
 
 /// Edge functions and the depth plane, relative to a tile corner.
@@ -26,9 +30,11 @@ pub struct Setup {
     pub a: [f32; 3],
     pub b: [f32; 3],
     pub c: [f32; 3],
-    /// Whether a sample exactly on the edge belongs to the triangle.
-    own: [bool; 3],
-    z: [f32; 3],
+    /// What an edge function has to be above: a sample exactly on an edge
+    /// belongs to one of the two triangles.
+    limit: [f32; 3],
+    /// The distance: across, down, at the corner of the tile.
+    plane: [f32; 3],
     pub inv_area: f32,
 }
 
@@ -45,7 +51,9 @@ impl Setup {
         let mut a = [0.0; 3];
         let mut b = [0.0; 3];
         let mut c = [0.0; 3];
-        let mut own = [false; 3];
+        let mut limit = [0.0; 3];
+        let mut plane = [0.0; 3];
+        let over = 1.0 / (area * s);
         for i in 0..3 {
             let (j, k) = ((i + 1) % 3, (i + 2) % 3);
             let ea = (y[j] - y[k]) * s;
@@ -54,9 +62,15 @@ impl Setup {
             a[i] = ea as f32;
             b[i] = eb as f32;
             c[i] = ec as f32;
-            own[i] = ea > 0.0 || (ea == 0.0 && eb > 0.0);
+            if ea > 0.0 || (ea == 0.0 && eb > 0.0) {
+                limit[i] = -f32::MIN_POSITIVE;
+            }
+            for (p, e) in plane.iter_mut().zip([ea, eb, ec]) {
+                *p += e * over * f64::from(t.z[i]);
+            }
         }
-        Some(Setup { a, b, c, own, z: t.z, inv_area: (1.0 / (area * s)) as f32 })
+        let plane = plane.map(|p| p as f32);
+        Some(Setup { a, b, c, limit, plane, inv_area: over as f32 })
     }
 }
 
@@ -76,62 +90,131 @@ impl Default for Tile {
     }
 }
 
-/// Rows x0..x1, y0..y1 of the tile (in tile pixels).
+/// Pixels that are tested together, in a row; also the side of a block.
+const GROUP: usize = 8;
+
+/// One group of eight pixels from column `x` on in rows y0..y1. `INSIDE`: the
+/// triangle covers all of it, so that only the distance counts.
 #[inline(always)]
-fn fill(tile: &mut Tile, s: &Setup, id: u32, x0: usize, x1: usize, y0: usize, y1: usize) {
-    let [a0, a1, a2] = s.a;
-    let [o0, o1, o2] = s.own;
-    let [z0, z1, z2] = s.z.map(|z| z * s.inv_area);
-    // Whole groups of eight pixels, so that the compiler works on them at
-    // once; what lies outside the triangle fails the test anyway.
-    const GROUP: usize = 8;
-    let (x0, x1) = (x0 & !(GROUP - 1), x1.next_multiple_of(GROUP).min(TILE));
+fn block<const INSIDE: bool>(tile: &mut Tile, s: &Setup, id: u32, x: usize, y0: usize, y1: usize) {
     for (k, offset) in SAMPLES.iter().enumerate() {
-        let column: [f32; GROUP] = std::array::from_fn(|i| i as f32 + offset[0]);
+        let column: [f32; GROUP] = std::array::from_fn(|i| (x + i) as f32 + offset[0]);
         for y in y0..y1 {
             let py = y as f32 + offset[1];
-            let r0 = s.b[0] * py + s.c[0];
-            let r1 = s.b[1] * py + s.c[1];
-            let r2 = s.b[2] * py + s.c[2];
-            let row = k * PIXELS + y * TILE;
-            let zs = tile.z[row + x0..row + x1].chunks_exact_mut(GROUP);
-            let ids = tile.id[row + x0..row + x1].chunks_exact_mut(GROUP);
-            for (g, (z, slot)) in zs.zip(ids).enumerate() {
-                let (Ok(z), Ok(slot)) =
-                    (<&mut [f32; GROUP]>::try_from(z), <&mut [u32; GROUP]>::try_from(slot))
-                else {
-                    continue;
-                };
-                let start = (x0 + g * GROUP) as f32;
-                let mut pass = [false; GROUP];
-                let mut depth = [0.0f32; GROUP];
-                for i in 0..GROUP {
-                    let px = start + column[i];
-                    let e0 = a0 * px + r0;
-                    let e1 = a1 * px + r1;
-                    let e2 = a2 * px + r2;
-                    let inside = ((e0 > 0.0) | (o0 & (e0 == 0.0)))
-                        & ((e1 > 0.0) | (o1 & (e1 == 0.0)))
-                        & ((e2 > 0.0) | (o2 & (e2 == 0.0)));
-                    depth[i] = e0 * z0 + e1 * z1 + e2 * z2;
-                    pass[i] = inside & (depth[i] > z[i]);
-                }
-                for i in 0..GROUP {
-                    z[i] = if pass[i] { depth[i] } else { z[i] };
-                }
-                for i in 0..GROUP {
-                    slot[i] = if pass[i] { id } else { slot[i] };
+            let r: [f32; 3] = std::array::from_fn(|i| s.b[i] * py + s.c[i]);
+            let rz = s.plane[1] * py + s.plane[2];
+            let at = k * PIXELS + y * TILE + x;
+            let (z, slot) = (&mut tile.z[at..at + GROUP], &mut tile.id[at..at + GROUP]);
+            for i in 0..GROUP {
+                let e = |j: usize| s.a[j] * column[i] + r[j];
+                let d = s.plane[0] * column[i] + rz;
+                let inside = (e(0) > s.limit[0]) & (e(1) > s.limit[1]) & (e(2) > s.limit[2]);
+                if (d > z[i]) & (INSIDE | inside) {
+                    z[i] = d;
+                    slot[i] = id;
                 }
             }
         }
     }
 }
 
+/// The same with the vector unit: the same sums in the same order.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-fn fill_avx2(tile: &mut Tile, s: &Setup, id: u32, x0: usize, x1: usize, y0: usize, y1: usize) {
-    fill(tile, s, id, x0, x1, y0, y1);
+#[inline]
+fn block_avx2<const INSIDE: bool>(
+    tile: &mut Tile,
+    s: &Setup,
+    id: u32,
+    x: usize,
+    y0: usize,
+    y1: usize,
+) {
+    use std::arch::x86_64::*;
+    assert!(x + GROUP <= TILE && y1 <= TILE);
+    assert!(tile.z.len() == PIXELS * 4 && tile.id.len() == PIXELS * 4);
+    let steps = _mm256_setr_ps(0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0);
+    let number = _mm256_castsi256_ps(_mm256_set1_epi32(id as i32));
+    for (k, offset) in SAMPLES.iter().enumerate() {
+        let column = _mm256_add_ps(
+            _mm256_add_ps(_mm256_set1_ps(x as f32), steps),
+            _mm256_set1_ps(offset[0]),
+        );
+        let across: [__m256; 3] =
+            std::array::from_fn(|i| _mm256_mul_ps(_mm256_set1_ps(s.a[i]), column));
+        let deep = _mm256_mul_ps(_mm256_set1_ps(s.plane[0]), column);
+        for y in y0..y1 {
+            let py = y as f32 + offset[1];
+            let d = _mm256_add_ps(deep, _mm256_set1_ps(s.plane[1] * py + s.plane[2]));
+            let at = k * PIXELS + y * TILE + x;
+            // SAFETY: `at + GROUP` is within both lists, by the lengths above.
+            unsafe {
+                let z = tile.z.as_mut_ptr().add(at);
+                let old = _mm256_loadu_ps(z);
+                let mut hit = _mm256_cmp_ps::<_CMP_GT_OQ>(d, old);
+                if !INSIDE {
+                    for i in 0..3 {
+                        let e = _mm256_add_ps(across[i], _mm256_set1_ps(s.b[i] * py + s.c[i]));
+                        let limit = _mm256_set1_ps(s.limit[i]);
+                        hit = _mm256_and_ps(hit, _mm256_cmp_ps::<_CMP_GT_OQ>(e, limit));
+                    }
+                }
+                if _mm256_testz_ps(hit, hit) != 0 {
+                    continue;
+                }
+                let slot = tile.id.as_mut_ptr().add(at).cast::<f32>();
+                _mm256_storeu_ps(z, _mm256_blendv_ps(old, d, hit));
+                _mm256_storeu_ps(slot, _mm256_blendv_ps(_mm256_loadu_ps(slot), number, hit));
+            }
+        }
+    }
 }
+
+/// Rows x0..x1, y0..y1 of the tile (in tile pixels), for each kind of `block`.
+macro_rules! filler {
+    ($(#[$with:meta])* $name:ident, $block:ident) => {
+        $(#[$with])*
+        fn $name(tile: &mut Tile, s: &Setup, id: u32, x0: usize, x1: usize, y0: usize, y1: usize) {
+            // Whole groups of eight pixels: what lies outside the triangle fails the
+            // test anyway.
+            let x0 = x0 & !(GROUP - 1);
+            if x1 - x0 <= GROUP || y1 - y0 <= GROUP {
+                for x in (x0..x1).step_by(GROUP) {
+                    $block::<false>(tile, s, id, x, y0, y1);
+                }
+                return;
+            }
+            // A large one: whole blocks are left out or need no test of their edges.
+            for from in (y0 & !(GROUP - 1)..y1).step_by(GROUP) {
+                let (top, low) = (from.max(y0), (from + GROUP).min(y1));
+                for x in (x0..x1).step_by(GROUP) {
+                    let (mut out, mut inside) = (false, true);
+                    for i in 0..3 {
+                        let (left, right) = (s.a[i] * x as f32, s.a[i] * (x + GROUP) as f32);
+                        let (up, down) = (s.b[i] * top as f32, s.b[i] * low as f32);
+                        // Rounding of large numbers must not decide.
+                        let slack =
+                            (left.abs().max(right.abs()) + up.abs().max(down.abs()) + s.c[i].abs()) * 1e-5;
+                        out |= left.max(right) + up.max(down) + s.c[i] < -slack;
+                        inside &= left.min(right) + up.min(down) + s.c[i] > slack;
+                    }
+                    if inside {
+                        $block::<true>(tile, s, id, x, top, low);
+                    } else if !out {
+                        $block::<false>(tile, s, id, x, top, low);
+                    }
+                }
+            }
+        }
+    };
+}
+filler!(fill, block);
+filler!(
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fill_avx2,
+    block_avx2
+);
 
 /// Draws triangle `t` (number `id`, from 1) into the tile at (ox, oy).
 pub fn draw(tile: &mut Tile, t: &STri, id: u32, ox: usize, oy: usize, wide: bool) {
