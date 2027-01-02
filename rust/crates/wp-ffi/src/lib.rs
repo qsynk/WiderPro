@@ -4,6 +4,7 @@
 //! reports an error instead.
 
 mod brush;
+mod colour;
 mod project;
 mod sound;
 mod space;

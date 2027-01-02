@@ -7,16 +7,112 @@
 #include "render/Renderer.h"
 #include "tools/ToolRegistry.h"
 #include "tools/inkpaint/OnionSkinSample.h"
+#include "widerpro_rs.h"
 #include "widgets/OptionsForm.h"
 
 #include <QFontMetricsF>
+#include <QGuiApplication>
 #include <QImage>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPixmap>
+#include <QPushButton>
+#include <QScreen>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <functional>
+#include <utility>
 
 namespace wp {
+
+namespace {
+    constexpr std::array sizes { 1, 3, 5, 11, 31, 101 };
+    bool included(const Layer &layer, Uid current)
+    {
+        const auto &s = DropperTool::settings();
+        if (!s.allLayers)
+            return layer.uid == current;
+        if (s.filter == 2)
+            return layer.reference;
+        if (s.filter == 1) {
+            if (layer.isEffectivelyLocked())
+                return false;
+            for (auto *l = &layer; l; l = l->parent)
+                if (l->draft)
+                    return false;
+        }
+        return true;
+    }
+
+    class ScreenPick final : public QPushButton {
+    public:
+        ScreenPick(QWidget *parent, std::function<void(QColor)> picked)
+            : QPushButton(tr("Pick from screen"), parent)
+            , receive(std::move(picked))
+        {
+            connect(this, &QPushButton::clicked, this, [this] {
+                grabMouse(Qt::CrossCursor);
+                picking = mouseGrabber() == this;
+                if (picking)
+                    grabKeyboard();
+                else
+                    receive({ });
+            });
+        }
+        void keyPressEvent(QKeyEvent *e) override
+        {
+            if (picking && e->key() == Qt::Key_Escape) {
+                picking = false;
+                releaseMouse();
+                releaseKeyboard();
+            } else
+                QPushButton::keyPressEvent(e);
+        }
+        void mousePressEvent(QMouseEvent *e) override
+        {
+            if (!picking) {
+                QPushButton::mousePressEvent(e);
+                return;
+            }
+            picking = false;
+            releaseMouse();
+            releaseKeyboard();
+            if (e->button() != Qt::LeftButton)
+                return;
+            const auto pos = e->globalPosition().toPoint();
+            QScreen *screen = QGuiApplication::screenAt(pos);
+            if (!screen)
+                return;
+            const QPoint at = pos - screen->geometry().topLeft();
+            const QImage image = screen->grabWindow(0, at.x(), at.y(), 1, 1).toImage();
+            receive(image.isNull() ? QColor() : image.pixelColor(0, 0));
+        }
+
+    private:
+        bool picking = false;
+        std::function<void(QColor)> receive;
+    };
+}
+
+QImage DropperTool::renderSample(const QPointF &stage, int size, bool background) const
+{
+    QImage img(size, size, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    if (auto *doc = document()) {
+        QPainter p(&img);
+        p.translate(size * .5 - stage.x(), size * .5 - stage.y());
+        Renderer::Options opt;
+        opt.drawBackground = background;
+        opt.filter = [id = doc->currentLayerUid()](
+                         const Layer &l) { return !l.isDrawingLayer() || included(l, id); };
+        Renderer::drawStage(p, doc->scene(), doc->currentFrame(), opt);
+    }
+    return img;
+}
 
 WP_REGISTER_TOOL(DropperTool)
 
@@ -56,7 +152,7 @@ DropperTool::Sample DropperTool::sample(const QPointF &stage, bool preferOnionSk
     const Scene &scene = doc->scene();
     const int frame = doc->currentFrame();
     const double scale = canvas() ? std::max(1e-6, canvas()->viewScale()) : 1.0;
-    const bool all = settings().allLayers;
+    const int size = std::clamp(settings().size, 1, 101);
     const Uid onlyLayer = doc->currentLayerUid();
     const OnionSkinMode onionMode = preferOnionSkin ? OnionSkinMode::Prefer : settings().onionSkinMode;
 
@@ -71,7 +167,7 @@ DropperTool::Sample DropperTool::sample(const QPointF &stage, bool preferOnionSk
     for (Layer *l : scene.layersInOrder()) {
         if (!l->isDrawingLayer() || !l->isEffectivelyVisible())
             continue;
-        if (!all && l->uid != onlyLayer)
+        if (size != 1 || !included(*l, onlyLayer))
             continue;
         const Drawing *d = l->drawingAt(l->sourceFrame(frame));
         if (!d)
@@ -122,18 +218,9 @@ DropperTool::Sample DropperTool::sample(const QPointF &stage, bool preferOnionSk
     // 2a. Rendered current-frame artwork without canvas background (bitmap art,
     // gradients, effects), so unpainted empty areas can fall back to onion skins.
     auto sampleStage = [&](bool drawBackground) -> QColor {
-        QImage img(3, 3, QImage::Format_ARGB32_Premultiplied);
-        img.fill(Qt::transparent);
-        {
-            QPainter p(&img);
-            p.translate(1.5 - stage.x(), 1.5 - stage.y());
-            Renderer::Options opt;
-            opt.drawBackground = drawBackground;
-            if (!all)
-                opt.filter = [onlyLayer](const Layer &l) { return l.uid == onlyLayer; };
-            Renderer::drawStage(p, scene, frame, opt);
-        }
-        const QRgb raw = qUnpremultiply(img.pixel(1, 1));
+        const QImage img = renderSample(stage, size, drawBackground);
+        const QRgb raw = qUnpremultiply(wp_colour_average(
+            reinterpret_cast<const std::uint32_t *>(img.constBits()), std::size_t(size * size)));
         return QColor::fromRgba(raw);
     };
 
@@ -227,6 +314,7 @@ void DropperTool::press(const ToolEvent &e)
         return;
     m_active = true;
     m_viewPos = e.viewPos;
+    m_loupe = renderSample(e.stagePos, 11, true);
     m_sample = sample(e.stagePos, e.modifiers.testFlag(Qt::ShiftModifier));
     requestRepaint();
 }
@@ -236,6 +324,7 @@ void DropperTool::move(const ToolEvent &e)
     if (!m_active)
         return;
     m_viewPos = e.viewPos;
+    m_loupe = renderSample(e.stagePos, 11, true);
     m_sample = sample(e.stagePos, e.modifiers.testFlag(Qt::ShiftModifier));
     requestRepaint();
 }
@@ -262,14 +351,26 @@ void DropperTool::cancel()
     requestRepaint();
 }
 
-void DropperTool::paintOverlay(QPainter &p, const CanvasView &)
+void DropperTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
     if (!m_active || !m_sample.valid)
         return;
     const ThemeColors &t = Theme::colors();
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
-    const QPointF c = m_viewPos + QPointF(24, -24);
+    const int side = kit::px(88);
+    const bool left = m_viewPos.x() + kit::px(80) + side > view.width();
+    const double offset = m_viewPos.y() < side + kit::px(4) ? kit::px(50) : -kit::px(42);
+    const QPointF c = m_viewPos + QPointF(left ? -kit::px(40) : kit::px(40), offset);
+    const QRectF lens(
+        c.x() + (left ? -kit::px(36) - side : kit::px(36)), c.y() - side / 2., side, side);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    p.drawImage(lens, m_loupe);
+    p.setPen(t.border);
+    p.drawRect(lens);
+    p.setPen(QPen(t.accent, 2));
+    p.drawRect(
+        QRectF(lens.center() - QPointF(side / 22., side / 22.), QSizeF(side / 11., side / 11.)));
     p.setPen(QPen(t.border, 3));
     p.setBrush(m_sample.color);
     p.drawEllipse(c, 16, 16);
@@ -285,6 +386,10 @@ void DropperTool::paintOverlay(QPainter &p, const CanvasView &)
     const QFontMetricsF fm(p.font());
     QRectF box(c + QPointF(-fm.horizontalAdvance(label) / 2 - 6, 20),
         QSizeF(fm.horizontalAdvance(label) + 12, fm.height() + 4));
+    if (box.left() < 0)
+        box.moveLeft(0);
+    if (box.right() > view.width())
+        box.moveRight(view.width());
     QColor bg = t.panel;
     bg.setAlpha(230);
     p.setPen(QPen(t.border, 1));
@@ -300,8 +405,36 @@ QWidget *DropperTool::createOptionsWidget(QWidget *parent)
     auto *f = new OptionsForm(parent);
     Settings &s = settings();
     f->addSection(tr("Sampling"));
-    f->addCombo(tr("Sample"), { tr("Current layer only"), tr("All layers") }, s.allLayers ? 1 : 0,
-        [&s](int i) { s.allLayers = i == 1; });
+    f->addCombo(tr("Sample"),
+        { tr("Current layer only"), tr("All layers"), tr("Skip drafts and locked layers"),
+            tr("Reference layers") },
+        s.allLayers ? 1 + s.filter : 0, [&s](int i) {
+            s.allLayers = i != 0;
+            s.filter = std::max(0, i - 1);
+        });
+    QStringList choices;
+    int selected = 0;
+    for (int n : sizes) {
+        if (n == s.size)
+            selected = int(choices.size());
+        choices << tr("%1 × %1 px").arg(n);
+    }
+    f->addCombo(tr("Average"), choices, selected, [&s](int i) {
+        if (i >= 0 && i < int(sizes.size()))
+            s.size = sizes[std::size_t(i)];
+    });
+    f->addFullWidthWidget(new ScreenPick(f, [this](QColor colour) {
+        if (!colour.isValid()) {
+            showMessage(tr("This screen cannot be sampled."));
+            return;
+        }
+        Sample value;
+        value.valid = true;
+        value.color = colour;
+        if (document())
+            value.id = document()->scene().palettes.findColor(colour);
+        apply(value);
+    }));
     f->addCombo(tr("Onion skins"),
         { tr("Off"), tr("When current frame is empty"), tr("Prefer onion skins") },
         int(s.onionSkinMode),
@@ -318,6 +451,8 @@ void DropperTool::saveSettings(QSettings &s) const
 {
     s.setValue("keepPicked", settings().addNewSwatch);
     s.setValue("allLayers", settings().allLayers);
+    s.setValue("sampleSize", settings().size);
+    s.setValue("sampleFilter", settings().filter);
     s.setValue("onionSkinMode", int(settings().onionSkinMode));
 }
 
@@ -325,6 +460,9 @@ void DropperTool::loadSettings(QSettings &s)
 {
     settings().addNewSwatch = s.value("keepPicked", false).toBool();
     settings().allLayers = s.value("allLayers", true).toBool();
+    const int size = s.value("sampleSize", 1).toInt();
+    settings().size = std::find(sizes.begin(), sizes.end(), size) == sizes.end() ? 1 : size;
+    settings().filter = std::clamp(s.value("sampleFilter", 0).toInt(), 0, 2);
     settings().onionSkinMode
         = OnionSkinMode(std::clamp(s.value("onionSkinMode", int(OnionSkinMode::Fallback)).toInt(), 0, 2));
 }

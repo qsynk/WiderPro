@@ -21,6 +21,8 @@ struct PaintSettings {
     double customGap = 8.0; // View pixels
     bool allDrawings = false; // Same as applyTo == AllDrawings (kept for saved settings and scripts)
     int tolerance = 24;
+    bool darkest = false;
+    int extent = 0; // Connected, similar or exterior
     int referTo = 0; // selops::Refer: 0 Editing layer, 1 All visible layers, 2 Reference layers
     int areaScale = 0; // Px; grows (+) or shrinks (-) the fill under / away from the lines
     int narrow = 0; // Also fill gaps narrower than this many px (bitmap); 0 = off
@@ -110,6 +112,7 @@ private:
 
     Mode m_mode;
     QVector<QPointF> m_lasso; // Stage points
+    int m_startTolerance = 0;
     QPointF m_pressView;
     double m_dragLength = 0;
     QPointF m_lastView;

@@ -316,7 +316,7 @@ void ColourWheelPanel::loadOptions()
         std::clamp(option("gamut", 0).toInt(), 0, int(ColourWheel::GamutMask::Triad))));
     m_wheel->setGamutRotation(option("gamutAngle", 0).toDouble());
     m_wheel->setConstrainToGamut(option("gamutKeep", false).toBool());
-    m_sliders->setModel(ColourSliders::Model(std::clamp(option("sliderModel", 1).toInt(), 0, 5)));
+    m_sliders->setModel(ColourSliders::Model(std::clamp(option("sliderModel", 1).toInt(), 0, 7)));
     const bool sliders = option("sliders", false).toBool();
     m_slidersBtn->setChecked(sliders);
     setSlidersVisible(sliders);

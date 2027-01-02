@@ -1,5 +1,6 @@
 #include "tools/inkpaint/PaintTool.h"
 
+#include "app/Theme.h"
 #include "canvas/CanvasView.h"
 #include "tools/ToolManager.h"
 #include "tools/ToolRegistry.h"
@@ -8,12 +9,13 @@
 #include "widgets/OptionsForm.h"
 
 #include <QCheckBox>
+#include <QFontMetricsF>
 #include <QHBoxLayout>
-#include <QLineF>
 #include <QKeyEvent>
+#include <QLineF>
 #include <QPainter>
-#include <QPushButton>
 #include <QPointer>
+#include <QPushButton>
 #include <QSet>
 
 #include <algorithm>
@@ -163,11 +165,20 @@ fillops::FillSettings PaintTool::fillSettings() const
     f.color = document() ? document()->currentColor() : 0;
     f.gapStage = st.gapPixels() / viewScale(); // View pixels -> stage units
     f.tolerance = st.tolerance;
+    f.region.darkest = st.darkest;
+    f.region.similar = st.extent == 1;
+    f.region.outside = st.extent == 2;
+    if (document() && st.extent != 0) {
+        const auto &scene = document()->scene();
+        f.frame = scene.cameraMatrixAt(document()->currentFrame())
+                      .map(QPolygonF(QRectF(
+                          -scene.width / 2., -scene.height / 2., scene.width, scene.height)));
+    }
     f.refer = fillops::Refer(std::clamp(st.referTo, 0, 2));
     f.areaScale = st.areaScale;
     f.narrow = st.narrow;
     f.recolourTolStage = 1.5 / viewScale();
-    f.recolourStrokes = m_mode == Mode::Paint || m_mode == Mode::Repaint;
+    f.recolourStrokes = !f.region.outside && (m_mode == Mode::Paint || m_mode == Mode::Repaint);
     return f;
 }
 
@@ -546,12 +557,15 @@ void PaintTool::hover(const ToolEvent &e)
         m_preview.clear();
         return;
     }
-    const fillops::FillSettings fs = fillSettings();
+    auto fs = fillSettings();
+    fs.region.helpers = std::make_shared<QVector<QLineF>>();
     const QPointF stage = e.stagePos;
-    m_preview.request(document(), stage, fs.refer,
+    m_preview.request(
+        document(), stage, fs.refer,
         [stage, fs](Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c) {
             return fillops::fillAt(d, t, c, stage, fs);
-        });
+        },
+        fs.region.helpers, m_active && settings().drag == 3);
 }
 
 void PaintTool::finishPolygon()
@@ -617,6 +631,7 @@ void PaintTool::press(const ToolEvent &e)
     m_active = true;
     m_pressView = m_lastView = e.viewPos;
     m_pressStage = e.stagePos;
+    m_startTolerance = settings().tolerance;
     m_dragLength = 0;
     m_lasso = { e.stagePos };
 }
@@ -625,6 +640,15 @@ void PaintTool::move(const ToolEvent &e)
 {
     if (!m_active)
         return;
+    if (settings().drag == 3) {
+        settings().tolerance
+            = std::clamp(m_startTolerance + qRound(e.viewPos.x() - m_pressView.x()), 0, 255);
+        ToolEvent seed = e;
+        seed.stagePos = m_pressStage;
+        hover(seed);
+        requestRepaint();
+        return;
+    }
     m_dragLength += QLineF(m_lastView, e.viewPos).length();
     m_lastView = e.viewPos;
     if (QLineF(m_pressView, e.viewPos).length() < kLassoStartPx && m_lasso.size() <= 1)
@@ -639,6 +663,7 @@ void PaintTool::release(const ToolEvent &e)
     if (!m_active)
         return;
     m_active = false;
+    m_preview.clear();
     const bool isLasso = m_lasso.size() > 2 && m_dragLength >= kLassoStartPx;
     QVector<QPointF> lasso = m_lasso;
     m_lasso.clear();
@@ -669,12 +694,35 @@ void PaintTool::cancel()
 
 void PaintTool::paintOverlay(QPainter &p, const CanvasView &view)
 {
-    if (!m_preview.image().isNull() && !m_active && m_polygon.isEmpty()) {
+    if (!m_preview.image().isNull() && (!m_active || settings().drag == 3) && m_polygon.isEmpty()) {
         p.save();
         p.setOpacity(0.55);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.setTransform(view.stageToView(), true);
         p.drawImage(m_preview.origin(), m_preview.image());
+        p.setOpacity(1.);
+        QPen pen(Theme::colors().accent, 3, Qt::SolidLine, Qt::RoundCap);
+        pen.setCosmetic(true);
+        p.setPen(pen);
+        p.drawLines(m_preview.helpers());
+        p.restore();
+    }
+    if (m_active && settings().drag == 3) {
+        p.save();
+        const auto &theme = Theme::colors();
+        const auto label = tr("Tolerance %1").arg(settings().tolerance);
+        const QFontMetricsF fm(p.font());
+        const QSizeF size(fm.horizontalAdvance(label) + kit::px(16), fm.height() + kit::px(8));
+        QRectF box(m_pressView + QPointF(kit::px(12), -kit::px(12) - size.height()), size);
+        if (box.right() > view.width())
+            box.moveRight(m_pressView.x() - kit::px(12));
+        if (box.top() < 0)
+            box.moveTop(m_pressView.y() + kit::px(12));
+        p.setPen(theme.border);
+        p.setBrush(theme.panel);
+        p.drawRoundedRect(box, kit::px(4), kit::px(4));
+        p.setPen(theme.text);
+        p.drawText(box, Qt::AlignCenter, label);
         p.restore();
     }
     QVector<QPointF> outline = m_polygon;
@@ -776,6 +824,9 @@ QWidget *PaintTool::createOptionsWidget(QWidget *parent)
 {
     auto *f = new OptionsForm(parent);
     PaintSettings &s = settings();
+    f->addCombo(tr("Fill"), { tr("Connected area"), tr("All similar colours"), tr("Outside") },
+        s.extent, [&s](int i) { s.extent = i; });
+    f->addCheck(tr("Stop at the darkest pixels"), s.darkest, [&s](bool on) { s.darkest = on; });
     f->addCombo(tr("Close gap"),
         { tr("None"), tr("Small (3)"), tr("Medium (6)"), tr("Large (12)"), tr("Custom") },
         s.gapIndex, [f](int i) {
@@ -791,11 +842,12 @@ QWidget *PaintTool::createOptionsWidget(QWidget *parent)
         changed();
     });
     if (m_mode != Mode::Repaint)
-        f->addCombo(tr("Drag"), { tr("Areas"), tr("Shape"), tr("Polygon") }, s.drag, [this](int i) {
-            settings().drag = i;
-            m_polygon.clear();
-            requestRepaint();
-        });
+        f->addCombo(tr("Drag"), { tr("Areas"), tr("Shape"), tr("Polygon"), tr("Tolerance") },
+            s.drag, [this](int i) {
+                settings().drag = i;
+                m_polygon.clear();
+                requestRepaint();
+            });
     f->addCombo(tr("Apply to"), applyNames(), s.allDrawings ? 2 : s.applyTo, [this](int i) {
         settings().applyTo = std::clamp(i, 0, 2);
         settings().allDrawings = i == 2;
@@ -853,6 +905,8 @@ void PaintTool::saveSettings(QSettings &s) const
     s.setValue("customGap", p.customGap);
     s.setValue("allDrawings", p.allDrawings);
     s.setValue("tolerance", p.tolerance);
+    s.setValue("extent", p.extent);
+    s.setValue("darkest", p.darkest);
     s.setValue("referTo", p.referTo);
     s.setValue("areaScale", p.areaScale);
     s.setValue("narrow", p.narrow);
@@ -876,7 +930,9 @@ void PaintTool::loadSettings(QSettings &s)
     if (p.allDrawings)
         p.applyTo = 2;
     p.onionSkinColour = s.value("onionSkinColour", p.onionSkinColour).toBool();
-    p.drag = std::clamp(s.value("drag", p.drag).toInt(), 0, 2);
+    p.drag = std::clamp(s.value("drag", p.drag).toInt(), 0, 3);
+    p.extent = std::clamp(s.value("extent", 0).toInt(), 0, 2);
+    p.darkest = s.value("darkest", false).toBool();
     p.preview = s.value("preview", p.preview).toBool();
 }
 

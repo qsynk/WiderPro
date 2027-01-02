@@ -117,7 +117,28 @@ Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, con
 {
     Result r;
     ArtContent &target = subLayer ? d.subArt[subLayer] : d.layer(fillTargetLayer(current));
-    const int hit = topFillAt(target, local);
+    const int hit = params.region.outside ? -1 : topFillAt(target, local);
+    if (hit >= 0 && params.region.similar && params.mode != PaintMode::PaintUnpainted) {
+        const QColor seed = palettes.colorOf(target.fills[hit].color);
+        for (int i = int(target.fills.size()) - 1; i >= 0; --i) {
+            auto &f = target.fills[i];
+            const QColor c = palettes.colorOf(f.color);
+            if (std::max({ std::abs(seed.red() - c.red()), std::abs(seed.green() - c.green()),
+                    std::abs(seed.blue() - c.blue()), std::abs(seed.alpha() - c.alpha()) })
+                > params.tolerance)
+                continue;
+            if (palettes.isProtected(f.color)) {
+                ++r.protectedSkipped;
+            } else if (params.mode == PaintMode::Unpaint) {
+                target.fills.remove(i);
+                ++r.removed;
+            } else if (params.color != f.color) {
+                f.color = params.color;
+                ++r.recoloured;
+            }
+        }
+        return r;
+    }
     if (hit >= 0) {
         FillRegion &f = target.fills[hit];
         const bool prot = palettes.isProtected(f.color);
@@ -164,8 +185,44 @@ Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, con
         r.error = tr("There is no line art to paint inside.");
         return r;
     }
-    const geom::FillResult fr
-        = geom::computeFillRegion(shapes, thin, local, params.gapClose, params.maxResolution);
+    geom::FillResult fr;
+    if ((params.region.outside || params.region.similar) && !params.frame.isEmpty()) {
+        fr.path = exteriorPath(
+            shapes, thin, params.frame, params.gapClose, params.region, params.toStage);
+        fr.ok = !fr.path.isEmpty();
+    } else {
+        fr = geom::computeFillRegion(shapes, thin, local, params.gapClose, params.maxResolution);
+        if (fr.ok && params.region.helpers && params.gapClose > 0) {
+            // Pairs of open tips that the boundary expansion joined. The
+            // preview owns these guides, never the underlying drawing.
+            QVector<QPointF> tips;
+            auto add = [&](const ArtContent &a) {
+                for (const auto &s : a.strokes) {
+                    if (s.closed || s.points.size() < 2)
+                        continue;
+                    tips << s.points.first().pos << s.points.last().pos;
+                }
+            };
+            add(d.layer(ArtLayer::Line));
+            add(d.layer(ArtLayer::Colour));
+            if (subLayer)
+                add(target);
+            std::sort(tips.begin(), tips.end(), [](QPointF a, QPointF b) { return a.x() < b.x(); });
+            for (int i = 0; i < tips.size(); ++i) {
+                for (int j = i + 1; j < tips.size() && j <= i + 32; ++j) {
+                    if (tips[j].x() - tips[i].x() > params.gapClose)
+                        break;
+                    QLineF gap(tips[i], tips[j]);
+                    if (gap.length() > .01 && gap.length() <= params.gapClose
+                        && fr.path.boundingRect()
+                            .adjusted(-params.gapClose, -params.gapClose, params.gapClose,
+                                params.gapClose)
+                            .contains(gap.center()))
+                        params.region.helpers->append(params.toStage.map(gap));
+                }
+            }
+        }
+    }
     if (!fr.ok) {
         r.error = fr.error.isEmpty() ? tr("This area is not closed.") : fr.error;
         return r;
@@ -174,7 +231,10 @@ Result paintPoint(Drawing &d, ArtLayer current, const PaletteList &palettes, con
     f.uid = newUid();
     f.path = scaleRegionPath(fr.path, params.areaScale);
     f.color = params.color;
-    target.fills.push_back(f);
+    if (params.region.outside || params.region.similar)
+        target.fills.prepend(f);
+    else
+        target.fills.push_back(f);
     ++r.created;
     return r;
 }
@@ -290,9 +350,19 @@ Result bitmapFill(
         r.error = tr("There is nothing to repaint here.");
         return r;
     }
-    const QImage mask = geom::floodFillMask(bm.image, seed, params.tolerance);
+    const auto &options = params.region;
+    QTransform pixels;
+    pixels.translate(bm.origin.x(), bm.origin.y());
+    pixels.scale(bm.scale, bm.scale);
+    const int gap = qRound(std::clamp(params.gapClose / std::max(1e-6, bm.scale), 0., 256.));
+    const QImage mask
+        = colourRegion(bm.image, seed, params.tolerance, gap, options, pixels * params.toStage);
+    if (mask.isNull() || (!options.outside && !mask.constScanLine(seed.y())[seed.x()])) {
+        r.error = tr("Nothing to fill here.");
+        return r;
+    }
     const int w = mask.width(), h = mask.height();
-    if (transparentSeed) {
+    if (transparentSeed && !options.outside && !options.similar) {
         // A transparent region that reaches the border is not enclosed.
         bool leaks = false;
         for (int x = 0; x < w && !leaks; ++x)
@@ -332,7 +402,7 @@ Result bitmapFill(
             uchar *g = grown.scanLine(y);
             const QRgb *line = reinterpret_cast<const QRgb *>(bm.image.constScanLine(y));
             for (int x = 0; x < w; ++x) {
-                if (m[x] || qAlpha(line[x]) >= 255)
+                if (options.darkest || m[x] || qAlpha(line[x]) >= 255)
                     continue;
                 const bool near = (x > 0 && m[x - 1]) || (x + 1 < w && m[x + 1])
                     || (y > 0 && region.constScanLine(y - 1)[x])

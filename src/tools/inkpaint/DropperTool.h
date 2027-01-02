@@ -3,6 +3,7 @@
 #include "tools/Tool.h"
 
 #include <QColor>
+#include <QImage>
 
 namespace wp {
 
@@ -23,6 +24,8 @@ public:
         bool addNewSwatch = false; // Picking a colour does not fill the palette by itself
         bool allLayers = true;
         OnionSkinMode onionSkinMode = OnionSkinMode::Fallback;
+        int size = 1;
+        int filter = 0; // 1 final artwork, 2 reference layers
     };
 
     struct Sample {
@@ -67,6 +70,8 @@ public:
 
 private:
     bool apply(const Sample &s);
+    QImage renderSample(const QPointF &stage, int size, bool background) const;
+    QImage m_loupe;
 
     bool m_active = false;
     Sample m_sample;
