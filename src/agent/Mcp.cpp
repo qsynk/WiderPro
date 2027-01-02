@@ -1,5 +1,6 @@
 #include "agent/RigAgent.h"
 #include "agent/CameraOps.h"
+#include "agent/Check.h"
 #include "agent/Mcp.h"
 
 #include "agent/Controls.h"
@@ -59,23 +60,23 @@ namespace {
             return QJsonObject { { "name", name }, { "description", description }, { "inputSchema", schema } };
         };
         return { tool("wp_do",
-                     "Draw, edit, render, save, make or open a project: one operation a line, see wp_help. rev: only if the "
-                     "project is still at it. id: a repeated call with the same id is not done twice.",
+                     "Draw, edit, render or open projects: one operation a line, see wp_help. rev: only at that revision. "
+                     "id: a repeated call with it is not done twice.",
                      { { "script", text }, { "rev", text }, { "id", text } }, { "script" }),
             tool("wp_get",
-                "scene (default), projects, pages, shots, sound, symbols, rig, nodes, layers, layer ID, frame, objs [LAYER] [@offset], obj ID, poses, brush ID, "
-                "tool, cam, caps, mem, texts [PAGE|all], 3d [OBJECT|poses].",
+                "Several: a; b. scene (default), check, projects, pages, shots, sound, symbols, rig, nodes, layers, "
+                "layer ID, frame, objs [LAYER], obj ID, poses, brush ID, tool, cam, prefs, caps, mem, texts, 3d.",
                 { { "what", text } }),
             tool("wp_see",
-                "Picture of a frame. size 64..2048, count and step for more frames, region \"x y w h\" of 1000 "
-                "or \"... px\", layer ID or node nID alone, grid divisions, ref \"NAME.png side|over 40|diff\", strip: a webtoon "
-                "around this part.",
+                "Picture of a frame. size 64..2048; count, step: more frames; region \"x y w h\" of 1000 or \"... px\"; "
+                "layer ID or node nID alone; grid divisions; ref \"NAME.png side|over 40|diff\" or \"last\" (marks "
+                "changes); strip: webtoon around this part.",
                 { { "frame", number }, { "size", number }, { "count", number }, { "step", number },
                     { "region", text }, { "layer", text }, { "node", text }, { "grid", number }, { "ref", text },
                     { "strip", QJsonObject { { "type", "boolean" } } } }),
             tool("wp_help",
-                "The language. Topics: layers brushes selection shading animation rig lettering 3d files desktop settings tools cmds "
-                "panels brush fx gen.",
+                "The language. Topics: art cut layers brushes selection shading animation rig comic nodes lettering 3d files "
+                "desktop settings tools cmds panels brush fx gen.",
                 { { "topic", text } }),
             tool("wp_log", "Scripts already sent, after a step or containing a text.",
                 { { "since", number }, { "offset", number }, { "find", text } }) };
@@ -134,6 +135,12 @@ public:
         QJsonObject answer;
     };
 
+    struct Looked {
+        QString key;
+        QJsonObject answer;
+        agent::Looked looked;
+    };
+    QList<Looked> pictures;
     QString name; // Random: tells projects apart without telling anything about them
     int number = 0;
     QPointer<McpSession> editor; // Is in the middle of a script
@@ -154,12 +161,18 @@ private:
         ++number;
         checkpoints.clear();
         answered.clear();
+        pictures.clear();
     }
 };
 
 McpSession::McpSession(AppContext context)
     : m_ctx(context)
+    , m_looked(std::make_shared<Looked>())
 {
+    m_memory.ask = [this](const QString &what) {
+        const QJsonObject result = get(what);
+        return Reply { text(result), result.value("isError").toBool() };
+    };
     connect(&m_timer, &QTimer::timeout, this, &McpSession::work);
     if (!m_ctx.doc)
         return;
@@ -521,6 +534,12 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
                                                   "Nothing was changed. Look again, then send with the new one")
                                        .arg(revision()), true));
     }
+    // Alone, `check` looks at the picture; among other lines it only reads the script.
+    if (const QString line = script.simplified(); !script.trimmed().contains(QLatin1Char('\n'))
+        && (line == QLatin1String("check") || line.startsWith(QLatin1String("check ")))) {
+        const Reply r = checkPicture(doc, line.mid(6));
+        return done(textResult(r.text, r.error));
+    }
     const QString id = args.value("id").toString().left(64);
     if (!id.isEmpty())
         for (const Project::Answered &before : std::as_const(m_project->answered))
@@ -567,6 +586,8 @@ void McpSession::edit(const QJsonObject &args, bool wait, Done done)
             auto job = files(m_ctx, line, revision(), &why);
             if (!job)
                 return finished(textResult(why, true));
+            if (op == QLatin1String("import"))
+                m_seenProject = m_project->number; // A package opens in a tab: it knows
             return start(std::move(job), wait, finished);
         }
         if (op == QLatin1String("3d")) {
@@ -591,6 +612,18 @@ QJsonObject McpSession::get(const QString &what)
 {
     Document &doc = *m_ctx.doc;
     const Scene &scene = doc.scene();
+    // Several questions at once: "scene; layers; cam". Answers in that order.
+    if (what.contains(QLatin1Char(';'))) {
+        QStringList answers;
+        bool error = false;
+        const QStringList questions = what.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+        for (const QString &question : questions.mid(0, 8)) {
+            const QJsonObject one = get(question);
+            answers << text(one);
+            error = error || one.value("isError").toBool();
+        }
+        return textResult(answers.join(QLatin1Char('\n')), error);
+    }
     QStringList words = what.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     const QString op = words.isEmpty() ? QStringLiteral("scene") : words.takeFirst();
     if (op == QLatin1String("scene") || op == QLatin1String("context")) {
@@ -617,6 +650,10 @@ QJsonObject McpSession::get(const QString &what)
                        .arg(m_step);
         return textResult(out);
     }
+    if (op == QLatin1String("check")) {
+        const Reply r = checkPicture(doc, words.join(QLatin1Char(' ')));
+        return textResult(r.text, r.error);
+    }
     if (op == QLatin1String("cam"))
         return textResult(describeCamera(doc).text);
     if (op == QLatin1String("rig"))
@@ -633,16 +670,14 @@ QJsonObject McpSession::get(const QString &what)
         ProjectTabs &tabs = *window->tabs();
         for (int i = 0; i < tabs.count(); ++i) {
             const bool front = i == tabs.current();
-            if (!front && !tabs.at(i)->session) {
-                rows << QStringLiteral("%1 \"%2\" not read yet").arg(i + 1).arg(tabs.name(i).left(60));
-                continue;
-            }
-            const Scene &s = front ? scene : *tabs.at(i)->session->scene;
-            QString row = QStringLiteral("%1%2 \"%3\" %4 %5x%6")
+            // A tab of last time may not have been read yet: it has no scene.
+            const auto &session = tabs.at(i)->session;
+            const Scene *s = front ? &scene : session ? session->scene.get() : nullptr;
+            QString row = QStringLiteral("%1%2 \"%3\"")
                               .arg(i + 1)
-                              .arg(front ? QStringLiteral("*") : QString(), tabs.name(i).left(60), projectKindId(s.kind))
-                              .arg(s.width)
-                              .arg(s.height);
+                              .arg(front ? QStringLiteral("*") : QString(), tabs.name(i).left(60));
+            row += s ? QStringLiteral(" %1 %2x%3").arg(projectKindId(s->kind)).arg(s->width).arg(s->height)
+                     : QStringLiteral(" not read yet");
             if (tabs.isModified(i))
                 row += QStringLiteral(" unsaved");
             rows << row;
@@ -789,11 +824,40 @@ void McpSession::run(const QString &name, const QJsonObject &args, bool wait, Do
         return done(log(args));
     if (name == QLatin1String("wp_see")) {
         m_seenProject = m_project->number;
+        // The same question about an unchanged project has the same answer:
+        // the last few are kept, for all clients together. A file that a
+        // picture is compared with may change, so those are drawn again.
+        QString key;
+        if (args.value("ref").toString().isEmpty())
+            key = revision()
+                + QStringLiteral(" %1 %2 %3 ").arg(m_ctx.doc->currentFrame()).arg(m_ctx.doc->currentPage())
+                      .arg(Scene::includeCorrectionsInOutput())
+                + QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact));
+        for (const Project::Looked &before : std::as_const(m_project->pictures))
+            if (!key.isEmpty() && before.key == key) {
+                *m_looked = before.looked;
+                return done(before.answer);
+            }
         QString why;
-        auto job = see(*m_ctx.doc, args, revision(), &why);
+        auto job = see(*m_ctx.doc, args, revision(), m_looked, &why);
         if (!job)
             return done(textResult(why, true));
-        return start(std::move(job), wait, std::move(done));
+        return start(std::move(job), wait, [this, key, done = std::move(done)](const QJsonObject &result) {
+            if (!key.isEmpty() && !result.value("isError").toBool()) {
+                // Small computers: eight small pictures or one large one, 16 MB in all.
+                auto &kept = m_project->pictures;
+                kept.append({ key, result, *m_looked });
+                const auto bytes = [&kept] {
+                    qint64 sum = 0;
+                    for (const Project::Looked &one : std::as_const(kept))
+                        sum += one.looked.picture.sizeInBytes() * 3 / 2; // and what was sent
+                    return sum;
+                };
+                while (kept.size() > 8 || (kept.size() > 1 && bytes() > 16 * 1024 * 1024))
+                    kept.removeFirst();
+            }
+            done(result);
+        });
     }
     if (name == QLatin1String("wp_help")) {
         const QString topic = args.value("topic").toString().simplified();

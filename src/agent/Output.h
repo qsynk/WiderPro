@@ -2,8 +2,11 @@
 
 #include "agent/Wpl.h"
 
+#include <QImage>
 #include <QJsonObject>
 
+#include <atomic>
+#include <functional>
 #include <memory>
 
 namespace wp::agent {
@@ -23,15 +26,28 @@ public:
 QJsonObject textResult(const QString &text, bool error = false);
 
 // ---- Pictures for looking (wp_see) ------------------------------------------------------
+// The picture that was looked at last, for ref "last".
+struct Looked {
+    QString view; // Which part, layer and size it was
+    QImage picture;
+};
 // Null with the reason in `error` for wrong arguments.
-std::unique_ptr<Job> see(Document &doc, const QJsonObject &args, const QString &revision, QString *error);
+std::unique_ptr<Job> see(Document &doc, const QJsonObject &args, const QString &revision,
+    const std::shared_ptr<Looked> &looked, QString *error);
 
-// ---- Files (render, save, ref) ---------------------------------------------------------------
+// Runs `work` on another thread.
+std::unique_ptr<Job> inBackground(std::function<QJsonObject(const std::atomic<bool> &stop)> work);
+
+// ---- Files (render, save, ref, import) -------------------------------------------------------
 // They live in one folder, chosen by the user in the MCP settings. Nothing outside
 // is read or written, and nothing that exists is replaced.
 QString filesFolder(); // Empty: the user does not allow files
 void setFilesFolder(const QString &path);
 bool isFileOperation(const QString &verb);
+// A path in the folder that does not exist yet; empty: not possible.
+QString freshPath(const QString &name, const QString &suffix);
+// A file that is there, also in a folder inside; empty when there is none.
+QString insideFolder(const QString &name);
 std::unique_ptr<Job> files(const AppContext &ctx, const QString &line, const QString &revision, QString *error);
 
 } // namespace wp::agent

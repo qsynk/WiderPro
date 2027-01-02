@@ -5,6 +5,7 @@
 #include <QVector>
 
 #include <functional>
+#include <utility>
 
 // The drawings between two key drawings of vector lines and fills: each line of
 // the first is paired with one of the second by where it lies, its shape and its
@@ -31,6 +32,11 @@ QVector<ShapeRef> shapesOf(const Drawing &drawing);
 // Pairs of lines with lines and fills with fills of the same art layer. The
 // pairs in `fixed` are kept; each shape is in one pair at most.
 QVector<ShapePair> pairShapes(const Drawing &a, const Drawing &b, const QVector<ShapePair> &fixed = {});
+
+// Where the lines of `a` are in `b`: `count` places along each pair of lines, the
+// place in `a` first.
+QVector<std::pair<QPointF, QPointF>> partners(
+    const Drawing &a, const Drawing &b, const QVector<ShapePair> &pairs, int count);
 
 // The drawing at `t` between a (0) and b (1). What has no partner is there in
 // the half of its own key. Painted pixels are not changed: the picture of the

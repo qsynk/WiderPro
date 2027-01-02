@@ -38,6 +38,8 @@ QString moveLayer(Document &doc, Uid uid, const LayerChange &change);
 // ---- Changing what is there ------------------------------------------------------------
 
 bool isObjectOperation(const QString &verb);
+// The level of a drawing by its name or number (ArtLayer); -1: no such level.
+int artLevel(const QString &name);
 bool isScriptControl(const QString &verb); // Verbs of control() that may stand in a script
 // rm, move, turn, size, paint, width, rep, z, cp, lay, lay-, fx+, fx, fx-.
 Reply editObjects(const AppContext &ctx, const QString &line, double grid, Memory &memory,

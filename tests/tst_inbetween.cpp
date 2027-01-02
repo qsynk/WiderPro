@@ -1,3 +1,4 @@
+#include "PerfSupport.h"
 #include "TestSupport.h"
 
 #include "geom/ShapeInbetween.h"
@@ -63,6 +64,46 @@ VectorStroke rightArm(const Drawing &d, double hip)
     return {};
 }
 
+// The outline of an ellipse of `count` points, begun at `start` of the way round.
+VectorStroke ellipse(const QPointF &at, double rx, double ry, int count, double start = 0, bool back = false)
+{
+    VectorStroke s;
+    s.uid = newUid();
+    s.closed = true;
+    for (int i = 0; i < count; ++i) {
+        const double a = 2 * 3.14159265358979 * (start + double(back ? -i : i) / count);
+        StrokePoint p;
+        p.pos = at + QPointF(rx * std::cos(a), ry * std::sin(a));
+        s.points << p;
+    }
+    return s;
+}
+
+Drawing with(const VectorStroke &s)
+{
+    Drawing d;
+    d.layer(ArtLayer::Line).strokes << s;
+    return d;
+}
+
+Drawing with(const QPainterPath &path)
+{
+    Drawing d;
+    FillRegion f;
+    f.uid = newUid();
+    f.path = path;
+    d.layer(ArtLayer::Colour).fills << f;
+    return d;
+}
+
+QRectF boxOf(const VectorStroke &s)
+{
+    QPolygonF all;
+    for (const StrokePoint &p : s.points)
+        all << p.pos;
+    return all.boundingRect();
+}
+
 } // namespace
 
 class TestInbetween : public QObject {
@@ -76,7 +117,106 @@ private slots:
     void fillsTheHoldOfTheFirstKey();
     void aChartSetsTheSpacing();
     void saysWhyItCannot();
+    void aCircleBecomesAnEllipseWithoutPoints();
+    void cornersStayCorners();
+    void holesStayHoles();
+    void aFullDrawingTakesNoTime();
 };
+
+// However the two were drawn: a wide ellipse has most of its length in the flat
+// sides, and still its tip belongs to the side of the circle.
+void TestInbetween::aCircleBecomesAnEllipseWithoutPoints()
+{
+    const QPointF from(0, 0), to(400, 60);
+    for (const auto &[count, start, back] : { std::tuple(48, 0.0, false), std::tuple(70, 0.37, false), std::tuple(64, 0.6, true) }) {
+        const Drawing a = with(ellipse(from, 50, 50, 48)), b = with(ellipse(to, 300, 50, count, start, back));
+        for (const double t : { 0.25, 0.5, 0.75 }) {
+            const Drawing d = geom::between(a, b, geom::pairShapes(a, b), t);
+            const VectorStroke &s = d.layer(ArtLayer::Line).strokes.first();
+            const double rx = 50 * (1 - t) + 300 * t;
+            const QPointF mid = to * t;
+            const QRectF box = boxOf(s);
+            QVERIFY2(std::abs(box.width() - 2 * rx) < rx * 0.03 && std::abs(box.height() - 100) < 3,
+                qPrintable(QString("%1 %2: %3x%4").arg(count).arg(t).arg(box.width()).arg(box.height())));
+            for (const StrokePoint &p : s.points) {
+                const QPointF q = p.pos - mid;
+                const double r = std::hypot(q.x() / rx, q.y() / 50);
+                QVERIFY2(std::abs(r - 1) < 0.045, qPrintable(QString("%1 %2: %3").arg(count).arg(t).arg(r)));
+            }
+        }
+    }
+}
+
+void TestInbetween::cornersStayCorners()
+{
+    const auto box = [](double w, double h, int each) {
+        VectorStroke s;
+        s.uid = newUid();
+        s.closed = true;
+        const QPointF corner[] { { 0, 0 }, { w, 0 }, { w, h }, { 0, h } };
+        for (int side = 0; side < 4; ++side)
+            for (int i = 0; i < each; ++i) {
+                StrokePoint p;
+                p.pos = corner[side] + (corner[(side + 1) % 4] - corner[side]) * i / each;
+                s.points << p;
+            }
+        return s;
+    };
+    const Drawing a = with(box(100, 100, 1)), b = with(box(500, 100, 13));
+    const Drawing d = geom::between(a, b, geom::pairShapes(a, b), 0.5);
+    const VectorStroke &s = d.layer(ArtLayer::Line).strokes.first();
+    QCOMPARE(boxOf(s).size().toSize(), QSize(300, 100));
+    for (const QPointF &corner : { QPointF(0, 0), QPointF(300, 0), QPointF(300, 100), QPointF(0, 100) }) {
+        double nearest = 1e9;
+        for (const StrokePoint &p : s.points)
+            nearest = std::min(nearest, QLineF(p.pos, corner).length());
+        QVERIFY2(nearest < 2, qPrintable(QString("%1 %2: %3").arg(corner.x()).arg(corner.y()).arg(nearest)));
+    }
+}
+
+void TestInbetween::holesStayHoles()
+{
+    const auto ring = [](const QPointF &at, double r, bool curves) {
+        QPainterPath p;
+        for (const double k : { 1.0, 0.5 }) {
+            QPainterPath one;
+            one.addEllipse(at, r * k, r * k);
+            if (curves)
+                p.addPath(one);
+            else
+                p.addPolygon(one.toFillPolygon());
+        }
+        return p;
+    };
+    for (const bool curves : { true, false }) {
+        const Drawing a = with(ring({ 0, 0 }, 40, true)), b = with(ring({ 200, 0 }, 80, curves));
+        const Drawing d = geom::between(a, b, geom::pairShapes(a, b), 0.5);
+        const QPainterPath &path = d.layer(ArtLayer::Colour).fills.first().path;
+        QVERIFY(!path.contains(QPointF(100, 0)));
+        QVERIFY(path.contains(QPointF(100 + 45, 0)) && path.contains(QPointF(100, -45)));
+        QVERIFY(!path.contains(QPointF(100 + 64, 0)));
+        if (curves)
+            QCOMPARE(path.elementCount(), a.layer(ArtLayer::Colour).fills.first().path.elementCount());
+    }
+}
+
+void TestInbetween::aFullDrawingTakesNoTime()
+{
+    Drawing a, b;
+    for (int i = 0; i < 300; ++i) {
+        const QPointF at((i % 20) * 60, (i / 20) * 60);
+        a.layer(ArtLayer::Line).strokes << ellipse(at, 20, 20, 60);
+        b.layer(ArtLayer::Line).strokes << ellipse(at + QPointF(30, 10), 25, 18, 71, 0.2);
+    }
+    const auto pairs = geom::pairShapes(a, b);
+    QElapsedTimer clock;
+    clock.start();
+    const Drawing d = geom::between(a, b, pairs, 0.5);
+    const qint64 ms = clock.elapsed();
+    QCOMPARE(d.layer(ArtLayer::Line).strokes.size(), 300);
+    qInfo() << "300 lines:" << ms << "ms";
+    QVERIFY(ms < wptest::perfLimitMs(250));
+}
 
 void TestInbetween::pairsByPlaceNotOnlyByOrder()
 {

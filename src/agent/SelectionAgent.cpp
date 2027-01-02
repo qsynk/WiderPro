@@ -6,6 +6,7 @@
 #include "tools/ToolManager.h"
 #include "tools/select/EditTools.h"
 #include "tools/select/MagneticLassoTool.h"
+#include "tools/select/SelectionPaint.h"
 
 #include <cmath>
 
@@ -143,6 +144,20 @@ Reply selectionOperation(const AppContext &ctx, const QString &line, int frame, 
             return bad(QStringLiteral("sel grow|shrink 1..500"));
         ok = what == QLatin1String("grow") ? selops::growSelection(doc, px)
                                           : selops::shrinkSelection(doc, px);
+    } else if (what == QLatin1String("outline") && words.size() >= 1 && words.size() <= 2) {
+        static const QStringList sides { "inside", "centre", "outside" };
+        const int width = words.first().toInt(&ok);
+        const int side = words.size() > 1 ? sides.indexOf(words[1]) : 1;
+        if (!ok || width < 1 || width > 500 || side < 0)
+            return bad(QStringLiteral("sel outline 1..500 [inside|centre|outside]: in the current colour, on a new layer"));
+        ok = selops::addOutline(doc, width, selops::Alignment(side));
+        why = QStringLiteral("choose a visible colour and a selection with a clear edge");
+    } else if (what == QLatin1String("feather") && words.size() == 1) {
+        const double radius = words.first().toDouble(&ok);
+        if (!ok || !(radius > 0 && radius <= 500))
+            return bad(QStringLiteral("sel feather 0..500"));
+        doc.setSelection(doc.selection().feathered(radius), QStringLiteral("Selection"));
+        ok = true;
     } else if (what == QLatin1String("fill") && words.isEmpty()) {
         ok = selsteps::fill(doc, &why);
     } else if (what == QLatin1String("clear") && words.isEmpty()) {

@@ -6,8 +6,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <limits>
 #include <numbers>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace wp::geom {
 
@@ -86,7 +90,7 @@ namespace {
 
     // Puts `b` into the order that runs alongside `a`: its direction, and for
     // closed shapes where it starts.
-    QVector<Sample> aligned(const QVector<Sample> &a, const QVector<Sample> &b, bool closed)
+    QVector<Sample> aligned(const QVector<Sample> &a, const QVector<Sample> &b, bool closed, int *startAt, bool *isBack)
     {
         const QPointF ca = middle(a), cb = middle(b);
         const int n = int(a.size());
@@ -108,41 +112,368 @@ namespace {
                 }
             }
         }
+        *startAt = bestStart;
+        *isBack = bestBack;
         QVector<Sample> out(n);
         for (int i = 0; i < n; ++i)
             out[i] = b[closed ? ((bestStart + (bestBack ? -i : i)) % n + n) % n : (bestBack ? n - 1 - i : i)];
         return out;
     }
 
-    // Moves the middle in a straight line, turns by the angle between the two and
-    // changes the shape: so that an arm that swings stays as long as it is.
-    QVector<Sample> blend(const QVector<Sample> &a, const QVector<Sample> &b, double t)
+    // A line and how far along it each of its points lies, from 0 to 1. A closed
+    // one ends where it starts.
+    struct Track {
+        QVector<Sample> points;
+        QVector<double> at;
+    };
+
+    Track trackOf(QVector<Sample> points, bool closed)
     {
-        const QPointF ca = middle(a), cb = middle(b);
+        if (closed && !points.isEmpty())
+            points << points.first();
+        Track out;
+        double sum = 0;
+        for (int i = 0; i < points.size(); ++i) {
+            if (i > 0)
+                sum += length(points[i].pos - points[i - 1].pos);
+            out.at << sum;
+        }
+        for (int i = 0; i < points.size(); ++i)
+            out.at[i] = sum > 0 ? out.at[i] / sum : double(i) / std::max<qsizetype>(1, points.size() - 1);
+        out.points = std::move(points);
+        return out;
+    }
+
+    Sample on(const Track &line, double u)
+    {
+        if (line.points.size() < 2)
+            return line.points.value(0);
+        const auto next = std::upper_bound(line.at.begin() + 1, line.at.end() - 1, u);
+        const auto i = next - line.at.begin();
+        const double step = line.at[i] - line.at[i - 1];
+        const double f = step > 0 ? std::clamp((u - line.at[i - 1]) / step, 0.0, 1.0) : 0;
+        const Sample &p = line.points[i - 1], &q = line.points[i];
+        return { p.pos * (1 - f) + q.pos * f, p.pressure * (1 - f) + q.pressure * f };
+    }
+
+    // The same line begun at `start` (closed ones), or read backwards.
+    Track turned(const Track &line, double start, bool back)
+    {
+        QVector<Sample> points;
+        if (start <= 1e-9 || start >= 1 - 1e-9) {
+            points = line.points;
+        } else {
+            const Sample first = on(line, start);
+            points << first;
+            for (int i = 0; i < line.points.size(); ++i)
+                if (line.at[i] > start + 1e-9)
+                    points << line.points[i];
+            for (int i = 1; i < line.points.size(); ++i) // The seam is there once
+                if (line.at[i] < start - 1e-9)
+                    points << line.points[i];
+            points << first;
+        }
+        if (back)
+            std::reverse(points.begin(), points.end());
+        return trackOf(std::move(points), false);
+    }
+
+    // How the whole goes from one to the other: the middle in a straight line, and
+    // a turn, so that an arm that swings stays as long as it is.
+    struct Motion {
+        QPointF from, to;
+        double angle = 0;
+
+        QPointF between(const QPointF &a, const QPointF &b, double t) const
+        {
+            const QPointF shape = (a - from) * (1 - t) + QTransform().rotate(-angle).map(b - to) * t;
+            return from * (1 - t) + to * t + QTransform().rotate(angle * t).map(shape);
+        }
+    };
+
+    Motion motionOf(const QVector<Sample> &a, const QVector<Sample> &b)
+    {
+        Motion m { middle(a), middle(b) };
         double dot = 0, cross = 0;
         for (int i = 0; i < a.size(); ++i) {
-            const QPointF u = a[i].pos - ca, v = b[i].pos - cb;
+            const QPointF u = a[i].pos - m.from, v = b[i].pos - m.to;
             dot += u.x() * v.x() + u.y() * v.y();
             cross += u.x() * v.y() - u.y() * v.x();
         }
-        const double angle = std::atan2(cross, dot) * 180 / std::numbers::pi;
-        const QTransform back = QTransform().rotate(-angle);
-        const QTransform part = QTransform().rotate(angle * t);
-        const QPointF c = ca * (1 - t) + cb * t;
-        QVector<Sample> out(a.size());
-        for (int i = 0; i < a.size(); ++i) {
-            const QPointF shape = (a[i].pos - ca) * (1 - t) + back.map(b[i].pos - cb) * t;
-            out[i] = { c + part.map(shape), a[i].pressure * (1 - t) + b[i].pressure * t };
+        m.angle = std::atan2(cross, dot) * 180 / std::numbers::pi;
+        return m;
+    }
+
+    constexpr int kSteps = 72; // Places that are compared along a line
+
+    // What is compared at a place: where it lies in the box of its shape, and which
+    // way the line runs there. So the tip of a wide ellipse is the side of a circle,
+    // although far more of the circle's length has gone by at that place.
+    struct Look {
+        QPointF at, way;
+    };
+
+    QVector<Look> looksOf(const Track &line, double turn, bool closed)
+    {
+        const QTransform straight = QTransform().rotate(turn);
+        QVector<QPointF> places;
+        double left = 1e300, right = -1e300, top = 1e300, bottom = -1e300;
+        for (int i = 0; i <= kSteps; ++i) {
+            const QPointF p = straight.map(on(line, double(i) / kSteps).pos);
+            places << p;
+            left = std::min(left, p.x());
+            right = std::max(right, p.x());
+            top = std::min(top, p.y());
+            bottom = std::max(bottom, p.y());
+        }
+        // A nearly straight line has no height worth comparing.
+        const double most = std::max({ right - left, bottom - top, 1e-6 });
+        const double w = std::max(right - left, most * 0.15), h = std::max(bottom - top, most * 0.15);
+        QVector<Look> out;
+        for (int i = 0; i <= kSteps; ++i) {
+            const auto unit = [&](const QPointF &p) {
+                return QPointF((p.x() - (left + right) / 2) / w, (p.y() - (top + bottom) / 2) / h);
+            };
+            const int next = i < kSteps ? i + 1 : closed ? 1 : kSteps, last = i > 0 ? i - 1 : closed ? kSteps - 1 : 0;
+            const QPointF way = unit(places[next]) - unit(places[last]);
+            const double far = length(way);
+            out << Look { unit(places[i]), far > 0 ? way / far : QPointF() };
+        }
+        return out;
+    }
+
+    double unlike(const Look &a, const Look &b)
+    {
+        const QPointF d = a.at - b.at;
+        return 4 * QPointF::dotProduct(d, d) + 0.5 * (1 - QPointF::dotProduct(a.way, b.way));
+    }
+
+    // Two lines and which places on them belong together (both rising from 0 to 1).
+    struct Match {
+        Track a, b;
+        QVector<double> ua, ub;
+        Motion motion;
+    };
+
+    double follow(const QVector<double> &from, const QVector<double> &to, double u)
+    {
+        const auto next = std::upper_bound(from.begin() + 1, from.end() - 1, u);
+        const auto i = next - from.begin();
+        const double step = from[i] - from[i - 1];
+        const double f = step > 0 ? std::clamp((u - from[i - 1]) / step, 0.0, 1.0) : 0;
+        return to[i - 1] * (1 - f) + to[i] * f;
+    }
+
+    double costOf(const QVector<Look> &a, const QVector<Look> &b, const QVector<double> &ua, const QVector<double> &ub)
+    {
+        double sum = 0;
+        for (int i = 0; i <= kSteps; ++i)
+            sum += unlike(a[i], b[std::clamp(int(std::lround(follow(ua, ub, double(i) / kSteps) * kSteps)), 0, kSteps)]);
+        return sum / (kSteps + 1);
+    }
+
+    // The way through both lines on which they are most alike. Each may run up to
+    // five times as fast as the other, but never stands still.
+    void walk(const QVector<Look> &a, const QVector<Look> &b, QVector<double> &ua, QVector<double> &ub)
+    {
+        constexpr int kSide = kSteps + 1, kBand = kSteps * 2 / 5;
+        static constexpr int kMoves[][2] { { 1, 1 }, { 1, 2 }, { 2, 1 }, { 1, 3 }, { 3, 1 }, { 1, 5 }, { 5, 1 } };
+        std::vector<float> cost(size_t(kSide) * kSide, std::numeric_limits<float>::infinity());
+        std::vector<signed char> came(size_t(kSide) * kSide, -1);
+        cost[0] = 0;
+        for (int i = 1; i < kSide; ++i) {
+            for (int j = std::max(1, i - kBand); j <= std::min(kSteps, i + kBand); ++j) {
+                const float here = float(unlike(a[i], b[j]));
+                float best = std::numeric_limits<float>::infinity();
+                signed char from = -1;
+                for (int k = 0; k < int(std::size(kMoves)); ++k) {
+                    const int di = kMoves[k][0], dj = kMoves[k][1];
+                    if (i < di || j < dj)
+                        continue;
+                    const float c = cost[size_t(i - di) * kSide + size_t(j - dj)] + here * float(di + dj) * 0.5f
+                        + 0.002f * float(std::abs(di - dj));
+                    if (c < best) {
+                        best = c;
+                        from = (signed char)k;
+                    }
+                }
+                cost[size_t(i) * kSide + size_t(j)] = best;
+                came[size_t(i) * kSide + size_t(j)] = from;
+            }
+        }
+        ua = { 1 };
+        ub = { 1 };
+        for (int i = kSteps, j = kSteps; i > 0 || j > 0;) {
+            const int k = came[size_t(i) * kSide + size_t(j)];
+            if (k < 0) { // No way: evenly
+                ua = { 0, 1 };
+                ub = { 0, 1 };
+                return;
+            }
+            i -= kMoves[k][0];
+            j -= kMoves[k][1];
+            ua.prepend(double(i) / kSteps);
+            ub.prepend(double(j) / kSteps);
+        }
+    }
+
+    // The way goes in whole steps; the lines do not.
+    void smooth(QVector<double> &ua, QVector<double> &ub)
+    {
+        QVector<double> even, way;
+        for (int i = 0; i <= kSteps; ++i) {
+            even << double(i) / kSteps;
+            way << follow(ua, ub, even.last());
+        }
+        for (int pass = 0; pass < 3; ++pass) {
+            const QVector<double> was = way;
+            for (int i = 1; i < kSteps; ++i)
+                way[i] = (was[i - 1] + 2 * was[i] + was[i + 1]) / 4;
+        }
+        ua = even;
+        ub = way;
+    }
+
+    // Where a line has a corner: a rectangle keeps its four.
+    QVector<double> cornersOf(const Track &line)
+    {
+        QVector<double> out;
+        for (int i = 1; i + 1 < line.points.size(); ++i) {
+            const QPointF u = line.points[i].pos - line.points[i - 1].pos, v = line.points[i + 1].pos - line.points[i].pos;
+            const double size = length(u) * length(v);
+            if (size > 0 && QPointF::dotProduct(u, v) < 0.8 * size)
+                out << line.at[i];
+        }
+        return out;
+    }
+
+    Match matchLines(const QVector<Sample> &pointsA, const QVector<Sample> &pointsB, bool closed)
+    {
+        Match m;
+        m.a = trackOf(pointsA, closed);
+        m.b = trackOf(pointsB, closed);
+        const auto moved = [&](const Track &b, const QVector<double> &ua, const QVector<double> &ub) {
+            QVector<Sample> one, two;
+            for (int i = 0; i < kSteps; ++i) {
+                const double u = double(i) / (closed ? kSteps : kSteps - 1);
+                one << on(m.a, u);
+                two << on(b, follow(ua, ub, u));
+            }
+            return motionOf(one, two);
+        };
+        // A copy that was changed has the same points in the same order: then each
+        // goes to its own place, and nothing has to be guessed.
+        double direct = std::numeric_limits<double>::infinity();
+        if (m.a.points.size() == m.b.points.size() && m.a.points.size() > 1) {
+            m.motion = moved(m.b, m.a.at, m.b.at);
+            direct = costOf(looksOf(m.a, 0, closed), looksOf(m.b, -m.motion.angle, closed), m.a.at, m.b.at);
+            if (direct < 0.01 && std::abs(m.motion.angle) < 90) {
+                m.ua = m.a.at;
+                m.ub = m.b.at;
+                return m;
+            }
+        }
+        // Direction, and for closed shapes the start.
+        const QVector<Sample> a = resample(pointsA, kSteps, closed), b = resample(pointsB, kSteps, closed);
+        bool back = false;
+        int start = 0;
+        const QVector<Sample> beside = aligned(a, b, closed, &start, &back);
+        const Motion motion = motionOf(a, beside);
+        Track other = turned(m.b, closed ? double(start) / kSteps : 0, back);
+        const QVector<Look> lookA = looksOf(m.a, 0, closed);
+        QVector<Look> lookB = looksOf(other, -motion.angle, closed);
+        if (closed) {
+            // The nearest place to where the first one starts.
+            int best = 0;
+            double least = std::numeric_limits<double>::infinity();
+            for (int k = -kSteps / 6; k <= kSteps / 6; ++k)
+                if (const double c = unlike(lookA[0], lookB[(k + kSteps) % kSteps]); c < least - 1e-9) {
+                    least = c;
+                    best = k;
+                }
+            if (best != 0) {
+                double from = double((best + kSteps) % kSteps) / kSteps;
+                for (const double corner : cornersOf(other))
+                    if (std::abs(corner - from) < 1.0 / kSteps || std::abs(corner - from) > 1 - 1.0 / kSteps)
+                        from = corner;
+                other = turned(other, from, false);
+                lookB = looksOf(other, -motion.angle, closed);
+            }
+        }
+        QVector<double> ua, ub;
+        walk(lookA, lookB, ua, ub);
+        smooth(ua, ub);
+        // A straight line read backwards is as good a line, without half a turn.
+        const double turning = std::max(0.0, std::abs(m.motion.angle) - std::abs(motion.angle)) / 90;
+        if (direct + 0.02 * turning <= 2 * costOf(lookA, lookB, ua, ub) + 0.001) {
+            m.ua = m.a.at;
+            m.ub = m.b.at;
+            return m;
+        }
+        // Corners meet exactly, not only within a step.
+        const QVector<double> theirs = cornersOf(other);
+        for (const double u : cornersOf(m.a)) {
+            const double v = follow(ua, ub, u);
+            const auto near = std::min_element(theirs.begin(), theirs.end(),
+                [v](double x, double y) { return std::abs(x - v) < std::abs(y - v); });
+            if (near == theirs.end() || std::abs(*near - v) > 2.5 / kSteps)
+                continue;
+            for (int i = int(ua.size()) - 2; i > 0; --i)
+                if (std::abs(ua[i] - u) < 1.0 / kSteps || (ua[i] < u) != (ub[i] < *near)) {
+                    ua.removeAt(i);
+                    ub.removeAt(i);
+                }
+            const auto place = std::lower_bound(ua.begin() + 1, ua.end() - 1, u) - ua.begin();
+            ua.insert(place, u);
+            ub.insert(place, *near);
+        }
+        m.b = other;
+        m.ua = ua;
+        m.ub = ub;
+        m.motion = moved(m.b, m.ua, m.ub);
+        return m;
+    }
+
+    // The line between them, with the points that either of them has.
+    QVector<Sample> blend(const Match &m, double t, bool closed)
+    {
+        const qsizetype usual = std::clamp<qsizetype>(std::max(m.a.points.size(), m.b.points.size()), 2, 400);
+        QVector<std::pair<double, bool>> places; // The second: has to stay
+        for (const double u : m.a.at)
+            places.append({ u, false });
+        for (const double v : m.b.at)
+            places.append({ follow(m.ub, m.ua, v), false });
+        for (const double u : cornersOf(m.a))
+            places.append({ u, true });
+        for (const double v : cornersOf(m.b))
+            places.append({ follow(m.ub, m.ua, v), true });
+        places.append({ 0, true });
+        places.append({ 1, true });
+        std::sort(places.begin(), places.end());
+        QVector<std::pair<double, bool>> kept;
+        // Not both sets of points where they lie close together, but every corner.
+        for (const auto &p : std::as_const(places)) {
+            const double gap = kept.isEmpty() ? 1 : p.first - kept.last().first;
+            if (gap < 1e-6)
+                kept.last().second = kept.last().second || p.second;
+            else if (gap >= 0.6 / double(usual) || (p.second && kept.last().second))
+                kept << p;
+            else if (p.second)
+                kept.last() = p;
+        }
+        if (closed && kept.size() > 1)
+            kept.removeLast();
+        QVector<Sample> out;
+        for (const auto &[u, stays] : std::as_const(kept)) {
+            const Sample p = on(m.a, u), q = on(m.b, follow(m.ua, m.ub, u));
+            out << Sample { m.motion.between(p.pos, q.pos, t), p.pressure * (1 - t) + q.pressure * t };
         }
         return out;
     }
 
     VectorStroke blendStroke(const VectorStroke &a, const VectorStroke &b, double t)
     {
-        const int count = std::clamp(int(std::max(a.points.size(), b.points.size())), 2, 400);
         const bool closed = a.closed && b.closed;
-        const QVector<Sample> from = resample(samplesOf(a), count, closed);
-        const QVector<Sample> to = aligned(from, resample(samplesOf(b), count, closed), closed);
         VectorStroke out = t < 0.5 ? a : b;
         out.uid = newUid();
         out.closed = closed;
@@ -150,7 +481,9 @@ namespace {
         out.minWidth = float(a.minWidth * (1 - t) + b.minWidth * t);
         out.opacity = float(a.opacity * (1 - t) + b.opacity * t);
         out.points.clear();
-        for (const Sample &s : blend(from, to, t)) {
+        if (a.points.isEmpty() || b.points.isEmpty())
+            return out;
+        for (const Sample &s : blend(matchLines(samplesOf(a), samplesOf(b), closed), t, closed)) {
             StrokePoint p;
             p.pos = s.pos;
             p.pressure = float(std::clamp(s.pressure, 0.0, 1.0));
@@ -159,20 +492,88 @@ namespace {
         return out;
     }
 
+    // Drawn the same way, each point of the outline has its own partner: curves stay
+    // curves and holes stay holes.
+    bool sameBuild(const QPainterPath &a, const QPainterPath &b)
+    {
+        if (a.elementCount() != b.elementCount() || a.isEmpty())
+            return false;
+        for (int i = 0; i < a.elementCount(); ++i)
+            if (a.elementAt(i).type != b.elementAt(i).type)
+                return false;
+        return true;
+    }
+
     FillRegion blendFill(const FillRegion &a, const FillRegion &b, double t)
     {
-        constexpr int kPoints = 96;
-        const QVector<Sample> from = resample(samplesOf(a), kPoints, true);
-        const QVector<Sample> to = aligned(from, resample(samplesOf(b), kPoints, true), true);
         FillRegion out = t < 0.5 ? a : b;
         out.uid = newUid();
         out.textSource = {};
-        QPolygonF outline;
-        for (const Sample &s : blend(from, to, t))
-            outline << s.pos;
+        if (sameBuild(a.path, b.path)) {
+            QVector<Sample> one, two;
+            for (int i = 0; i < a.path.elementCount(); ++i) {
+                one << Sample { QPointF(a.path.elementAt(i)), 1 };
+                two << Sample { QPointF(b.path.elementAt(i)), 1 };
+            }
+            const Motion motion = motionOf(one, two);
+            const Track from = trackOf(one, false), to = trackOf(two, false);
+            if (costOf(looksOf(from, 0, true), looksOf(to, -motion.angle, true), from.at, to.at) < 0.05) {
+                QPainterPath path = a.path;
+                path.setFillRule(out.path.fillRule());
+                for (int i = 0; i < path.elementCount(); ++i) {
+                    const QPointF p = motion.between(one[i].pos, two[i].pos, t);
+                    path.setElementPositionAt(i, p.x(), p.y());
+                }
+                out.path = path;
+                return out;
+            }
+        }
+        // Part by part, the largest first; holes as well when both have as many.
+        const auto parts = [](const FillRegion &f) {
+            QVector<QVector<Sample>> all;
+            QVector<std::pair<double, int>> order;
+            for (const QPolygonF &part : f.path.toSubpathPolygons()) {
+                QPolygonF outline = part;
+                if (outline.size() > 1 && outline.isClosed())
+                    outline.removeLast();
+                if (outline.size() < 3)
+                    continue;
+                const QRectF box = outline.boundingRect();
+                order.append({ -box.width() * box.height(), int(all.size()) });
+                QVector<Sample> line;
+                for (const QPointF &p : std::as_const(outline))
+                    line << Sample { p, 1 };
+                all << line;
+            }
+            std::sort(order.begin(), order.end());
+            QVector<QVector<Sample>> sorted;
+            for (const auto &[size, i] : std::as_const(order))
+                sorted << all[i];
+            return sorted;
+        };
+        const auto from = parts(a), to = parts(b);
+        if (from.isEmpty() || to.isEmpty())
+            return out;
         QPainterPath path;
-        path.addPolygon(outline);
-        path.closeSubpath();
+        path.setFillRule(out.path.fillRule());
+        QVector<bool> taken(to.size(), false);
+        for (int i = 0; i < (from.size() == to.size() ? from.size() : 1); ++i) {
+            // The largest goes to the largest, each other to the one that lies most alike.
+            int best = 0;
+            double least = std::numeric_limits<double>::infinity();
+            for (int j = i == 0 ? 0 : 1; j < (i == 0 ? 1 : to.size()); ++j)
+                if (const double c = length((middle(from[i]) - middle(from[0])) - (middle(to[j]) - middle(to[0])));
+                    !taken[j] && c < least) {
+                    least = c;
+                    best = j;
+                }
+            taken[best] = true;
+            QPolygonF outline;
+            for (const Sample &s : blend(matchLines(from[i], to[best], true), t, true))
+                outline << s.pos;
+            path.addPolygon(outline);
+            path.closeSubpath();
+        }
         out.path = path;
         return out;
     }
@@ -265,6 +666,26 @@ QVector<ShapePair> pairShapes(const Drawing &a, const Drawing &b, const QVector<
         usedA.insert(i);
         usedB.insert(j);
         out << ShapePair { all[i], other[j] };
+    }
+    return out;
+}
+
+QVector<std::pair<QPointF, QPointF>> partners(
+    const Drawing &a, const Drawing &b, const QVector<ShapePair> &pairs, int count)
+{
+    QVector<std::pair<QPointF, QPointF>> out;
+    for (const ShapePair &p : pairs) {
+        if (p.from.fill || p.to.fill)
+            continue;
+        const VectorStroke &one = a.art[size_t(p.from.art)].strokes[p.from.index];
+        const VectorStroke &two = b.art[size_t(p.to.art)].strokes[p.to.index];
+        if (one.points.isEmpty() || two.points.isEmpty())
+            continue;
+        const Match m = matchLines(samplesOf(one), samplesOf(two), one.closed && two.closed);
+        for (int i = 0; i < count; ++i) {
+            const double u = count > 1 ? double(i) / (count - 1) : 0;
+            out.append({ on(m.a, u).pos, on(m.b, follow(m.ua, m.ub, u)).pos });
+        }
     }
     return out;
 }

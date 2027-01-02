@@ -14,6 +14,8 @@
 
 namespace wp::agent {
 
+struct Looked; // Output.h
+
 // One client. Long work is done in slices, so the window stays usable.
 class McpSession : public QObject {
 public:
@@ -55,6 +57,7 @@ private:
     QStringList m_recent;
     int m_step = 0;
     Memory m_memory;
+    std::shared_ptr<Looked> m_looked; // The last picture, for ref "last"
     class Project; // Shared by all connections to the document
     Project *m_project = nullptr;
     int m_seenProject = 0; // The last one this client has looked at

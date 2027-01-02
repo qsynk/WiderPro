@@ -10,6 +10,7 @@
 #include <QSet>
 #include <QString>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -32,6 +33,7 @@ namespace agent {
         QMap<QString, QString> poses; // `def`; a sequence starts with ':'
         QHash<QString, QVector<Uid>> tags; // `tag`: objects by name
         QVector<Uid> last; // Objects made by the last script
+        std::function<Reply(const QString &what)> ask; // wp_get, for `get` lines
     };
 
     // One script on its way: read completely first, then drawn in slices, so
@@ -68,6 +70,7 @@ namespace agent {
             bool fresh = false; // `new`: a drawing of its own
             QString mask; // "hide" or "show": the marks change the layer's mask
             QVector<Mark> marks;
+            ArtLayer art = ArtLayer::Line; // Which level of the drawing
         };
         struct NewLayer {
             QString name;
@@ -115,6 +118,7 @@ namespace agent {
         bool m_paged = false; // The script has changed the page
         bool m_madeLayers = false; // A verb has made the layer that is drawn on next
         QString m_mask;
+        ArtLayer m_art = ArtLayer::Line;
         QHash<QString, QVector<Mark>> m_poses;
         double m_grid = 1000;
         Style m_style;

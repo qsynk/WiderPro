@@ -41,6 +41,33 @@ FillGradient FillGradient::across(
     return { radial, part(from), part(to), std::move(stops) };
 }
 
+namespace {
+    // Widens [low, high] to where a cubic curve goes beyond its ends.
+    void reach(double a, double b, double c, double d, double &low, double &high)
+    {
+        // Mostly the whole curve is inside already.
+        if (std::min(b, c) >= low && std::max(b, c) <= high)
+            return;
+        // Where its slope is nought.
+        const double p = d - a + 3 * (b - c), q = 2 * (a - 2 * b + c), r = b - a;
+        double at[2] { -1, -1 };
+        if (std::abs(p) < 1e-12) {
+            if (std::abs(q) > 1e-12)
+                at[0] = -r / q;
+        } else if (const double root = q * q - 4 * p * r; root >= 0) {
+            at[0] = (-q + std::sqrt(root)) / (2 * p);
+            at[1] = (-q - std::sqrt(root)) / (2 * p);
+        }
+        for (const double t : at) {
+            if (!(t > 0 && t < 1))
+                continue;
+            const double u = 1 - t, v = u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
+            low = std::min(low, v);
+            high = std::max(high, v);
+        }
+    }
+}
+
 QRectF VectorStroke::bounds() const
 {
     if (points.isEmpty())
@@ -52,6 +79,19 @@ QRectF VectorStroke::bounds() const
         maxX = std::max(maxX, p.pos.x());
         minY = std::min(minY, p.pos.y());
         maxY = std::max(maxY, p.pos.y());
+    }
+    if (smooth && points.size() > 2) {
+        // Between its points the line swings out (geom::centerlinePath).
+        const qsizetype n = points.size();
+        const auto at = [&](qsizetype i) {
+            return points[closed ? (i + n) % n : std::clamp<qsizetype>(i, 0, n - 1)].pos;
+        };
+        for (qsizetype i = 0; i < (closed ? n : n - 1); ++i) {
+            const QPointF p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+            const QPointF c1 = p1 + (p2 - p0) / 6, c2 = p2 - (p3 - p1) / 6;
+            reach(p1.x(), c1.x(), c2.x(), p2.x(), minX, maxX);
+            reach(p1.y(), c1.y(), c2.y(), p2.y(), minY, maxY);
+        }
     }
     const double r = std::max(0.5, width * modifiers.thickness * 0.5) + modifiers.boil;
     return QRectF(QPointF(minX - r, minY - r), QPointF(maxX + r, maxY + r));

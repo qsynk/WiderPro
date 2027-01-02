@@ -1,5 +1,6 @@
 #include "agent/Output.h"
 
+#include "agent/FileOps.h"
 #include "agent/Ids.h"
 #include "agent/Objects.h"
 #include "app/Preferences.h"
@@ -148,7 +149,9 @@ namespace {
             buffer.open(QIODevice::WriteOnly);
             return img.save(&buffer, format, quality) ? data : QByteArray();
         };
-        QByteArray data = encode("PNG", -1);
+        // The lightest compression: a picture to look at is sent once, and
+        // packing it harder takes longer than drawing it.
+        QByteArray data = encode("PNG", 85);
         const char *mime = "image/png";
         if (data.size() > 300000 && !img.hasAlphaChannel())
             if (const QByteArray jpeg = encode("JPG", 90); !jpeg.isEmpty() && jpeg.size() < data.size()) {
@@ -158,6 +161,62 @@ namespace {
         if (data.isEmpty())
             return {};
         return { { "type", "image" }, { "mimeType", mime }, { "data", QString::fromLatin1(data.toBase64()) } };
+    }
+
+    // Frames the places where `now` differs from `before`, and names them on the
+    // 0..1000 page. Cells of 16 pixels that touch are one place.
+    QStringList markChanges(QImage &now, const QImage &before, const QRectF &part)
+    {
+        constexpr int cell = 16;
+        const int columns = (now.width() + cell - 1) / cell, rows = (now.height() + cell - 1) / cell;
+        std::vector<char> changed(size_t(columns) * rows, 0);
+        const QImage a = now.convertToFormat(QImage::Format_ARGB32), b = before.convertToFormat(QImage::Format_ARGB32);
+        for (int y = 0; y < a.height(); ++y) {
+            const QRgb *one = reinterpret_cast<const QRgb *>(a.constScanLine(y));
+            const QRgb *two = reinterpret_cast<const QRgb *>(b.constScanLine(y));
+            for (int x = 0; x < a.width(); ++x)
+                if (one[x] != two[x])
+                    changed[size_t(y / cell) * columns + x / cell] = 1;
+        }
+        QVector<QRect> places;
+        for (int y = 0; y < rows; ++y)
+            for (int x = 0; x < columns; ++x) {
+                if (!changed[size_t(y) * columns + x])
+                    continue;
+                QRect place(x, y, 1, 1);
+                std::vector<QPoint> open { QPoint(x, y) };
+                changed[size_t(y) * columns + x] = 0;
+                while (!open.empty()) {
+                    const QPoint p = open.back();
+                    open.pop_back();
+                    place |= QRect(p, QSize(1, 1));
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const int nx = p.x() + dx, ny = p.y() + dy;
+                            if (nx >= 0 && ny >= 0 && nx < columns && ny < rows && changed[size_t(ny) * columns + nx]) {
+                                changed[size_t(ny) * columns + nx] = 0;
+                                open.emplace_back(nx, ny);
+                            }
+                        }
+                }
+                places << QRect(place.x() * cell, place.y() * cell, place.width() * cell, place.height() * cell)
+                              .intersected(now.rect());
+            }
+        QStringList out;
+        QPainter p(&now);
+        p.setPen(QPen(QColor(255, 0, 200), 2));
+        for (const QRect &r : std::as_const(places)) {
+            p.drawRect(r.adjusted(0, 0, -1, -1));
+            if (out.size() < 6)
+                out << QStringLiteral("%1 %2 %3 %4")
+                           .arg(std::lround(1000 * (part.x() + part.width() * r.x() / now.width())))
+                           .arg(std::lround(1000 * (part.y() + part.height() * r.y() / now.height())))
+                           .arg(std::lround(1000 * part.width() * r.width() / now.width()))
+                           .arg(std::lround(1000 * part.height() * r.height() / now.height()));
+        }
+        if (places.size() > out.size())
+            out << QStringLiteral("and %1 more").arg(places.size() - out.size());
+        return out;
     }
 
     // "x y w h" on the 0..1000 page, or in page pixels with "px" at the end.
@@ -194,23 +253,36 @@ namespace {
         return name.left(100).trimmed();
     }
 
-    // A path in the folder that does not exist yet. Empty: not possible.
-    QString freshPath(const QString &name, const QString &suffix)
-    {
-        const QString folder = filesFolder();
-        if (folder.isEmpty() || !QDir().mkpath(folder))
-            return {};
-        QString base = cleanName(name);
-        if (base.endsWith(suffix, Qt::CaseInsensitive))
-            base.chop(suffix.size());
-        if (base.isEmpty())
-            return {};
-        const QDir dir(folder);
-        QString path = dir.filePath(base + suffix);
-        for (int i = 2; QFileInfo::exists(path); ++i)
-            path = dir.filePath(QStringLiteral("%1-%2%3").arg(base).arg(i).arg(suffix));
-        return path;
-    }
+} // namespace
+
+QString freshPath(const QString &name, const QString &suffix)
+{
+    const QString folder = filesFolder();
+    if (folder.isEmpty() || !QDir().mkpath(folder))
+        return {};
+    QString base = cleanName(name);
+    if (base.endsWith(suffix, Qt::CaseInsensitive))
+        base.chop(suffix.size());
+    if (base.isEmpty())
+        return {};
+    const QDir dir(folder);
+    QString path = dir.filePath(base + suffix);
+    for (int i = 2; QFileInfo::exists(path); ++i)
+        path = dir.filePath(QStringLiteral("%1-%2%3").arg(base).arg(i).arg(suffix));
+    return path;
+}
+
+QString insideFolder(const QString &name)
+{
+    const QString folder = QDir(filesFolder()).canonicalPath();
+    if (filesFolder().isEmpty() || folder.isEmpty() || QDir::isAbsolutePath(name))
+        return {};
+    // Neither a link nor ".." may lead out of the folder.
+    const QString path = QFileInfo(QDir(folder).filePath(name)).canonicalFilePath();
+    return path.startsWith(folder + QLatin1Char('/')) && QFileInfo(path).isFile() ? path : QString();
+}
+
+namespace {
 
     // A file that is in the folder already.
     QString knownPath(const QString &name)
@@ -346,7 +418,13 @@ namespace {
 
 } // namespace
 
-std::unique_ptr<Job> see(Document &doc, const QJsonObject &args, const QString &revision, QString *error)
+std::unique_ptr<Job> inBackground(std::function<QJsonObject(const std::atomic<bool> &stop)> work)
+{
+    return std::make_unique<Background>(std::move(work));
+}
+
+std::unique_ptr<Job> see(Document &doc, const QJsonObject &args, const QString &revision,
+    const std::shared_ptr<Looked> &looked, QString *error)
 {
     const Scene &scene = doc.scene();
     const int first = args.value("frame").toInt(doc.currentFrame() + 1);
@@ -397,7 +475,10 @@ std::unique_ptr<Job> see(Document &doc, const QJsonObject &args, const QString &
     // Another picture beside, over or subtracted: "NAME.png side", "NAME.png over 40", "NAME.png diff".
     QString reference, how;
     int strength = 50;
-    if (const QString ref = args.value("ref").toString().simplified(); !ref.isEmpty()) {
+    const bool since = args.value("ref").toString() == QLatin1String("last");
+    if (since && count != 1)
+        return wrong(QStringLiteral("ref last takes one frame"));
+    if (const QString ref = args.value("ref").toString().simplified(); !ref.isEmpty() && !since) {
         QStringList w = ref.split(QLatin1Char(' '));
         bool ok = false;
         if (w.size() > 2 && w[w.size() - 2] == QLatin1String("over") && w.last().toInt(&ok) > 0 && ok) {
@@ -449,6 +530,20 @@ std::unique_ptr<Job> see(Document &doc, const QJsonObject &args, const QString &
         if (!view.clear && strip.hasAlphaChannel())
             strip = strip.convertToFormat(QImage::Format_RGB32);
         QString note = text;
+        if (count == 1 && looked) {
+            const QString seen = QStringLiteral("%1 %2x%3 %4 %5").arg(region).arg(strip.width()).arg(strip.height())
+                                     .arg(view.only).arg(view.node);
+            const QImage plain = strip;
+            if (since) {
+                if (looked->view != seen)
+                    note += QStringLiteral(" (no earlier look at this part and size to compare with)");
+                else if (const QStringList places = markChanges(strip, looked->picture, view.part); places.isEmpty())
+                    note += QStringLiteral(" unchanged");
+                else
+                    note += QStringLiteral(" changed: ") + places.join(QStringLiteral("; "));
+            }
+            *looked = { seen, plain };
+        }
         if (!reference.isEmpty() && count == 1) {
             // Never stretched: the whole picture fits into the page.
             const QImage other = io::loadImageFile(reference, strip.size());
@@ -506,7 +601,7 @@ void setFilesFolder(const QString &path)
 bool isFileOperation(const QString &verb)
 {
     return verb == QLatin1String("render") || verb == QLatin1String("save") || verb == QLatin1String("ref")
-        || verb == QLatin1String("files") || isSoundJob(verb);
+        || verb == QLatin1String("files") || verb == QLatin1String("import") || isSoundJob(verb);
 }
 
 std::unique_ptr<Job> files(const AppContext &ctx, const QString &line, const QString &revision, QString *error)
@@ -530,6 +625,11 @@ std::unique_ptr<Job> files(const AppContext &ctx, const QString &line, const QSt
     }
     if (words.isEmpty())
         return wrong(QStringLiteral("%1 NAME ...: wp_help files").arg(op));
+    if (op == QLatin1String("import"))
+        return importFile(ctx, line, error);
+    if (op == QLatin1String("render")
+        && isExportSuffix(QFileInfo(words.first()).suffix().toLower(), words))
+        return exportFile(ctx, words, revision, error);
 
     if (isSoundJob(op)) {
         // The name may have spaces; what follows it has the form key=value.

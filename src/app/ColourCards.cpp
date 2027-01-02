@@ -1,3 +1,4 @@
+#include "app/ColourOps.h"
 #include "app/CommandRegistry.h"
 #include "canvas/CanvasView.h"
 #include "core/Document.h"
@@ -28,16 +29,8 @@
 
 namespace wp {
 namespace {
-    enum class Operation { Match, Shade, Remove };
-    struct Values {
-        Operation op;
-        QString file;
-        double strength = .75;
-        bool palette = false, skin = false, lines = true, above = true;
-        int angle = -45, steps = 2;
-        bool soft = false;
-        QColor colour = Qt::white;
-    };
+    using Operation = ColourJob::Operation;
+    using Values = ColourJob;
     struct Images {
         QImage main, light, preview;
     };
@@ -117,6 +110,42 @@ namespace {
         return !c.doc->currentDrawing()->layer(c.doc->currentArtLayer()).bitmap.isNull();
     }
 
+    // The result as layers above, or in place of the drawing.
+    void commitImages(Document &doc, const Values &v, const Images &result, const QString &title)
+    {
+        const auto *l = doc.currentLayer();
+        const auto slot = doc.currentArtLayer();
+        const auto *original = doc.currentDrawing();
+        const auto &source = original->layer(slot).bitmap;
+        if (v.op == Operation::Remove || (v.op == Operation::Match && !v.above)) {
+            Drawing d = *original;
+            d.layer(slot).bitmap.image = result.main;
+            doc.setDrawing(l->uid, d, title);
+        } else {
+            auto add = [&](const QString &name, const QImage &image, BlendMode mode) {
+                auto layer = std::make_unique<Layer>(LayerType::Drawing, name);
+                layer->blend = mode;
+                layer->transform = l->transform;
+                layer->exposure = l->exposure;
+                for (auto &cell : layer->exposure)
+                    if (cell != original->name)
+                        cell.clear();
+                auto &d = layer->drawings[original->name];
+                d.name = original->name;
+                d.pivot = original->pivot;
+                d.layer(slot).bitmap = { image, source.origin, source.scale };
+                doc.insertLayer(std::move(layer), l->parent->uid, l->indexInParent(), title);
+            };
+            doc.beginMacro(title);
+            if (v.op == Operation::Shade) {
+                add(QObject::tr("Light"), result.light, BlendMode::Screen);
+                add(QObject::tr("Shade"), result.main, BlendMode::Multiply);
+            } else
+                add(QObject::tr("Colour correction"), result.main, BlendMode::Normal);
+            doc.endMacro();
+        }
+    }
+
     class ColourCard final : public kit::Card {
         AppContext ctx;
         Values v;
@@ -190,38 +219,8 @@ namespace {
                 dismiss();
                 return;
             }
-            const auto *l = doc.currentLayer();
-            const auto slot = doc.currentArtLayer();
-            const auto *original = doc.currentDrawing();
-            const auto &source = original->layer(slot).bitmap;
             committing = true;
-            if (v.op == Operation::Remove || (v.op == Operation::Match && !v.above)) {
-                Drawing d = *original;
-                d.layer(slot).bitmap.image = result.main;
-                doc.setDrawing(l->uid, d, title);
-            } else {
-                auto add = [&](const QString &name, const QImage &image, BlendMode mode) {
-                    auto layer = std::make_unique<Layer>(LayerType::Drawing, name);
-                    layer->blend = mode;
-                    layer->transform = l->transform;
-                    layer->exposure = l->exposure;
-                    for (auto &cell : layer->exposure)
-                        if (cell != original->name)
-                            cell.clear();
-                    auto &d = layer->drawings[original->name];
-                    d.name = original->name;
-                    d.pivot = original->pivot;
-                    d.layer(slot).bitmap = { image, source.origin, source.scale };
-                    doc.insertLayer(std::move(layer), l->parent->uid, l->indexInParent(), title);
-                };
-                doc.beginMacro(title);
-                if (v.op == Operation::Shade) {
-                    add(tr("Light"), result.light, BlendMode::Screen);
-                    add(tr("Shade"), result.main, BlendMode::Multiply);
-                } else
-                    add(tr("Colour correction"), result.main, BlendMode::Normal);
-                doc.endMacro();
-            }
+            commitImages(doc, v, result, title);
             dismiss();
         }
 
@@ -245,7 +244,7 @@ namespace {
         ColourCard(const AppContext &c, Operation op, const QString &text)
             : kit::Card(c.window)
             , ctx(c)
-            , v { op }
+            , v([op] { Values chosen; chosen.op = op; return chosen; }())
             , title(text)
             , serial(c.doc->editSerial())
         {
@@ -350,6 +349,21 @@ namespace {
             new ColourCard(c, op, text);
     }
 }
+QString applyColourJob(Document &doc, const ColourJob &job)
+{
+    AppContext c;
+    c.doc = &doc;
+    if (!canProcess(c))
+        return QObject::tr("This works on painted art: choose a bitmap drawing with pixels.");
+    const auto &b = doc.currentDrawing()->layer(doc.currentArtLayer()).bitmap;
+    const Images result = makeImages(b.image, job, {}, {});
+    if (result.main.isNull())
+        return QObject::tr("Check the picture and its size.");
+    commitImages(doc, job, result, job.op == Operation::Match ? QObject::tr("Take over colours")
+            : job.op == Operation::Shade ? QObject::tr("Propose shade") : QObject::tr("Colour to transparent"));
+    return {};
+}
+
 WP_REGISTER_COMMAND({ "drawing.takeColours",
     QT_TRANSLATE_NOOP("wp::Commands", "Take over Colours..."), "Drawing", 704, { },
     [](const AppContext &c) { showCard(c, Operation::Match, QObject::tr("Take over colours")); },

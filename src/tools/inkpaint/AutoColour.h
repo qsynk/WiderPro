@@ -26,7 +26,8 @@ struct Report {
 using DoneFn = std::function<void(const Report &)>;
 
 // Whether drawing `name` of `layer` is an in-between (marked I, or unmarked
-// between two key drawings in the exposure) and its nearest keys. The keys are
+// between two key drawings in the exposure) and its nearest keys; beside a
+// marked in-between any drawing that is none counts as a key. The keys are
 // drawing names (empty when there is none on that side).
 bool inbetweenKeys(const Layer &layer, const QString &name, QString *prevKey, QString *nextKey);
 

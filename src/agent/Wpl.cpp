@@ -2,7 +2,9 @@
 #include "agent/Wpl.h"
 
 #include "agent/Ids.h"
+#include "agent/ArtOps.h"
 #include "agent/Controls.h"
+#include "agent/ProjectOps.h"
 #include "agent/Journal.h"
 #include "agent/Objects.h"
 #include "agent/CameraOps.h"
@@ -55,6 +57,88 @@ namespace {
     {
         static const QRegularExpression rule(QStringLiteral("^[a-zA-Z0-9_-]{1,32}$"));
         return rule.match(name).hasMatch();
+    }
+
+    // Every verb that is not a mark or a style belongs to one of these groups. The
+    // reader and the drawer both go by this table, the first group that takes a
+    // verb has it: a new group is one line here.
+    struct OpContext {
+        const AppContext &ctx;
+        Document &doc;
+        const QString &line;
+        int frame;
+        double grid;
+        const QColor &ink;
+        Memory &memory;
+        QVector<Uid> *made;
+    };
+    enum class Read { Plain, Page, Layers, MayMakeLayers };
+    struct Operations {
+        bool (*takes)(const QString &verb, const QString &line);
+        Reply (*run)(const OpContext &);
+        bool opens; // The script's undo step before it
+        bool asWritten = false;
+        Read how = Read::Plain;
+    };
+#define WP_VERBS(test) [](const QString &verb, const QString &) { return test(verb); }
+    const Operations *findOperations(const QString &verb, const QString &line)
+    {
+        static const Operations all[] = {
+            { WP_VERBS(isPageOperation), [](const OpContext &c) { return pageOperation(c.ctx, c.line); }, true,
+                false, Read::Page },
+            { WP_VERBS(isComicOperation),
+                [](const OpContext &c) { return comicOperation(c.ctx, c.line, c.grid, c.ink); }, true, false,
+                Read::MayMakeLayers },
+            { [](const QString &, const QString &l) { return isCameraOperation(l); },
+                [](const OpContext &c) { return cameraOperation(c.ctx, c.line, c.frame); }, true },
+            { WP_VERBS(isLetterOperation),
+                [](const OpContext &c) { return letterOperation(c.ctx, c.line, c.grid, c.ink, c.made); }, true,
+                true },
+            { WP_VERBS(isSpaceOperation),
+                [](const OpContext &c) { return spaceOperation(c.ctx, c.line, c.frame); }, true, true },
+            { WP_VERBS(isNodeOperation), [](const OpContext &c) { return nodeOperation(c.ctx, c.line, c.frame); },
+                true, true },
+            { WP_VERBS(isSoundOperation), [](const OpContext &c) { return soundOperation(c.ctx, c.line); }, true },
+            { WP_VERBS(isRigOperation),
+                [](const OpContext &c) { return rigOperation(c.doc, c.line, c.frame, c.grid); }, true },
+            { WP_VERBS(isSymbolOperation),
+                [](const OpContext &c) { return symbolOperation(c.ctx, c.line, c.frame, c.grid); }, true, false,
+                Read::Layers },
+            { WP_VERBS(isGuideOperation),
+                [](const OpContext &c) { return guideOperation(c.ctx, c.line, c.frame, c.grid); }, true },
+            { WP_VERBS(isSelectionOperation),
+                [](const OpContext &c) { return selectionOperation(c.ctx, c.line, c.frame, c.grid); }, true },
+            { WP_VERBS(isArtOperation), [](const OpContext &c) { return artOperation(c.ctx, c.line); }, true, false,
+                Read::Layers },
+            { WP_VERBS(isProjectOperation),
+                [](const OpContext &c) { return projectOperation(c.ctx, c.line, c.frame); }, true, false,
+                Read::Layers },
+            { WP_VERBS(isObjectOperation),
+                [](const OpContext &c) { return editObjects(c.ctx, c.line, c.grid, c.memory, c.made); }, false },
+            // A question between the edits: its answer comes back with theirs.
+            { [](const QString &v, const QString &) { return v == QLatin1String("get"); },
+                [](const OpContext &c) {
+                    if (!c.memory.ask)
+                        return Reply { QStringLiteral("get needs a connection: use wp_get"), true };
+                    const Reply r = c.memory.ask(c.line.section(QLatin1Char(' '), 1));
+                    return r.error ? r : Reply { QStringLiteral("ok ") + r.text };
+                },
+                false },
+            { WP_VERBS(isScriptControl),
+                [](const OpContext &c) {
+                    return control(c.ctx, c.line).value_or(Reply { QStringLiteral("not possible in a script"), true });
+                },
+                false },
+        };
+        for (const Operations &group : all)
+            if (group.takes(verb, line))
+                return &group;
+        return nullptr;
+    }
+#undef WP_VERBS
+    const Operations &operationsFor(const QString &line)
+    {
+        return *findOperations(line.section(QLatin1Char(' '), 0, 0), line);
     }
 
     // The pen gesture of a line, for a recording.
@@ -152,12 +236,15 @@ Script::Cel &Script::cel()
         m_steps << Step { m_line, {}, {}, 0 };
     auto &cels = m_steps.last().cels;
     if (cels.isEmpty() || cels.last().layer != m_layer || cels.last().newLayer != m_newLayer
-        || cels.last().frame != m_frame || cels.last().mask != m_mask || (m_fresh && !cels.last().fresh)) {
+        || cels.last().frame != m_frame || cels.last().mask != m_mask || cels.last().art != m_art || (m_fresh && !cels.last().fresh)) {
         Cel c;
         c.layer = m_layer;
         c.newLayer = m_newLayer;
         c.frame = m_frame;
-        c.fresh = m_fresh;
+        // Another level of a drawing that was just begun is the same drawing.
+        c.fresh = m_fresh
+            && !(!cels.isEmpty() && cels.last().fresh && cels.last().layer == m_layer
+                && cels.last().newLayer == m_newLayer && cels.last().frame == m_frame && cels.last().art != m_art);
         c.mask = m_mask;
         cels << c;
     }
@@ -170,7 +257,7 @@ void Script::nextCel(int frame)
     m_fresh = false;
     // The next marks start a new cel even when the frame is the same one.
     if (!m_steps.isEmpty() && !m_steps.last().cels.isEmpty() && !m_steps.last().cels.last().marks.isEmpty())
-        m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, m_mask, {} };
+        m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, m_mask, {}, m_art };
 }
 
 const Layer *Script::readingLayer() const
@@ -193,7 +280,7 @@ QString Script::checkLayer(const Layer &layer, int frame, const Mark &mark) cons
         return who + QStringLiteral("is linked, retimed or a saved selection. Use ly+ NAME");
     if (!layer.worldTransform(frame).isInvertible())
         return who + QStringLiteral("is scaled to nothing on frame %1").arg(frame + 1);
-    if (m_mask.isEmpty() && layer.artMode[int(ArtLayer::Line)] == ArtMode::Vector) {
+    if (m_mask.isEmpty() && layer.artMode[int(m_art)] == ArtMode::Vector) {
         if (mark.style.soft > 0 || mark.style.clip || mark.style.mode == Style::Mode::Erase)
             return who + QStringLiteral("is vector: soft, in and erase need ly+ NAME ras. "
                                         "To cut or soften vector art use lay clip or fx+");
@@ -250,7 +337,7 @@ QString Script::addMark(Mark mark)
         // Only what depends on the mark itself.
         const Layer *layer = readingLayer();
         const bool vector = m_mask.isEmpty()
-            && (layer ? layer->artMode[int(ArtLayer::Line)] == ArtMode::Vector : m_layers[m_newLayer].vector);
+            && (layer ? layer->artMode[int(m_art)] == ArtMode::Vector : m_layers[m_newLayer].vector);
         if (vector
             && (mark.style.soft > 0 || mark.style.clip || mark.style.mode == Style::Mode::Erase))
             return QStringLiteral("soft, in and erase need a bitmap layer: ly+ NAME ras");
@@ -769,6 +856,12 @@ QString Script::read(const QString &text)
                 m_mask = words[0];
             else
                 why = QStringLiteral("mask hide|show, then marks, then mask end");
+        } else if (op == QLatin1String("art")) {
+            const int level = words.size() == 1 ? artLevel(words[0]) : -1;
+            if (level < 0)
+                why = QStringLiteral("art line|colour|over|under: the level of the drawing that the next marks go to");
+            else
+                m_art = ArtLayer(level);
         } else if (op == QLatin1String("len")) {
             if (!ok || n < m_length || n > 24000) {
                 why = QStringLiteral("len only extends: %1..24000").arg(m_length);
@@ -784,7 +877,7 @@ QString Script::read(const QString &text)
                           .arg(m_length);
             else
                 nextCel(frame);
-        } else if (isPageOperation(op)) {
+        } else if (const Operations *group = findOperations(op, line); group && group->how == Read::Page) {
             m_steps << Step { m_line, {}, line, 0 };
             m_steps.last().cels << Cel { 0, -1, 0, false, {}, {} };
             // What follows goes to whatever is current on that page then.
@@ -792,35 +885,21 @@ QString Script::read(const QString &text)
             m_newLayer = -1;
             m_frame = 0;
             m_paged = true;
-        } else if (isComicOperation(op)) {
-            m_steps << Step { m_line, {}, line, 0, m_style.ink };
-            m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-            // A new panel's layer is the current one from here on.
-            if (makesLayers(words)) {
-                m_layer = 0;
-                m_newLayer = -1;
-                m_madeLayers = true;
-            }
-        } else if (isLetterOperation(op) || isSpaceOperation(op)) {
-            // As written: spaces inside the quotes stay.
-            m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0,
-                m_style.ink };
-            m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-        } else if (isNodeOperation(op)) {
-            // As written: names may have spaces.
-            m_steps << Step { m_line, {}, op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed(), 0 };
-            m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-        } else if (isObjectOperation(op) || isScriptControl(op) || isSymbolOperation(op) || isSoundOperation(op) || isRigOperation(op)
-            || isSelectionOperation(op) || isGuideOperation(op)) {
-            m_steps << Step { m_line, {}, line, 0 };
+        } else if (group) {
+            // Lines whose names or quoted texts keep their spaces are taken as written.
+            const QString taken = group->asWritten ? op + QLatin1Char(' ') + raw.trimmed().mid(op.size()).trimmed() : line;
+            m_steps << Step { m_line, {}, taken, 0, m_style.ink };
             // It works on what is current then.
             m_steps.last().cels << Cel { m_layer, m_newLayer, m_frame, false, {}, {} };
-            if (isSymbolOperation(op) || op == QLatin1String("shot")) { // The layers change: what follows takes the current one
+            // Where the layers change, what follows takes the current one.
+            if (group->how == Read::Layers || (group->how == Read::MayMakeLayers && makesLayers(words))
+                || op == QLatin1String("shot")) {
                 m_layer = 0;
                 m_newLayer = -1;
+                m_madeLayers = m_madeLayers || group->how == Read::MayMakeLayers;
             }
         } else {
-            why = QStringLiteral("unknown verb \"%1\". wp_help lists them").arg(op.left(20));
+            why = QStringLiteral("unknown verb \"%1\". wp_help lists the verbs and topics").arg(op.left(20));
         }
         if (!why.isEmpty())
             return why;
@@ -873,11 +952,11 @@ QString Script::beginCel(Cel &c)
     if (!m_doc.layer(c.layer))
         return QStringLiteral("layer L%1 is gone").arg(c.layer);
     m_doc.setCurrentLayer(c.layer);
-    m_doc.setCurrentArtLayer(ArtLayer::Line);
+    m_doc.setCurrentArtLayer(c.art);
     m_doc.setCurrentFrame(c.frame);
     const Layer *layer = m_doc.layer(c.layer);
     m_usedLayer = c.layer;
-    m_usedVector = layer->artMode[int(ArtLayer::Line)] == ArtMode::Vector;
+    m_usedVector = layer->artMode[int(c.art)] == ArtMode::Vector;
     if (c.marks.isEmpty())
         return {};
 
@@ -891,7 +970,7 @@ QString Script::beginCel(Cel &c)
     if (!invertible)
         return QStringLiteral("layer L%1 is scaled to nothing").arg(c.layer);
     place.stageScale = std::max(1e-6, std::sqrt(std::abs(world.determinant())));
-    place.mode = layer->artMode[int(ArtLayer::Line)];
+    place.mode = layer->artMode[int(c.art)];
     place.lockAlpha = layer->lockAlpha;
     m_toGrid = (place.toStage * place.toLocal).inverted();
     if (!c.mask.isEmpty()) {
@@ -975,7 +1054,11 @@ bool Script::step(int ms)
         if (m_step >= m_steps.size())
             return finish({});
         Step &s = m_steps[m_step];
-        const auto fail = [&](const QString &why) { return finish(QStringLiteral("E%1: %2").arg(s.line).arg(why)); };
+        const auto fail = [&](QString why) {
+            if (why.endsWith(QLatin1Char('.')) && !why.endsWith(QLatin1String("..")))
+                why.chop(1); // The answer goes on with a full stop of its own
+            return finish(QStringLiteral("E%1: %2").arg(s.line).arg(why));
+        };
         if (s.length) {
             open();
             const Scene &scene = m_doc.scene();
@@ -987,50 +1070,14 @@ bool Script::step(int ms)
         if (!s.operation.isEmpty()) {
             // Work on the layer and frame that the script had chosen by then.
             Cel &where = s.cels.first();
-            const bool page = isPageOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            const bool camera = isCameraOperation(s.operation);
-            const bool letters = isLetterOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            const bool symbol = isSymbolOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            const bool comics = isComicOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            const bool sound = isSoundOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            const bool rig = isRigOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            const bool node = isNodeOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            const bool selecting = isSelectionOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            const bool ruling = isGuideOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            const bool solid = isSpaceOperation(s.operation.section(QLatin1Char(' '), 0, 0));
-            if (page || camera || letters || symbol || comics || sound || rig || node || selecting || ruling || solid)
+            const Operations &group = operationsFor(s.operation);
+            if (group.opens)
                 open(); // Part of the script's one step
             if (where.newLayer >= 0 || where.layer) {
                 if (QString why = beginCel(where); !why.isEmpty())
                     return fail(why);
             }
-            Reply r;
-            if (page)
-                r = pageOperation(m_ctx, s.operation);
-            else if (comics)
-                r = comicOperation(m_ctx, s.operation, m_grid, s.ink);
-            else if (camera)
-                r = cameraOperation(m_ctx, s.operation, where.frame);
-            else if (letters)
-                r = letterOperation(m_ctx, s.operation, m_grid, s.ink, &m_made);
-            else if (sound)
-                r = soundOperation(m_ctx, s.operation);
-            else if (rig)
-                r = rigOperation(m_doc, s.operation, where.frame, m_grid);
-            else if (node)
-                r = nodeOperation(m_ctx, s.operation, where.frame);
-            else if (solid)
-                r = spaceOperation(m_ctx, s.operation, where.frame);
-            else if (symbol)
-                r = symbolOperation(m_ctx, s.operation, where.frame, m_grid);
-            else if (ruling)
-                r = guideOperation(m_ctx, s.operation, where.frame, m_grid);
-            else if (selecting)
-                r = selectionOperation(m_ctx, s.operation, where.frame, m_grid);
-            else if (isObjectOperation(s.operation.section(QLatin1Char(' '), 0, 0)))
-                r = editObjects(m_ctx, s.operation, m_grid, *m_memory, &m_made);
-            else
-                r = control(m_ctx, s.operation).value_or(Reply { QStringLiteral("not possible in a script"), true });
+            const Reply r = group.run({ m_ctx, m_doc, s.operation, where.frame, m_grid, s.ink, *m_memory, &m_made });
             if (r.error)
                 return fail(r.text);
             if (const QString note = r.text.mid(2).trimmed(); !note.isEmpty() && m_notes.size() < 20)
@@ -1065,7 +1112,7 @@ bool Script::step(int ms)
             if (!m_maskEdit && !drawing)
                 return fail(QStringLiteral("the drawing was removed meanwhile"));
             {
-                ArtContent &art = m_maskEdit ? m_maskEdit->art : drawing->layer(ArtLayer::Line);
+                ArtContent &art = m_maskEdit ? m_maskEdit->art : drawing->layer(c.art);
                 if (!m_marking)
                     m_marker->start(art, mark);
                 m_marking = !m_marker->step(art, ms < 0 ? -1 : std::max(1, ms - int(slice.elapsed())));
@@ -1275,21 +1322,34 @@ QString syntax()
         "over|behind|erase on ras; cap, join; tag NAME.\n"
         "Edit by id, tag or last: move IDS dx dy; turn IDS deg; size IDS %; paint IDS #c; width IDS px; rep ID "
         "MARK; z IDS top|bottom|up|down; cp IDS dx dy; rm IDS.\n"
-        "Comics: panel X1 Y1 X2 Y2, tone, lines focus|speed (wp_help comic).\n"
+        "Comics: panel, tone, lines (wp_help comic). Painted art and page: filter, colours, trace, inbetween, align, "
+        "canvas (art). The cut: cut, flag, ease, timeline, playback, correction, layerset, optimize (cut).\n"
         "Rulers: ruler X Y DEG [step=15 golden=PX layer=ID]; ruler list; ruler rm N|all.\n"
-        "Also: fx+ ID key=v, mask hide|show ... mask end, check (only test), live.\n"
-        "Selection area: sel rect|poly|lasso X Y ... [add|sub|and], sel fill|clear|copy|invert|none|grow N.\n"
-        "More: wp_help layers|brushes|selection|shading|animation|rig|lettering|3d|nodes|files|desktop.");
+        "Also: fx+ ID key=v, mask hide|show ... mask end, live; get WHAT; check (alone: faults of the picture; "
+        "among lines: only test); workspace NAME.\n"
+        "Selection area: sel rect|poly|lasso X Y ... [add|sub|and], sel fill|clear|copy|invert|none|grow|feather N.\n"
+        "More: wp_help art|cut|layers|brushes|selection|shading|animation|rig|lettering|3d|nodes|files|desktop.");
 }
 
 QString syntaxMore(const QString &topic)
 {
     static const QMap<QString, QString> all {
         { "rig", rigHelp() },
+        { "art", artHelp() },
+        { "cut",
+            QStringLiteral(
+                "cut title|episode|part|scene|cut|artist|memo TEXT, cut slate 1; flag FRAME NAME|-; ease FROM TO OUT% IN% "
+                "shapes the keys of the current layer; playback normal|reverse|pingpong|offset N|fixed FRAME; correction "
+                "director|episode|chief|ROLE [AUTHOR]; layerset save|show|remove NAME, layerset render; background "
+                "#RRGGBB; timeline add|show|rename|remove NAME; retime FRAMES [FPS]; stretch FROM TO LENGTH; celfx FROM TO "
+                "EFFECT k=v and celmove FROM TO DX DY [SCALE% DEG] change the drawings of those frames; optimize drops "
+                "unused and doubled drawings and colours; check [FRAME] finds usual faults, "
+                "check spec NAME holds the project against delivery rules (an error lists the names).") },
         { "layers",
             QStringLiteral(
                 "ly+ NAME vec|ras options makes a layer on top; vec holds lines and fills you can edit by id, ras "
-                "holds paint. lay ID|. options changes one: op=0-100 blend=NAME clip lock alpha (keeps "
+                "holds paint. A drawing has four levels: art line (usual), art colour under it, art over, art under choose where "
+                "the next marks go; colouring and line commands need fills on colour and outlines on line. lay ID|. options changes one: op=0-100 blend=NAME clip lock alpha (keeps "
                 "transparency) draft ref hide show in=GROUP above=ID below=ID; a minus turns off (-clip). lay- ID "
                 "removes. add group NAME makes a group. mask hide, marks, mask end: paints away parts of the "
                 "layer (mask show: only what is painted stays); soft and op work there. fx+ gaussian-like and 73 "
@@ -1306,7 +1366,7 @@ QString syntaxMore(const QString &topic)
             QStringLiteral(
                 "sel rect X Y W H, sel poly X Y X Y X Y ..., sel lasso X Y ... (magnetic: keeps to the edges of "
                 "what is drawn, so rough points a little outside a shape are enough); add|sub|and at the end "
-                "combines. Then sel fill (current colour), clear, copy (pixels to a new layer), invert, grow|shrink "
+                "combines. Then sel fill (current colour), clear, copy (pixels to a new layer), invert, grow|shrink|feather "
                 "PX, none. Replies give the box. While something is selected marks are refused: end with sel "
                 "none. set view.snapToObjects 1 makes moves on the desktop snap; run view.selectionBar toggles "
                 "the bar under a selection.") },
@@ -1367,7 +1427,11 @@ QString syntaxMore(const QString &topic)
         { "files",
             QStringLiteral(
                 "Written to the MCP folder that the user chose; replies name the file. render NAME.png [FRAME|A-B] "
-                "[x2 or 3840x2160] [alpha] [layer=ID] at full size; render NAME.mp4|mov|webm|gif|apng|webp|wav [A-B] [x0.5] a film or its sound; save NAME.wpro a copy of the project; "
+                "[x2 or 3840x2160] [alpha] [layer=ID] at full size; render NAME.mp4|mov|webm|gif|apng|webp|wav [A-B] [x0.5] a film or its sound; render "
+                "NAME.jpg|psd|svg|tga|tif|exr|cels [A-B] pictures, NAME.xdts|csv|pdf the timesheet, NAME.oca|tnz|wpkg for "
+                "other studios, NAME.cbz|epub [rtl] a comic book, NAME.png|jpg|pdf strip [height=1280], NAME.pdf|png slides, NAME.pdf storyboard. import "
+                "NAME.ext brings in a picture (sequence for numbered ones, fill, linked), a comic book, film, psd (cels|flatten), clip, xdts, "
+                "tnz, oca, fla, wpkg, a colour set or brushes. save NAME.wpro a copy of the project; "
                 "new illustration|animation|webtoon|slides [WxH] [fps=24] [frames=48] starts a project, open NAME.wpro opens one, "
                 "each in a tab of its own (discard at the end: in place of the one in front); wp_get projects lists the tabs, "
                 "tab N|NAME shows one, close [N] [discard] closes one; bring NAME.wpro [turn|strip|scenes] [hold=48] [fit=width|whole|none] "

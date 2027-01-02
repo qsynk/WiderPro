@@ -1,5 +1,6 @@
 #include "tools/inkpaint/AutoColour.h"
 
+#include "geom/ShapeInbetween.h"
 #include "geom/StrokeGeometry.h"
 #include "render/Renderer.h"
 #include "tools/inkpaint/PaintOps.h"
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace wp::autocolour {
@@ -73,14 +75,20 @@ bool inbetweenKeys(const Layer &layer, const QString &name, QString *prevKey, QS
     const int i = int(seq.indexOf(name));
     if (i < 0)
         return false;
+    // Beside one that is marked as an in-between, whatever is none is a key: few
+    // mark their keys as well.
+    const bool marked = d->mark == DrawingMark::InBetween;
+    const auto isKey = [&](const QString &other) {
+        const Drawing *k = layer.findDrawing(other);
+        return k && (isKeyLike(k->mark) || (marked && k->mark != DrawingMark::InBetween));
+    };
     QString prev, next;
     for (int j = i - 1; j >= 0 && prev.isEmpty(); --j)
-        if (const Drawing *k = layer.findDrawing(seq[j]); k && isKeyLike(k->mark))
+        if (isKey(seq[j]))
             prev = seq[j];
     for (int j = i + 1; j < seq.size() && next.isEmpty(); ++j)
-        if (const Drawing *k = layer.findDrawing(seq[j]); k && isKeyLike(k->mark))
+        if (isKey(seq[j]))
             next = seq[j];
-    const bool marked = d->mark == DrawingMark::InBetween;
     if (!(marked || (!prev.isEmpty() && !next.isEmpty())))
         return false;
     if (prevKey)
@@ -128,6 +136,68 @@ std::optional<KeyColour> sampleKeyPaint(
 }
 
 namespace {
+
+// Where a spot of an in-between is in a key: a shape that moves takes its paint
+// along. Lines tell it best; for painted ones the whole drawing is compared.
+class Moved {
+public:
+    Moved(const Drawing &from, const Drawing &to)
+    {
+        // Only lines: paint is what is missing.
+        Drawing a, b;
+        a.layer(ArtLayer::Line).strokes = from.layer(ArtLayer::Line).strokes;
+        b.layer(ArtLayer::Line).strokes = to.layer(ArtLayer::Line).strokes;
+        m_places = geom::partners(a, b, geom::pairShapes(a, b), 16);
+        if (m_places.isEmpty()) {
+            const QRectF was = inkBox(from.layer(ArtLayer::Line).bitmap), is = inkBox(to.layer(ArtLayer::Line).bitmap);
+            if (!was.isEmpty() && !is.isEmpty() && std::abs(was.width() - is.width()) < 0.15 * was.width()
+                && std::abs(was.height() - is.height()) < 0.15 * was.height())
+                m_places.append({ was.center(), is.center() });
+        }
+    }
+
+    QPointF map(const QPointF &p) const
+    {
+        QPointF sum;
+        double weights = 0;
+        for (const auto &[at, there] : m_places) {
+            const QPointF d = p - at;
+            const double far = QPointF::dotProduct(d, d) + 1;
+            const double w = 1 / (far * far); // The lines around the spot decide
+            sum += (there - at) * w;
+            weights += w;
+        }
+        return weights > 0 ? p + sum / weights : p;
+    }
+
+private:
+    // Where something is drawn: a bitmap is usually larger.
+    static QRectF inkBox(const BitmapCanvas &b)
+    {
+        if (b.isNull() || b.image.format() != QImage::Format_ARGB32_Premultiplied)
+            return {};
+        int left = b.image.width(), right = -1, top = b.image.height(), bottom = -1;
+        for (int y = 0; y < b.image.height(); ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(b.image.constScanLine(y));
+            int first = 0, last = b.image.width() - 1;
+            while (first <= last && qAlpha(line[first]) < 90)
+                ++first;
+            if (first > last)
+                continue;
+            while (qAlpha(line[last]) < 90)
+                --last;
+            left = std::min(left, first);
+            right = std::max(right, last);
+            top = std::min(top, y);
+            bottom = y;
+        }
+        if (right < left)
+            return {};
+        return QRectF(b.toLocal({ double(left), double(top) }), b.toLocal({ double(right + 1), double(bottom + 1) }));
+    }
+
+    QVector<std::pair<QPointF, QPointF>> m_places;
+};
 
 // Paints one drawing; returns the regions filled / left.
 void colourDrawing(Drawing &d, const fillops::TargetInfo &t, const fillops::FillContext &c,
@@ -264,6 +334,12 @@ void colourDrawing(Drawing &d, const fillops::TargetInfo &t, const fillops::Fill
     const std::shared_ptr<Drawing> order[2]
         = { keys.prevDist <= keys.nextDist || !keys.next ? keys.prev : keys.next,
               keys.prevDist <= keys.nextDist || !keys.next ? keys.next : keys.prev };
+    const bool any = std::any_of(regions.begin(), regions.end(),
+        [](const Region &r) { return !r.open && r.count >= 6 && r.painted * 2 < r.count; });
+    std::optional<Moved> moved[2];
+    for (int i = 0; any && i < 2; ++i)
+        if (order[i])
+            moved[i].emplace(d, *order[i]);
     for (size_t k = 0; k < regions.size(); ++k) {
         const Region &r = regions[k];
         if (r.open || r.count < 6 || r.painted * 2 >= r.count)
@@ -271,16 +347,18 @@ void colourDrawing(Drawing &d, const fillops::TargetInfo &t, const fillops::Fill
         const QPointF centre((r.bestIdx % W + 0.5) * s + area.left(),
             (r.bestIdx / W + 0.5) * s + area.top());
         static const QPointF offsets[5] = { { 0, 0 }, { 3, 0 }, { -3, 0 }, { 0, 3 }, { 0, -3 } };
-        for (const auto &key : order) {
-            if (!key || colour[k])
-                continue;
-            for (const QPointF &o : offsets) {
-                if (auto kc = sampleKeyPaint(*key, c.palettes, centre + o * s)) {
-                    colour[k] = kc;
-                    break;
-                }
+        // Where the lines around it have come from, in either key; then the same spot.
+        for (const bool along : { true, false })
+            for (int i = 0; i < 2; ++i) {
+                if (!order[i] || colour[k])
+                    continue;
+                const QPointF there = along ? moved[i]->map(centre) : centre;
+                for (const QPointF &o : offsets)
+                    if (auto kc = sampleKeyPaint(*order[i], c.palettes, there + o * s)) {
+                        colour[k] = kc;
+                        break;
+                    }
             }
-        }
     }
 
     const ArtMode mode = t.artModes[size_t(int(ArtLayer::Colour))];

@@ -8,7 +8,9 @@
 #include "agent/Windows.h"
 #include "app/CommandRegistry.h"
 #include "app/MainWindow.h"
+#include "app/shell/PageManager.h"
 #include "app/Preferences.h"
+#include "app/prefs/SettingsCatalog.h"
 #include "canvas/CanvasView.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
@@ -46,6 +48,29 @@ namespace {
     {
         return { extra.isEmpty() ? "ok" : "ok " + extra };
     }
+
+    // The names that are meant: those that share the most with what was sent.
+    QString near(const QString &wrong, QStringList all, int most = 6)
+    {
+        const QString w = wrong.toLower();
+        const auto score = [&w](const QString &name) {
+            const QString n = name.toLower();
+            int best = 0;
+            for (int i = 0; i < w.size(); ++i)
+                while (i + best < w.size() && n.contains(w.mid(i, best + 1)))
+                    ++best;
+            return best;
+        };
+        std::stable_sort(all.begin(), all.end(),
+            [&](const QString &a, const QString &b) { return score(a) > score(b); });
+        // Only those that are close: a long list of guesses helps nobody.
+        const int least = all.isEmpty() ? 0 : std::max<int>({ 3, score(all.first()) - 2, int(w.size()) / 2 });
+        while (!all.isEmpty() && (all.size() > most || score(all.last()) < least))
+            all.removeLast();
+        return all.join(QLatin1Char(' '));
+    }
+
+    QString like(const QString &names) { return names.isEmpty() ? QString() : ". Near: " + names; }
 
     Reply page(QStringList rows, int offset = 0)
     {
@@ -103,7 +128,7 @@ namespace {
                 return page(rows, offset);
             }
         }
-        return id.isEmpty() ? page(rows, offset) : bad("type");
+        return id.isEmpty() ? page(rows, offset) : bad("no type " + id + ". wp_help fx or gen without a number lists them");
     }
 
     std::optional<QVariant> convert(const ParamSpec &s, const QString &v, Document &doc)
@@ -187,7 +212,7 @@ namespace {
     Reply confirm(AppContext c, QString label, std::function<void()> apply)
     {
         if (!c.window)
-            return bad("desktop required");
+            return bad("this needs the window of the program");
         if (!Preferences::instance()->value("mcp/ask", false).toBool()) {
             // After the answer is on its way: a command may open a dialog and
             // not return before that is closed.
@@ -259,11 +284,45 @@ namespace {
                 return confirm(c, "set pref.pen/pressureCurve " + text,
                     [response] { Preferences::instance()->setPressureCurve(response); });
             }
-            return bad("pressure curve");
+            return bad("pref.pen/pressureCurve wants [[0,0],[0.5,0.7],[1,1]]: points x,y from 0 to 1");
+        }
+        // Every setting of the settings window, by its id there.
+        for (const Setting &s : settingsCatalog()) {
+            if (s.id != key || !s.set)
+                continue;
+            QVariant value;
+            bool number = false;
+            const double n = text.toDouble(&number);
+            if (s.type == Setting::Type::Toggle && (text == "0" || text == "1")) {
+                value = text == "1";
+            } else if (s.type == Setting::Type::Choice) {
+                int i = number && n == std::floor(n) ? int(n) : -1;
+                for (int k = 0; i < 0 && k < s.choices.size(); ++k)
+                    if (s.choices[k].compare(text, Qt::CaseInsensitive) == 0)
+                        i = k;
+                if (i >= 0 && i < s.choices.size())
+                    value = i;
+            } else if (s.type == Setting::Type::Slider && number && n >= s.min && n <= s.max) {
+                value = n;
+            } else if (s.type == Setting::Type::Colour && readColor(text).isValid()) {
+                value = readColor(text);
+            }
+            if (!value.isValid())
+                return bad("pref." + key + " takes "
+                    + (s.type == Setting::Type::Toggle ? QString("0|1")
+                              : s.type == Setting::Type::Choice ? s.choices.join('|')
+                              : s.type == Setting::Type::Slider ? QString("%1..%2").arg(s.min).arg(s.max)
+                                                                : QString("#RRGGBB")));
+            return confirm(c, "set pref." + key + " " + text, [set = s.set, value] { set(value); });
         }
         auto v = preferences().value(key);
         if (!v.isValid())
-            return bad("preference");
+            {
+            QStringList all = preferences().keys();
+            for (const Setting &s : settingsCatalog())
+                all << s.id;
+            return bad("no preference " + key + like(near(key, all)) + " (wp_get prefs WORD)");
+        }
         if (v.typeId() == QMetaType::Bool && (text == "0" || text == "1"))
             v = text == "1";
         else if (v.typeId() == QMetaType::QColor && QColor(text).isValid())
@@ -286,7 +345,8 @@ namespace {
             auto [lo, hi] = ranges.value(key);
             if (!valid || !ranges.contains(key) || !(n >= lo && n <= hi)
                 || (v.typeId() == QMetaType::Int && std::floor(n) != n))
-                return bad("value");
+                return bad(QStringLiteral("%1 cannot be %2. It is %3 now%4").arg(key, text.left(40), preferences().value(key).toString(),
+                    ranges.contains(key) ? QStringLiteral(", %1..%2").arg(ranges.value(key).first).arg(ranges.value(key).second) : QString()));
             v = v.typeId() == QMetaType::Int ? QVariant(int(n)) : QVariant(n);
         }
         return confirm(c, "set pref." + key + " " + text,
@@ -354,7 +414,7 @@ namespace {
             auto view = c.doc->viewOptions();
             key.remove(0, 5);
             if (!views.contains(key))
-                return bad("view");
+                return bad("no view." + key + ". There are: " + QStringList(views.keys()).join(' '));
             view.*views.value(key) = text == "1";
             c.doc->setViewOptions(view);
             return ok();
@@ -363,27 +423,27 @@ namespace {
             auto *lib = BrushLibrary::instance();
             auto *preset = lib->preset(lib->currentPresetId("brush", "pen"));
             if (!preset)
-                return bad("brush");
+                return bad("no brush is chosen: br ID first (wp_help brush)");
             auto json = withOptional(preset->toJson());
             if (!brushEdit(json, key.mid(6).split('.'), text))
-                return bad("brush field");
+                return bad("no brush field " + key.mid(6) + " with such a value. wp_get brush lists them; switches are 0|1");
             auto parsed = BrushPreset::fromJson(json);
             if (!parsed || withOptional(parsed->toJson()) != withOptional(json))
-                return bad("invalid preset value");
+                return bad("the brush does not take " + text.left(40) + " for " + key.mid(6) + ". wp_get brush shows what it has");
             return confirm(
                 c, label + " (" + preset->id + ")", [lib, parsed] { lib->updatePreset(*parsed); });
         }
         auto *t = c.tools ? c.tools->currentTool() : nullptr;
         if (!t || !key.startsWith("tool."))
-            return bad("tool");
+            return bad("set tool.|brush.|view.|pref.|layer.|fx.N.|gen. KEY VALUE, not " + key);
         key.remove(0, 5);
         auto dir = std::make_shared<QTemporaryDir>();
         if (!dir->isValid())
-            return bad("settings unavailable");
+            return bad("no room for a temporary file");
         auto ini = std::make_shared<QSettings>(dir->filePath("tool.ini"), QSettings::IniFormat);
         t->saveSettings(*ini);
         if (!ini->allKeys().contains(key))
-            return bad("field");
+            return bad("the " + t->id() + " tool has no " + key + ". It has: " + near(key, ini->allKeys(), 12) + " (wp_get tool)");
         auto value = ini->value(key);
         if (value.typeId() == QMetaType::Bool && (text == "1" || text == "0"))
             value = text == "1";
@@ -392,10 +452,10 @@ namespace {
             double n = text.toDouble(&valid);
             if (!valid || !std::isfinite(n) || n < 0 || n > 1000
                 || (value.typeId() == QMetaType::Int && n != std::floor(n)))
-                return bad();
+                return bad("tool." + key + " takes a number 0..1000, now " + value.toString());
             value = value.typeId() == QMetaType::Int ? QVariant(int(n)) : QVariant(n);
         } else
-            return bad();
+            return bad("tool." + key + " cannot be set from a client");
         ini->setValue(key, value);
         return confirm(c, label + " (" + t->id() + ")", [dir, ini, tool = QPointer<Tool>(t)] {
             if (tool && dir->isValid())
@@ -407,30 +467,32 @@ namespace {
     {
         Tool *t = c.tools ? c.tools->currentTool() : nullptr;
         if (!t || !c.canvas)
-            return bad("tool required");
+            return bad("pen needs a tool: tool ID (wp_help tools)");
         auto &d = *c.doc;
         if (d.currentLayer() && d.currentLayer()->isEffectivelyLocked())
-            return bad("locked");
+            return bad("the layer is locked. lay . -lock unlocks it");
         const int stride = args.takeFirst() == "pen" ? 3 : 7;
+        const QString form = stride == 3 ? QStringLiteral("pen x y pressure0..9 ..., at most 4096 points")
+                                         : QStringLiteral("tablet x y pressure0..9 tiltX tiltY rotation milliseconds ...");
         if (args.isEmpty() || args.size() % stride || args.size() > stride * 4096)
-            return bad();
+            return bad(form);
         QVector<ToolEvent> events;
         const auto &s = d.scene();
         bool valid;
         auto map = s.cameraToOutput(d.currentFrame()).inverted(&valid);
         if (!valid)
-            return bad("camera");
+            return bad("the camera of this frame cannot be undone into the page: cam sx/sy is 0");
         for (int i = 0; i < args.size(); i += stride) {
             double a[7] = { };
             for (int j = 0; j < stride; j++) {
                 a[j] = args[i + j].toDouble(&valid);
                 if (!valid || !std::isfinite(a[j]) || std::abs(a[j]) > 1000000)
-                    return bad();
+                    return bad(form);
             }
             if (a[2] < 0 || a[2] > 9 || std::abs(a[3]) > 90 || std::abs(a[4]) > 90
                 || std::abs(a[5]) > 360 || a[6] < 0 || std::abs(a[0]) > 4000
                 || std::abs(a[1]) > 4000)
-                return bad();
+                return bad(form);
             ToolEvent e;
             e.stagePos = map.map(QPointF(a[0] * s.width / 1000, a[1] * s.height / 1000));
             e.viewPos = c.canvas->mapToView(e.stagePos);
@@ -524,13 +586,13 @@ Reply reference(AppContext c, const QString &topic)
             + channels.join('|') + " VALUE [smooth|linear|hold|bounce|elastic]; scene lock|unlock" };
     } else if (op == "desktop") {
         return { "Single op: tool ID; pen (x y p)+; tablet (x y p tiltX tiltY rotation dt)+; "
-                 "view fit|pan dx dy|zoom N|rotate N|mirror 0/1; onion prev next opacity; cancel; "
-                 "br ID; run ID; panel ID; fr N; ly ID; art 0..3; scene W H FPS LENGTH; "
+                 "view fit|pan dx dy|zoom N|rotate N|mirror 0/1; workspace NAME|save|reset; onion prev next opacity; cancel; "
+                 "br ID; run ID; panel ID; fr N; ly ID; art line|colour|over|under; scene W H FPS LENGTH; "
                  "add drawing|group|peg|adjustment|generator NAME; mv ID dx dy; xf ID a b c d tx "
                  "ty (local units); dup ID; del ID; undo; redo. Help "
                  "settings/tools/cmds/panels/brush/fx/gen [ID or prefix] [@offset]." };
     } else
-        return bad("verbs|desktop|settings|tools|cmds|panels|brush|fx|gen");
+        return bad("no help topic " + op + ". Topics: layers brushes selection shading animation rig comic nodes lettering 3d files desktop settings tools cmds panels brush fx gen");
     return page(rows, offset);
 }
 
@@ -564,7 +626,7 @@ Reply inspect(AppContext c, const QString &what)
         auto *lib = BrushLibrary::instance();
         auto *b = lib->preset(a.value(1, lib->currentPresetId("brush", "pen")));
         if (!b)
-            return bad("brush");
+            return bad("no brush " + a.value(1) + ". wp_help brush lists them");
         rows << b->id;
         brushFields(withOptional(b->toJson()), { }, rows);
     } else if (op == "prefs") {
@@ -574,7 +636,21 @@ Reply inspect(AppContext c, const QString &what)
         const auto settings = preferences();
         for (auto i = settings.begin(); i != settings.end(); ++i)
             rows << i.key() + "=" + i.value().toString();
+        for (const Setting &s : settingsCatalog())
+            if (s.get)
+                rows << s.id + "=" + (s.type == Setting::Type::Colour ? s.get().value<QColor>().name()
+                                                                       : s.get().toString());
+        if (a.size() > 1) {
+            const QString wanted = a.mid(1).join(' ');
+            rows.removeIf([&](const QString &row) { return !row.contains(wanted, Qt::CaseInsensitive); });
+        }
     } else if (op == "view") {
+        if (auto *w = qobject_cast<MainWindow *>(c.window); w && w->pages()) {
+            QStringList names;
+            for (const PageDef &p : w->pages()->pages())
+                names << p.id;
+            rows << "workspace=" + w->pages()->currentPage() + " of " + names.join(' ');
+        }
         for (auto i = views.begin(); i != views.end(); ++i)
             rows << i.key() + "=" + QString::number(d.viewOptions().*i.value());
     } else if (op == "layer" && l && l != d.rootLayer()) {
@@ -596,14 +672,14 @@ Reply inspect(AppContext c, const QString &what)
     } else if (op == "strokes" && l && l->isDrawingLayer()) {
         auto *cel = l->findDrawing(a.value(2, l->exposure.value(d.currentFrame())));
         if (!cel)
-            return bad("empty");
+            return bad("no drawing there");
         for (auto &stroke : cel->layer(d.currentArtLayer()).strokes)
             rows << QString("%1 %2pt w%3")
                         .arg(ids::of(d, stroke.uid))
                         .arg(stroke.points.size())
                         .arg(stroke.width);
     } else
-        return bad("scene|layers|layer [ID]|frame|strokes [LID CEL]|tool|brush [ID]");
+        return bad("no such thing to get: " + what.left(40) + ". The wp_get description lists them");
     return page(rows, offset);
 }
 
@@ -613,7 +689,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
     if (line.contains('\n'))
         return { };
     if (line.size() > 65536)
-        return bad("too long");
+        return bad("a line has 65536 letters at most");
     const auto a = line.simplified().split(' ');
     auto op = a.first(), id = a.value(1);
     auto &d = *c.doc;
@@ -623,23 +699,50 @@ std::optional<Reply> control(AppContext c, const QString &script)
     auto label = QObject::tr("MCP edit");
     if (isPageOperation(op))
         return pageOperation(c, line);
+    if (op == "workspace") {
+        auto *w = qobject_cast<MainWindow *>(c.window);
+        if (!w || !w->pages())
+            return bad("this needs the window of the program");
+        QStringList names;
+        for (const PageDef &p : w->pages()->pages())
+            names << p.id;
+        const QString name = line.section(' ', 1).trimmed();
+        if (name == "reset")
+            w->resetPage();
+        else if (name == "save")
+            w->savePageLayout();
+        else {
+            const PageDef *found = nullptr;
+            for (const PageDef &p : w->pages()->pages())
+                if (p.id.compare(name, Qt::CaseInsensitive) == 0 || p.title.compare(name, Qt::CaseInsensitive) == 0)
+                    found = &p;
+            if (!found)
+                return bad("workspace " + names.join('|') + "|save|reset. It is " + w->pages()->currentPage() + " now");
+            w->switchPage(found->id);
+        }
+        return ok(w->pages()->currentPage());
+    }
     if (isCameraOperation(line))
         return cameraOperation(c, line, d.currentFrame());
     if (op == "run" && a.size() == 2) {
         // Agreements and who has access are for the person at the computer.
         if (id.startsWith("training.") || id == "window.mcp")
-            return bad("only the user may do this, in the window");
+            return bad("only the person may do this, in the window");
+        QStringList known;
         for (const auto &cmd : CommandRegistry::commands()) {
+            known << cmd.id;
             if (cmd.id != id)
                 continue;
-            if (!cmd.run || !c.window || (cmd.enabled && !cmd.enabled(c)))
-                return bad("unavailable");
+            if (!cmd.run || !c.window)
+                return bad("run " + id + " needs the window of the program");
+            if (cmd.enabled && !cmd.enabled(c))
+                return bad(id + " is greyed out now: it needs another kind of layer or project, or a selection");
             return confirm(c, line, [c, cmd] {
                 if (!cmd.enabled || cmd.enabled(c))
                     cmd.run(c);
             });
         }
-        return bad("command");
+        return bad("no command " + id + like(near(id, known)) + " (wp_help cmds lists all)");
     }
     if (op == "view" && c.canvas) {
         if (id == "fit" && a.size() == 2)
@@ -647,8 +750,9 @@ std::optional<Reply> control(AppContext c, const QString &script)
         else {
             bool okX, okY;
             double x = a.value(2).toDouble(&okX), y = a.value(3).toDouble(&okY);
+            const Reply form = bad("view fit | pan DX DY | zoom 0..100 | rotate -360..360 | mirror 0|1");
             if (!okX || !std::isfinite(x))
-                return bad();
+                return form;
             if (id == "pan" && a.size() == 4 && okY && std::abs(x) <= 100000
                 && std::abs(y) <= 100000)
                 c.canvas->panBy({ x, y });
@@ -659,7 +763,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
             else if (id == "mirror" && a.size() == 3 && (x == 0 || x == 1))
                 c.canvas->setMirrored(x == 1);
             else
-                return bad();
+                return form;
         }
         return ok();
     }
@@ -669,7 +773,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
         double opacity = a[3].toDouble(&okAlpha);
         if (!valid || !okNext || !okAlpha || n < 0 || n > 20 || next < 0 || next > 20
             || !(opacity >= 0 && opacity <= 1))
-            return bad();
+            return bad("onion PREVIOUS NEXT OPACITY: 0..20 0..20 0..1");
         auto o = d.onionSkin();
         o.previous = n;
         o.next = next;
@@ -685,12 +789,17 @@ std::optional<Reply> control(AppContext c, const QString &script)
                     w->showPanel(id);
                     return ok();
                 }
-        return bad("panel");
+        QStringList known;
+        for (auto &p : PanelRegistry::panels())
+            known << p.id;
+        return bad("no panel " + id + like(near(id, known)) + " (wp_help panels)");
     }
     if (op == "undo" || op == "redo") {
         auto *stack = d.undoStack();
-        if (a.size() != 1 || !(op == "undo" ? stack->canUndo() : stack->canRedo()))
-            return bad();
+        if (a.size() != 1)
+            return bad(op + " stands alone: one step a line");
+        if (!(op == "undo" ? stack->canUndo() : stack->canRedo()))
+            return bad("there is nothing to " + op);
         if (op == "undo")
             stack->undo();
         else
@@ -722,7 +831,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
         double fps = a[3].toDouble();
         if (n < 16 || n > 8192 || h < 16 || h > 8192 || !(fps >= 1 && fps <= 120)
             || len < d.scene().frameCount || len > 24000)
-            return bad();
+            return bad(QStringLiteral("scene W H FPS FRAMES: 16..8192, fps 1..120, frames %1..24000 (never fewer)").arg(d.scene().frameCount));
         d.setSceneSettings(n, h, fps, len, d.scene().backgroundColor);
         return ok();
     }
@@ -743,15 +852,19 @@ std::optional<Reply> control(AppContext c, const QString &script)
         if (!d.canEditCurrentLayer() || !d.currentDrawing() || n <= d.currentFrame() + 1
             || n > d.scene().frameCount || !l->fileSource.isEmpty()
             || l->playback.mode != CelPlayback::Mode::Normal)
-            return bad();
+            return bad(QStringLiteral("hold END: keeps this frame's drawing until a later frame, %1..%2")
+                    .arg(d.currentFrame() + 2).arg(d.scene().frameCount));
         for (int i = d.currentFrame() + 1; i < n; ++i)
             if (!l->exposure.value(i).isEmpty())
-                return bad("occupied");
+                return bad(QStringLiteral("F%1 has a drawing of its own: hold %1 at most").arg(i + 1));
         d.exposeDrawing(l->uid, d.currentFrame() + 1, n - 1, d.currentDrawing()->name);
         return ok();
     }
-    if (op == "art" && a.size() == 2 && valid && n >= 0 && n < kArtLayerCount) {
-        d.setCurrentArtLayer(ArtLayer(n));
+    if (op == "art" && a.size() == 2) {
+        const int level = artLevel(id);
+        if (level < 0)
+            return bad("art line|colour|over|under");
+        d.setCurrentArtLayer(ArtLayer(level));
         return ok();
     }
     if (op == "fr" && a.size() == 2 && n >= 1 && n <= d.scene().frameCount) {
@@ -761,7 +874,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
     if (op == "ly" && a.size() == 2) {
         const Uid uid = ids::find(d, id);
         if (!uid || !d.layer(uid) || d.layer(uid) == d.rootLayer())
-            return bad("layer");
+            return bad("no layer " + id + ". wp_get layers lists them");
         d.setCurrentLayer(uid);
         return ok();
     }
@@ -770,10 +883,10 @@ std::optional<Reply> control(AppContext c, const QString &script)
         int type = types.indexOf(id);
         auto name = a.mid(2).join(' ');
         if (type < 0 || name.size() > 128)
-            return bad();
+            return bad("add drawing|peg|group|adjustment|generator NAME");
         auto *layer = d.addLayer(LayerType(type), name, d.rootLayer()->uid, 0);
         if (!layer)
-            return bad();
+            return bad("the layer could not be made");
         d.setCurrentLayer(layer->uid);
         return ok(ids::layer(d, layer->uid));
     }
@@ -789,7 +902,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
             || (l->isEffectivelyLocked()
                 && !(op == "set" && id == "layer.locked" && value == "0" && l->locked
                     && (!l->parent || !l->parent->isEffectivelyLocked())))))
-        return bad("locked or missing layer");
+        return bad(l && l != d.rootLayer() ? "the layer is locked. lay . -lock unlocks it" : "choose a layer first: ly ID");
     if (op == "key" || op == "cam") {
         int ch = channels.indexOf(a.value(2));
         double v = a.value(3).toDouble(&valid);
@@ -800,7 +913,8 @@ std::optional<Reply> control(AppContext c, const QString &script)
         if (ch < 0 || n < 1 || n > d.scene().frameCount || !valid || !std::isfinite(v)
             || std::abs(v) > 100000 || interp < 0 || a.size() > 5
             || (ch == 9 && (v < 0 || v > 100)))
-            return bad();
+            return bad(op + " FRAME " + channels.join('|') + " VALUE [smooth|linear|hold|bounce|elastic]; FRAME 1.."
+                + QString::number(d.scene().frameCount) + ", opacity 0..100");
         auto change = [=](LayerTransform &t) {
             auto &track = t.channel(Channel(ch));
             track.setKey(n - 1, v);
@@ -842,32 +956,32 @@ std::optional<Reply> control(AppContext c, const QString &script)
         else if (path.size() == 2 && path.first() == "gen" && l->type == LayerType::Generator) {
             auto gen = l->generator;
             if (!assign(gen, path.last(), value, d))
-                return bad("generator parameter");
+                return bad("no such generator parameter or value. wp_get layer lists them");
             d.modifyLayer(l->uid, label, [=](Layer &layer) { layer.generator = gen; });
         } else if (path.size() == 3 && path.first() == "fx") {
             int i = path[1].toInt(&valid);
             if (!valid || i < 0 || i >= l->effects.size())
-                return bad("effect index");
+                return bad(QStringLiteral("the layer has %1 effects, numbered from 0").arg(l->effects.size()));
             auto fx = l->effects[i];
             if (path.last() == "enabled" && (value == "0" || value == "1"))
                 fx.enabled = value == "1";
             else if (!assign(fx, path.last(), value, d))
-                return bad("effect parameter");
+                return bad("no such parameter or value. wp_help fx " + QString::number(int(fx.type)) + " lists them");
             d.modifyLayer(l->uid, label, [=](Layer &layer) { layer.effects[i] = fx; });
         } else
-            return bad("setting");
+            return bad("set layer.name TEXT | layer." + QStringList(flags.keys()).join('|') + " 0|1 | gen.KEY | fx.N.KEY VALUE");
         return ok();
     }
     if (op != "mv" && op != "xf" && op != "dup" && op != "del")
-        return bad();
+        return bad("wp_help settings shows the form of " + op);
     if (!d.canEditCurrentLayer() || !d.currentDrawing() || d.currentSubLayer()
         || l->exposure.count(d.currentDrawing()->name) > 1)
-        return bad("single editable cel required");
+        return bad(op + " needs an editable drawing that is held only once; move|cp|rm IDS work anywhere");
     auto cel = *d.currentDrawing();
     auto &art = cel.layer(d.currentArtLayer());
     auto *stroke = art.findStroke(ids::find(d, id));
     if (!stroke || a.size() != (op == "mv" ? 4 : op == "xf" ? 8 : 2))
-        return bad("stroke or arguments");
+        return bad("mv ID DX DY, xf ID a b c d tx ty, dup ID, del ID: ID is a stroke of this drawing (wp_get objs)");
     QString extra;
     if (op == "del")
         art.strokes.removeAt(stroke - art.strokes.data());
@@ -881,7 +995,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
         for (auto &token : a.mid(2)) {
             double x = token.toDouble(&valid);
             if (!valid || !std::isfinite(x) || std::abs(x) > 100000)
-                return bad();
+                return bad("\"" + token.left(20) + "\" is not a number");
             p.append(x);
         }
         const auto transform = op == "mv" ? QTransform::fromTranslate(p[0], p[1])
@@ -889,7 +1003,7 @@ std::optional<Reply> control(AppContext c, const QString &script)
         for (auto &pt : stroke->points) {
             pt.pos = transform.map(pt.pos);
             if (std::abs(pt.pos.x()) > 1000000 || std::abs(pt.pos.y()) > 1000000)
-                return bad();
+                return bad("that moves points too far off the page");
         }
     }
     d.setDrawing(l->uid, cel, label);

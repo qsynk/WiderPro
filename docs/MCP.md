@@ -55,8 +55,8 @@ Several clients can be connected. Their scripts run one after the other.
 | Tool | Arguments and result |
 | --- | --- |
 | `wp_do` | `script`: one operation a line. `rev` (optional): only if the project is still at this revision. `id` (optional): a call that is repeated with the same id and script is not done twice, also after a new connection. Answers such as `ok 3 L2 vec F1 ids 4-6 box 100 90 400 300 rk3x.12`: marks, layer and its kind, frame, the numbers of the new objects, what they cover, revision. |
-| `wp_get` | `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `rig` (joints, turns, keys and pins), `symbols` (name, length, uses, folder, and the built-in ones), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `cam` (cameras, their keys, follow and switches), `caps` (limits as key=value), `mem` (undo memory). |
-| `wp_see` | A picture. `frame`, `size` 64–2048, `count` 1–16 and `step` for several frames, `region` as `x y w h` of 1000 or in page pixels as `x y w h px`, `layer` alone on a clear ground, `grid`, and `ref` to compare with a picture: `NAME.png side`, `NAME.png over 40`, `NAME.png diff`. `strip` true: the webtoon parts around the current one. |
+| `wp_get` | Several questions at once with `;` between them (`scene; layers; cam`). `scene` (default), `pages` (number, name, size, start of the notes; `*` marks the current one), `rig` (joints, turns, keys and pins), `symbols` (name, length, uses, folder, and the built-in ones), `layers`, `layer ID`, `frame`, `objs [LAYER] [@offset]`, `obj ID`, `poses`, `brush ID`, `tool`, `cam` (cameras, their keys, follow and switches), `caps` (limits as key=value), `mem` (undo memory). |
+| `wp_see` | A picture. `frame`, `size` 64–2048, `count` 1–16 and `step` for several frames, `region` as `x y w h` of 1000 or in page pixels as `x y w h px`, `layer` alone on a clear ground, `grid`, and `ref` to compare with a picture: `NAME.png side`, `NAME.png over 40`, `NAME.png diff`; `ref` `last` frames what changed since the last look at the same part and size. `strip` true: the webtoon parts around the current one. |
 | `wp_help` | The language. Topics: `layers brushes shading animation rig 3d nodes selection files desktop settings tools cmds panels brush fx gen`. |
 | `wp_log` | Scripts that were sent, for this connection (the last 32). |
 
@@ -130,6 +130,61 @@ col #d06070
 soft 40
 O 550 350 950 750
 ```
+
+## Cards, dialogs and files in one line
+
+What a person does in a card or a dialog is one line, alone or inside a script
+(`wp_help art`, `cut`, `files` list the options):
+
+```text
+ly+ Paint ras
+col #884422
+R 300 300 300 300
+filter sharpen radius=2
+colours shade steps=2
+trace
+canvas 1600 900
+cut cut 068
+flag 3 Start
+```
+
+`render NAME.ext` writes any export format, `import NAME.ext` reads a file of the
+MCP folder, `workspace NAME` changes the workspace, `set pref.ID VALUE` any
+setting of the settings window. `get WHAT` lines in a script answer between the
+edits, and `check` alone reports usual faults of the picture: objects off the
+page, art that is not seen, outlines with a gap, words that do not fit.
+[MCP-COVERAGE.md](MCP-COVERAGE.md) is the table of all features.
+
+## Speed and size
+
+`tests/tst_agent_speed.cpp` measures inside the program, `bench/mcp_speed.py`
+over the helper, HTTP and with four clients. The large project is 800 x 3200,
+4800 frames, 10 layers, 214,000 paths. Linux x86-64, 4 shared cores, offscreen.
+
+| In the program, large project | Before | After |
+| --- | ---: | ---: |
+| One mark, edit by id, undo, most questions | under 1 ms | under 1 ms |
+| `wp_see` 512, nothing changed | 31 ms | under 0.1 ms |
+| `wp_see` 512, changed | 81 ms | 17 ms |
+| `wp_see` 2048, nothing changed | 137 ms | under 0.1 ms |
+| `wp_see` 2048, changed | 137 ms | 91 ms |
+| `wp_get texts` (looks through every drawing) | 17 ms | 18 ms |
+
+Over the wire, after (milliseconds):
+
+| | Helper, small | HTTP, small | Helper, large |
+| --- | ---: | ---: | ---: |
+| `wp_get` | 0.1 | 0.2 | 0.1 |
+| One mark, edit by id, undo | 2-6 | 2-5 | 2-3 |
+| `wp_see` 512, changed / not | 17 / 0.2 | 13 / 0.3 | 23 / 0.3 |
+| `wp_see` 2048, changed / not | 58 / 0.6 | 69 / 1 | 67 / 1 |
+| Four clients at once, each per call | 7 | | |
+
+| Words (characters / 3.5 = tokens) | Before | After |
+| --- | ---: | ---: |
+| Tool list, paid in every conversation | 525 | 525 |
+| `wp_help`, first page | 367 | 431 |
+| `wp_help`, all language topics | 1,900 | 2,210, and `art` 310 |
 
 ## Selection area
 

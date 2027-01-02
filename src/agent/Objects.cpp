@@ -4,6 +4,7 @@
 #include "agent/Controls.h"
 #include "agent/LetterOps.h"
 #include "agent/PathText.h"
+#include "geom/BrushVectorStroke.h"
 #include "core/BrushLibrary.h"
 #include "core/Document.h"
 #include "core/EffectCatalog.h"
@@ -11,6 +12,7 @@
 #include "geom/StrokeGeometry.h"
 #include "lettering/Lettering.h"
 
+#include <QHash>
 #include <QCoreApplication>
 
 #include <algorithm>
@@ -384,10 +386,17 @@ namespace {
 
 // ---- Changing what is there ------------------------------------------------------------
 
+int artLevel(const QString &name)
+{
+    static const QHash<QString, int> levels { { "under", 0 }, { "underlay", 0 }, { "0", 0 }, { "colour", 1 },
+        { "color", 1 }, { "1", 1 }, { "line", 2 }, { "2", 2 }, { "over", 3 }, { "overlay", 3 }, { "3", 3 } };
+    return levels.value(name.toLower(), -1);
+}
+
 bool isObjectOperation(const QString &verb)
 {
     static const QSet<QString> verbs { "rm", "move", "turn", "size", "paint", "width", "rep", "z", "cp",
-        "lay", "lay-", "fx+", "fx", "fx-" };
+        "lay", "lay-", "fx+", "fx", "fx-", "simplify", "restyle", "modify" };
     return verbs.contains(verb);
 }
 
@@ -395,7 +404,7 @@ bool isScriptControl(const QString &verb)
 {
     // The others ask the user, or have their own place in the undo history.
     static const QSet<QString> verbs { "key", "cam", "gen", "set", "mv", "xf", "dup", "del", "hold", "add",
-        "scene", "note" };
+        "scene", "note", "workspace" };
     return verbs.contains(verb);
 }
 
@@ -613,6 +622,102 @@ Reply editObjects(
             const QPointF c = v.size() >= 3 ? QPointF(v[v.size() - 2], v.last()) : box.center();
             return QTransform::fromTranslate(-c.x(), -c.y()) * QTransform::fromScale(sx, sy)
                 * QTransform::fromTranslate(c.x(), c.y());
+        });
+    }
+    // Of the lines among them, as the Vector Lines menu does.
+    if (op == QLatin1String("simplify") || op == QLatin1String("restyle") || op == QLatin1String("modify")) {
+        QHash<QString, QString> given;
+        for (const QString &w : std::as_const(words))
+            given.insert(w.section(QLatin1Char('='), 0, 0), w.section(QLatin1Char('='), 1));
+        const BrushPreset *brush = nullptr;
+        double width = 0, tolerance = 1;
+        StrokeModifiers m;
+        bool good = true;
+        const auto value = [&](const char *key, double low, double high, double *out) {
+            if (const auto it = given.constFind(QLatin1String(key)); it != given.cend()) {
+                bool ok = false;
+                const double n = it->toDouble(&ok);
+                good = good && ok && n >= low && n <= high;
+                *out = n;
+                given.remove(QLatin1String(key));
+            }
+        };
+        double draw = 0, boil = 0, every = 2, grain = 0, grainSize = 100, grainEvery = 2, thickness = 100, dash = 0, gap = 0;
+        if (op == QLatin1String("simplify")) {
+            if (!words.isEmpty()) {
+                good = numeric && v.size() == 1 && v[0] >= 0.01 && v[0] <= 100;
+                tolerance = v.value(0, 1);
+            }
+            given.clear();
+        } else if (op == QLatin1String("restyle")) {
+            if (const QString name = given.take(QStringLiteral("br")); !name.isEmpty()) {
+                brush = findBrush(name);
+                good = brush != nullptr;
+            }
+            value("width", 0.1, 2000, &width);
+            good = good && (brush || width > 0);
+        } else {
+            value("draw", 0, 100000, &draw);
+            value("boil", 0, 64, &boil);
+            value("every", 1, 240, &every);
+            value("grain", 0, 100, &grain);
+            value("grainsize", 25, 800, &grainSize);
+            value("grainevery", 1, 240, &grainEvery);
+            value("thickness", 1, 2000, &thickness);
+            value("dash", 0, 1000, &dash);
+            value("gap", 0, 1000, &gap);
+        }
+        if (!good || !given.isEmpty())
+            return bad(op == QLatin1String("simplify") ? QStringLiteral("simplify IDS [largest deviation in px, 0.01..100]")
+                    : op == QLatin1String("restyle")  ? QStringLiteral("restyle IDS br=ID and/or width=px")
+                                                      : QStringLiteral("modify IDS [draw=frames boil=px every=frames grain=0..100 grainsize=% "
+                                                                       "grainevery= thickness=% dash=px gap=px]; none of them resets"));
+        return apply([&](ArtContent &a, const Target &t, const QTransform &local) {
+            const double units = std::sqrt(std::abs(local.determinant())
+                * (grid / doc.scene().width) * (grid / doc.scene().height));
+            for (VectorStroke &s : a.strokes) {
+                if (!t.ids.contains(s.uid))
+                    continue;
+                if (op == QLatin1String("modify")) {
+                    s.modifiers = { int(draw), boil * units, int(every), thickness * .01, dash * units, gap * units,
+                        grain * .01, int(grainEvery), grainSize * .01 };
+                } else if (op == QLatin1String("simplify")) {
+                    auto points = s.points;
+                    if (s.closed && !points.isEmpty())
+                        points.append(points.first());
+                    points = geom::simplifyPoints(points, tolerance * units);
+                    if (s.closed && !points.isEmpty())
+                        points.removeLast();
+                    if (points.size() >= (s.closed ? 3 : 2) && points.size() < s.points.size())
+                        s.points = std::move(points);
+                } else {
+                    if (brush) {
+                        QVector<PenSample> samples;
+                        samples.reserve(s.points.size());
+                        for (const StrokePoint &p : std::as_const(s.points)) {
+                            PenSample sample;
+                            sample.pos = p.pos;
+                            sample.pressure = p.pressure;
+                            sample.tiltX = p.tiltX;
+                            sample.tiltY = p.tiltY;
+                            samples.append(sample);
+                        }
+                        BrushPreset preset = *brush;
+                        preset.smoothing = 0;
+                        VectorStroke styled = geom::buildBrushVectorStroke(preset, samples, s.color, units);
+                        styled.uid = s.uid;
+                        styled.closed = s.closed;
+                        styled.smooth = s.smooth;
+                        styled.modifiers = s.modifiers;
+                        if (styled.isValid())
+                            s = std::move(styled);
+                    }
+                    if (width > 0) {
+                        s.minWidth *= float(width * units / std::max(1.e-6, double(s.width)));
+                        s.width = float(width * units);
+                    }
+                }
+            }
         });
     }
     if (op == QLatin1String("width")) {
